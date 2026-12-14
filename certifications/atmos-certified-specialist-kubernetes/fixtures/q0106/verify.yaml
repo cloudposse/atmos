@@ -10,3 +10,7 @@ checks:
   - args: [gcp, gke, token, --help=all]
     output_contains:
       - "-i, --identity string"
+  - args: [auth, login, --identity, gke-deployer, --cluster, ci-pool, --help]
+    exit_code: 1
+    output_contains:
+      - unknown flag --cluster for command atmos auth login

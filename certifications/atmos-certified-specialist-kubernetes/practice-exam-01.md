@@ -104,7 +104,7 @@ components:
       command: /usr/local/bin/helmfile-1.1
 ```
 
-Which executables does `atmos describe component` report for `ingress` and `api` in `dev`?
+Which executable does Atmos resolve for `ingress` and for `api` in `dev` when no `--command` flag is given?
 
 - a) `/opt/bin/helmfile` for both, because the `atmos.yaml` setting is applied last
 - **b) `helmfile-0.170` for `ingress` and `/usr/local/bin/helmfile-1.1` for `api`** <-
@@ -252,27 +252,25 @@ shell sets `HELM_DIFF_COLOR`. Which statement explains this?
 
 ```yaml
 components:
-  terraform:
-    base_path: components/terraform
-    auto_generate_files: true
-  kubernetes:
-    base_path: components/kubernetes
+  helmfile:
+    base_path: components/helmfile
+    use_eks: false
 ```
 
-The kubernetes component `orders-ns` sets `paths: [namespace.yaml]` and a `generate` section that defines
-`namespace.yaml`. `atmos kubernetes render orders-ns -s dev` fails with
-`failed to stat Kubernetes path "namespace.yaml"`. What is the fix?
+To turn on the EKS step in one CI job only, the job exports `ATMOS_COMPONENTS_HELMFILE_USE_EKS=yes` and
+`ATMOS_COMPONENTS_HELMFILE_KUBECONFIG_PATH=/dev/shm`. What happens when the job runs
+`atmos helmfile diff ingress -s dev --identity ci-deployer`?
 
-- a) Run `atmos terraform generate files` first, because only that command writes `generate` files
-- **b) Set `components.kubernetes.auto_generate_files: true` in `atmos.yaml`** <-
-- c) Set `settings.auto_generate_files: true` on the `orders-ns` component in the stack
-- d) Change `paths` to `generate/namespace.yaml`, the folder where Atmos writes generated files
+- a) The EKS step is on, because any non-empty value turns the setting on
+- **b) Atmos stops with an invalid configuration error, since `yes` is not a boolean** <-
+- c) Nothing changes, because `atmos.yaml` takes precedence over environment variables
+- d) The value is ignored with a warning, and `use_eks` stays `false` from `atmos.yaml`
 
-> **Explanation:** Each component type has its own `auto_generate_files` switch, and the kubernetes one defaults to
-> `false`, so the `generate` section is not written and the path does not exist. With it on, Atmos writes the files
-> into the component folder before render, diff, apply, deploy and delete. The Terraform setting and the Terraform
-> generate command do not cover kubernetes components, the switch is not read from a component's `settings`, and the
-> files land in the component folder itself, not in a `generate/` subfolder.
+> **Explanation:** `ATMOS_COMPONENTS_HELMFILE_USE_EKS` overrides the `atmos.yaml` value and is parsed as a boolean,
+> so values such as `true`, `TRUE` or `1` would turn the EKS step on. `yes` does not parse, so loading the
+> configuration fails with `invalid configuration: ATMOS_COMPONENTS_HELMFILE_USE_EKS` before the command does
+> anything. The value is neither treated as truthy nor ignored, and environment variables override `atmos.yaml`
+> rather than the reverse.
 
 ---
 
@@ -395,18 +393,19 @@ The `dev` stack imports it and defines `api`, with `metadata.inherits: [api/defa
 ### Question 17
 <!-- objective: 2.3 fixture: q0017 -->
 
-A team runs Helmfile components against GKE and AKS clusters. Their `atmos.yaml` sets only
-`components.helmfile.base_path`. What does Atmos do about EKS before it runs `helmfile`?
+`atmos.yaml` sets `components.helmfile.use_eks: true`, `kubeconfig_path: /dev/shm` and `cluster_name: plat-eks`. It
+has no `auth` section and no `helm_aws_profile_pattern`. The CI runner exports `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`. What happens on `atmos helmfile diff ingress -s dev`?
 
-- a) It runs `aws eks update-kubeconfig` first, because the EKS integration is on by default
-- b) It turns on the EKS step for stacks whose `vars.region` is an AWS region
-- c) It writes a kubeconfig to `/dev/shm`, the default `kubeconfig_path`
-- **d) Nothing, because `use_eks` defaults to `false`** <-
+- a) It runs `aws eks update-kubeconfig` with the runner's keys from the default AWS chain
+- b) It skips the EKS step and runs Helmfile against the current `KUBECONFIG` context
+- c) It runs `aws eks update-kubeconfig --profile default`, since no pattern is set
+- **d) It fails before running `aws`, asking for `--identity` or `helm_aws_profile_pattern`** <-
 
-> **Explanation:** `components.helmfile.use_eks` defaults to `false` and `kubeconfig_path` to an empty value, so
-> Atmos runs no `aws eks update-kubeconfig` step, which suits clusters that are not EKS; EKS users opt in with
-> `use_eks: true`. Atmos does not detect EKS from the region, and `/dev/shm` is only the recommended value for
-> `kubeconfig_path`, not its default.
+> **Explanation:** With `use_eks: true`, Atmos takes AWS authentication from the `--identity` flag first and the
+> deprecated `helm_aws_profile_pattern` second. With neither, it stops with `helmfile AWS authentication is required`
+> before it runs `aws eks update-kubeconfig` or Helmfile. It does not fall back to the default AWS credential chain
+> or a `default` profile, and it does not skip the EKS step while `use_eks` is on.
 
 ---
 
@@ -584,16 +583,16 @@ components:
 
 Which TWO commands run the external `aws` CLI? (Select TWO)
 
-- **a) `atmos aws eks update-kubeconfig eks -s dev`** <-
+- **a) `atmos aws eks update-kubeconfig --name prod --role-arn arn:aws:iam::111111111111:role/ops`** <-
 - b) `atmos aws eks update-kubeconfig --integration dev/eks`
 - **c) `atmos aws eks update-kubeconfig --name prod --profile ops --identity prod-admin`** <-
 - d) `atmos aws eks update-kubeconfig --name prod --region us-east-2 --identity prod-admin`
 - e) `atmos aws eks token --cluster-name prod --region us-east-2 --identity prod-admin`
 
-> **Explanation:** A component and stack always use the legacy path, which runs `aws eks update-kubeconfig`, and a
-> `--profile` (or `--role-arn`) also disables the Go SDK shortcut even when `--identity` is set. `--integration`, and
-> `--name` with `--identity` and no stack, profile or role ARN, authenticate through Atmos Auth and use the Go SDK.
-> `atmos aws eks token` presigns the STS request in-process without any `aws` binary.
+> **Explanation:** A cluster name with a `--role-arn` or a `--profile` takes the legacy path, which runs
+> `aws eks update-kubeconfig`, and the profile disables the Go SDK shortcut even when `--identity` is set.
+> `--integration`, and `--name` with `--identity` and no stack, profile or role ARN, authenticate through Atmos Auth
+> and use the Go SDK. `atmos aws eks token` presigns the STS request in-process without any `aws` binary.
 
 ---
 
@@ -606,13 +605,13 @@ authenticate the EKS step?
 
 - a) With the pattern profile, because the per-stack pattern is more specific than a flag
 - **b) With the identity, adding no `--profile` and setting no `AWS_PROFILE` from the pattern** <-
-- c) With the identity, and it also exports `AWS_PROFILE=prod-admin` to the Helmfile process
+- c) With the identity for Helmfile, while `aws eks update-kubeconfig` still gets the pattern's `--profile`
 - d) It fails, because `--identity` and `helm_aws_profile_pattern` cannot both be configured
 
 > **Explanation:** With `use_eks: true`, `--identity` has the highest precedence, and the deprecated
-> `helm_aws_profile_pattern` is used only without it. With an identity, the `aws eks update-kubeconfig` call gets no
-> `--profile` and no `AWS_PROFILE` is set from the pattern. Having both configured is not an error, and with neither,
-> the run fails instead of falling back to the default AWS credential chain.
+> `helm_aws_profile_pattern` is used only without it. With an identity, neither the `aws eks update-kubeconfig` call
+> nor the Helmfile process gets anything from the pattern: no `--profile` argument and no pattern `AWS_PROFILE`.
+> Having both configured is not an error; the pattern is simply ignored while `--identity` is given.
 
 ---
 
@@ -828,45 +827,46 @@ the fix?
 ---
 
 ### Question 39
-<!-- objective: 1.4 -->
+<!-- objective: 1.4 fixture: q0039 -->
 
-With `ci.enabled: true` on GitHub Actions, `atmos kubernetes plan app -s prod` finds a changed ConfigMap and a changed
-Secret. What does the "Kubernetes Diff" block of the job summary show for the Secret?
+The `dev` and `prod` stacks both define the Kubernetes component `api-config`, and `dev` also defines
+`ledger-config`. A nightly CI job without a TTY runs `atmos kubernetes validate --all` with no `--stack` flag. What
+does the command validate?
 
-- a) A unified diff with every Secret value replaced by a mask
-- b) Nothing for the whole run, because the summary is suppressed when a Secret changes
-- c) The full diff, unless `ci.mask_secrets: true` is set in `atmos.yaml`
-- **d) Nothing, because Secret objects are always left out of that block** <-
+- a) Nothing: `--all` requires `--stack`, so the command fails with a usage error
+- b) Only the components of `dev`, the first stack in alphabetical order
+- c) Nothing: it asks for a stack, and the prompt fails because CI has no TTY
+- **d) All three instances: `api-config` in both stacks and `ledger-config` in `dev`** <-
 
-> **Explanation:** The "Kubernetes Diff" block holds per-object unified diffs, but core `Secret` objects are always
-> omitted from it, because the summary writer does not mask content and Secret data would otherwise appear in
-> plaintext. Secrets are not masked in place, the rest of the summary is still written, and no setting turns the
-> omission on or off.
+> **Explanation:** `--all` selects every Kubernetes component in every stack and processes them in dependency
+> order, and `--stack` is the optional way to scope the run to one stack. Without it, the job validates
+> `api-config` in `dev` and in `prod` plus `ledger-config`. No stack is required, none is picked by name order, and
+> no prompt is shown.
 
 ---
 
 ### Question 40
 <!-- objective: 2.5 fixture: q0040 -->
 
-The `orders` Helmfile component sets:
+The Terraform component `database` declares its `admin_password` output with `sensitive = true`. The `orders`
+Helmfile component sets:
 
 ```yaml
-env:
-  DB_PASSWORD: !terraform.state database admin_password
+vars:
+  db_password: !terraform.state database admin_password
 ```
 
-`atmos describe component orders -s dev` shows the resolved password under `env`, but the release rendered from
-`{{ .Values.DB_PASSWORD }}` in `helmfile.yaml` gets no password. What is wrong?
+What happens to the password on `atmos helmfile apply orders -s dev`?
 
-- a) Helmfile reads `.Values` only from values files, so the stack must set `values.DB_PASSWORD`
-- **b) `env` reaches only the Helmfile process environment; read it with `requiredEnv "DB_PASSWORD"`** <-
-- c) Atmos removes sensitive Terraform outputs from the varfile, so the value must move to `vars`
-- d) `env` values are merged under `.Values.env`, so the template must read `.Values.env.DB_PASSWORD`
+- a) Atmos masks it in the varfile, so `.Values.db_password` holds a placeholder in `helmfile.yaml`
+- **b) It is written in plaintext to the varfile, as Helmfile vars are never kept off disk** <-
+- c) Atmos moves it out of the varfile into the Helmfile environment as `TF_VAR_db_password`
+- d) Atmos drops it from the varfile and logs a warning that the Terraform output is sensitive
 
-> **Explanation:** Values in a Helmfile component's `env` are injected only into the environment of the `helmfile`
-> process and are never written to the varfile that becomes `.Values`, so `helmfile.yaml` reads them with
-> `requiredEnv`. Moving the password to `vars` would write it in plaintext to the varfile, because Atmos does not
-> filter sensitive outputs out of it. There is no `.Values.env` map, and helmfile components have no `values` section.
+> **Explanation:** Atmos resolves `!terraform.state` while processing the stack and writes the component's `vars`
+> as a plaintext, world-readable varfile for Helmfile. Unlike Terraform, Helmfile gets no off-disk partitioning of
+> secret-bearing values, so the `sensitive` flag changes nothing: the value is not masked, dropped or moved to the
+> environment. Secrets for Helmfile belong in `env`, which is never written to the varfile.
 
 ---
 

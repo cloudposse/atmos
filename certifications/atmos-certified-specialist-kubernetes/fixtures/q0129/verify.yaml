@@ -1,8 +1,14 @@
 question: 129
 checks:
+  - args: [describe, config, --format, json]
+    query: components.terraform.auto_generate_files
+    equals: true
+  - args: [describe, config, --format, json]
+    query: components.kubernetes.auto_generate_files
+    equals: false
   - args: [validate, stacks]
     exit_code: 0
-  - args: [kubernetes, render, blue, -s, dev]
-    output_contains: ["name: from-platform-web"]
-  - args: [kubernetes, validate, blue, -s, dev]
-    output_contains: ["validated 1 Kubernetes object(s)"]
+  - args: [kubernetes, render, namespaces, -s, dev]
+    exit_code: 1
+    output_contains:
+      - failed to stat Kubernetes path "ns.yaml"

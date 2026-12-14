@@ -1,0 +1,113 @@
+# yaml-language-server: $schema=../schema/certification.schema.json
+slug: atmos-certified-specialist-ai-mcp
+name: Atmos Certified Specialist - AI & MCP
+code: ACS-AI-001
+level: specialty
+wave: 3
+status: draft
+order: 60
+summary: Using AI with Atmos - the ai section and its providers, atmos ai ask, chat and exec, the --ai command analysis, tools and permissions, Atmos as an MCP server, external MCP servers, agent skills and the language server.
+atmos_version: v1.236.x
+edition: "2026-12"
+facts_date: "2026-12-13"
+exam:
+  questions: 40
+  minutes: 80
+  pass_mark: 750
+  practice_exams: 4
+  supplementary: 15
+prerequisites:
+  - Daily use of Atmos (the level of the Atmos Certified Associate)
+  - Basic use of an AI assistant or AI coding tool
+  - What the Model Context Protocol (MCP) is
+recommended:
+  - atmos-certified-associate
+successor: null
+domains:
+  - id: 1
+    name: AI configuration and providers
+    weight: 20
+    objectives:
+      - id: "1.1"
+        text: Enable and configure Atmos AI with the ai section of atmos.yaml.
+        docs: [/cli/configuration/ai, /ai]
+      - id: "1.2"
+        text: Configure API providers and CLI providers, and choose between them.
+        docs: [/cli/configuration/ai/providers, /ai]
+      - id: "1.3"
+        text: Give the AI project context with instructions files.
+        docs: [/cli/configuration/ai/instructions, /cli/configuration/ai]
+      - id: "1.4"
+        text: Configure and manage AI sessions.
+        docs: [/cli/configuration/ai/sessions, /cli/commands/ai/sessions]
+  - id: 2
+    name: Using Atmos AI
+    weight: 20
+    objectives:
+      - id: "2.1"
+        text: Ask one-off questions with atmos ai ask.
+        docs: [/cli/commands/ai/ask, /cli/commands/ai/usage]
+      - id: "2.2"
+        text: Work interactively with atmos ai chat.
+        docs: [/cli/commands/ai/chat, /cli/commands/ai/usage]
+      - id: "2.3"
+        text: Run non-interactive AI tasks with atmos ai exec in scripts and CI.
+        docs: [/cli/commands/ai/exec, /cli/commands/ai/usage]
+      - id: "2.4"
+        text: Analyze the output of any Atmos command with the global --ai and --skill flags.
+        docs: [/cli/global-flags, /ai, /cli/commands/ai/usage]
+      - id: "2.5"
+        text: Call Atmos AI and MCP commands from automation.
+        docs: [/functions/automation/atmos.ai, /functions/automation/atmos.mcp]
+  - id: 3
+    name: Tools, permissions and safety
+    weight: 15
+    objectives:
+      - id: "3.1"
+        text: Identify the tools the AI can call and what each one does.
+        docs: [/cli/configuration/ai/tools]
+      - id: "3.2"
+        text: Control tool use with permission modes, allow and block lists, and confirmation prompts.
+        docs: [/cli/configuration/ai/tools]
+      - id: "3.3"
+        text: Know what data reaches the AI provider and how secrets are masked.
+        docs: [/cli/configuration/ai/tools, /cli/configuration/ai/providers, /ai]
+  - id: 4
+    name: Atmos as an MCP server
+    weight: 20
+    objectives:
+      - id: "4.1"
+        text: Run the Atmos MCP server with atmos mcp start and choose a transport.
+        docs: [/cli/commands/mcp/start, /ai/mcp-server, /cli/configuration/mcp]
+      - id: "4.2"
+        text: Describe the tools the Atmos MCP server exposes and how their access is controlled.
+        docs: [/ai/mcp-server, /cli/configuration/mcp, /cli/configuration/ai/tools]
+      - id: "4.3"
+        text: Connect AI clients and editors to Atmos.
+        docs: [/ai/mcp-server, /ai/claude-code-integration, /projects/setup-editor/ai-assistants, /cli/commands/mcp/install, /cli/commands/mcp/uninstall]
+      - id: "4.4"
+        text: Troubleshoot Atmos AI and the MCP server.
+        docs: [/ai/troubleshooting, /ai/mcp-server]
+  - id: 5
+    name: External MCP servers
+    weight: 15
+    objectives:
+      - id: "5.1"
+        text: Configure external MCP servers in atmos.yaml, including the built-in presets.
+        docs: [/mcp, /cli/configuration/mcp, /cli/commands/mcp/add, /cli/commands/mcp/remove]
+      - id: "5.2"
+        text: Inspect and manage external MCP servers with the atmos mcp commands.
+        docs: [/cli/commands/mcp/list, /cli/commands/mcp/status, /cli/commands/mcp/test, /cli/commands/mcp/tools, /cli/commands/mcp/restart]
+      - id: "5.3"
+        text: Use Atmos Auth, the toolchain, routing and export with external MCP servers.
+        docs: [/cli/configuration/mcp, /cli/commands/mcp/export, /mcp]
+  - id: 6
+    name: Agent skills and the language server
+    weight: 10
+    objectives:
+      - id: "6.1"
+        text: Install, configure and use agent skills, alone and paired with MCP.
+        docs: [/cli/commands/ai/skill, /cli/configuration/ai/skills, /ai/skills, /ai]
+      - id: "6.2"
+        text: Run and configure the Atmos language server.
+        docs: [/lsp, /lsp/lsp-server, /lsp/lsp-client, /cli/commands/lsp/start, /cli/configuration/lsp]

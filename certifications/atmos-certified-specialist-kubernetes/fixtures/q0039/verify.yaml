@@ -1,0 +1,11 @@
+question: 39
+checks:
+  - args: [kubernetes, validate, --all]
+    exit_code: 0
+  - args: [kubernetes, render, --all]
+    output_contains:
+      - "namespace: dev-apps"
+      - "namespace: prod-apps"
+      - "name: ledger-config"
+      - "LOG_LEVEL: info"
+      - "LOG_LEVEL: debug"

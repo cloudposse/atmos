@@ -1,10 +1,11 @@
 question: 86
 checks:
-  - args: [describe, component, ./components/helmfile/gateway, -s, dev, --format, json]
-    exit_code: 2
-    output_contains:
-      - ambiguous component path
-      - "Matching components: gateway, gateway-internal, gateway/defaults"
+  # `metrics` resolves to the component folder `prometheus`, which does not exist in this fixture
+  # (only components/helmfile/metrics and components/helmfile/gateway do). The run-time
+  # "does not exist" error of `atmos helmfile diff` is verified from the source (internal/exec/helmfile.go).
+  - args: [describe, component, metrics, -s, dev, --format, json]
+    query: component
+    equals: prometheus
   - args: [describe, component, gateway, -s, dev, --format, json]
     query: vars.replicas
     equals: 2

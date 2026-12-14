@@ -1,21 +1,27 @@
-helm:
-  plugins:
-    - diff@v3.16.0
+# Each instance carries one of the `release` blocks from the question.
 components:
   helm:
     api/defaults:
       metadata:
         type: abstract
-      plugins:
-        - secrets@v4.7.4
-    api:
-      metadata:
-        inherits:
-          - api/defaults
+        component: api
       chart: oci://registry.example.com/charts/api
       version: "5.1.0"
-    api-canary:
+      values:
+        replicaCount: 3
+    api-auto:
       metadata:
-        inherits:
-          - api
-      plugins: []
+        inherits: [api/defaults]
+      release: {server_side_apply: auto, force_conflicts: true}
+    api-upgrade:
+      metadata:
+        inherits: [api/defaults]
+      release: {upgrade: {force_conflicts: true}}
+    api-mixed:
+      metadata:
+        inherits: [api/defaults]
+      release: {force_conflicts: true, upgrade: {server_side_apply: false}}
+    api-split:
+      metadata:
+        inherits: [api/defaults]
+      release: {install: {server_side_apply: false}, upgrade: {force_conflicts: true}}

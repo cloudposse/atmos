@@ -1,13 +1,11 @@
 question: 150
 checks:
-  - args: [validate, stacks]
-    exit_code: 0
-  - args: [describe, component, api, -s, dev, --format, json]
-    query: plugins
-    equals: [secrets@v4.7.4]
-  - args: [describe, component, api-canary, -s, dev, --format, json]
-    query: plugins
-    equals: []
-  - args: [describe, component, api-canary, -s, dev, --profile, additive, --format, json]
-    query: plugins
-    equals: [diff@v3.16.0, secrets@v4.7.4]
+  - args: [helm, values, api-auto, -s, dev]
+    output_contains: ["replicaCount: 3"]
+  - args: [helm, values, api-upgrade, -s, dev]
+    output_contains: ["replicaCount: 3"]
+  - args: [helm, values, api-mixed, -s, dev]
+    exit_code: 1
+    output_contains: ["helm force_conflicts requires server-side apply to be enabled"]
+  - args: [helm, values, api-split, -s, dev]
+    output_contains: ["replicaCount: 3"]

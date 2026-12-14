@@ -1,11 +1,13 @@
+# The question sets ATMOS_COMPONENTS_HELMFILE_USE_EKS=yes, which the fixture harness cannot export; these checks
+# cover the atmos.yaml side (use_eks off, no kubeconfig_path) that the variable would override.
 question: 11
 checks:
-  - args: [kubernetes, render, orders-ns, -s, dev]
-    exit_code: 1
-    output_contains: ['failed to stat Kubernetes path "namespace.yaml"']
   - args: [describe, config, --format, json]
-    query: components.kubernetes.auto_generate_files
+    query: components.helmfile.use_eks
     equals: false
   - args: [describe, config, --format, json]
-    query: components.terraform.auto_generate_files
-    equals: true
+    query: components.helmfile.kubeconfig_path
+    equals: ""
+  - args: [describe, component, ingress, -s, dev, --format, json]
+    query: vars.replicas
+    equals: 2

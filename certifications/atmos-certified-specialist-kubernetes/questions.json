@@ -56,7 +56,7 @@
   },
   {
     "id": 4,
-    "question": "`atmos.yaml` sets `components.helmfile.command: /opt/bin/helmfile`. The `dev` stack contains:\n\n```yaml\nhelmfile:\n  command: helmfile-0.170\ncomponents:\n  helmfile:\n    ingress:\n      vars:\n        replicas: 2\n    api:\n      command: /usr/local/bin/helmfile-1.1\n```\n\nWhich executables does `atmos describe component` report for `ingress` and `api` in `dev`?",
+    "question": "`atmos.yaml` sets `components.helmfile.command: /opt/bin/helmfile`. The `dev` stack contains:\n\n```yaml\nhelmfile:\n  command: helmfile-0.170\ncomponents:\n  helmfile:\n    ingress:\n      vars:\n        replicas: 2\n    api:\n      command: /usr/local/bin/helmfile-1.1\n```\n\nWhich executable does Atmos resolve for `ingress` and for `api` in `dev` when no `--command` flag is given?",
     "options": [
       "A. `/opt/bin/helmfile` for both, because the `atmos.yaml` setting is applied last",
       "B. `helmfile-0.170` for `ingress` and `/usr/local/bin/helmfile-1.1` for `api`",
@@ -186,18 +186,18 @@
   },
   {
     "id": 11,
-    "question": "`atmos.yaml` contains:\n\n```yaml\ncomponents:\n  terraform:\n    base_path: components/terraform\n    auto_generate_files: true\n  kubernetes:\n    base_path: components/kubernetes\n```\n\nThe kubernetes component `orders-ns` sets `paths: [namespace.yaml]` and a `generate` section that defines\n`namespace.yaml`. `atmos kubernetes render orders-ns -s dev` fails with\n`failed to stat Kubernetes path \"namespace.yaml\"`. What is the fix?",
+    "question": "`atmos.yaml` contains:\n\n```yaml\ncomponents:\n  helmfile:\n    base_path: components/helmfile\n    use_eks: false\n```\n\nTo turn on the EKS step in one CI job only, the job exports `ATMOS_COMPONENTS_HELMFILE_USE_EKS=yes` and\n`ATMOS_COMPONENTS_HELMFILE_KUBECONFIG_PATH=/dev/shm`. What happens when the job runs\n`atmos helmfile diff ingress -s dev --identity ci-deployer`?",
     "options": [
-      "A. Run `atmos terraform generate files` first, because only that command writes `generate` files",
-      "B. Set `components.kubernetes.auto_generate_files: true` in `atmos.yaml`",
-      "C. Set `settings.auto_generate_files: true` on the `orders-ns` component in the stack",
-      "D. Change `paths` to `generate/namespace.yaml`, the folder where Atmos writes generated files"
+      "A. The EKS step is on, because any non-empty value turns the setting on",
+      "B. Atmos stops with an invalid configuration error, since `yes` is not a boolean",
+      "C. Nothing changes, because `atmos.yaml` takes precedence over environment variables",
+      "D. The value is ignored with a warning, and `use_eks` stays `false` from `atmos.yaml`"
     ],
     "correctAnswers": [
       "B"
     ],
     "multiSelect": false,
-    "explanation": "Each component type has its own `auto_generate_files` switch, and the kubernetes one defaults to\n`false`, so the `generate` section is not written and the path does not exist. With it on, Atmos writes the files\ninto the component folder before render, diff, apply, deploy and delete. The Terraform setting and the Terraform\ngenerate command do not cover kubernetes components, the switch is not read from a component's `settings`, and the\nfiles land in the component folder itself, not in a `generate/` subfolder.",
+    "explanation": "`ATMOS_COMPONENTS_HELMFILE_USE_EKS` overrides the `atmos.yaml` value and is parsed as a boolean,\nso values such as `true`, `TRUE` or `1` would turn the EKS step on. `yes` does not parse, so loading the\nconfiguration fails with `invalid configuration: ATMOS_COMPONENTS_HELMFILE_USE_EKS` before the command does\nanything. The value is neither treated as truthy nor ignored, and environment variables override `atmos.yaml`\nrather than the reverse.",
     "source": "Practice Exam 01",
     "domain": 1,
     "objective": "1.2",
@@ -303,18 +303,18 @@
   },
   {
     "id": 17,
-    "question": "A team runs Helmfile components against GKE and AKS clusters. Their `atmos.yaml` sets only\n`components.helmfile.base_path`. What does Atmos do about EKS before it runs `helmfile`?",
+    "question": "`atmos.yaml` sets `components.helmfile.use_eks: true`, `kubeconfig_path: /dev/shm` and `cluster_name: plat-eks`. It\nhas no `auth` section and no `helm_aws_profile_pattern`. The CI runner exports `AWS_ACCESS_KEY_ID` and\n`AWS_SECRET_ACCESS_KEY`. What happens on `atmos helmfile diff ingress -s dev`?",
     "options": [
-      "A. It runs `aws eks update-kubeconfig` first, because the EKS integration is on by default",
-      "B. It turns on the EKS step for stacks whose `vars.region` is an AWS region",
-      "C. It writes a kubeconfig to `/dev/shm`, the default `kubeconfig_path`",
-      "D. Nothing, because `use_eks` defaults to `false`"
+      "A. It runs `aws eks update-kubeconfig` with the runner's keys from the default AWS chain",
+      "B. It skips the EKS step and runs Helmfile against the current `KUBECONFIG` context",
+      "C. It runs `aws eks update-kubeconfig --profile default`, since no pattern is set",
+      "D. It fails before running `aws`, asking for `--identity` or `helm_aws_profile_pattern`"
     ],
     "correctAnswers": [
       "D"
     ],
     "multiSelect": false,
-    "explanation": "`components.helmfile.use_eks` defaults to `false` and `kubeconfig_path` to an empty value, so\nAtmos runs no `aws eks update-kubeconfig` step, which suits clusters that are not EKS; EKS users opt in with\n`use_eks: true`. Atmos does not detect EKS from the region, and `/dev/shm` is only the recommended value for\n`kubeconfig_path`, not its default.",
+    "explanation": "With `use_eks: true`, Atmos takes AWS authentication from the `--identity` flag first and the\ndeprecated `helm_aws_profile_pattern` second. With neither, it stops with `helmfile AWS authentication is required`\nbefore it runs `aws eks update-kubeconfig` or Helmfile. It does not fall back to the default AWS credential chain\nor a `default` profile, and it does not skip the EKS step while `use_eks` is on.",
     "source": "Practice Exam 01",
     "domain": 2,
     "objective": "2.3",
@@ -476,7 +476,7 @@
     "id": 26,
     "question": "Which TWO commands run the external `aws` CLI?",
     "options": [
-      "A. `atmos aws eks update-kubeconfig eks -s dev`",
+      "A. `atmos aws eks update-kubeconfig --name prod --role-arn arn:aws:iam::111111111111:role/ops`",
       "B. `atmos aws eks update-kubeconfig --integration dev/eks`",
       "C. `atmos aws eks update-kubeconfig --name prod --profile ops --identity prod-admin`",
       "D. `atmos aws eks update-kubeconfig --name prod --region us-east-2 --identity prod-admin`",
@@ -487,7 +487,7 @@
       "C"
     ],
     "multiSelect": true,
-    "explanation": "A component and stack always use the legacy path, which runs `aws eks update-kubeconfig`, and a\n`--profile` (or `--role-arn`) also disables the Go SDK shortcut even when `--identity` is set. `--integration`, and\n`--name` with `--identity` and no stack, profile or role ARN, authenticate through Atmos Auth and use the Go SDK.\n`atmos aws eks token` presigns the STS request in-process without any `aws` binary.",
+    "explanation": "A cluster name with a `--role-arn` or a `--profile` takes the legacy path, which runs\n`aws eks update-kubeconfig`, and the profile disables the Go SDK shortcut even when `--identity` is set.\n`--integration`, and `--name` with `--identity` and no stack, profile or role ARN, authenticate through Atmos Auth\nand use the Go SDK. `atmos aws eks token` presigns the STS request in-process without any `aws` binary.",
     "source": "Practice Exam 01",
     "domain": 5,
     "objective": "5.1"
@@ -498,14 +498,14 @@
     "options": [
       "A. With the pattern profile, because the per-stack pattern is more specific than a flag",
       "B. With the identity, adding no `--profile` and setting no `AWS_PROFILE` from the pattern",
-      "C. With the identity, and it also exports `AWS_PROFILE=prod-admin` to the Helmfile process",
+      "C. With the identity for Helmfile, while `aws eks update-kubeconfig` still gets the pattern's `--profile`",
       "D. It fails, because `--identity` and `helm_aws_profile_pattern` cannot both be configured"
     ],
     "correctAnswers": [
       "B"
     ],
     "multiSelect": false,
-    "explanation": "With `use_eks: true`, `--identity` has the highest precedence, and the deprecated\n`helm_aws_profile_pattern` is used only without it. With an identity, the `aws eks update-kubeconfig` call gets no\n`--profile` and no `AWS_PROFILE` is set from the pattern. Having both configured is not an error, and with neither,\nthe run fails instead of falling back to the default AWS credential chain.",
+    "explanation": "With `use_eks: true`, `--identity` has the highest precedence, and the deprecated\n`helm_aws_profile_pattern` is used only without it. With an identity, neither the `aws eks update-kubeconfig` call\nnor the Helmfile process gets anything from the pattern: no `--profile` argument and no pattern `AWS_PROFILE`.\nHaving both configured is not an error; the pattern is simply ignored while `--identity` is given.",
     "source": "Practice Exam 01",
     "domain": 2,
     "objective": "2.3"
@@ -718,36 +718,37 @@
   },
   {
     "id": 39,
-    "question": "With `ci.enabled: true` on GitHub Actions, `atmos kubernetes plan app -s prod` finds a changed ConfigMap and a changed\nSecret. What does the \"Kubernetes Diff\" block of the job summary show for the Secret?",
+    "question": "The `dev` and `prod` stacks both define the Kubernetes component `api-config`, and `dev` also defines\n`ledger-config`. A nightly CI job without a TTY runs `atmos kubernetes validate --all` with no `--stack` flag. What\ndoes the command validate?",
     "options": [
-      "A. A unified diff with every Secret value replaced by a mask",
-      "B. Nothing for the whole run, because the summary is suppressed when a Secret changes",
-      "C. The full diff, unless `ci.mask_secrets: true` is set in `atmos.yaml`",
-      "D. Nothing, because Secret objects are always left out of that block"
+      "A. Nothing: `--all` requires `--stack`, so the command fails with a usage error",
+      "B. Only the components of `dev`, the first stack in alphabetical order",
+      "C. Nothing: it asks for a stack, and the prompt fails because CI has no TTY",
+      "D. All three instances: `api-config` in both stacks and `ledger-config` in `dev`"
     ],
     "correctAnswers": [
       "D"
     ],
     "multiSelect": false,
-    "explanation": "The \"Kubernetes Diff\" block holds per-object unified diffs, but core `Secret` objects are always\nomitted from it, because the summary writer does not mask content and Secret data would otherwise appear in\nplaintext. Secrets are not masked in place, the rest of the summary is still written, and no setting turns the\nomission on or off.",
+    "explanation": "`--all` selects every Kubernetes component in every stack and processes them in dependency\norder, and `--stack` is the optional way to scope the run to one stack. Without it, the job validates\n`api-config` in `dev` and in `prod` plus `ledger-config`. No stack is required, none is picked by name order, and\nno prompt is shown.",
     "source": "Practice Exam 01",
     "domain": 1,
-    "objective": "1.4"
+    "objective": "1.4",
+    "fixture": "q0039"
   },
   {
     "id": 40,
-    "question": "The `orders` Helmfile component sets:\n\n```yaml\nenv:\n  DB_PASSWORD: !terraform.state database admin_password\n```\n\n`atmos describe component orders -s dev` shows the resolved password under `env`, but the release rendered from\n`{{ .Values.DB_PASSWORD }}` in `helmfile.yaml` gets no password. What is wrong?",
+    "question": "The Terraform component `database` declares its `admin_password` output with `sensitive = true`. The `orders`\nHelmfile component sets:\n\n```yaml\nvars:\n  db_password: !terraform.state database admin_password\n```\n\nWhat happens to the password on `atmos helmfile apply orders -s dev`?",
     "options": [
-      "A. Helmfile reads `.Values` only from values files, so the stack must set `values.DB_PASSWORD`",
-      "B. `env` reaches only the Helmfile process environment; read it with `requiredEnv \"DB_PASSWORD\"`",
-      "C. Atmos removes sensitive Terraform outputs from the varfile, so the value must move to `vars`",
-      "D. `env` values are merged under `.Values.env`, so the template must read `.Values.env.DB_PASSWORD`"
+      "A. Atmos masks it in the varfile, so `.Values.db_password` holds a placeholder in `helmfile.yaml`",
+      "B. It is written in plaintext to the varfile, as Helmfile vars are never kept off disk",
+      "C. Atmos moves it out of the varfile into the Helmfile environment as `TF_VAR_db_password`",
+      "D. Atmos drops it from the varfile and logs a warning that the Terraform output is sensitive"
     ],
     "correctAnswers": [
       "B"
     ],
     "multiSelect": false,
-    "explanation": "Values in a Helmfile component's `env` are injected only into the environment of the `helmfile`\nprocess and are never written to the varfile that becomes `.Values`, so `helmfile.yaml` reads them with\n`requiredEnv`. Moving the password to `vars` would write it in plaintext to the varfile, because Atmos does not\nfilter sensitive outputs out of it. There is no `.Values.env` map, and helmfile components have no `values` section.",
+    "explanation": "Atmos resolves `!terraform.state` while processing the stack and writes the component's `vars`\nas a plaintext, world-readable varfile for Helmfile. Unlike Terraform, Helmfile gets no off-disk partitioning of\nsecret-bearing values, so the `sensitive` flag changes nothing: the value is not masked, dropped or moved to the\nenvironment. Secrets for Helmfile belong in `env`, which is never written to the varfile.",
     "source": "Practice Exam 01",
     "domain": 2,
     "objective": "2.5",
@@ -773,18 +774,18 @@
   },
   {
     "id": 42,
-    "question": "`eks-access` is a Helmfile component in the `prod` stack, and no Terraform component has that name. Its `vars`\nset `region: us-west-2`. An engineer runs `atmos aws eks update-kubeconfig eks-access -s prod` without\n`--region`, `--name` or `--identity`. What does Atmos do?",
+    "question": "The `prod-eks` cluster runs in `eu-west-1`, and AWS resolves that region from the configuration of the `prod-admin`\nidentity's session. An engineer runs `atmos aws eks update-kubeconfig --name prod-eks --identity prod-admin` without\n`--region`. Which region does the token command written to the kubeconfig use?",
     "options": [
-      "A. Finds the Helmfile component after the Terraform lookup fails, and runs the `aws` CLI with `vars.region`",
-      "B. Fails, because component mode only accepts the Terraform component that creates the EKS cluster",
-      "C. Uses the Go SDK because a stack was given, and takes the region from the identity's provider",
-      "D. Finds the Helmfile component, but stops and asks for `--region`, because vars are not read"
+      "A. `eu-west-1`, which Atmos reads from the cluster ARN that the describe call returns",
+      "B. None: the entry has no `--region`, so every `kubectl` call must resolve one itself",
+      "C. `us-east-1`, the region Atmos writes whenever `--region` is not given",
+      "D. None: the command fails, because the direct identity path requires `--region`"
     ],
     "correctAnswers": [
       "A"
     ],
     "multiSelect": false,
-    "explanation": "In component mode Atmos processes the stack, looks the component up as a Terraform component\nfirst and then as a Helmfile component, and runs the `aws` CLI in that component's folder. The region comes from\nthe component's `vars.region` unless `--region` is given. Helmfile components are accepted, a stack argument keeps\nthe command on the CLI path rather than the Go SDK path, and the region is read from the component vars.",
+    "explanation": "On the direct identity path Atmos describes the cluster with the Go SDK. When `--region` is\nomitted and AWS resolves a region from its configuration, Atmos takes the region from the returned cluster ARN\nand writes it into the token command's `--region` argument. The entry is not left without a region, no\n`us-east-1` fallback is assumed, and `--region` is optional on this path.",
     "source": "Practice Exam 02",
     "domain": 5,
     "objective": "5.1"
@@ -882,7 +883,7 @@
   },
   {
     "id": 48,
-    "question": "The Atmos kubeconfig `~/.config/atmos/kube/config` already has contexts for two other clusters. An engineer runs\n`atmos aws eks update-kubeconfig --name prod-eks --region us-east-2 --identity prod-admin` with no other flags.\nWhat happens to the kubeconfig?",
+    "question": "The Atmos kubeconfig `~/.config/atmos/kube/config` already has contexts for two other clusters. An engineer runs\n`atmos aws eks update-kubeconfig --name prod-eks --region us-east-2 --identity prod-admin` with no other flags,\nand neither `KUBECONFIG` nor `ATMOS_KUBECONFIG` is set. What happens to the kubeconfig?",
     "options": [
       "A. The entries are written to `~/.kube/config`, the default file of the AWS CLI",
       "B. `~/.config/atmos/kube/config` is replaced so that it holds only `prod-eks` entries",
@@ -1297,16 +1298,16 @@
     "id": 70,
     "question": "In the `dev` stack, `config` depends on `ns`, `web` depends on `config`, and `metrics` has no dependencies. During\n`atmos kubernetes apply --all -s dev`, the apply of `config` fails. What happens next?",
     "options": [
-      "A. Atmos skips only `web`, finishes `metrics`, and exits non-zero after listing all failures",
-      "B. `metrics` has already finished, because components of one dependency level run in parallel",
-      "C. Atmos returns the `config` error and starts no component that comes after it in the order",
-      "D. Atmos deletes the objects of `ns` that it already applied, then exits with a non-zero status"
+      "A. Atmos skips `web`, keeps going with `metrics`, and exits non-zero once the run is over",
+      "B. Atmos lets `metrics` finish, because components of one dependency level run in parallel",
+      "C. Atmos returns the `config` error at once and starts no further component",
+      "D. Atmos deletes the `ns` objects it already applied, then exits with a non-zero status"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "Native kubernetes and helm bulk runs execute the selected components one at a time in\ntopological order and stop at the first failure, so no later component starts. They do not keep going with\nindependent components, they do not run components of one level in parallel, and they do not roll back the\ncomponents that were already applied.",
+    "explanation": "Native kubernetes and helm bulk runs execute the selected components one at a time in\ntopological order and stop at the first failure, so no component starts after `config` fails, wherever `metrics`\nfalls in the order. They do not keep going with independent components, they do not run a dependency level in\nparallel, and they do not roll back the components that were already applied.",
     "source": "Practice Exam 02",
     "domain": 1,
     "objective": "1.4"
@@ -1349,7 +1350,7 @@
   },
   {
     "id": 73,
-    "question": "The `prod` stack imports an abstract base and defines a native helm component that inherits from it:\n\n```yaml\nhelm:\n  release:\n    timeout: 5m\n    wait:\n      strategy: watcher\ncomponents:\n  helm:\n    release-defaults:          # from the imported catalog\n      metadata: {type: abstract}\n      release: {timeout: 15m, upgrade: {on_failure: rollback}}\n    checkout:\n      metadata: {inherits: [release-defaults]}\n      release: {install: {on_failure: keep}}\n```\n\nWhat does `atmos describe component checkout -s prod` show for `release`?",
+    "question": "The `prod` stack imports an abstract base and defines a native helm component that inherits from it:\n\n```yaml\nhelm:\n  release:\n    timeout: 5m\n    wait:\n      strategy: watcher\ncomponents:\n  helm:\n    release-defaults:          # from the imported catalog\n      metadata: {type: abstract}\n      release: {timeout: 15m, upgrade: {on_failure: rollback}}\n    checkout:\n      metadata: {inherits: [release-defaults]}\n      release: {install: {on_failure: keep}}\n```\n\nWhat is the merged `release` section of `checkout` in `prod`?",
     "options": [
       "A. `{install: {on_failure: keep}, timeout: 5m, upgrade: {on_failure: rollback}, wait: {strategy: watcher}}`",
       "B. `{install: {on_failure: keep}, timeout: 15m}`",
@@ -1463,10 +1464,10 @@
   },
   {
     "id": 79,
-    "question": "A reviewer finds six mistakes in a stack. Which THREE does `atmos validate stacks` report?",
+    "question": "A reviewer tries six mistakes one at a time, each in an otherwise valid copy of the same stack. For which THREE\ndoes `atmos validate stacks` fail?",
     "options": [
       "A. The helm component `web` sets `namespace: 2024` without quotes",
-      "B. The helm component `admin` sets no `chart` at all",
+      "B. The helm component `admin` pins `version: \"9.9.9\"`, which its chart registry does not publish",
       "C. The helm component `worker` sets `auth.require_identity: \"yes\"`",
       "D. The kubernetes component `jobs` lists `paths: [cron/not-there]`, a folder that does not exist",
       "E. The Helmfile component `ingress` sets `auth: platform-admin` as a plain string",
@@ -1478,7 +1479,7 @@
       "E"
     ],
     "multiSelect": true,
-    "explanation": "Stack validation checks types and section shapes: an unquoted number where `namespace` must be a\nstring, a string where `require_identity` must be a boolean, and an `auth` section that is a string instead of a\nmap. A missing `chart` fails only when a helm command runs, and `paths` and `values_files` are not checked for\nexistence until the component is rendered.",
+    "explanation": "Stack validation checks types and section shapes: an unquoted number where `namespace` must be a\nstring, a string where `require_identity` must be a boolean, and an `auth` section that is a string instead of a\nmap. It works offline, so a chart version is checked against the registry only when a helm command pulls the\nchart, and `paths` and `values_files` are not checked for existence until the component is rendered.",
     "source": "Practice Exam 02",
     "domain": 6,
     "objective": "6.2",
@@ -1580,36 +1581,36 @@
   },
   {
     "id": 85,
-    "question": "A native Helm component lists `generated-values.yaml` in `values_files`, and its `generate` section defines that\nfile from stack templates. `atmos helm template web -s dev` fails with\n`failed to read Helm values file \"generated-values.yaml\"`. What fixes it?",
+    "question": "`atmos.yaml` declares the chart repository `internal` at `https://charts.acme.example.com` with a `username` and a\n`password`. The repository index points the chart archives at `https://files.acme-cdn.example.net`, which needs the\nsame credentials. The `api` component uses `chart: internal/api`, and `atmos helm template api -s dev` fails with a\n401 error when it downloads the archive. What fixes it?",
     "options": [
-      "A. Move the `generate` section into the stack's top-level `helm:` section so it applies before rendering",
-      "B. Run the command from the component folder, because Atmos writes `generate` files into the current directory",
-      "C. Set `auto_generate_files: true` on the component in the stack, next to its `generate` section",
-      "D. Set `components.helm.auto_generate_files: true` in `atmos.yaml`"
+      "A. Set `insecure_skip_tls_verify: true` on the repository entry",
+      "B. Set `ca_file` on the entry to the certificate authority of the archive host",
+      "C. Repeat the entry, with its credentials, in the component's own `repositories`",
+      "D. Set `pass_credentials_all: true` on the repository entry"
     ],
     "correctAnswers": [
       "D"
     ],
     "multiSelect": false,
-    "explanation": "Writing the `generate` files of native Helm components is off by default and is turned on by\n`components.helm.auto_generate_files: true` in `atmos.yaml`. Then `template`, `diff`, `apply` and `delete` write\nthe files into the component directory, creating it if needed, before the chart is rendered, so `values_files`\ncan read them. The switch is not a stack key, so neither a component-level key nor moving `generate` turns it on,\nand the files go to the component directory, not the working directory.",
+    "explanation": "Like the Helm CLI, Atmos sends repository credentials only to URLs with the same scheme and host\nas the repository URL, so the archive request to the CDN host goes out without them. `pass_credentials_all: true`\npasses the credentials to chart URLs on every host, as Helm's `--pass-credentials` does. A component entry with the\nsame name only replaces the global entry and keeps the same host rule, and the TLS settings\n`insecure_skip_tls_verify` and `ca_file` do not add credentials.",
     "source": "Practice Exam 03",
     "domain": 1,
     "objective": "1.2"
   },
   {
     "id": 86,
-    "question": "Stack `dev` defines these Helmfile components, and `components/helmfile/gateway/` holds the `helmfile.yaml`:\n\n```yaml\ncomponents:\n  helmfile:\n    gateway/defaults:\n      metadata:\n        type: abstract\n        component: gateway\n    gateway:\n      metadata:\n        inherits: [gateway/defaults]\n    gateway-internal:\n      metadata:\n        component: gateway\n        inherits: [gateway/defaults]\n```\n\nA CI job runs `atmos helmfile diff ./components/helmfile/gateway -s dev`. What happens?",
+    "question": "Stack `dev` defines the Helmfile component `metrics` with `metadata.component: prometheus` and no `source`. The\nrepository has `components/helmfile/metrics/helmfile.yaml`, but no `components/helmfile/prometheus` folder. What\ndoes `atmos helmfile diff metrics -s dev` do?",
     "options": [
-      "A. Atmos runs the diff for `gateway`, because its name matches the folder name",
-      "B. Atmos runs the diff for `gateway` and `gateway-internal` and skips the abstract base",
-      "C. The command fails as an ambiguous component path and lists all three components",
-      "D. Atmos runs the diff once for every component that uses the folder, one after another"
+      "A. It runs Helmfile in `components/helmfile/metrics`, the folder named after the instance",
+      "B. It falls back to the instance folder and logs a warning that `prometheus` is missing",
+      "C. It fails before running Helmfile, because the `prometheus` component folder does not exist",
+      "D. It creates `components/helmfile/prometheus`, writes the varfile there and runs Helmfile"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "A path argument resolves to the component folder `gateway`, and every component in the stack that\nuses that folder matches: `gateway` itself, `gateway-internal` through `metadata.component`, and the abstract\n`gateway/defaults`. With more than one match a non-interactive run fails with \"ambiguous component path\", lists\nthe matches and suggests the exact component name. A name equal to the folder is not preferred, abstract\ncomponents are not filtered out, and Atmos never runs the command for every match.",
+    "explanation": "`metadata.component` selects the folder the instance runs from, so `metrics` resolves to\n`components/helmfile/prometheus`. Atmos checks that the folder exists before it writes the varfile or starts\nHelmfile, and fails with an error that `metrics` points to the Helmfile component `prometheus`, which does not\nexist under the base path. The folder named after the instance is not used as a fallback, and Atmos does not\ncreate the missing folder.",
     "source": "Practice Exam 03",
     "domain": 2,
     "objective": "2.1",
@@ -1617,18 +1618,18 @@
   },
   {
     "id": 87,
-    "question": "A kubeconfig entry written by `atmos azure aks update-kubeconfig` runs `atmos azure aks token` with\n`--server-id 6dae42f8-4368-4678-94ff-3960e28e3630`. What does `--server-id` do?",
+    "question": "An engineer writes a kubeconfig exec entry by hand that runs `atmos azure aks token --identity azure-dev` with no\nother arguments. What happens when kubectl calls it?",
     "options": [
-      "A. It names the AKS AAD server application that the identity's token must be scoped to",
-      "B. It sets the Azure Resource Manager scope `https://management.azure.com/.default` for the token",
-      "C. It passes the `server_id` value that each AKS integration must set in `atmos.yaml`",
-      "D. It tells `kubelogin` which AAD application to request the token from"
+      "A. It fails, because the command requires `--cluster-name` and `--resource-group`",
+      "B. It returns a token, because the command needs no cluster arguments",
+      "C. It reads the cluster name and resource group from the current kubeconfig context",
+      "D. It finds the cluster through the identity's subscription and returns its token"
     ],
     "correctAnswers": [
       "A"
     ],
     "multiSelect": false,
-    "explanation": "Azure AD tokens are scope-bound, so the token for the cluster must be issued for its AAD server\napplication. `update-kubeconfig` writes the server ID from the cluster's credentials into the exec entry, with the\nwell-known AKS server application `6dae42f8-...` as the default, and warns when a cluster expects a different one\nbecause the identity's token may not be accepted. The ARM scope belongs to the identity's primary token, there is\nno `server_id` setting in `atmos.yaml`, and Atmos returns the token itself without `kubelogin`.",
+    "explanation": "`atmos azure aks token` checks its flags before it authenticates and stops with\n`--cluster-name is required` when the cluster name is missing, and the same applies to `--resource-group`; only\n`--subscription-id` is optional. Unlike `atmos gcp gke token`, it has no form without cluster arguments, and it\nneither reads the kubeconfig context nor searches the identity's subscription for a cluster. Entries that\n`atmos azure aks update-kubeconfig` writes always pass both flags.",
     "source": "Practice Exam 03",
     "domain": 5,
     "objective": "5.2",
@@ -1677,18 +1678,18 @@
   },
   {
     "id": 90,
-    "question": "Kubernetes component `billing` has a ConfigMap and a Secret whose `stringData` holds a database password. A\nreviewer compares what `atmos kubernetes render` and `atmos kubernetes diff` print for it. Which statement is\ncorrect?",
+    "question": "Kubernetes component `billing` has a ConfigMap and a Secret whose `stringData` holds a database password. A\nreviewer runs `atmos kubernetes render billing -s dev` and wants to paste the output into a ticket. What does the\noutput contain for the Secret?",
     "options": [
-      "A. `render` leaves the Secret out of its output, and `diff` prints the Secret's data base64-encoded",
-      "B. `render` prints the Secret with its `stringData`, and `diff` prints only the Secret's action line",
-      "C. `render` replaces the Secret values with a placeholder, and `diff` prints the full Secret change",
-      "D. `render` and `diff` both print the Secret in full, because neither treats Secrets specially"
+      "A. Nothing, because `render` leaves Secret objects out of its output",
+      "B. The Secret with its `stringData` password in plain text, so the output is sensitive",
+      "C. The Secret with every `stringData` value replaced by a placeholder",
+      "D. The Secret with `stringData` converted into base64-encoded `data`"
     ],
     "correctAnswers": [
       "B"
     ],
     "multiSelect": false,
-    "explanation": "`render` writes every object as is, Secrets included, with their data; only Atmos's generic\noutput masking applies, so treat render output as sensitive. `diff` and `plan` deliberately omit the diff body\nof Secret objects and show only the `create` or `changed` line, so their data never reaches the terminal or the\nCI job summary.",
+    "explanation": "`render` writes every object as Atmos builds it, Secrets included, and keeps `stringData` exactly\nas written. It does not drop Secrets, redact their values or convert them into base64 `data`; only Atmos's generic\nmasking of known secret patterns applies. Treat render output, and any file written with `--output`, as\nsensitive.",
     "source": "Practice Exam 03",
     "domain": 6,
     "objective": "6.1",
@@ -1770,10 +1771,10 @@
   },
   {
     "id": 95,
-    "question": "The folder `components/kubernetes/legacy/` holds a ConfigMap named `Legacy_Settings`. Stack `dev` has:\n\n```yaml\ncomponents:\n  kubernetes:\n    legacy: {}\n    legacy-relaxed:\n      metadata:\n        component: legacy\n      validate: false\n```\n\nWhich statement describes `legacy-relaxed`?",
+    "question": "The folder `components/kubernetes/legacy/` holds a ConfigMap named `Legacy_Settings`. Stack `dev` has:\n\n```yaml\ncomponents:\n  kubernetes:\n    legacy: {}\n    legacy-relaxed:\n      metadata:\n        component: legacy\n      validate: false\n```\n\nWhich statement is correct?",
     "options": [
       "A. `atmos kubernetes validate legacy-relaxed -s dev` still fails, because the key only removes the apply gate",
-      "B. `atmos kubernetes validate legacy-relaxed -s dev --server` also skips the dry run against the cluster",
+      "B. `validate` passes for `legacy-relaxed` and for `legacy` alike, because both use the same folder",
       "C. Nothing changes, because the switch belongs under `settings.validation` of the component",
       "D. `validate` warns that structural validation was skipped and exits 0, and `apply` skips its gate"
     ],
@@ -1781,7 +1782,7 @@
       "D"
     ],
     "multiSelect": false,
-    "explanation": "`validate: false` is a top-level component key that turns off Atmos's offline structural checks in\nboth places they run: `atmos kubernetes validate` prints a warning, marks the objects skipped and exits 0, and\n`apply` and `deploy` skip their automatic pre-apply gate. It does not affect `--server`, which still runs the\nserver-side dry run against the live cluster. `legacy`, without the key, fails because `Legacy_Settings` is not a\nvalid DNS-1123 name.",
+    "explanation": "`validate: false` is a top-level component key that turns off Atmos's offline structural checks in\nboth places they run: `atmos kubernetes validate` prints a warning, marks the objects skipped and exits 0, and\n`apply` and `deploy` skip their automatic pre-apply gate. The key belongs to the component instance, not to its\nfolder, so `legacy` still fails because `Legacy_Settings` is not a valid DNS-1123 name. It is not read from\n`settings.validation`.",
     "source": "Practice Exam 03",
     "domain": 4,
     "objective": "4.1",
@@ -1911,14 +1912,14 @@
     "options": [
       "A. It works, because `--dry-run` renders the chart client-side exactly like `atmos helm template`",
       "B. It works if `--identity` is omitted, because a dry run skips identity and auth resolution",
-      "C. A dry run still needs the cluster; use `atmos helm template` or `diff --from-manifest`",
+      "C. It needs the cluster, because Helm looks up the release and dry-runs on the server",
       "D. It works, but it saves a release record that must be deleted afterwards"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "`apply --dry-run` is not an offline preview: Atmos still looks up the release in the cluster to\nchoose between install and upgrade and runs Helm with the server-side dry-run strategy, so it needs cluster access\nand credentials. It only avoids persisting release state and creating resources. The offline previews are\n`atmos helm template` and `atmos helm diff --from-manifest`; apply counts as a cluster operation with or without\na dry run.",
+    "explanation": "`apply --dry-run` is not an offline preview: Atmos still looks up the release in the cluster to\nchoose between install and upgrade and runs Helm with the server-side dry-run strategy, so it needs cluster access\nand credentials. It only avoids persisting release state and creating resources, so no release record is left\nbehind. It does not render client-side like `template`, and skipping `--identity` does not remove the need for\ncredentials.",
     "source": "Practice Exam 03",
     "domain": 3,
     "objective": "3.1"
@@ -1968,13 +1969,13 @@
       "A. It replaces the repository root with the manifests and pushes the commit to the configured branch",
       "B. It writes the manifests into the directory Atmos runs from, because `path` is resolved from there",
       "C. It writes the manifests into the component directory of `argocd`, which `.` refers to",
-      "D. It fails before deleting or writing anything, because the path must name a subdirectory or a file"
+      "D. It fails without deleting or committing anything, because `path` must name a subdirectory or a file"
     ],
     "correctAnswers": [
       "D"
     ],
     "multiSelect": false,
-    "explanation": "A git target's `path` is relative to the root of the managed deployment repository checkout, and\neach delivery owns that path: Atmos deletes it and writes the new manifests there. To protect the repository, an\nempty path or one that resolves to the root (`.`, `./`, `a/..`) is rejected, and so is a path that climbs out\nwith `..`, before anything is deleted or written. The path is resolved neither from the current directory nor\nfrom the component directory.",
+    "explanation": "A git target's `path` is relative to the root of the managed deployment repository checkout, and\neach delivery owns that path: Atmos deletes it and writes the new manifests there. To protect the repository, an\nempty path or one that resolves to the root (`.`, `./`, `a/..`) is rejected, and so is a path that climbs out\nwith `..`. The check runs after Atmos prepares the checkout but before it deletes, writes, commits or pushes\nanything. The path is resolved neither from the current directory nor from the component directory.",
     "source": "Practice Exam 03",
     "domain": 4,
     "objective": "4.3"
@@ -1986,13 +1987,13 @@
       "A. With `atmos gcp gke update-kubeconfig --cluster-name <name> --identity <name>`, the GKE form of the EKS command",
       "B. Atmos runs `gcloud container clusters get-credentials` with the identity's access token",
       "C. A `gcp/gke` integration linked to the identity writes the entry when the identity authenticates",
-      "D. Atmos writes an entry whose exec plugin is `gke-gcloud-auth-plugin`, which must be installed"
+      "D. With `atmos auth login --identity <name> --cluster <name>`, which adds the entry for one cluster"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "`atmos gcp gke` has a single subcommand, `token`. Kubeconfig entries come from a `gcp/gke` auth\nintegration: when its identity authenticates, for example with `atmos auth login` or a command that selects the\nidentity, Atmos calls the GKE API and writes the endpoint, the CA, a context and an exec entry that runs\n`atmos gcp gke token --identity=<name>`. There is no `update-kubeconfig` for GKE, no `gcloud` call and no\n`gke-gcloud-auth-plugin` dependency.",
+    "explanation": "`atmos gcp gke` has a single subcommand, `token`. Kubeconfig entries come from a `gcp/gke` auth\nintegration: when its identity authenticates, for example with `atmos auth login` or a command that selects the\nidentity, Atmos calls the GKE API and writes the endpoint, the CA, a context and an exec entry for the cluster\nthat the integration names. There is no `update-kubeconfig` for GKE, `atmos auth login` has no `--cluster` flag,\nand Atmos does not call `gcloud`.",
     "source": "Practice Exam 03",
     "domain": 5,
     "objective": "5.3",
@@ -2205,7 +2206,7 @@
   },
   {
     "id": 118,
-    "question": "Native Helm component `web` lists a values file under `stacks/values/` in its `values_files`. A pull request\nchanges only that file. What does `atmos helm apply --affected` do with `web`?",
+    "question": "Native Helm component `web` runs from `components/helm/web` and lists\n`../../../stacks/values/web-prod.yaml` in its `values_files`, a path relative to that component folder. A pull\nrequest changes only `stacks/values/web-prod.yaml`. What does `atmos helm apply --affected` do with `web`?",
     "options": [
       "A. It skips `web`, because only changes under `components/helm` or in stack manifests count",
       "B. It applies every Helm component in the repository, because a values file changed",
@@ -2216,7 +2217,7 @@
       "D"
     ],
     "multiSelect": false,
-    "explanation": "`describe affected`, which `--affected` relies on, marks a native Helm component affected when any\nfile listed in its `values_files` changed between the compared refs, even when the file lives outside the Helm\ncomponent base path, and records the reason `stack.values_files`. Only components that list the file are\naffected, and the file does not need to be inside the component folder.",
+    "explanation": "`describe affected`, which `--affected` relies on, marks a native Helm component affected when any\nfile listed in its `values_files` changed between the compared refs, even when the file lives outside the Helm\ncomponent base path, and records the reason `stack.values_files`. A relative entry is resolved from the component\nfolder, as Helm loads it, so the entry above matches the changed file. Only components that list the file are\naffected, and the file does not need to be inside the component folder.",
     "source": "Practice Exam 03",
     "domain": 3,
     "objective": "3.3"
@@ -2244,7 +2245,7 @@
     "question": "Integration `dev/eks/sandbox` has `kind: aws/eks`, `via.identity: dev-admin` and `auto_provision: false`. The\nidentity `dev-admin` also has auto-provisioned ECR and EKS integrations. What does\n`atmos aws eks update-kubeconfig --integration=dev/eks/sandbox` do?",
     "options": [
       "A. It fails, because an integration with `auto_provision: false` cannot be run on demand",
-      "B. It authenticates `dev-admin` and runs only `dev/eks/sandbox`, returning any error it hits",
+      "B. It authenticates `dev-admin` and runs only `dev/eks/sandbox`, skipping the other integrations",
       "C. It authenticates `dev-admin` and runs all of the identity's integrations, then `dev/eks/sandbox`",
       "D. It runs `dev/eks/sandbox` with the provider credentials directly, without authenticating an identity"
     ],
@@ -2252,7 +2253,7 @@
       "B"
     ],
     "multiSelect": false,
-    "explanation": "`--integration` runs the named integration even when `auto_provision` is `false`. It authenticates\nthe integration's `via.identity` with the identity's other integrations skipped, so no ECR login or other\nkubeconfig write happens, and unlike login-time auto-provisioning it returns the integration's errors. The path\nneeds a `via.identity`: an integration bound only to a provider fails with \"has no identity configured\".",
+    "explanation": "`--integration` runs the named integration even when `auto_provision` is `false`. It authenticates\nthe integration's `via.identity` with the identity's other integrations skipped, so no ECR login or other\nkubeconfig write happens. The path needs a `via.identity`: an integration bound only to a provider fails with\n\"has no identity configured\", so provider credentials are never used directly.",
     "source": "Practice Exam 03",
     "domain": 5,
     "objective": "5.4"
@@ -2406,18 +2407,18 @@
   },
   {
     "id": 129,
-    "question": "`atmos.yaml` at the repository root contains:\n\n```yaml\nbase_path: \"./platform\"\ncomponents:\n  kubernetes:\n    base_path: \"components/kubernetes\"\n```\n\nThe `dev` stack defines the Kubernetes component `blue` with `metadata.component: web` and `paths: [manifests]`.\nWhich folder does `atmos kubernetes render blue -s dev`, run from the repository root, read?",
+    "question": "`atmos.yaml` turns on file generation for Terraform and says nothing about it for Kubernetes:\n\n```yaml\ncomponents:\n  terraform:\n    base_path: \"components/terraform\"\n    auto_generate_files: true\n  kubernetes:\n    base_path: \"components/kubernetes\"\n```\n\nThe `dev` stack defines the Kubernetes component `namespaces` with a `generate` section that holds the inline\nmanifest `ns.yaml`, and `paths: [ns.yaml]`. The component folder has no `ns.yaml`. What does\n`atmos kubernetes render namespaces -s dev` do?",
     "options": [
-      "A. `components/kubernetes/web/manifests`, relative to the directory the command runs from",
-      "B. `platform/components/kubernetes/blue/manifests`, the folder named after the instance",
-      "C. `platform/components/kubernetes/web/manifests`, under the Atmos base path",
-      "D. `platform/stacks/components/kubernetes/web/manifests`, next to the stack manifests"
+      "A. Writes `ns.yaml` into the component folder and renders it, because the Terraform switch enables generation for every component type",
+      "B. Renders the inline `generate` content without writing a file, because render never touches the component folder",
+      "C. Fails with `failed to stat Kubernetes path \"ns.yaml\"`, because Kubernetes file generation is off by default",
+      "D. Renders nothing and exits 0, because a missing path is skipped with a warning"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "A relative `components.kubernetes.base_path` is resolved from the Atmos `base_path`, and the\ncomponent folder under it is the `metadata.component` value (`web`), not the instance name. Entries in `paths` are\nread from that folder, so a copy in `./components/kubernetes/web` is ignored. The stacks folder plays no part in\nlocating component files.",
+    "explanation": "`auto_generate_files` is a per-type switch that defaults to `false`, and the Terraform setting does\nnot apply to Kubernetes components. With `components.kubernetes.auto_generate_files` unset, Atmos does not write the\n`generate` files before render, so the listed path does not exist and render fails with\n`failed to stat Kubernetes path \"ns.yaml\"`. Setting `components.kubernetes.auto_generate_files: true` makes Atmos\nwrite `ns.yaml` into the component folder before render, diff, apply, deploy and delete. Render never treats\n`generate` content as a manifest by itself, and a missing path is an error, not a warning.",
     "source": "Practice Exam 04",
     "domain": 1,
     "objective": "1.2",
@@ -2675,7 +2676,7 @@
   },
   {
     "id": 143,
-    "question": "The Helm component `db-migrate` sets:\n\n```yaml\nrelease:\n  timeout: 30m\n  wait:\n    jobs: true\n```\n\n`atmos validate stacks` passes. What does `atmos helm values db-migrate -s staging` do?",
+    "question": "The Helm component `db-migrate` sets:\n\n```yaml\nrelease:\n  timeout: 30m\n  wait:\n    jobs: true\n```\n\nThe component sets no other `release` keys. What does `atmos helm values db-migrate -s staging` do?",
     "options": [
       "A. It prints the values; the wait settings are checked only when `atmos helm apply` runs",
       "B. It prints the values, and Atmos switches the wait strategy to `watcher` for the Jobs",
@@ -2686,7 +2687,7 @@
       "C"
     ],
     "multiSelect": false,
-    "explanation": "The default wait strategy is `hookOnly`, and `wait.jobs: true` needs `watcher` or `legacy`. Atmos\ndecodes and validates the whole `release` tree before any operation, even the offline `values` and `template`\ncommands, so they fail with `helm wait_for_jobs requires watcher or legacy wait strategy`, while the schema check\nin `validate stacks` cannot see this cross-field rule. Atmos promotes `hookOnly` to `watcher` only for an\n`on_failure` recovery policy, and `release.wait` is valid at the release level.",
+    "explanation": "The default wait strategy is `hookOnly`, and `wait.jobs: true` needs `watcher` or `legacy`. Atmos\ndecodes and validates the whole `release` tree before any operation, even the offline `values` and `template`\ncommands, so they fail with `helm wait_for_jobs requires watcher or legacy wait strategy`. Atmos promotes\n`hookOnly` to `watcher` only for an `on_failure` recovery policy, and `release.wait` is valid at the release\nlevel.",
     "source": "Practice Exam 04",
     "domain": 3,
     "objective": "3.4",
@@ -2809,18 +2810,18 @@
   },
   {
     "id": 150,
-    "question": "The stack imports this catalog (chart fields omitted):\n\n```yaml\nhelm:\n  plugins:\n    - diff@v3.16.0\ncomponents:\n  helm:\n    api/defaults:\n      metadata:\n        type: abstract\n      plugins:\n        - secrets@v4.7.4\n    api:\n      metadata:\n        inherits: [api/defaults]\n    api-canary:\n      metadata:\n        inherits: [api]\n      plugins: []\n```\n\nWith the default list merge strategy, which `plugins` does `atmos describe component` show?",
+    "question": "A team turns on `force_conflicts` for the native Helm component `api`, so that upgrades can take over fields that\nanother field manager owns. Each `release` block below is tried alone. Which one does Atmos reject before it loads\nthe chart, for example in `atmos helm values api -s dev`?",
     "options": [
-      "A. `api`: `diff@v3.16.0` and `secrets@v4.7.4`; `api-canary`: none",
-      "B. `api`: `diff@v3.16.0` and `secrets@v4.7.4`; `api-canary`: the same two plugins",
-      "C. `api`: only `secrets@v4.7.4`; `api-canary`: an empty list",
-      "D. `api`: only `secrets@v4.7.4`; `api-canary`: `secrets@v4.7.4`, since `[]` is ignored"
+      "A. `release: {server_side_apply: auto, force_conflicts: true}`",
+      "B. `release: {upgrade: {force_conflicts: true}}`",
+      "C. `release: {force_conflicts: true, upgrade: {server_side_apply: false}}`",
+      "D. `release: {install: {server_side_apply: false}, upgrade: {force_conflicts: true}}`"
     ],
     "correctAnswers": [
       "C"
     ],
     "multiSelect": false,
-    "explanation": "Plugins are inherited in increasing precedence from `helm.plugins` to base components to the\ncomponent's own list, combined with `settings.list_merge_strategy`, which defaults to `replace`. The base's list\ntherefore replaces the type-level one for `api`, and `plugins: []` clears the list for `api-canary`. With `append`,\nboth components would get `diff@v3.16.0` and `secrets@v4.7.4`, because an empty list then adds nothing.",
+    "explanation": "Helm refuses `force_conflicts` when server-side apply is turned off, and Atmos checks that rule\nfor the install and the upgrade settings separately when it decodes the `release` tree. The release-level\n`force_conflicts: true` reaches the upgrade, where `server_side_apply: false` turns server-side apply off, so the\ncommand fails with `helm force_conflicts requires server-side apply to be enabled`. In the last block the two\nsettings belong to different operations, and `auto` is resolved against the previous release only at apply time,\nso neither of those is rejected early.",
     "source": "Practice Exam 04",
     "domain": 3,
     "objective": "3.4",
@@ -3092,18 +3093,18 @@
   },
   {
     "id": 165,
-    "question": "A kubeconfig user entry runs `atmos aws eks token --cluster-name prod-eks --region us-east-2 --identity prod-admin`\nto get credentials. The developer's shell also exports `AWS_PROFILE=legacy-admin`. How does Atmos produce the token?",
+    "question": "A kubeconfig user entry runs `atmos aws eks token --cluster-name prod-eks --region us-east-2 --identity prod-admin`\nto get credentials. The developer's shell also exports `AWS_PROFILE=legacy-admin`. Which credentials sign the token?",
     "options": [
-      "A. It presigns an STS request with the identity's credentials and ignores the `AWS_PROFILE` in the shell",
-      "B. It requests a token from the EKS API with the identity's credentials and prints it as an ExecCredential",
-      "C. It signs with the `legacy-admin` profile, because an exported `AWS_PROFILE` wins over `--identity`",
-      "D. It first re-runs the identity's `aws/eks` integration, which rewrites the kubeconfig entry, then signs"
+      "A. The identity's credentials; Atmos unsets the shell's `AWS_PROFILE` for the request",
+      "B. The `legacy-admin` profile, because an exported `AWS_PROFILE` wins over `--identity`",
+      "C. The `legacy-admin` profile first, then the identity's credentials if that profile fails",
+      "D. The runner's default AWS credential chain, because the token command takes no identity"
     ],
     "correctAnswers": [
       "A"
     ],
     "multiSelect": false,
-    "explanation": "The command authenticates the identity with integrations skipped, exports its credentials into the\nAtmos process and unsets `AWS_PROFILE`, then presigns an STS `GetCallerIdentity` request bound to the cluster by\nthe `x-k8s-aws-id` header and encodes it as a `k8s-aws-v1.` token. It makes no EKS API call, the shell's profile\nis not used, and no integration runs, so the kubeconfig is not rewritten while kubectl asks for a token.",
+    "explanation": "The command authenticates `prod-admin`, exports that identity's credentials into the Atmos\nprocess and unsets `AWS_PROFILE` before it signs, so a named profile from the shell cannot take over the request.\n`--identity` therefore decides the credentials, with no fallback from one source to another, and the default\ncredential chain of the runner is not used.",
     "source": "Supplementary Questions",
     "domain": 5,
     "objective": "5.1"
@@ -3115,13 +3116,13 @@
       "A. Atmos forwards `--target gitops` to `helmfile template`, which writes the output to a `gitops` folder",
       "B. Atmos runs `helmfile template`, captures the rendered manifests and delivers them to the `gitops` Git target",
       "C. Atmos renders the manifests and applies them to the cluster, because `provision.default` is `cluster`",
-      "D. Atmos ignores `--target`, because provision targets apply only to `atmos helm` and `atmos kubernetes`"
+      "D. It fails, because `--target` is accepted only when `provision.default` names a Git target"
     ],
     "correctAnswers": [
       "B"
     ],
     "multiSelect": false,
-    "explanation": "`--target` is an Atmos flag: Atmos removes it from the arguments it passes to Helmfile, runs\n`helmfile template` with the generated varfile, captures the output and delivers it to the selected Git target.\nWithout `--target`, or with the cluster target, the rendered manifests go to stdout: `helmfile template` never\napplies anything to a cluster. Helmfile components support provision targets for this command too.",
+    "explanation": "`--target` is an Atmos flag: Atmos removes it from the arguments it passes to Helmfile, runs\n`helmfile template` with the generated varfile, captures the output and delivers it to the selected Git target.\nThe flag selects the target by name whatever `provision.default` says. Without `--target`, or with the cluster\ntarget, the rendered manifests go to stdout: `helmfile template` never applies anything to a cluster.",
     "source": "Supplementary Questions",
     "domain": 2,
     "objective": "2.2"
@@ -3263,18 +3264,18 @@
   },
   {
     "id": 174,
-    "question": "The stack `prod` imports a catalog file (chart settings are omitted here):\n\n```yaml\n# stacks/catalog/worker.yaml\ncomponents:\n  helm:\n    worker/defaults:\n      metadata: {type: abstract}\n      values:\n        queue: default\n        resources: {limits: {memory: 512Mi}}\n# stacks/deploy/prod.yaml\nhelm:\n  values:\n    region: us-east-2\n    queue: shared-pool\n    resources: {requests: {cpu: 250m}}\ncomponents:\n  helm:\n    worker:\n      metadata: {inherits: [worker/defaults]}\n      values:\n        resources: {limits: {memory: 1Gi}}\n```\n\nWhat are the merged `values` of `worker` in `prod`?",
+    "question": "Every native Helm component in the `prod` stack must get `tier: critical` in its values and a `10m` release timeout,\neven components that set their own, such as the imported `worker` with `values: {tier: standard}` and\n`release: {timeout: 2m}`. An engineer adds this to `stacks/deploy/prod.yaml`:\n\n```yaml\nhelm:\n  overrides:\n    values:\n      tier: critical\n    release:\n      timeout: 10m\n```\n\nWhat does `atmos validate stacks` report?",
     "options": [
-      "A. `{queue: shared-pool, region: us-east-2, resources: {limits: {memory: 1Gi}, requests: {cpu: 250m}}}`",
-      "B. `{queue: default, region: us-east-2, resources: {limits: {memory: 1Gi}}}`",
-      "C. `{queue: default, resources: {limits: {memory: 1Gi}}}`",
-      "D. `{queue: default, region: us-east-2, resources: {limits: {memory: 1Gi}, requests: {cpu: 250m}}}`"
+      "A. Success, and both settings beat the values and release settings that components set themselves",
+      "B. Success, and both settings act as defaults under each component's own settings",
+      "C. An error for `values`, because `helm.overrides` accepts only common sections such as `vars`",
+      "D. An error for `release`, which `helm.overrides` does not accept, while `values` is allowed"
     ],
     "correctAnswers": [
       "D"
     ],
     "multiSelect": false,
-    "explanation": "Helm `values` deep-merge from the lowest to the highest layer: the stack-level `helm.values`, then\nthe base components in `metadata.inherits`, then the component's own `values`. The base's `queue` therefore beats\nthe stack-level `shared-pool`, `region` and `requests` survive from the lowest layer, and the component's\n`limits.memory` overrides the base. Nested maps merge key by key, so no layer replaces a whole map.",
+    "explanation": "The type-level `helm.overrides` block accepts `values` and common sections such as `vars`, `env`\nand `settings`, but not Helm fields like `release`, so validation fails with\n`helm.overrides: additionalProperties 'release' not allowed`. Atmos does not apply that key at run time either:\n`worker` gets the `tier: critical` override but keeps its `2m` timeout. For a stack-wide timeout, use the\nstack-level `helm.release` defaults, which a component's own `release` still overrides.",
     "source": "Supplementary Questions",
     "domain": 1,
     "objective": "1.3",

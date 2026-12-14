@@ -121,75 +121,60 @@ What is the effect?
 ### Question 5
 <!-- objective: 1.2 -->
 
-A native Helm component lists `generated-values.yaml` in `values_files`, and its `generate` section defines that
-file from stack templates. `atmos helm template web -s dev` fails with
-`failed to read Helm values file "generated-values.yaml"`. What fixes it?
+`atmos.yaml` declares the chart repository `internal` at `https://charts.acme.example.com` with a `username` and a
+`password`. The repository index points the chart archives at `https://files.acme-cdn.example.net`, which needs the
+same credentials. The `api` component uses `chart: internal/api`, and `atmos helm template api -s dev` fails with a
+401 error when it downloads the archive. What fixes it?
 
-- a) Move the `generate` section into the stack's top-level `helm:` section so it applies before rendering
-- b) Run the command from the component folder, because Atmos writes `generate` files into the current directory
-- c) Set `auto_generate_files: true` on the component in the stack, next to its `generate` section
-- **d) Set `components.helm.auto_generate_files: true` in `atmos.yaml`** <-
+- a) Set `insecure_skip_tls_verify: true` on the repository entry
+- b) Set `ca_file` on the entry to the certificate authority of the archive host
+- c) Repeat the entry, with its credentials, in the component's own `repositories`
+- **d) Set `pass_credentials_all: true` on the repository entry** <-
 
-> **Explanation:** Writing the `generate` files of native Helm components is off by default and is turned on by
-> `components.helm.auto_generate_files: true` in `atmos.yaml`. Then `template`, `diff`, `apply` and `delete` write
-> the files into the component directory, creating it if needed, before the chart is rendered, so `values_files`
-> can read them. The switch is not a stack key, so neither a component-level key nor moving `generate` turns it on,
-> and the files go to the component directory, not the working directory.
+> **Explanation:** Like the Helm CLI, Atmos sends repository credentials only to URLs with the same scheme and host
+> as the repository URL, so the archive request to the CDN host goes out without them. `pass_credentials_all: true`
+> passes the credentials to chart URLs on every host, as Helm's `--pass-credentials` does. A component entry with the
+> same name only replaces the global entry and keeps the same host rule, and the TLS settings
+> `insecure_skip_tls_verify` and `ca_file` do not add credentials.
 
 ---
 
 ### Question 6
 <!-- objective: 2.1 fixture: q0086 -->
 
-Stack `dev` defines these Helmfile components, and `components/helmfile/gateway/` holds the `helmfile.yaml`:
+Stack `dev` defines the Helmfile component `metrics` with `metadata.component: prometheus` and no `source`. The
+repository has `components/helmfile/metrics/helmfile.yaml`, but no `components/helmfile/prometheus` folder. What
+does `atmos helmfile diff metrics -s dev` do?
 
-```yaml
-components:
-  helmfile:
-    gateway/defaults:
-      metadata:
-        type: abstract
-        component: gateway
-    gateway:
-      metadata:
-        inherits: [gateway/defaults]
-    gateway-internal:
-      metadata:
-        component: gateway
-        inherits: [gateway/defaults]
-```
+- a) It runs Helmfile in `components/helmfile/metrics`, the folder named after the instance
+- b) It falls back to the instance folder and logs a warning that `prometheus` is missing
+- **c) It fails before running Helmfile, because the `prometheus` component folder does not exist** <-
+- d) It creates `components/helmfile/prometheus`, writes the varfile there and runs Helmfile
 
-A CI job runs `atmos helmfile diff ./components/helmfile/gateway -s dev`. What happens?
-
-- a) Atmos runs the diff for `gateway`, because its name matches the folder name
-- b) Atmos runs the diff for `gateway` and `gateway-internal` and skips the abstract base
-- **c) The command fails as an ambiguous component path and lists all three components** <-
-- d) Atmos runs the diff once for every component that uses the folder, one after another
-
-> **Explanation:** A path argument resolves to the component folder `gateway`, and every component in the stack that
-> uses that folder matches: `gateway` itself, `gateway-internal` through `metadata.component`, and the abstract
-> `gateway/defaults`. With more than one match a non-interactive run fails with "ambiguous component path", lists
-> the matches and suggests the exact component name. A name equal to the folder is not preferred, abstract
-> components are not filtered out, and Atmos never runs the command for every match.
+> **Explanation:** `metadata.component` selects the folder the instance runs from, so `metrics` resolves to
+> `components/helmfile/prometheus`. Atmos checks that the folder exists before it writes the varfile or starts
+> Helmfile, and fails with an error that `metrics` points to the Helmfile component `prometheus`, which does not
+> exist under the base path. The folder named after the instance is not used as a fallback, and Atmos does not
+> create the missing folder.
 
 ---
 
 ### Question 7
 <!-- objective: 5.2 fixture: q0087 -->
 
-A kubeconfig entry written by `atmos azure aks update-kubeconfig` runs `atmos azure aks token` with
-`--server-id 6dae42f8-4368-4678-94ff-3960e28e3630`. What does `--server-id` do?
+An engineer writes a kubeconfig exec entry by hand that runs `atmos azure aks token --identity azure-dev` with no
+other arguments. What happens when kubectl calls it?
 
-- **a) It names the AKS AAD server application that the identity's token must be scoped to** <-
-- b) It sets the Azure Resource Manager scope `https://management.azure.com/.default` for the token
-- c) It passes the `server_id` value that each AKS integration must set in `atmos.yaml`
-- d) It tells `kubelogin` which AAD application to request the token from
+- **a) It fails, because the command requires `--cluster-name` and `--resource-group`** <-
+- b) It returns a token, because the command needs no cluster arguments
+- c) It reads the cluster name and resource group from the current kubeconfig context
+- d) It finds the cluster through the identity's subscription and returns its token
 
-> **Explanation:** Azure AD tokens are scope-bound, so the token for the cluster must be issued for its AAD server
-> application. `update-kubeconfig` writes the server ID from the cluster's credentials into the exec entry, with the
-> well-known AKS server application `6dae42f8-...` as the default, and warns when a cluster expects a different one
-> because the identity's token may not be accepted. The ARM scope belongs to the identity's primary token, there is
-> no `server_id` setting in `atmos.yaml`, and Atmos returns the token itself without `kubelogin`.
+> **Explanation:** `atmos azure aks token` checks its flags before it authenticates and stops with
+> `--cluster-name is required` when the cluster name is missing, and the same applies to `--resource-group`; only
+> `--subscription-id` is optional. Unlike `atmos gcp gke token`, it has no form without cluster arguments, and it
+> neither reads the kubeconfig context nor searches the identity's subscription for a cluster. Entries that
+> `atmos azure aks update-kubeconfig` writes always pass both flags.
 
 ---
 
@@ -233,18 +218,18 @@ Which THREE flags does `atmos azure aks update-kubeconfig` accept? (Select THREE
 <!-- objective: 6.1 fixture: q0090 -->
 
 Kubernetes component `billing` has a ConfigMap and a Secret whose `stringData` holds a database password. A
-reviewer compares what `atmos kubernetes render` and `atmos kubernetes diff` print for it. Which statement is
-correct?
+reviewer runs `atmos kubernetes render billing -s dev` and wants to paste the output into a ticket. What does the
+output contain for the Secret?
 
-- a) `render` leaves the Secret out of its output, and `diff` prints the Secret's data base64-encoded
-- **b) `render` prints the Secret with its `stringData`, and `diff` prints only the Secret's action line** <-
-- c) `render` replaces the Secret values with a placeholder, and `diff` prints the full Secret change
-- d) `render` and `diff` both print the Secret in full, because neither treats Secrets specially
+- a) Nothing, because `render` leaves Secret objects out of its output
+- **b) The Secret with its `stringData` password in plain text, so the output is sensitive** <-
+- c) The Secret with every `stringData` value replaced by a placeholder
+- d) The Secret with `stringData` converted into base64-encoded `data`
 
-> **Explanation:** `render` writes every object as is, Secrets included, with their data; only Atmos's generic
-> output masking applies, so treat render output as sensitive. `diff` and `plan` deliberately omit the diff body
-> of Secret objects and show only the `create` or `changed` line, so their data never reaches the terminal or the
-> CI job summary.
+> **Explanation:** `render` writes every object as Atmos builds it, Secrets included, and keeps `stringData` exactly
+> as written. It does not drop Secrets, redact their values or convert them into base64 `data`; only Atmos's generic
+> masking of known secret patterns applies. Treat render output, and any file written with `--output`, as
+> sensitive.
 
 ---
 
@@ -340,18 +325,18 @@ components:
       validate: false
 ```
 
-Which statement describes `legacy-relaxed`?
+Which statement is correct?
 
 - a) `atmos kubernetes validate legacy-relaxed -s dev` still fails, because the key only removes the apply gate
-- b) `atmos kubernetes validate legacy-relaxed -s dev --server` also skips the dry run against the cluster
+- b) `validate` passes for `legacy-relaxed` and for `legacy` alike, because both use the same folder
 - c) Nothing changes, because the switch belongs under `settings.validation` of the component
 - **d) `validate` warns that structural validation was skipped and exits 0, and `apply` skips its gate** <-
 
 > **Explanation:** `validate: false` is a top-level component key that turns off Atmos's offline structural checks in
 > both places they run: `atmos kubernetes validate` prints a warning, marks the objects skipped and exits 0, and
-> `apply` and `deploy` skip their automatic pre-apply gate. It does not affect `--server`, which still runs the
-> server-side dry run against the live cluster. `legacy`, without the key, fails because `Legacy_Settings` is not a
-> valid DNS-1123 name.
+> `apply` and `deploy` skip their automatic pre-apply gate. The key belongs to the component instance, not to its
+> folder, so `legacy` still fails because `Legacy_Settings` is not a valid DNS-1123 name. It is not read from
+> `settings.validation`.
 
 ---
 
@@ -513,14 +498,14 @@ A team wants a pre-merge preview of a native Helm release on a runner that has n
 
 - a) It works, because `--dry-run` renders the chart client-side exactly like `atmos helm template`
 - b) It works if `--identity` is omitted, because a dry run skips identity and auth resolution
-- **c) A dry run still needs the cluster; use `atmos helm template` or `diff --from-manifest`** <-
+- **c) It needs the cluster, because Helm looks up the release and dry-runs on the server** <-
 - d) It works, but it saves a release record that must be deleted afterwards
 
 > **Explanation:** `apply --dry-run` is not an offline preview: Atmos still looks up the release in the cluster to
 > choose between install and upgrade and runs Helm with the server-side dry-run strategy, so it needs cluster access
-> and credentials. It only avoids persisting release state and creating resources. The offline previews are
-> `atmos helm template` and `atmos helm diff --from-manifest`; apply counts as a cluster operation with or without
-> a dry run.
+> and credentials. It only avoids persisting release state and creating resources, so no release record is left
+> behind. It does not render client-side like `template`, and skipping `--identity` does not remove the need for
+> credentials.
 
 ---
 
@@ -607,13 +592,13 @@ repository, so they set the git target's `path: "."`. What does
 - a) It replaces the repository root with the manifests and pushes the commit to the configured branch
 - b) It writes the manifests into the directory Atmos runs from, because `path` is resolved from there
 - c) It writes the manifests into the component directory of `argocd`, which `.` refers to
-- **d) It fails before deleting or writing anything, because the path must name a subdirectory or a file** <-
+- **d) It fails without deleting or committing anything, because `path` must name a subdirectory or a file** <-
 
 > **Explanation:** A git target's `path` is relative to the root of the managed deployment repository checkout, and
 > each delivery owns that path: Atmos deletes it and writes the new manifests there. To protect the repository, an
 > empty path or one that resolves to the root (`.`, `./`, `a/..`) is rejected, and so is a path that climbs out
-> with `..`, before anything is deleted or written. The path is resolved neither from the current directory nor
-> from the component directory.
+> with `..`. The check runs after Atmos prepares the checkout but before it deletes, writes, commits or pushes
+> anything. The path is resolved neither from the current directory nor from the component directory.
 
 ---
 
@@ -626,13 +611,13 @@ Atmos write them?
 - a) With `atmos gcp gke update-kubeconfig --cluster-name <name> --identity <name>`, the GKE form of the EKS command
 - b) Atmos runs `gcloud container clusters get-credentials` with the identity's access token
 - **c) A `gcp/gke` integration linked to the identity writes the entry when the identity authenticates** <-
-- d) Atmos writes an entry whose exec plugin is `gke-gcloud-auth-plugin`, which must be installed
+- d) With `atmos auth login --identity <name> --cluster <name>`, which adds the entry for one cluster
 
 > **Explanation:** `atmos gcp gke` has a single subcommand, `token`. Kubeconfig entries come from a `gcp/gke` auth
 > integration: when its identity authenticates, for example with `atmos auth login` or a command that selects the
-> identity, Atmos calls the GKE API and writes the endpoint, the CA, a context and an exec entry that runs
-> `atmos gcp gke token --identity=<name>`. There is no `update-kubeconfig` for GKE, no `gcloud` call and no
-> `gke-gcloud-auth-plugin` dependency.
+> identity, Atmos calls the GKE API and writes the endpoint, the CA, a context and an exec entry for the cluster
+> that the integration names. There is no `update-kubeconfig` for GKE, `atmos auth login` has no `--cluster` flag,
+> and Atmos does not call `gcloud`.
 
 ---
 
@@ -879,8 +864,9 @@ What happens when `atmos helmfile diff ingress -s dev` runs?
 ### Question 38
 <!-- objective: 3.3 -->
 
-Native Helm component `web` lists a values file under `stacks/values/` in its `values_files`. A pull request
-changes only that file. What does `atmos helm apply --affected` do with `web`?
+Native Helm component `web` runs from `components/helm/web` and lists
+`../../../stacks/values/web-prod.yaml` in its `values_files`, a path relative to that component folder. A pull
+request changes only `stacks/values/web-prod.yaml`. What does `atmos helm apply --affected` do with `web`?
 
 - a) It skips `web`, because only changes under `components/helm` or in stack manifests count
 - b) It applies every Helm component in the repository, because a values file changed
@@ -889,7 +875,8 @@ changes only that file. What does `atmos helm apply --affected` do with `web`?
 
 > **Explanation:** `describe affected`, which `--affected` relies on, marks a native Helm component affected when any
 > file listed in its `values_files` changed between the compared refs, even when the file lives outside the Helm
-> component base path, and records the reason `stack.values_files`. Only components that list the file are
+> component base path, and records the reason `stack.values_files`. A relative entry is resolved from the component
+> folder, as Helm loads it, so the entry above matches the changed file. Only components that list the file are
 > affected, and the file does not need to be inside the component folder.
 
 ---
@@ -920,14 +907,14 @@ identity `dev-admin` also has auto-provisioned ECR and EKS integrations. What do
 `atmos aws eks update-kubeconfig --integration=dev/eks/sandbox` do?
 
 - a) It fails, because an integration with `auto_provision: false` cannot be run on demand
-- **b) It authenticates `dev-admin` and runs only `dev/eks/sandbox`, returning any error it hits** <-
+- **b) It authenticates `dev-admin` and runs only `dev/eks/sandbox`, skipping the other integrations** <-
 - c) It authenticates `dev-admin` and runs all of the identity's integrations, then `dev/eks/sandbox`
 - d) It runs `dev/eks/sandbox` with the provider credentials directly, without authenticating an identity
 
 > **Explanation:** `--integration` runs the named integration even when `auto_provision` is `false`. It authenticates
 > the integration's `via.identity` with the identity's other integrations skipped, so no ECR login or other
-> kubeconfig write happens, and unlike login-time auto-provisioning it returns the integration's errors. The path
-> needs a `via.identity`: an integration bound only to a provider fails with "has no identity configured".
+> kubeconfig write happens. The path needs a `via.identity`: an integration bound only to a provider fails with
+> "has no identity configured", so provider credentials are never used directly.
 
 ---
 

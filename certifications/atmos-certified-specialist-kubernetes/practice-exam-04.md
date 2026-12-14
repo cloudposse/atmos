@@ -221,27 +221,32 @@ Which executable runs, and what changes afterwards?
 ### Question 9
 <!-- objective: 1.2 fixture: q0129 -->
 
-`atmos.yaml` at the repository root contains:
+`atmos.yaml` turns on file generation for Terraform and says nothing about it for Kubernetes:
 
 ```yaml
-base_path: "./platform"
 components:
+  terraform:
+    base_path: "components/terraform"
+    auto_generate_files: true
   kubernetes:
     base_path: "components/kubernetes"
 ```
 
-The `dev` stack defines the Kubernetes component `blue` with `metadata.component: web` and `paths: [manifests]`.
-Which folder does `atmos kubernetes render blue -s dev`, run from the repository root, read?
+The `dev` stack defines the Kubernetes component `namespaces` with a `generate` section that holds the inline
+manifest `ns.yaml`, and `paths: [ns.yaml]`. The component folder has no `ns.yaml`. What does
+`atmos kubernetes render namespaces -s dev` do?
 
-- a) `components/kubernetes/web/manifests`, relative to the directory the command runs from
-- b) `platform/components/kubernetes/blue/manifests`, the folder named after the instance
-- **c) `platform/components/kubernetes/web/manifests`, under the Atmos base path** <-
-- d) `platform/stacks/components/kubernetes/web/manifests`, next to the stack manifests
+- a) Writes `ns.yaml` into the component folder and renders it, because the Terraform switch enables generation for every component type
+- b) Renders the inline `generate` content without writing a file, because render never touches the component folder
+- **c) Fails with `failed to stat Kubernetes path "ns.yaml"`, because Kubernetes file generation is off by default** <-
+- d) Renders nothing and exits 0, because a missing path is skipped with a warning
 
-> **Explanation:** A relative `components.kubernetes.base_path` is resolved from the Atmos `base_path`, and the
-> component folder under it is the `metadata.component` value (`web`), not the instance name. Entries in `paths` are
-> read from that folder, so a copy in `./components/kubernetes/web` is ignored. The stacks folder plays no part in
-> locating component files.
+> **Explanation:** `auto_generate_files` is a per-type switch that defaults to `false`, and the Terraform setting does
+> not apply to Kubernetes components. With `components.kubernetes.auto_generate_files` unset, Atmos does not write the
+> `generate` files before render, so the listed path does not exist and render fails with
+> `failed to stat Kubernetes path "ns.yaml"`. Setting `components.kubernetes.auto_generate_files: true` makes Atmos
+> write `ns.yaml` into the component folder before render, diff, apply, deploy and delete. Render never treats
+> `generate` content as a manifest by itself, and a missing path is an error, not a warning.
 
 ---
 
@@ -565,7 +570,7 @@ release:
     jobs: true
 ```
 
-`atmos validate stacks` passes. What does `atmos helm values db-migrate -s staging` do?
+The component sets no other `release` keys. What does `atmos helm values db-migrate -s staging` do?
 
 - a) It prints the values; the wait settings are checked only when `atmos helm apply` runs
 - b) It prints the values, and Atmos switches the wait strategy to `watcher` for the Jobs
@@ -574,9 +579,9 @@ release:
 
 > **Explanation:** The default wait strategy is `hookOnly`, and `wait.jobs: true` needs `watcher` or `legacy`. Atmos
 > decodes and validates the whole `release` tree before any operation, even the offline `values` and `template`
-> commands, so they fail with `helm wait_for_jobs requires watcher or legacy wait strategy`, while the schema check
-> in `validate stacks` cannot see this cross-field rule. Atmos promotes `hookOnly` to `watcher` only for an
-> `on_failure` recovery policy, and `release.wait` is valid at the release level.
+> commands, so they fail with `helm wait_for_jobs requires watcher or legacy wait strategy`. Atmos promotes
+> `hookOnly` to `watcher` only for an `on_failure` recovery policy, and `release.wait` is valid at the release
+> level.
 
 ---
 
@@ -730,39 +735,21 @@ Atmos's kubeconfig holds two contexts for the EKS cluster `prod-main`, written b
 ### Question 30
 <!-- objective: 3.4 fixture: q0150 -->
 
-The stack imports this catalog (chart fields omitted):
+A team turns on `force_conflicts` for the native Helm component `api`, so that upgrades can take over fields that
+another field manager owns. Each `release` block below is tried alone. Which one does Atmos reject before it loads
+the chart, for example in `atmos helm values api -s dev`?
 
-```yaml
-helm:
-  plugins:
-    - diff@v3.16.0
-components:
-  helm:
-    api/defaults:
-      metadata:
-        type: abstract
-      plugins:
-        - secrets@v4.7.4
-    api:
-      metadata:
-        inherits: [api/defaults]
-    api-canary:
-      metadata:
-        inherits: [api]
-      plugins: []
-```
+- a) `release: {server_side_apply: auto, force_conflicts: true}`
+- b) `release: {upgrade: {force_conflicts: true}}`
+- **c) `release: {force_conflicts: true, upgrade: {server_side_apply: false}}`** <-
+- d) `release: {install: {server_side_apply: false}, upgrade: {force_conflicts: true}}`
 
-With the default list merge strategy, which `plugins` does `atmos describe component` show?
-
-- a) `api`: `diff@v3.16.0` and `secrets@v4.7.4`; `api-canary`: none
-- b) `api`: `diff@v3.16.0` and `secrets@v4.7.4`; `api-canary`: the same two plugins
-- **c) `api`: only `secrets@v4.7.4`; `api-canary`: an empty list** <-
-- d) `api`: only `secrets@v4.7.4`; `api-canary`: `secrets@v4.7.4`, since `[]` is ignored
-
-> **Explanation:** Plugins are inherited in increasing precedence from `helm.plugins` to base components to the
-> component's own list, combined with `settings.list_merge_strategy`, which defaults to `replace`. The base's list
-> therefore replaces the type-level one for `api`, and `plugins: []` clears the list for `api-canary`. With `append`,
-> both components would get `diff@v3.16.0` and `secrets@v4.7.4`, because an empty list then adds nothing.
+> **Explanation:** Helm refuses `force_conflicts` when server-side apply is turned off, and Atmos checks that rule
+> for the install and the upgrade settings separately when it decodes the `release` tree. The release-level
+> `force_conflicts: true` reaches the upgrade, where `server_side_apply: false` turns server-side apply off, so the
+> command fails with `helm force_conflicts requires server-side apply to be enabled`. In the last block the two
+> settings belong to different operations, and `auto` is resolved against the previous release only at apply time,
+> so neither of those is rejected early.
 
 ---
 

@@ -1,10 +1,9 @@
 question: 40
 checks:
-  - args: [describe, component, orders, -s, dev, --format, json]
-    query: env.DB_PASSWORD
-    equals: Orders-Dev-Pw-1
+  # The resolved vars are what Atmos writes to the Helmfile varfile: the sensitive output appears in plaintext.
   - args: [describe, component, orders, -s, dev, --format, json]
     query: vars
     equals:
       replicas: 2
       stage: dev
+      db_password: Orders-Dev-Pw-1

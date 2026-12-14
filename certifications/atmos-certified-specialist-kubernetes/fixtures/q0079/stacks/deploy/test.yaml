@@ -10,6 +10,8 @@ components:
       auth:
         require_identity: "yes"
     admin:
+      chart: oci://registry.example.com/charts/admin
+      version: "9.9.9"
       values_files:
         - overrides/missing.yaml
   kubernetes:

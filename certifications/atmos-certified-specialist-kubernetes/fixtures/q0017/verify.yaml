@@ -2,9 +2,15 @@ question: 17
 checks:
   - args: [describe, config, --format, json]
     query: components.helmfile.use_eks
-    equals: false
+    equals: true
   - args: [describe, config, --format, json]
-    query: components.helmfile.kubeconfig_path
+    query: components.helmfile.helm_aws_profile_pattern
     equals: ""
+  - args: [describe, config, --format, json]
+    query: auth.identities
+    equals: null
+  - args: [describe, component, ingress, -s, dev, --format, json]
+    query: vars.replicas
+    equals: 2
   - args: [validate, stacks]
     exit_code: 0

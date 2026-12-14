@@ -1,13 +1,7 @@
 vars:
   stage: dev
 components:
-  kubernetes:
-    orders-ns:
-      paths:
-        - namespace.yaml
-      generate:
-        namespace.yaml:
-          apiVersion: v1
-          kind: Namespace
-          metadata:
-            name: "orders-{{ .vars.stage }}"
+  helmfile:
+    ingress:
+      vars:
+        replicas: 2

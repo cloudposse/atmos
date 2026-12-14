@@ -2,7 +2,8 @@ question: 87
 checks:
   - args: [azure, aks, token, --help=all]
     output_contains:
-      - "--server-id string"
-      - AKS AAD server application ID (internal kubeconfig exec setting)
       - "--cluster-name string"
+      - AKS cluster name (required)
       - "--resource-group string"
+      - Azure resource group (required)
+      - Azure subscription ID (optional

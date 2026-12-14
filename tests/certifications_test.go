@@ -43,14 +43,22 @@ var certAllowedCommands = map[string]bool{"describe": true, "list": true, "valid
 
 // certAllowedSubcommands are the subcommands a fixture may run from command groups that also have commands touching
 // credentials, the network or a cluster. They only read the project configuration (auth validate, profile list and
-// show), or render locally without a Kubernetes client (helm values never loads the chart; kubernetes render and
-// validate build manifests from local files).
+// show), render locally without a Kubernetes client (helm values never loads the chart; kubernetes render and
+// validate build manifests from local files), or list configured MCP servers without starting them (mcp list).
 var certAllowedSubcommands = map[string]map[string]bool{
 	"auth":       {"validate": true},
 	"profile":    {"list": true, "show": true},
 	"helm":       {"values": true},
 	"kubernetes": {"render": true, "validate": true},
+	"mcp":        {"list": true},
 }
+
+// certAllowedNestedCommands are allowed three-word commands from groups whose other commands reach a network.
+// ai skill list reads the catalog embedded in the binary and the local skill registry.
+var certAllowedNestedCommands = map[string]bool{"ai skill list": true}
+
+// certGlobalForbiddenFlags are global flags that make any command call an AI provider.
+var certGlobalForbiddenFlags = map[string]bool{"--ai": true, "--skill": true}
 
 // certForbiddenFlags are flags that make an allowed subcommand reach a live system.
 var certForbiddenFlags = map[string]map[string]bool{
@@ -202,15 +210,35 @@ func validateCertArgs(args []string) error {
 			return nil
 		}
 	}
+	if err := checkCertGlobalForbiddenFlags(args); err != nil {
+		return err
+	}
 	if certAllowedCommands[args[0]] {
 		return nil
 	}
 	if subcommands, ok := certAllowedSubcommands[args[0]]; ok && len(args) > 1 && subcommands[args[1]] {
 		return checkCertForbiddenFlags(args)
 	}
+	if len(args) > 2 && certAllowedNestedCommands[strings.Join(args[:3], " ")] {
+		return nil
+	}
 	return fmt.Errorf("%w: %q (allowed: describe, list, validate, vendor, auth validate, profile list, profile show, "+
-		"helm values, kubernetes render, kubernetes validate, or --help)",
+		"helm values, kubernetes render, kubernetes validate, mcp list, ai skill list, or --help)",
 		errCertCommandNotAllowed, strings.Join(args[:min(len(args), 2)], " "))
+}
+
+// checkCertGlobalForbiddenFlags rejects a global flag that would send the command's output to an AI provider.
+func checkCertGlobalForbiddenFlags(args []string) error {
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		name, _, _ := strings.Cut(arg, "=")
+		if certGlobalForbiddenFlags[name] {
+			return fmt.Errorf("%w: %q with %s", errCertCommandNotAllowed, args[0], name)
+		}
+	}
+	return nil
 }
 
 // checkCertForbiddenFlags rejects a flag that would make an allowed subcommand reach a live system.
@@ -344,6 +372,16 @@ func TestValidateCertArgs(t *testing.T) {
 	require.NoError(t, validateCertArgs([]string{"kubernetes", "validate", "app", "-s", "dev"}))
 	require.ErrorIs(t, validateCertArgs([]string{"kubernetes", "validate", "app", "-s", "dev", "--server"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"kubernetes", "validate", "app", "--server=true"}), errCertCommandNotAllowed)
+	require.NoError(t, validateCertArgs([]string{"mcp", "list", "--format", "json"}))
+	require.NoError(t, validateCertArgs([]string{"ai", "skill", "list", "--installed"}))
+	require.NoError(t, validateCertArgs([]string{"describe", "config", "--ai", "--help"}))
+	require.ErrorIs(t, validateCertArgs([]string{"mcp", "start"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"mcp", "install", "--dry-run"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"ai", "skill", "install", "atmos-terraform"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"ai", "ask", "hello"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"describe", "config", "--ai"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"describe", "config", "--ai=false", "--skill=atmos-terraform"}), errCertCommandNotAllowed)
+	require.ErrorIs(t, validateCertArgs([]string{"list", "stacks", "--skill", "atmos-stacks"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"helm", "apply", "web", "-s", "dev"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"helm", "template", "web", "-s", "dev"}), errCertCommandNotAllowed)
 	require.ErrorIs(t, validateCertArgs([]string{"kubernetes", "apply", "app", "-s", "dev"}), errCertCommandNotAllowed)

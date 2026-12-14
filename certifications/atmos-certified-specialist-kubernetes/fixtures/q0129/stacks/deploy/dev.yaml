@@ -1,0 +1,13 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    namespaces:
+      generate:
+        ns.yaml: |
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: team-dev
+      paths:
+        - ns.yaml

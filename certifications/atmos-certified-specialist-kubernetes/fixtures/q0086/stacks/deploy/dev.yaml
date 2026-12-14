@@ -2,21 +2,11 @@ vars:
   stage: dev
 components:
   helmfile:
-    gateway/defaults:
-      metadata:
-        type: abstract
-        component: gateway
+    gateway:
       vars:
         replicas: 2
-    gateway:
-      metadata:
-        inherits: [gateway/defaults]
-    gateway-internal:
-      metadata:
-        component: gateway
-        inherits: [gateway/defaults]
-      vars:
-        internal: true
     metrics:
+      metadata:
+        component: prometheus
       vars:
         retention: 7d

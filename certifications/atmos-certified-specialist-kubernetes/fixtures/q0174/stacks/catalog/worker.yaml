@@ -1,11 +1,10 @@
 components:
   helm:
-    worker/defaults:
-      metadata:
-        type: abstract
-        component: worker
+    worker:
       chart: oci://registry.example.com/charts/worker
-      version: "3.2.1"
+      version: "3.2.0"
+      namespace: jobs
       values:
-        queue: default
-        resources: {limits: {memory: 512Mi}}
+        tier: standard
+      release:
+        timeout: 2m

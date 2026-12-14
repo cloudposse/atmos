@@ -1,9 +1,12 @@
 question: 174
 checks:
   - args: [validate, stacks]
-    exit_code: 0
+    exit_code: 1
+    output_contains: ["helm.overrides: additionalProperties 'release' not allowed"]
+  # The `values` override itself is valid and applied; the `release` key is not applied at run time either.
   - args: [describe, component, worker, -s, prod, --format, json]
-    query: values
-    equals: {"queue": "default", "region": "us-east-2", "resources": {"limits": {"memory": "1Gi"}, "requests": {"cpu": "250m"}}}
-  - args: [helm, values, worker, -s, prod]
-    output_contains: ["queue: default", "region: us-east-2", "memory: 1Gi", "cpu: 250m"]
+    query: values.tier
+    equals: critical
+  - args: [describe, component, worker, -s, prod, --format, json, --query, .release]
+    query: timeout
+    equals: 2m

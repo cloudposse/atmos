@@ -11,3 +11,5 @@ checks:
   - args: [describe, component, admin, -s, test, --format, json]
     query: values_files[0]
     equals: overrides/missing.yaml
+  - args: [describe, component, admin, -s, test, --format, json, --query, .version]
+    output_contains: ['"9.9.9"']

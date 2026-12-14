@@ -1,0 +1,22 @@
+vars:
+  stage: dev
+components:
+  kubernetes:
+    api-config:
+      manifests:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: api-config
+            namespace: dev-apps
+          data:
+            LOG_LEVEL: debug
+    ledger-config:
+      manifests:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: ledger-config
+            namespace: dev-apps
+          data:
+            LEDGER_MODE: sandbox

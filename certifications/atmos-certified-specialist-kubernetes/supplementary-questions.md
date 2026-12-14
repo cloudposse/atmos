@@ -109,17 +109,17 @@ component.
 <!-- objective: 5.1 -->
 
 A kubeconfig user entry runs `atmos aws eks token --cluster-name prod-eks --region us-east-2 --identity prod-admin`
-to get credentials. The developer's shell also exports `AWS_PROFILE=legacy-admin`. How does Atmos produce the token?
+to get credentials. The developer's shell also exports `AWS_PROFILE=legacy-admin`. Which credentials sign the token?
 
-- **a) It presigns an STS request with the identity's credentials and ignores the `AWS_PROFILE` in the shell** <-
-- b) It requests a token from the EKS API with the identity's credentials and prints it as an ExecCredential
-- c) It signs with the `legacy-admin` profile, because an exported `AWS_PROFILE` wins over `--identity`
-- d) It first re-runs the identity's `aws/eks` integration, which rewrites the kubeconfig entry, then signs
+- **a) The identity's credentials; Atmos unsets the shell's `AWS_PROFILE` for the request** <-
+- b) The `legacy-admin` profile, because an exported `AWS_PROFILE` wins over `--identity`
+- c) The `legacy-admin` profile first, then the identity's credentials if that profile fails
+- d) The runner's default AWS credential chain, because the token command takes no identity
 
-> **Explanation:** The command authenticates the identity with integrations skipped, exports its credentials into the
-> Atmos process and unsets `AWS_PROFILE`, then presigns an STS `GetCallerIdentity` request bound to the cluster by
-> the `x-k8s-aws-id` header and encodes it as a `k8s-aws-v1.` token. It makes no EKS API call, the shell's profile
-> is not used, and no integration runs, so the kubeconfig is not rewritten while kubectl asks for a token.
+> **Explanation:** The command authenticates `prod-admin`, exports that identity's credentials into the Atmos
+> process and unsets `AWS_PROFILE` before it signs, so a named profile from the shell cannot take over the request.
+> `--identity` therefore decides the credentials, with no fallback from one source to another, and the default
+> credential chain of the runner is not used.
 
 ---
 
@@ -148,12 +148,12 @@ CI runs `atmos helmfile template echo -s dev --target gitops`. What happens?
 - a) Atmos forwards `--target gitops` to `helmfile template`, which writes the output to a `gitops` folder
 - **b) Atmos runs `helmfile template`, captures the rendered manifests and delivers them to the `gitops` Git target** <-
 - c) Atmos renders the manifests and applies them to the cluster, because `provision.default` is `cluster`
-- d) Atmos ignores `--target`, because provision targets apply only to `atmos helm` and `atmos kubernetes`
+- d) It fails, because `--target` is accepted only when `provision.default` names a Git target
 
 > **Explanation:** `--target` is an Atmos flag: Atmos removes it from the arguments it passes to Helmfile, runs
 > `helmfile template` with the generated varfile, captures the output and delivers it to the selected Git target.
-> Without `--target`, or with the cluster target, the rendered manifests go to stdout: `helmfile template` never
-> applies anything to a cluster. Helmfile components support provision targets for this command too.
+> The flag selects the target by name whatever `provision.default` says. Without `--target`, or with the cluster
+> target, the rendered manifests go to stdout: `helmfile template` never applies anything to a cluster.
 
 ---
 
@@ -383,42 +383,31 @@ auth:
 ### Question 14
 <!-- objective: 1.3 fixture: q0174 -->
 
-The stack `prod` imports a catalog file (chart settings are omitted here):
+Every native Helm component in the `prod` stack must get `tier: critical` in its values and a `10m` release timeout,
+even components that set their own, such as the imported `worker` with `values: {tier: standard}` and
+`release: {timeout: 2m}`. An engineer adds this to `stacks/deploy/prod.yaml`:
 
 ```yaml
-# stacks/catalog/worker.yaml
-components:
-  helm:
-    worker/defaults:
-      metadata: {type: abstract}
-      values:
-        queue: default
-        resources: {limits: {memory: 512Mi}}
-# stacks/deploy/prod.yaml
 helm:
-  values:
-    region: us-east-2
-    queue: shared-pool
-    resources: {requests: {cpu: 250m}}
-components:
-  helm:
-    worker:
-      metadata: {inherits: [worker/defaults]}
-      values:
-        resources: {limits: {memory: 1Gi}}
+  overrides:
+    values:
+      tier: critical
+    release:
+      timeout: 10m
 ```
 
-What are the merged `values` of `worker` in `prod`?
+What does `atmos validate stacks` report?
 
-- a) `{queue: shared-pool, region: us-east-2, resources: {limits: {memory: 1Gi}, requests: {cpu: 250m}}}`
-- b) `{queue: default, region: us-east-2, resources: {limits: {memory: 1Gi}}}`
-- c) `{queue: default, resources: {limits: {memory: 1Gi}}}`
-- **d) `{queue: default, region: us-east-2, resources: {limits: {memory: 1Gi}, requests: {cpu: 250m}}}`** <-
+- a) Success, and both settings beat the values and release settings that components set themselves
+- b) Success, and both settings act as defaults under each component's own settings
+- c) An error for `values`, because `helm.overrides` accepts only common sections such as `vars`
+- **d) An error for `release`, which `helm.overrides` does not accept, while `values` is allowed** <-
 
-> **Explanation:** Helm `values` deep-merge from the lowest to the highest layer: the stack-level `helm.values`, then
-> the base components in `metadata.inherits`, then the component's own `values`. The base's `queue` therefore beats
-> the stack-level `shared-pool`, `region` and `requests` survive from the lowest layer, and the component's
-> `limits.memory` overrides the base. Nested maps merge key by key, so no layer replaces a whole map.
+> **Explanation:** The type-level `helm.overrides` block accepts `values` and common sections such as `vars`, `env`
+> and `settings`, but not Helm fields like `release`, so validation fails with
+> `helm.overrides: additionalProperties 'release' not allowed`. Atmos does not apply that key at run time either:
+> `worker` gets the `tier: critical` override but keeps its `2m` timeout. For a stack-wide timeout, use the
+> stack-level `helm.release` defaults, which a component's own `release` still overrides.
 
 ---
 

@@ -36,19 +36,19 @@ Deployment?
 ### Question 2
 <!-- objective: 5.1 -->
 
-`eks-access` is a Helmfile component in the `prod` stack, and no Terraform component has that name. Its `vars`
-set `region: us-west-2`. An engineer runs `atmos aws eks update-kubeconfig eks-access -s prod` without
-`--region`, `--name` or `--identity`. What does Atmos do?
+The `prod-eks` cluster runs in `eu-west-1`, and AWS resolves that region from the configuration of the `prod-admin`
+identity's session. An engineer runs `atmos aws eks update-kubeconfig --name prod-eks --identity prod-admin` without
+`--region`. Which region does the token command written to the kubeconfig use?
 
-- **a) Finds the Helmfile component after the Terraform lookup fails, and runs the `aws` CLI with `vars.region`** <-
-- b) Fails, because component mode only accepts the Terraform component that creates the EKS cluster
-- c) Uses the Go SDK because a stack was given, and takes the region from the identity's provider
-- d) Finds the Helmfile component, but stops and asks for `--region`, because vars are not read
+- **a) `eu-west-1`, which Atmos reads from the cluster ARN that the describe call returns** <-
+- b) None: the entry has no `--region`, so every `kubectl` call must resolve one itself
+- c) `us-east-1`, the region Atmos writes whenever `--region` is not given
+- d) None: the command fails, because the direct identity path requires `--region`
 
-> **Explanation:** In component mode Atmos processes the stack, looks the component up as a Terraform component
-> first and then as a Helmfile component, and runs the `aws` CLI in that component's folder. The region comes from
-> the component's `vars.region` unless `--region` is given. Helmfile components are accepted, a stack argument keeps
-> the command on the CLI path rather than the Go SDK path, and the region is read from the component vars.
+> **Explanation:** On the direct identity path Atmos describes the cluster with the Go SDK. When `--region` is
+> omitted and AWS resolves a region from its configuration, Atmos takes the region from the returned cluster ARN
+> and writes it into the token command's `--region` argument. The entry is not left without a region, no
+> `us-east-1` fallback is assumed, and `--region` is optional on this path.
 
 ---
 
@@ -164,8 +164,8 @@ The stack sets `vars.namespace: acme`. The kubernetes component `settings` rende
 <!-- objective: 5.1 -->
 
 The Atmos kubeconfig `~/.config/atmos/kube/config` already has contexts for two other clusters. An engineer runs
-`atmos aws eks update-kubeconfig --name prod-eks --region us-east-2 --identity prod-admin` with no other flags.
-What happens to the kubeconfig?
+`atmos aws eks update-kubeconfig --name prod-eks --region us-east-2 --identity prod-admin` with no other flags,
+and neither `KUBECONFIG` nor `ATMOS_KUBECONFIG` is set. What happens to the kubeconfig?
 
 - a) The entries are written to `~/.kube/config`, the default file of the AWS CLI
 - b) `~/.config/atmos/kube/config` is replaced so that it holds only `prod-eks` entries
@@ -665,15 +665,15 @@ dev-sub` without `--subscription-id`. Which subscription does Atmos use to descr
 In the `dev` stack, `config` depends on `ns`, `web` depends on `config`, and `metrics` has no dependencies. During
 `atmos kubernetes apply --all -s dev`, the apply of `config` fails. What happens next?
 
-- a) Atmos skips only `web`, finishes `metrics`, and exits non-zero after listing all failures
-- b) `metrics` has already finished, because components of one dependency level run in parallel
-- **c) Atmos returns the `config` error and starts no component that comes after it in the order** <-
-- d) Atmos deletes the objects of `ns` that it already applied, then exits with a non-zero status
+- a) Atmos skips `web`, keeps going with `metrics`, and exits non-zero once the run is over
+- b) Atmos lets `metrics` finish, because components of one dependency level run in parallel
+- **c) Atmos returns the `config` error at once and starts no further component** <-
+- d) Atmos deletes the `ns` objects it already applied, then exits with a non-zero status
 
 > **Explanation:** Native kubernetes and helm bulk runs execute the selected components one at a time in
-> topological order and stop at the first failure, so no later component starts. They do not keep going with
-> independent components, they do not run components of one level in parallel, and they do not roll back the
-> components that were already applied.
+> topological order and stop at the first failure, so no component starts after `config` fails, wherever `metrics`
+> falls in the order. They do not keep going with independent components, they do not run a dependency level in
+> parallel, and they do not roll back the components that were already applied.
 
 ---
 
@@ -757,7 +757,7 @@ components:
       release: {install: {on_failure: keep}}
 ```
 
-What does `atmos describe component checkout -s prod` show for `release`?
+What is the merged `release` section of `checkout` in `prod`?
 
 - a) `{install: {on_failure: keep}, timeout: 5m, upgrade: {on_failure: rollback}, wait: {strategy: watcher}}`
 - b) `{install: {on_failure: keep}, timeout: 15m}`
@@ -895,10 +895,11 @@ apply/deploy gate to accept it?
 ### Question 39
 <!-- objective: 6.2 fixture: q0079 -->
 
-A reviewer finds six mistakes in a stack. Which THREE does `atmos validate stacks` report? (Select THREE)
+A reviewer tries six mistakes one at a time, each in an otherwise valid copy of the same stack. For which THREE
+does `atmos validate stacks` fail? (Select THREE)
 
 - **a) The helm component `web` sets `namespace: 2024` without quotes** <-
-- b) The helm component `admin` sets no `chart` at all
+- b) The helm component `admin` pins `version: "9.9.9"`, which its chart registry does not publish
 - **c) The helm component `worker` sets `auth.require_identity: "yes"`** <-
 - d) The kubernetes component `jobs` lists `paths: [cron/not-there]`, a folder that does not exist
 - **e) The Helmfile component `ingress` sets `auth: platform-admin` as a plain string** <-
@@ -906,8 +907,8 @@ A reviewer finds six mistakes in a stack. Which THREE does `atmos validate stack
 
 > **Explanation:** Stack validation checks types and section shapes: an unquoted number where `namespace` must be a
 > string, a string where `require_identity` must be a boolean, and an `auth` section that is a string instead of a
-> map. A missing `chart` fails only when a helm command runs, and `paths` and `values_files` are not checked for
-> existence until the component is rendered.
+> map. It works offline, so a chart version is checked against the registry only when a helm command pulls the
+> chart, and `paths` and `values_files` are not checked for existence until the component is rendered.
 
 ---
 

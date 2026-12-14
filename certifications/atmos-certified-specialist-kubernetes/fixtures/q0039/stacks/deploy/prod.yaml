@@ -1,0 +1,13 @@
+vars:
+  stage: prod
+components:
+  kubernetes:
+    api-config:
+      manifests:
+        - apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: api-config
+            namespace: prod-apps
+          data:
+            LOG_LEVEL: info

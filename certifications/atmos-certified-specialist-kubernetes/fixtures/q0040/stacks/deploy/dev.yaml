@@ -12,5 +12,4 @@ components:
     orders:
       vars:
         replicas: 2
-      env:
-        DB_PASSWORD: !terraform.state database admin_password
+        db_password: !terraform.state database admin_password

@@ -1,7 +1,10 @@
 # Fixture for question 9 of practice exam 04 (q0129) of ACS-K8S-001. Pinned edition: answers must not change with new default changes.
 edition: "2026-12"
-base_path: "./platform"
+base_path: "."
 components:
+  terraform:
+    base_path: "components/terraform"
+    auto_generate_files: true
   kubernetes:
     base_path: "components/kubernetes"
 stacks:
