@@ -4,21 +4,23 @@ title: "Pipelines, File Locks, Background Processes, and Output Expectations for
 authors: [osterman]
 tags: [feature, enhancement]
 ---
-Scripts that move from shell into the Atmos Automation Language keep hitting the same few walls. Hashing a VM disk image means reading the whole file into memory or shelling out to `sha256sum`. Two builds that must not run at once get wrapped in `flock`. A database dump piped through `gzip` needs a Perl helper, because a single command cannot stream into another. A port-forward needs a Node supervisor watching for a "ready" line. And "wait until the instance is available" turns into a hand-written sleep loop. These additions replace each of those helpers with a builtin that streams, cleans up after itself, and works the same on Linux, macOS, and Windows.
+Over the past month, as we have migrated projects to Starlark and consolidated their automation in Atmos, a few common operations stood out as good candidates for native support in the Atmos Automation Language. Many of these capabilities already existed in Atmos. This release makes them available directly to Starlark scripts, alongside new builtins for composing and coordinating automation.
 <!--truncate-->
 
-## The Problem
+## What We Learned Moving Automation into Atmos
 
-An audit of real migration scripts found the same workarounds over and over:
+The same handful of operations came up in project after project:
 
-- **Large files went through memory.** Hashing with `digest.sha256(fs.read_file(path))` loads the entire file, so scripts shelled out to `sha256sum` for disks and archives.
-- **Mutual exclusion meant re-executing.** A build that had to hold a lock chained `lockf`/`flock` and re-ran Atmos inside it just to carry the lock across.
-- **Pipelines buffered everything.** `pg_dumpall | gzip > backup.sql.gz` had no native form: captured output stays in memory and stdin accepts only a string.
-- **Long-running helpers needed a supervisor.** Starting `kubectl port-forward`, waiting for "Forwarding from", and stopping it afterwards took a separate Node program with ready and finished files.
-- **Polling was hand-rolled.** Waiting for a command to print `available` meant writing a retry loop around a sleep, even though the `http` step already polls with `expect` and `retry`.
-- **Unsetting a variable was impossible.** A child process always inherited variables such as `PGPASSWORD`.
+- **Checksumming large artifacts.** Builds verify VM disk images and release archives that can run to tens of gigabytes.
+- **Coordinating builds that share files.** Two builds that write the same cache or image need to take turns.
+- **Streaming one command into another.** Database dumps flow through compression straight to a file.
+- **Supervising helper processes.** A port-forward or local server starts, signals that it is ready, serves the rest of the script and stops when the script finishes.
+- **Waiting on external state.** Deployments wait until a resource reports that it is available.
+- **Controlling what a child process inherits.** A command sometimes needs to run without a variable such as `PGPASSWORD` from the parent environment.
 
-## The Fix
+Workflow steps already covered several of these. The `http` step polls with `expect` and `retry`, and background container services work with the `wait`, `wait-all` and `cancel` steps. The builtins below bring the same capabilities to Starlark scripts and shell steps, and they stream data, clean up after themselves and behave the same on Linux, macOS and Windows.
+
+## What's New
 
 **Stream a file into a digest** with [`fs.digest`](/functions/automation/fs.digest). The file is read in chunks, so a 40 GB disk image costs the same memory as a 4 KB file:
 
