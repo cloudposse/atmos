@@ -14,4 +14,4 @@ checks:
     output_contains: ["must be scalars or lists"]
   - args: [aws, cloudformation, render, both-set, -s, dev]
     exit_code: 1
-    output_contains: ["sets both UsePreviousValue"]
+    output_contains: ["UsePreviousValue", "ParameterValue"]

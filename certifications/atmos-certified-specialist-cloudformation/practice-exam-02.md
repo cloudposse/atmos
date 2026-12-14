@@ -633,10 +633,10 @@ but the `legacy-queue` stack was already deleted by hand. What happens?
 - c) It prints a warning and exits non-zero to flag the no-op
 - d) It fails, because `--retain-resources` needs a stack in `DELETE_FAILED`
 
-> **Explanation:** Deleting a stack that does not exist is not an error: Atmos prints that there is nothing to delete
-> and exits 0, also when `--retain-resources` or `--disable-termination-protection` is passed. It does not fail as
-> "not found", it does not turn the no-op into a non-zero exit, and the `DELETE_FAILED` check applies only to a stack
-> that exists.
+> **Explanation:** `--auto-approve` skips the confirmation, and deleting a stack that does not exist is not an error:
+> Atmos prints that there is nothing to delete and exits 0, also when `--retain-resources` or
+> `--disable-termination-protection` is passed. It does not fail as "not found", it does not turn the no-op into a
+> non-zero exit, and the `DELETE_FAILED` check applies only to a stack that exists.
 
 ---
 
@@ -762,8 +762,8 @@ Which components does `atmos aws cloudformation apply --labels team=web -s dev` 
 ### Question 37
 <!-- objective: 2.3 fixture: q0077 -->
 
-The `net` component in `prod` sets `metadata.locked: true`. Which THREE commands does Atmos refuse with
-`component "net" is locked`, even with `--dry-run`? (Select THREE)
+The `net` component in `prod` sets `metadata.locked: true`. Which THREE commands does Atmos refuse to run for `net`
+in `prod`? (Select THREE)
 
 - **a) `atmos aws cloudformation apply net -s prod`** <-
 - b) `atmos aws cloudformation plan net -s prod`
@@ -772,9 +772,10 @@ The `net` component in `prod` sets `metadata.locked: true`. Which THREE commands
 - **e) `atmos aws cloudformation delete net -s prod`** <-
 - f) `atmos aws cloudformation render net -s prod`
 
-> **Explanation:** A locked component cannot be changed, so `apply`, its alias `deploy` and `delete` are refused,
-> and the check runs before the dry-run checks. Previewing with `plan`, validating, and rendering do not change the
-> stack, so they still work for a locked component.
+> **Explanation:** A locked component stays available for read-only operations, but operations that would modify
+> its infrastructure are blocked. `apply`, its alias `deploy`, and `delete` change the stack, so Atmos refuses them.
+> Previewing with `plan`, validating, and rendering do not change the stack, so they still work for a locked
+> component.
 
 ---
 

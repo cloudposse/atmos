@@ -6,3 +6,10 @@ components:
       stack_name: "{{ .vars.stage }}-api"
       region: eu-central-1
       path: template.yaml
+      provision:
+        default: prod
+        targets:
+          prod:
+            kind: aws/cloudformation
+            auth:
+              identity: prod-deployer

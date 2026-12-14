@@ -187,13 +187,13 @@ Which THREE statements about the drift commands are true? (Select THREE)
 - **c) `drift describe --all -s prod` shows the stored drift results of every CloudFormation component in `prod`** <-
 - d) `drift detect --all -s prod` also runs drift detection for the Terraform components declared in the `prod` stack
 - **e) `drift detect --affected --base origin/main --fail-on-drift` checks the affected components in dependency order** <-
-- f) `drift describe` starts a new detection when no detection has ever run on the stack
+- f) `drift detect` also fires the `drift-describe` events, because it prints the overall drift result
 
 > **Explanation:** Both drift commands fire their own lifecycle events and accept `--skip-hooks`, and both take the
 > bulk selection flags, so `--all -s prod` and `--affected --base origin/main` select CloudFormation components in
 > dependency order. `--dry-run` validates static configuration only and calls no AWS API, so it starts nothing.
-> Selection is limited to CloudFormation components, and when no detection has ever run, `drift describe` says so and
-> suggests running `drift detect` first instead of starting one.
+> Selection is limited to CloudFormation components, and `drift detect` fires only the `drift-detect` events, never
+> the `drift-describe` ones.
 
 ---
 
@@ -323,17 +323,18 @@ is `"{{ .vars.stage }}-site-assets"`. A developer runs
 ### Question 12
 <!-- objective: 5.2 -->
 
-A CI step runs `atmos aws cloudformation logs app -s prod` after a deployment, expecting the step to fail when the
-stack's last operation failed. The stack history includes `CREATE_FAILED` events from an earlier update. What is true?
+A CI job deploys with `atmos aws cloudformation deploy app -s prod`. The team wants the job log to show each stack
+event of that deployment while it runs. What else does the step need?
 
-- **a) `logs` prints the events and exits 0; `watch` exits non-zero when the stack ends in a failed status** <-
-- b) `logs` exits non-zero as soon as any printed event has a `FAILED` status
-- c) `logs --chart` exits non-zero when a resource row ends in a failed status
-- d) `watch` exits 0 too, because it only observes the stack and never deploys
+- **a) Nothing; `deploy` streams the events of the operation it started until the stack finishes** <-
+- b) A `watch app -s prod` step in parallel, because `deploy` prints only its final status
+- c) The `--ci` flag, which turns on event streaming for the apply that `deploy` runs
+- d) A `logs app -s prod --follow` step, because `deploy` returns once the change set starts
 
-> **Explanation:** A one-pass `logs` reports history, not an outcome: it prints the events of the stack and its nested
-> stacks and returns success even when some of them failed, with or without `--chart`. `watch` follows the stack to a
-> terminal status and exits non-zero when it ends in a failed one, the same failure signal a deploying command gives.
+> **Explanation:** `apply` and `deploy` execute the change set and then stream the stack events of the operation they
+> started until it completes, so the job log already shows them. `watch` exists to attach to an operation that the
+> current command did not start, such as one from the AWS Console. `--ci` only enables CI integration such as job
+> summaries, and `deploy` does not return when the change set starts.
 
 ---
 

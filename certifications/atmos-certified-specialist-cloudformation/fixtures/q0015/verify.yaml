@@ -1,14 +1,14 @@
 question: 15
 checks:
-  # dev sets only region and hooks at the type level: accepted.
+  # dev sets only region and a provision target at the type level: accepted.
   - args: [validate, stacks, --exclude, "**/prod.yaml", --exclude, "**/test.yaml"]
     exit_code: 0
   - args: [describe, component, web, -s, dev, --format, json]
     query: region
     equals: us-east-2
   - args: [describe, component, web, -s, dev, --format, json]
-    query: hooks.cfn-lint.events[0]
-    equals: before.aws/cloudformation.diff
+    query: provision.targets.artifacts.kind
+    equals: aws/s3
   # prod sets parameters and tags at the type level: rejected.
   - args: [validate, stacks, --exclude, "**/test.yaml"]
     exit_code: 1

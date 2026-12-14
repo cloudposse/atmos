@@ -77,15 +77,15 @@ A component's `kind: aws/stackset` delivery target uses the default permission m
 Before deploying, a pipeline runs `atmos aws cloudformation backend describe vpc -s dev`. The component's
 `kind: aws/s3` target names a bucket that nobody has created yet. What does the command do?
 
-- **a) It reports the target, bucket and region with a `does not exist` status, and does not create it** <-
+- **a) It reports the target, bucket and region and shows that the bucket does not exist, without creating it** <-
 - b) It creates the missing bucket with versioning and public access blocks, the same way `backend update` does
 - c) It refuses to run until `--force` is passed, because it inspects a bucket that might be removed
 - d) It lists the bucket's versioning, encryption and lifecycle settings, each one marked as missing
 
 > **Explanation:** `backend describe` is a read-only existence check: the result shows the target name, bucket, region
-> and existence status (`does not exist` in the table, `"exists": false` in JSON or YAML), and it never creates the
-> bucket; `backend create` or `backend update` does that. `--force` belongs to `backend delete`, and describe does not
-> report the bucket's versioning, encryption or lifecycle configuration.
+> and whether the bucket exists, and it never creates the bucket; `backend create` or `backend update` does that.
+> `--force` belongs to `backend delete`, and describe does not report the bucket's versioning, encryption or lifecycle
+> configuration.
 
 ---
 
@@ -323,19 +323,32 @@ with a "not deployed" error instead of printing Outputs? (Select THREE)
 ### Question 14
 <!-- objective: 5.2 fixture: q0014 -->
 
-A teammate started an update of the `prod-api` stack in the AWS Console. A CI step must wait until that update
-finishes and fail the job if it fails. Which command fits?
+Atmos Auth resolves `platform-dev` as the identity of the `api` component, and the component declares a default
+direct target in the `prod` stack:
 
-- a) `atmos aws cloudformation logs api -s prod --follow`, which returns once the stack reaches a terminal status
-- b) `atmos aws cloudformation apply api -s prod --auto-approve`, which attaches to the update in progress
-- c) `atmos aws cloudformation logs api -s prod`, which waits for the operation and exits non-zero on failure
-- **d) `atmos aws cloudformation watch api -s prod`** <-
+```yaml
+provision:
+  default: prod
+  targets:
+    prod:
+      kind: aws/cloudformation
+      auth:
+        identity: prod-deployer
+```
 
-> **Explanation:** `watch` attaches to a stack operation started by Atmos, the Console or another tool, streams its
-> events until the stack reaches a terminal status, and exits non-zero when the stack ends in a failed status.
-> `logs --follow` tails new events `tail -f` style and does not stop at a terminal status or judge the outcome, and
-> `logs` without `--follow` prints the event history once and returns. `apply` starts a new operation of its own
-> instead of attaching to the running one.
+An engineer runs `atmos aws cloudformation watch api -s prod` with no `--identity` flag and no `ATMOS_IDENTITY`.
+Which identity does Atmos use to read the stack's events?
+
+- a) `platform-dev`, because `watch` only reads events and target auth covers change sets
+- b) `platform-dev` first, then `prod-deployer` if the stack is not found with the first identity
+- c) Neither; `watch` uses the AWS SDK default credential chain, as `--identity=false` does
+- **d) `prod-deployer`, the identity declared by the default direct target, as for `apply`** <-
+
+> **Explanation:** Target authentication covers every direct stack operation, not only creating and executing
+> change sets: with no explicit identity, Atmos authenticates as the identity declared by the selected or default
+> `kind: aws/cloudformation` target, so reading events with `watch` (or `logs`) uses `prod-deployer`. Atmos never
+> tries a second identity after a failure, and the SDK default credential chain is used only when authentication is
+> disabled with `--identity=false`.
 
 ---
 
@@ -347,15 +360,15 @@ A stack manifest sets defaults for every CloudFormation component in the type-le
 
 - **a) `region: us-east-2`** <-
 - b) `parameters: {Environment: prod}`
-- **c) A `hooks:` map with a `cfn-lint` hook on `before.aws/cloudformation.diff`** <-
+- **c) A `provision:` map with an `artifacts` target of `kind: aws/s3`** <-
 - d) `tags: {owner: platform, cost-center: shared}`
 - e) `capabilities: [CAPABILITY_IAM, CAPABILITY_NAMED_IAM]`
 
 > **Explanation:** The type-level `aws/cloudformation:` section takes only shared defaults such as `region`,
 > `timeout`, `vars`, `env`, `settings`, `hooks`, `auth`, `dependencies`, `source` and `provision`; the region becomes
-> the default of every CloudFormation component, and the hooks are merged into each of them. CloudFormation-specific
-> component fields such as `parameters`, `tags` and `capabilities` are rejected there by the schema
-> (`additionalProperties ... not allowed`) and belong on the components.
+> the default of every CloudFormation component, and the `artifacts` target is merged into each component's
+> `provision.targets`. CloudFormation-specific component fields such as `parameters`, `tags` and `capabilities` are
+> rejected there by the schema (`additionalProperties ... not allowed`) and belong on the components.
 
 ---
 
@@ -748,13 +761,13 @@ and `atmos aws cloudformation plan`. Which statement about the error events is c
 - a) A `deploy` failure emits `aws/cloudformation.deploy.error`, which a rule on `apply.error` never matches
 - **b) A `deploy` failure emits `aws/cloudformation.apply.error`, and `plan` emits `aws/cloudformation.diff.error`** <-
 - c) A `plan` failure emits `aws/cloudformation.plan.error`, which a rule on `diff.error` never matches
-- d) Wildcards are unsupported, so `on: aws/cloudformation.*.error` is rejected as an invalid event
+- d) Both commands emit one shared `aws/cloudformation.error` event, so a rule cannot tell them apart
 
 > **Explanation:** Error events use canonical lifecycle names, so CloudFormation `deploy` failures emit
 > `aws/cloudformation.apply.error` and `plan` failures emit `aws/cloudformation.diff.error`; alias spellings are also
 > accepted in selectors and normalized. A rule on `apply.error` therefore covers `deploy`, and a rule on `diff.error`
-> covers `plan`. A component wildcard such as `aws/cloudformation.*.error` is supported and selects every
-> CloudFormation error event.
+> covers `plan`. There is no single shared `aws/cloudformation.error` event: each error event names the operation
+> that failed.
 
 ---
 

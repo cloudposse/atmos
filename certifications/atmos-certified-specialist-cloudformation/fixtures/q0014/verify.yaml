@@ -1,6 +1,11 @@
 question: 14
 checks:
-  - args: [aws, cloudformation, watch, --help=all]
-    output_contains: ["terminal", "entirely"]
-  - args: [aws, cloudformation, logs, --help=all]
-    output_contains: ["tail", "--follow"]
+  # A default direct target with a declared identity is valid stack configuration.
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [describe, component, api, -s, prod, --format, json]
+    query: provision.default
+    equals: prod
+  - args: [describe, component, api, -s, prod, --format, json]
+    query: provision.targets.prod.auth.identity
+    equals: prod-deployer
