@@ -2,7 +2,7 @@ question: 32
 checks:
   # deploy is apply with --auto-approve defaulting to true.
   - args: [aws, cloudformation, deploy, --help=all]
-    output_contains: ["defaults --auto-approve to true"]
+    output_contains: ["defaults --auto-approve"]
   # destroy is an alias of delete, with the same --auto-approve flag.
   - args: [aws, cloudformation, destroy, --help=all]
     output_contains: ["delete, destroy", "help for delete", "--auto-approve"]

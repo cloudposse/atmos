@@ -9,3 +9,9 @@ checks:
   - args: [describe, component, ami-raw, -s, dev, --format, json]
     exit_code: 1
     output_contains: ["function \"resolve\" not defined"]
+  - args: [describe, component, ami-backslash, -s, dev, --format, json]
+    exit_code: 1
+    output_contains: ["function \"resolve\" not defined"]
+  - args: [describe, component, ami-sub, -s, dev, --format, json]
+    exit_code: 1
+    output_contains: ["function \"resolve\" not defined"]

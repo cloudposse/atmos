@@ -1,0 +1,10 @@
+Transform: AWS::Serverless-2016-10-31
+Resources:
+  Handler:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: app.handler
+      InlineCode: |
+        def handler(event, context):
+            return {"statusCode": 200}

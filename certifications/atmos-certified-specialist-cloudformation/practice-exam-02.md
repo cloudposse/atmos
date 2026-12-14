@@ -526,7 +526,7 @@ Which statement about `--dry-run` on the `atmos aws cloudformation backend` comm
 - a) `backend describe --dry-run` reports whether the bucket exists without calling AWS
 - b) `backend create --dry-run` authenticates the S3 target identity but makes no S3 calls
 - c) With two `kind: aws/s3` targets and no `--target`, a dry run reports the first target
-- **d) `create`, `update` and `delete` honor it, without authenticating or calling AWS** <-
+- **d) `create`, `update` and `delete` honor it, and none of them logs in or calls AWS** <-
 
 > **Explanation:** The `create`, `update` and `delete` verbs resolve the component and its `kind: aws/s3` target from
 > static configuration, print the planned action, and neither authenticate nor call AWS. `describe` and `list` have
@@ -749,7 +749,7 @@ components:
 Which components does `atmos aws cloudformation apply --labels team=web -s dev` select?
 
 - a) `web` and `api`, because `--labels` also matches the stack `tags:` sent to AWS
-- **b) Only `web`, whose `metadata.labels` match the filter** <-
+- **b) Only `web`, because selection reads `metadata.labels`, not stack `tags:`** <-
 - c) Only `api`, because stack `tags:` take precedence over `metadata.labels`
 - d) The components whose deployed stacks carry the AWS tag `team=web`
 

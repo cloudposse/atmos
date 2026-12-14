@@ -20,3 +20,21 @@ components:
             Properties:
               Type: String
               Value: '{{resolve:ssm:/shared/ami-id}}'
+    ami-backslash:
+      stack_name: dev-ami-backslash
+      template: |
+        Resources:
+          AmiParam:
+            Type: AWS::SSM::Parameter
+            Properties:
+              Type: String
+              Value: '\{{resolve:ssm:/shared/ami-id}}'
+    ami-sub:
+      stack_name: dev-ami-sub
+      template: |
+        Resources:
+          AmiParam:
+            Type: AWS::SSM::Parameter
+            Properties:
+              Type: String
+              Value: !Sub '{{resolve:ssm:/shared/ami-id}}'

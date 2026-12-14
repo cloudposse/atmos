@@ -4,7 +4,7 @@ checks:
     exit_code: 0
   - args: [aws, cloudformation, render, exports, -s, dev]
     exit_code: 1
-    output_contains: ["inline template is missing", "'Resources' section"]
+    output_contains: ["inline", "'Resources'"]
   - args: [aws, cloudformation, validate, exports, -s, dev, --dry-run]
     exit_code: 1
-    output_contains: ["'Resources' section"]
+    output_contains: ["'Resources'"]

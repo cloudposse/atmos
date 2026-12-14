@@ -1,0 +1,11 @@
+question: 139
+checks:
+  - args: [validate, stacks]
+    exit_code: 0
+  - args: [aws, cloudformation, stackset, create, --help=all]
+    output_contains: ["--target"]
+  - args: [aws, cloudformation, stackset, delete, --target=org-fleet, --help]
+    exit_code: 1
+    output_contains: ["unknown flag --target"]
+  - args: [aws, cloudformation, stackset, delete, --help=all]
+    output_contains: ["--identity"]

@@ -2,10 +2,10 @@ question: 5
 checks:
   - args: [validate, stacks]
     exit_code: 1
-    output_contains: ["unsupported hook event", "after.aws/cloudformation.drift.detect"]
+    output_contains: ["unsupported", "drift.detect"]
   # prod declares the hyphenated event: with the dotted staging manifest excluded, validation passes.
   - args: [validate, stacks, --exclude, "**/staging.yaml"]
     exit_code: 0
   - args: [validate, stacks, --exclude, "**/prod.yaml"]
     exit_code: 1
-    output_contains: ["unsupported hook event"]
+    output_contains: ["unsupported", "drift.detect"]

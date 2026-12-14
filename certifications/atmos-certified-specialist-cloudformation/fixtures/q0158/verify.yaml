@@ -8,3 +8,6 @@ checks:
   - args: [describe, component, dns, -s, dev, --format, json]
     query: region
     equals: us-east-1
+  - args: [aws, cloudformation, apply, dns, -s, dev, --dry-run]
+    exit_code: 1
+    output_contains: ["unsupported key(s): region"]

@@ -633,7 +633,7 @@ never appear, because `diff`/`plan` delete them.
 
 - A name that does not exist on the stack fails with "aws/cloudformation changeset not found" and a hint to run
   `changeset list`. Atmos looks the change set up first, because the DeleteChangeSet API would succeed for a missing
-  name. It is not idempotent, it never falls back to another change set, and it never prints `deleted` with exit 0.
+  name. A missing name is an error, not a no-op: it never falls back to another change set, and it never prints `deleted` with exit 0.
 - Deleting the last unexecuted CREATE change set leaves the stack's `REVIEW_IN_PROGRESS` placeholder in place; it
   still counts against the stack quota. To abandon a never-deployed stack, run `atmos aws cloudformation delete <c> -s
   <stack>` explicitly (it asks for confirmation and waits). Automatic placeholder cleanup applies only to placeholders
