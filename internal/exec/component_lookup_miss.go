@@ -2,6 +2,7 @@ package exec
 
 import (
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 // componentLookupMissError reports that a stack manifest does not define the requested
@@ -14,10 +15,14 @@ type componentLookupMissError struct {
 
 // Error returns the descriptive message.
 func (e componentLookupMissError) Error() string {
+	defer perf.Track(nil, "exec.componentLookupMissError.Error")()
+
 	return e.msg
 }
 
 // Is reports whether target is ErrInvalidComponent.
 func (e componentLookupMissError) Is(target error) bool {
+	defer perf.Track(nil, "exec.componentLookupMissError.Is")()
+
 	return target == errUtils.ErrInvalidComponent
 }
