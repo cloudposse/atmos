@@ -348,5 +348,6 @@ func TestCollectManifestFiles_ExtensionlessImportPrefersWorkingDirectory(t *test
 	files, err := CollectManifestFiles(main)
 	require.NoError(t, err)
 	require.Len(t, files, 2)
-	assert.Equal(t, relCwdManifest, files[1])
+	// The import keeps the separator it was written with, so compare slash-normalized paths.
+	assert.Equal(t, filepath.ToSlash(relCwdManifest), filepath.ToSlash(files[1]))
 }
