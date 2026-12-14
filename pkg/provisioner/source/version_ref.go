@@ -64,6 +64,14 @@ func isObjectStoreHost(uri string) bool {
 // `repo.tar-tools.git`).
 func isGitRepoPath(uri string) bool {
 	path, _, _ := strings.Cut(uri, "?")
-	path = strings.ToLower(path)
-	return strings.HasSuffix(path, ".git") || strings.Contains(path, ".git/")
+	// Drop the go-getter subdirectory (`repo.git//modules/vpc`) so only the repository path is checked.
+	// The scheme separator `://` is skipped before looking for the subdirectory marker.
+	rest := path
+	prefix := ""
+	if idx := strings.Index(path, "://"); idx >= 0 {
+		prefix = path[:idx+len("://")]
+		rest = path[idx+len("://"):]
+	}
+	repo, _, _ := strings.Cut(rest, "//")
+	return strings.HasSuffix(strings.ToLower(prefix+repo), ".git")
 }

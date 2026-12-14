@@ -234,3 +234,17 @@ func TestWithSharedMutationWaitsForWriter(t *testing.T) {
 	require.NoError(t, WithSharedMutation(context.Background(), config, func() error { called = true; return nil }))
 	assert.True(t, called)
 }
+
+func TestWithSharedMutationRechecksWhenWriterAppears(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	calls := 0
+	require.NoError(t, WithSharedMutation(context.Background(), config, func() error {
+		calls++
+		if calls == 1 {
+			// A first writer creates the lock files while the unlocked read is running.
+			return WithMutation(context.Background(), config, func() error { return nil })
+		}
+		return nil
+	}))
+	assert.Equal(t, 2, calls)
+}
