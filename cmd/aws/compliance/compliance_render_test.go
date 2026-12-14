@@ -7,6 +7,7 @@ import (
 	stdio "io"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -63,7 +64,7 @@ func TestRenderComplianceReports_MissingFrameworkWarnsForEveryFormat(t *testing.
 				})
 			require.NoError(t, err)
 
-			assert.Contains(t, stderr.String(), "No compliance data available for framework: pci-dss")
+			assert.Contains(t, ansi.Strip(stderr.String()), "No compliance data available for framework: pci-dss")
 			assert.NotContains(t, out.String(), "No compliance data available", "the warning must not pollute the report output")
 			assert.NotEmpty(t, out.String(), "the framework with data is still rendered")
 		})
@@ -91,7 +92,7 @@ func TestRenderComplianceReports_NoWarningWhenDataPresent(t *testing.T) {
 			format: security.FormatJSON, output: &out, controlFilter: map[string]bool{"CIS.1.1": true},
 		})
 	require.NoError(t, err)
-	assert.NotContains(t, stderr.String(), "No compliance data available")
+	assert.NotContains(t, ansi.Strip(stderr.String()), "No compliance data available")
 
 	var rendered security.ComplianceReport
 	require.NoError(t, json.Unmarshal(out.Bytes(), &rendered))
