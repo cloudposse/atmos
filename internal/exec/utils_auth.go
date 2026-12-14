@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	auth "github.com/cloudposse/atmos/pkg/auth"
@@ -344,9 +343,10 @@ func StepCredentialContext(ctx context.Context, step *schema.WorkflowStep, stepT
 	case schema.TaskTypeScript:
 		// ScriptHandler resolves and reapplies the declared env at execution.
 		// A credential selector in that layer can replace the prepared profile.
-		if containerStep || scriptCanOverrideAWSEnvironment(step.Env) {
+		if containerStep {
 			return auth.WithUnverifiedCredentialEnvironment(ctx)
 		}
+		return auth.WithCredentialEnvironmentOverrides(ctx, step.Env)
 	case schema.TaskTypeAtmos:
 		return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.SliceToMap(envpkg.MergeGlobalEnv(os.Environ(), globalEnv)))
 	}
@@ -361,19 +361,6 @@ func shellCredentialContext(ctx context.Context, step *schema.WorkflowStep, cont
 		return ctx
 	}
 	return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.EnvironToMap())
-}
-
-func scriptCanOverrideAWSEnvironment(environment map[string]string) bool {
-	for key := range environment {
-		switch strings.ToUpper(key) {
-		case "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE",
-			"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN",
-			"AWS_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN",
-			"AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI":
-			return true
-		}
-	}
-	return false
 }
 
 // StepDeliversEnvironment reports steps that receive a child environment.

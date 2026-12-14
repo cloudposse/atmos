@@ -1,4 +1,4 @@
-package auth
+package aws
 
 import (
 	"path/filepath"
@@ -10,6 +10,8 @@ import (
 
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 func TestCredentialPolicyRequiresAbsoluteAWSProfilePaths(t *testing.T) {
@@ -45,18 +47,53 @@ func TestCredentialPolicyRequiresAbsoluteAWSProfilePaths(t *testing.T) {
 
 func TestTerraformHandoffAWSProfilePrecedence(t *testing.T) {
 	prepared := map[string]string{"AWS_PROFILE": "operator", awsDefaultProfile: "operator"}
-	global := map[string]string{"AWS_PROFILE": "unused", awsDefaultProfile: "different"}
-	ctx := terraformHandoffContext(t.Context(), global, nil)
-	actual := handoffEnvironment(ctx, prepared)
+	defaults := map[string]string{"AWS_PROFILE": "unused", awsDefaultProfile: "different"}
+	handoff := types.CredentialPolicyHandoff{PreparedEnvironment: prepared, EnvironmentDefaults: defaults}
+	assert.Equal(t, "operator", permissionSetHandoffEnvironment(handoff)[awsDefaultProfile])
+
+	handoff.ReappliesEnvironmentDefaults = true
+	actual := permissionSetHandoffEnvironment(handoff)
 	assert.Equal(t, "operator", actual["AWS_PROFILE"])
 	assert.Equal(t, "different", actual[awsDefaultProfile])
 	assert.True(t, overridesAWSProfile(actual, actual["AWS_PROFILE"]))
 
 	for _, override := range []string{"operator", ""} {
-		ctx := terraformHandoffContext(t.Context(), global, map[string]any{awsDefaultProfile: override})
-		actual := handoffEnvironment(ctx, prepared)
+		defaults[awsDefaultProfile] = override
+		actual := permissionSetHandoffEnvironment(handoff)
 		assert.Equal(t, override, actual[awsDefaultProfile])
 		assert.False(t, overridesAWSProfile(actual, actual["AWS_PROFILE"]))
 	}
 	assert.Equal(t, "operator", prepared[awsDefaultProfile])
+}
+
+func TestPermissionSetCredentialPolicyEvidence(t *testing.T) {
+	identity, err := NewPermissionSetIdentity("operator", &schema.Identity{
+		Kind: types.ProviderKindAWSPermissionSet,
+		Principal: map[string]any{
+			"name": "Operator", "account": map[string]any{"id": "111122223333"},
+		},
+	})
+	require.NoError(t, err)
+	source := identity.(*permissionSetIdentity)
+	creds := &types.AWSCredentials{
+		Expiration:          time.Now().Add(time.Hour).Format(time.RFC3339),
+		PermissionSetTarget: &types.AWSPermissionSetTarget{AccountID: "111122223333", PermissionSet: "Operator"},
+	}
+	handoff := types.CredentialPolicyHandoff{Credentials: creds, RootProviderKind: types.ProviderKindAWSIAMIdentityCenter}
+	var input guard.CredentialsInput
+	source.AddCredentialPolicyEvidence(&input, handoff)
+	assert.Equal(t, &guard.AWSCredentialsInput{AccountID: "111122223333", PermissionSet: "Operator"}, input.AWS)
+
+	input.AWS = nil
+	handoff.RootProviderKind = "aws/other"
+	source.AddCredentialPolicyEvidence(&input, handoff)
+	assert.Nil(t, input.AWS)
+}
+
+func TestPermissionSetWindowsCredentialEnvironment(t *testing.T) {
+	env := map[string]string{"AWS_PROFILE": "operator", "aws_default_profile": "other"}
+	assert.True(t, ambiguousWindowsAWSKeys(env, "windows"))
+	assert.False(t, ambiguousWindowsAWSKeys(env, "linux"))
+	assert.True(t, canOverrideCredentialSelection(map[string]string{"aws_profile": ""}))
+	assert.False(t, canOverrideCredentialSelection(map[string]string{"GREETING": "hello"}))
 }

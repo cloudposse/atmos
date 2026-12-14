@@ -2,16 +2,10 @@ package auth
 
 import (
 	"context"
-	"maps"
-	"path/filepath"
-	"runtime"
-	"strings"
 
-	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/policy/guard"
-	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 // WithCredentialEnvironmentDefaults records lower-priority variables a launcher
@@ -21,21 +15,32 @@ func WithCredentialEnvironmentDefaults(ctx context.Context, defaults map[string]
 	return context.WithValue(ctx, credentialEnvironmentDefaultsKey{}, defaults)
 }
 
-// WithUnverifiedCredentialEnvironment omits the AWS target when a later
+// WithUnverifiedCredentialEnvironment omits provider evidence when a later
 // launch layer can change the credential selection Atmos prepared.
 func WithUnverifiedCredentialEnvironment(ctx context.Context) context.Context {
 	defer perf.Track(nil, "auth.WithUnverifiedCredentialEnvironment")()
 	return context.WithValue(ctx, unverifiedCredentialEnvironmentKey{}, true)
 }
 
-type unverifiedCredentialEnvironmentKey struct{}
+// WithCredentialEnvironmentOverrides describes a later launch layer whose keys
+// are known before their values are rendered.
+func WithCredentialEnvironmentOverrides(ctx context.Context, overrides map[string]string) context.Context {
+	defer perf.Track(nil, "auth.WithCredentialEnvironmentOverrides")()
+	return context.WithValue(ctx, credentialEnvironmentOverridesKey{}, overrides)
+}
 
 type (
-	credentialEnvironmentDefaultsKey    struct{}
-	credentialDefaultProfileOverrideKey struct{}
+	unverifiedCredentialEnvironmentKey struct{}
+	credentialEnvironmentDefaultsKey   struct{}
+	credentialEnvironmentOverridesKey  struct{}
+	credentialEnvironmentReappliedKey  struct{}
 )
 
-const awsDefaultProfile = "AWS_DEFAULT_PROFILE"
+// credentialPolicyEvidenceProvider is an optional identity capability that
+// enriches provider evidence without changing admission or identity metadata.
+type credentialPolicyEvidenceProvider interface {
+	AddCredentialPolicyEvidence(*guard.CredentialsInput, types.CredentialPolicyHandoff)
+}
 
 func (m *manager) checkCredentialHandoff(ctx context.Context, identityName, delivery string, creds types.ICredentials, env map[string]string) error {
 	enabled, err := guard.Enabled("credentials")
@@ -43,120 +48,49 @@ func (m *manager) checkCredentialHandoff(ctx context.Context, identityName, deli
 		return err
 	}
 	input := guard.CredentialsInput{Delivery: delivery}
-	identity := m.config.Identities[identityName]
-	if identityName != "" && !isAmbientIdentity(identity.Kind) && (creds != nil || env != nil) {
+	if env == nil {
+		if evidence, ok := creds.(interface {
+			CredentialPolicyTarget() *types.VerifiedCredentialTarget
+		}); ok {
+			input.Target = evidence.CredentialPolicyTarget()
+		}
+	}
+	identity := m.identities[identityName]
+	if identityName != "" && !isAmbientIdentity(identity) && (creds != nil || env != nil) {
 		input.Identity = identityName
 	}
 	if m.stackInfo != nil {
 		input.Component = m.stackInfo.ComponentFromArg
 		input.Stack = m.stackInfo.Stack
 	}
-	if env == nil || !credentialEnvironmentUnverified(ctx) {
-		input.AWS = m.permissionSetPolicyInput(identityName, &identity, creds, handoffEnvironment(ctx, env))
+	if provider, ok := identity.(credentialPolicyEvidenceProvider); ok && (env == nil || !credentialEnvironmentUnverified(ctx)) {
+		providerKind, err := m.GetProviderKindForIdentity(identityName)
+		if err == nil {
+			handoff := credentialPolicyHandoff(ctx, creds, env)
+			handoff.RootProviderKind = providerKind
+			provider.AddCredentialPolicyEvidence(&input, handoff)
+		}
 	}
 	return guard.Credentials(ctx, &input)
-}
-
-func (m *manager) permissionSetPolicyInput(name string, identity *schema.Identity, creds types.ICredentials, env map[string]string) *guard.AWSCredentialsInput {
-	if identity.Kind != types.ProviderKindAWSPermissionSet ||
-		m.config.Providers[m.GetProviderForIdentity(name)].Kind != types.ProviderKindAWSIAMIdentityCenter {
-		return nil
-	}
-	target := permissionSetHandoffTarget(name, creds, env)
-	if target == nil || !matchesPermissionSetTarget(identity, target) {
-		return nil
-	}
-	return &guard.AWSCredentialsInput{AccountID: target.AccountID, PermissionSet: target.PermissionSet}
 }
 
 func credentialEnvironmentUnverified(ctx context.Context) bool {
 	return ctx != nil && ctx.Value(unverifiedCredentialEnvironmentKey{}) == true
 }
 
-func handoffEnvironment(ctx context.Context, env map[string]string) map[string]string {
-	if ctx == nil || env == nil {
-		return env
+func credentialPolicyHandoff(ctx context.Context, creds types.ICredentials, env map[string]string) types.CredentialPolicyHandoff {
+	handoff := types.CredentialPolicyHandoff{Credentials: creds, PreparedEnvironment: env}
+	if ctx != nil && env != nil {
+		handoff.EnvironmentDefaults, _ = ctx.Value(credentialEnvironmentDefaultsKey{}).(map[string]string)
+		handoff.LateEnvironment, _ = ctx.Value(credentialEnvironmentOverridesKey{}).(map[string]string)
+		handoff.ReappliesEnvironmentDefaults, _ = ctx.Value(credentialEnvironmentReappliedKey{}).(bool)
 	}
-	defaults, _ := ctx.Value(credentialEnvironmentDefaultsKey{}).(map[string]string)
-	if len(defaults) == 0 {
-		return env
-	}
-	actual := maps.Clone(defaults)
-	maps.Copy(actual, env)
-	if profile, exists := ctx.Value(credentialDefaultProfileOverrideKey{}).(string); exists {
-		actual[awsDefaultProfile] = profile
-	}
-	return actual
+	return handoff
 }
 
-func isAmbientIdentity(kind string) bool {
-	return kind == types.IdentityKindAmbient || kind == types.IdentityKindAWSAmbient
-}
-
-func permissionSetHandoffTarget(identityName string, creds types.ICredentials, env map[string]string) *types.AWSPermissionSetTarget {
-	if env == nil {
-		if aws, ok := creds.(*types.AWSCredentials); ok && !aws.IsExpired() {
-			return aws.PermissionSetTarget
-		}
-		return nil
-	}
-	profile := env["AWS_PROFILE"]
-	if profile != identityName || overridesAWSProfile(env, profile) || ambiguousWindowsAWSKeys(env) {
-		return nil
-	}
-	credentialsPath, configPath := env["AWS_SHARED_CREDENTIALS_FILE"], env["AWS_CONFIG_FILE"]
-	// The child can start in another directory. Relative paths cannot
-	// identify the same files from Atmos's working directory.
-	if !filepath.IsAbs(credentialsPath) || !filepath.IsAbs(configPath) {
-		return nil
-	}
-	return awsCloud.ReadPermissionSetTarget(credentialsPath, configPath, profile)
-}
-
-func overridesAWSProfile(env map[string]string, profile string) bool {
-	// AWS clients may recognize the legacy static key names or give
-	// AWS_DEFAULT_PROFILE precedence over AWS_PROFILE.
-	if defaultProfile := env[awsDefaultProfile]; defaultProfile != "" && defaultProfile != profile {
-		return true
-	}
-	for _, key := range []string{
-		"AWS_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
-		"AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE",
-		"AWS_ROLE_ARN", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
-	} {
-		if env[key] != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// Windows environment keys are case-insensitive at process launch. If an
-// AWS key has another spelling, the upper-case map cannot prove precedence.
-func ambiguousWindowsAWSKeys(env map[string]string) bool {
-	if runtime.GOOS != "windows" {
-		return false
-	}
-	for key := range env {
-		upper := strings.ToUpper(key)
-		if key != upper && strings.HasPrefix(upper, "AWS_") {
-			return true
-		}
-	}
-	return false
-}
-
-func matchesPermissionSetTarget(identity *schema.Identity, target *types.AWSPermissionSetTarget) bool {
-	permissionSet, _ := identity.Principal["name"].(string)
-	if permissionSet != target.PermissionSet {
-		return false
-	}
-	account, _ := identity.Principal["account"].(map[string]any)
-	if id, _ := account["id"].(string); id != "" {
-		return id == target.AccountID
-	}
-	name, _ := account["name"].(string)
-	return name != "" && name == target.AccountName
+func isAmbientIdentity(identity types.Identity) bool {
+	ambient, ok := identity.(interface{ IsAmbient() bool })
+	return ok && ambient.IsAmbient()
 }
 
 // CheckPreparedCredentialEnvironment rechecks an environment when the caller

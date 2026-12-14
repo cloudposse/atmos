@@ -4,17 +4,19 @@ import (
 	"context"
 	"errors"
 
+	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 // CredentialsInput describes credentials Atmos prepares for the invoking command.
 type CredentialsInput struct {
-	CommandPath []string             `json:"command_path"`
-	Delivery    string               `json:"delivery"`
-	Component   string               `json:"component,omitempty"`
-	Stack       string               `json:"stack,omitempty"`
-	Identity    string               `json:"identity,omitempty"`
-	AWS         *AWSCredentialsInput `json:"aws,omitempty"`
+	CommandPath []string                        `json:"command_path"`
+	Delivery    string                          `json:"delivery"`
+	Component   string                          `json:"component,omitempty"`
+	Stack       string                          `json:"stack,omitempty"`
+	Identity    string                          `json:"identity,omitempty"`
+	AWS         *AWSCredentialsInput            `json:"aws,omitempty"`
+	Target      *types.VerifiedCredentialTarget `json:"target,omitempty"`
 }
 
 // AWSCredentialsInput describes a verified AWS IAM Identity Center target.

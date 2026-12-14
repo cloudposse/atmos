@@ -19,7 +19,7 @@ restrictions to component instances using literal tags and labels.
 | `command` | Before a runnable CLI command's argument validator and pre-run hooks | `command`: command path string; `command_path`: array of command names, excluding `atmos`; `path`: deprecated alias of `command_path`; `destroy`: boolean, see [Destroy detection](#destroy-detection) | No |
 | `component.command` | During shared stack resolution, before component template/function evaluation and tool execution | `command`: the subcommand, such as `apply` or `shell`; `command_path`: array of command names, excluding `atmos`, such as `["terraform", "apply"]` or `["secret", "shell"]`; `component_type`, `component`, `stack`, `dry_run`, `destroy` (see [Destroy detection](#destroy-detection)), `capabilities`, `agents` | Yes; literal inherited metadata |
 | `auth` | Before auth-manager authentication and credential cache access | `identity`, `provider`, `identities` (the complete resolved identity chain) | No |
-| `credentials` | When Atmos hands off a resolved identity or prepares a command environment | `command_path`, `delivery`, optional `identity`, `component`, `stack`, and verified AWS IAM Identity Center target | No |
+| `credentials` | When Atmos hands off a resolved identity or prepares a command environment | `command_path`, `delivery`, optional `identity`, `component`, `stack`, and optional verified credential targets | No |
 
 These gates do not require `--affected`. Function arguments and CLI argument/flag values are not
 exposed: they can contain secrets. The one exception is `destroy`, a boolean Atmos derives from the arguments.
@@ -155,6 +155,12 @@ gates. Use them to deny a command, component, or identity chain before authentic
   `input.aws.account_id` and `input.aws.permission_set` are available together when
   Atmos can verify the IAM Identity Center target for the actual session. Use
   `has(input.aws)` to fail closed when a policy requires that target.
+- A native plugin can return an optional `verified_target` with the credential
+  envelope. Use `input.target.source` for the host-assigned plugin extension kind
+  and `input.target.kind` and `input.target.id` for the verified non-secret identifiers.
+  This evidence applies to the live identity handoff. It is absent for older plugins,
+  persisted credentials, and child environments whose target the host cannot verify.
+  Use `has(input.target)` when the target is required.
 
 The event carries no credentials, child arguments, or environment values. An older cached
 session, a replaced session, or an AWS profile that can redirect credential selection may

@@ -173,7 +173,7 @@ components:
               - type: key
                 key: enter
 `, 0o600)
-	write("atmos.yaml", fmt.Sprintf(`base_path: "."
+	config := fmt.Sprintf(`base_path: "."
 components:
   terraform:
     base_path: components/terraform
@@ -243,7 +243,8 @@ auth:
         name: Operator
         account: {id: '111122223333'}
       spec: {endpoint_url: %s}
-`, startURL, portal.URL), 0o600)
+`, startURL, portal.URL)
+	write("atmos.yaml", config, 0o600)
 
 	policy := func(rule string) {
 		t.Helper()
@@ -307,6 +308,19 @@ spec:
 			assert.NotContains(t, output, "synthetic-secret")
 		})
 	}
+
+	t.Run("terraform launch profile hides unverified target", func(t *testing.T) {
+		write("atmos.yaml", config+"\nenv: {AWS_DEFAULT_PROFILE: other}\n", 0o600)
+		extraEnv = []string{"AWS_DEFAULT_PROFILE=operator"}
+		t.Cleanup(func() {
+			extraEnv = nil
+			write("atmos.yaml", config, 0o600)
+		})
+		output, err := run(t, "terraform", "plan", "demo", "-s", "dev")
+		require.Error(t, err, "%s", output)
+		assert.Contains(t, output, "Denied by synthetic-session/require-target")
+		assert.NotContains(t, output, "child-launched")
+	})
 
 	output, err = run(t, "workflow", "managed-cast", "-f", "demo")
 	require.NoError(t, err, "%s", output)

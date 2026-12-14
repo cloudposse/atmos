@@ -215,18 +215,13 @@ func authenticateAndWriteEnv(ctx context.Context, authManager types.AuthManager,
 	return nil
 }
 
-// terraformHandoffContext models the launcher layers relevant to credential
-// evidence. Managed AWS_PROFILE is copied back into the component environment.
-// AWS_DEFAULT_PROFILE is not managed, so an explicit launcher value wins.
+// terraformHandoffContext describes layers the launcher reapplies after
+// preparation. The identity determines which keys affect credential evidence.
 func terraformHandoffContext(ctx context.Context, global map[string]string, component map[string]any) context.Context {
 	defaults := make(map[string]string)
 	maps.Copy(defaults, global)
 	maps.Copy(defaults, envpkg.SliceToMap(componentEnvSectionToList(component)))
-	ctx = WithCredentialEnvironmentDefaults(ctx, defaults)
-	if profile, exists := defaults[awsDefaultProfile]; exists {
-		ctx = context.WithValue(ctx, credentialDefaultProfileOverrideKey{}, profile)
-	}
-	return ctx
+	return context.WithValue(WithCredentialEnvironmentDefaults(ctx, defaults), credentialEnvironmentReappliedKey{}, true)
 }
 
 // mergeOsEnvironWithSection merges os.Environ() with ComponentEnvSection into a single env list.
