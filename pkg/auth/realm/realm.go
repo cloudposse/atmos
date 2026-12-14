@@ -57,7 +57,8 @@ type RealmInfo struct {
 //
 // configRealm is normally never empty: when neither ATMOS_AUTH_REALM nor auth.realm is set,
 // pkg/config stores a realm derived from the atmos.yaml path in auth.realm (a 16-character hex
-// hash of the directory holding atmos.yaml, or "default" without one; see
+// hash of the normalized CliConfigPath (the directory holding atmos.yaml, or the joined
+// value when several config sources are selected), or "default" without one; see
 // pkg/config/auth_realm.go) and records that in AuthConfig.RealmSource. Such a realm is reported
 // here with SourceConfig; use IsExplicit with AuthConfig.RealmSource to tell it from a configured
 // one. The empty realm of step 3 only occurs for an auth config that did not go through pkg/config.

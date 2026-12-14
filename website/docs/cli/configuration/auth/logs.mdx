@@ -37,7 +37,7 @@ auth:
   <dd>Accepted for compatibility, but not currently used: auth logs are written to the same destination as the other Atmos logs. To write them to a file, set the main [`logs.file`](/cli/configuration/logs) (or `ATMOS_LOGS_FILE`).</dd>
 </dl>
 
-Auth log lines carry the `atmos-auth` prefix, so you can tell them apart from other Atmos log lines in the same output.
+Most auth log lines carry the `atmos-auth` prefix, so you can tell them apart from other Atmos log lines in the same output. Messages logged before auth logging is set up (such as authentication-chain discovery at the start of an uncached login) and during provider authentication do not carry it.
 
 ## Log Levels
 
@@ -135,4 +135,4 @@ The log file path must be writable by the user running Atmos. Parent directories
 ## Separating Auth Logs from Main Logs
 
 The auth log level applies only while Atmos authenticates, so you can enable verbose auth logging without affecting
-other Atmos output. Auth and main logs share one destination; filter on the `atmos-auth` prefix to separate them.
+other Atmos output. Auth and main logs share one destination; filtering on the `atmos-auth` prefix separates most auth lines, but not the early chain-discovery and provider-authentication messages.

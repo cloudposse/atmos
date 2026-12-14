@@ -93,6 +93,17 @@ func TestValidateAuthConfig_SAMLProviderRequiresAssumeRole(t *testing.T) {
 		require.NoError(t, NewValidator().ValidateAuthConfig(cfg))
 	})
 
+	t.Run("aws/user with explicit via.provider on aws/saml is rejected", func(t *testing.T) {
+		user := schema.Identity{Kind: "aws/user", Via: &schema.IdentityVia{Provider: "saml"}}
+		cfg := &schema.AuthConfig{
+			Providers:  map[string]schema.Provider{"saml": samlProvider()},
+			Identities: map[string]schema.Identity{"me": user},
+		}
+		err := NewValidator().ValidateAuthConfig(cfg)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errUtils.ErrInvalidIdentityConfig)
+	})
+
 	t.Run("permission-set on another provider is accepted", func(t *testing.T) {
 		ps := permissionSet
 		ps.Via = &schema.IdentityVia{Provider: "sso"}

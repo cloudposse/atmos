@@ -168,6 +168,10 @@ func (v *validator) validateViaConfiguration(identity *schema.Identity, provider
 			Err()
 	}
 	if identity.Kind == types.IdentityKindAWSUser {
+		// aws/user keeps its lenient via handling, but an explicit provider reference is still checked.
+		if provider, ok := providers[identity.Via.Provider]; ok && identity.Via.Provider != "" {
+			return validateProviderIdentityKind(identity, provider)
+		}
 		return nil
 	}
 

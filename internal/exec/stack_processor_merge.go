@@ -177,26 +177,20 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 	}
 	deferredContexts[cfg.EnvSectionName] = envCtx
 
-	// Merge auth using deferred merge to handle YAML functions.
+	// Merge auth using deferred merge to handle YAML functions. The atmos.yaml auth config is the
+	// lowest layer, merged in the same pass as the stack layers so a YAML function inherited from any
+	// layer stays deferred for Stage 3 (a later pass over the flattened result would lose it).
 	// A more specific layer that marks a default identity supersedes less specific defaults, so a
 	// stack-level default and a component-level default never both survive the merge.
-	finalComponentAuth, authCtx, err := m.MergeWithDeferred(
+	finalComponentAuth, authCtx, err := processAuthConfig(
 		mergeConfig,
-		auth.ClearSupersededAuthDefaults([]map[string]any{
-			opts.GlobalAuth,
-			result.BaseComponentAuth,
-			result.ComponentAuth,
-			result.ComponentOverridesAuth,
-		}),
+		opts.AtmosGlobalAuthMap,
+		opts.GlobalAuth,
+		result.BaseComponentAuth,
+		result.ComponentAuth,
+		result.ComponentOverridesAuth,
 	)
 	if err != nil {
-		return nil, nil, err
-	}
-
-	// Write back unresolved function strings for callers that skip Stage 3. See vars above.
-	// processAuthConfig below runs a second, later auth-merge pass (with the atmos.yaml auth config)
-	// whose context supersedes this one in deferredContexts (see the reassignment near its call).
-	if err := m.ApplyDeferredMerges(authCtx, finalComponentAuth, mergeConfig, nil); err != nil {
 		return nil, nil, err
 	}
 	deferredContexts[cfg.AuthSectionName] = authCtx
@@ -567,16 +561,6 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 		}
 	}
 
-	// Merge the atmos.yaml auth config under the component's auth, for every component type, so
-	// the auth section shows the providers and identities the component runs with.
-	finalComponentAuth, authMergeCtx, err := processAuthConfig(mergeConfig, opts.AtmosGlobalAuthMap, finalComponentAuth)
-	if err != nil {
-		return nil, nil, err
-	}
-	// This second-pass context supersedes the first-pass one stored above: its result is what's
-	// written to comp[cfg.AuthSectionName] below.
-	deferredContexts[cfg.AuthSectionName] = authMergeCtx
-
 	// Build final component map.
 	comp := map[string]any{
 		cfg.VarsSectionName:        finalComponentVars,
@@ -845,15 +829,12 @@ func mergeComponentAnySection(atmosConfig *schema.AtmosConfiguration, key string
 // one collected earlier in mergeComponentConfigurations (this is the context that must be used to
 // resolve deferred YAML functions embedded in `auth:` blocks, since this pass's merged map — not
 // the first pass's — is what ends up in the final component's auth section).
-func processAuthConfig(atmosConfig *schema.AtmosConfiguration, globalAuthConfig map[string]any, authConfig map[string]any) (map[string]any, *m.DeferredMergeContext, error) {
+func processAuthConfig(atmosConfig *schema.AtmosConfiguration, globalAuthConfig map[string]any, authLayers ...map[string]any) (map[string]any, *m.DeferredMergeContext, error) {
 	// Use the pre-converted global auth config to avoid race conditions.
 	// The globalAuthConfig parameter is pre-converted from atmosConfig.Auth before parallel processing starts.
 	mergedAuthConfig, mergeCtx, err := m.MergeWithDeferred(
 		atmosConfig,
-		auth.ClearSupersededAuthDefaults([]map[string]any{
-			globalAuthConfig,
-			authConfig,
-		}),
+		auth.ClearSupersededAuthDefaults(append([]map[string]any{globalAuthConfig}, authLayers...)),
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: merge auth config: %w", errUtils.ErrInvalidAuthConfig, err)
