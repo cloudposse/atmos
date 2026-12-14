@@ -469,7 +469,7 @@ When you do not configure a realm, Atmos derives one from the location of your `
 hexadecimal hash of the path of the directory that holds it (when you select configuration files explicitly with
 `--config`, the hash covers the whole joined list of paths, such as `/repo/a;/repo/b;`, so changing that list can change
 the realm even if no directory moves). Each repository (and each worktree) therefore normally gets its own realm
-automatically. Paths are lower-cased before hashing, so directories that differ only by letter case on a
+automatically. Relative `--config` paths are not made absolute before hashing, so `--config atmos.yaml` hashes the same value (`.`) in every repository that runs it from its root, and identities with matching names then share a realm and its credentials. Use absolute paths such as `--config /path/to/repo/atmos.yaml`, or set `auth.realm` or `ATMOS_AUTH_REALM` explicitly for each repository. Paths are lower-cased before hashing, so directories that differ only by letter case on a
 case-sensitive filesystem (such as `/work/Customer` and `/work/customer`) share a derived realm; give those
 repositories distinct explicit realms. Because the derived realm depends on the path, moving or renaming the directory changes it. Set
 an explicit realm when you want a stable name that is the same on every machine and in every checkout.
@@ -498,8 +498,8 @@ Realm is resolved in this order (highest to lowest priority):
 1. `ATMOS_AUTH_REALM` environment variable
 2. `auth.realm` in `atmos.yaml` configuration
 3. Derived from the `atmos.yaml` location: a 16-character hexadecimal hash of the path of the directory that holds
-   `atmos.yaml`, or of the full joined list of paths when `--config` selects several files (`default` when Atmos runs
-   without an `atmos.yaml` file)
+   `atmos.yaml`, or of the full joined list of paths when `--config` selects several files (`default` when no configuration
+   path is available)
 
 Some names depend on whether the realm is explicit. Kubeconfig users and contexts written by the `aws/eks`,
 `azure/aks` and `gcp/gke` integrations include the realm only when it comes from `auth.realm` or `ATMOS_AUTH_REALM`.

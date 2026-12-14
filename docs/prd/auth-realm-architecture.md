@@ -35,11 +35,11 @@ An authentication realm defines a complete, isolated authentication universe in 
 
 ### Default Behavior
 
-When neither `ATMOS_AUTH_REALM` nor `auth.realm` is set, `pkg/config` (`setAuthRealm` in `pkg/config/auth_realm.go`) fills `auth.realm` with a realm derived from the CLI config path: the first 8 bytes of the SHA-256 of the cleaned, lower-cased, slash-separated `CliConfigPath` (the directory that holds `atmos.yaml` under conventional discovery; with several explicit config sources, the full joined value such as `/a;/b;`), as 16 lowercase hex characters. Without an `atmos.yaml` file the realm is `default`. `AuthConfig.RealmSource` records `config-path` or `default` for these, and `env` or `config` for an explicit realm.
+When neither `ATMOS_AUTH_REALM` nor `auth.realm` is set, `pkg/config` (`setAuthRealm` in `pkg/config/auth_realm.go`) fills `auth.realm` with a realm derived from the CLI config path: the first 8 bytes of the SHA-256 of the cleaned, lower-cased, slash-separated `CliConfigPath` (the directory that holds `atmos.yaml` under conventional discovery; with several explicit config sources, the full joined value such as `/a;/b;`), as 16 lowercase hex characters. When `CliConfigPath` is empty (no configuration path is available) the realm is `default`; a custom file selected with `--config` still produces a path hash, even when no file named `atmos.yaml` exists. `AuthConfig.RealmSource` records `config-path` or `default` for these, and `env` or `config` for an explicit realm.
 
 This design ensures:
 
-- **Isolation by default** - Two repositories (or worktrees) with the same identity and provider names do not share cached credentials, unless their config paths normalize to the same value (for example `/work/Acme` and `/work/acme` on a case-sensitive filesystem); give such repositories distinct explicit realms
+- **Isolation by default** - Two repositories (or worktrees) with the same identity and provider names do not share cached credentials, unless their config paths normalize to the same value (for example `/work/Acme` and `/work/acme` on a case-sensitive filesystem, or identical relative `--config` values such as `atmos.yaml`, which are not made absolute before hashing); give such repositories distinct explicit realms or use absolute `--config` paths. AWS SSO tokens are an exception: providers with the same start URL and region share one token cache, so a second repository can reuse the token without a new device login even when the realms differ
 - **Explicit realms stay portable** - Named realms like `customer-acme` work the same on every machine and checkout
 - **CI/CD friendly** - `ATMOS_AUTH_REALM` can be set per pipeline/job
 - **Path changes are visible** - Moving a directory changes a derived realm, so cached credentials must be re-created with `atmos auth login`; configure an explicit realm to avoid that
@@ -51,7 +51,7 @@ This design ensures:
 | 1 (highest) | `ATMOS_AUTH_REALM` env var | `customer-acme` | CI/CD pipelines, testing |
 | 2 | `auth.realm` in `atmos.yaml` | `customer-acme` | Explicit, portable across machines |
 | 3 (default) | Hash of the `atmos.yaml` directory path | `0123456789abcdef` | Automatic per-repository isolation |
-| 4 | `default` | `default` | No `atmos.yaml` file was loaded |
+| 4 | `default` | `default` | `CliConfigPath` is empty (no configuration path available) |
 
 ### Realm Value Requirements
 
