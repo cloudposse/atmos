@@ -409,7 +409,9 @@ JSON planfiles enable integration with security scanning and policy tools:
 
 ```bash
 # Generate JSON planfile for security scanning
-atmos terraform generate planfile vpc -s prod --file prod-vpc.json
+# A relative --file path is written inside the component directory, so use an absolute path
+# for the scanners below, which read from the current directory.
+atmos terraform generate planfile vpc -s prod --file "$PWD/prod-vpc.json"
 
 # Scan with Wiz.io or similar tools
 wiz-cli iac scan --format terraform-plan prod-vpc.json
@@ -713,11 +715,10 @@ For regulated environments requiring approval and audit trails:
 # Developer generates plan
 atmos terraform plan database -s prod -out=change-request-12345.planfile
 
-# Generate a JSON planfile for compliance scanning
-# (generate planfile runs its own plan; it does not convert an existing planfile)
-atmos terraform generate planfile database -s prod \
-  --format=json \
-  --file=change-request-12345.json
+# Export JSON from the saved binary planfile, so the scans, the approval, and the apply
+# all refer to the same artifact. Do not use `generate planfile` here: it runs a new plan,
+# which can differ from the saved one if a data source changes in between.
+atmos terraform show database -s prod -json change-request-12345.planfile > change-request-12345.json
 
 # Run compliance checks
 checkov --file change-request-12345.json --framework terraform_plan

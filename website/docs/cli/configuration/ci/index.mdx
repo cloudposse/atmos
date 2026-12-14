@@ -82,6 +82,10 @@ ci:
             2: false
     ```
 
+    Exception: when Atmos adds `-detailed-exitcode` to a plan by itself (for example, when Atmos Pro status upload
+    is active in CI), a resulting exit code `2` is still reported as success even with `2: false`. To keep exit
+    code `2` as a failure in that case, also pass `-detailed-exitcode` explicitly on the command line.
+
     Has no effect when `ci.enabled` is not `true`.
 
     **Default:** `{0: true, 1: false, 2: true}`

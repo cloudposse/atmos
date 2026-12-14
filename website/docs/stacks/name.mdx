@@ -105,7 +105,8 @@ otherwise every stack that imports the file gets the same name.
 :::tip Selecting a stack by file path
 In addition to the resolved stack name, `-s`/`--stack` also accepts the stack manifest path relative to `stacks.base_path`,
 without the extension (e.g., `atmos describe component vpc -s orgs/acme/prod`). This works even when `name`, `name_template`,
-or `name_pattern` gives the stack a different name.
+or `name_pattern` gives the stack a different name, but only when the path contains a slash. A value without a slash, such as
+`-s prod` for `stacks/prod.yaml` with `name: custom`, is treated as a logical stack name and is not found; use `-s custom` instead.
 :::
 
 ## Configuration

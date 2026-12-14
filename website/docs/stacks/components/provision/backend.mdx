@@ -427,6 +427,8 @@ terraform:
 ```
 </File>
 
+This stack-level default has lower priority than a component's own `provision` section. If a component sets `components.terraform.<component>.provision.backend.enabled: true`, also set `enabled: false` under that component's `provision.backend`; otherwise provisioning stays enabled for it.
+
 `provision` is read from the `terraform:` section of a stack manifest or from a component. A `provision:` key at the root of a stack manifest is ignored.
 
 <Note>
@@ -439,7 +441,7 @@ Alternatively, use the [`terraform-aws-tfstate-backend`](https://github.com/clou
 
 Automatic provisioning (`provision.backend.enabled: true`) is idempotent: before each Terraform command Atmos checks whether the backend exists, and when it does, Atmos skips provisioning and leaves the bucket untouched.
 
-The manual `atmos terraform backend create` command never fails because the bucket already exists, but it is not a no-op on an existing S3 bucket. It reapplies the Atmos defaults and prints a warning first:
+The manual `atmos terraform backend create` command never fails because the bucket already exists, but it is not a no-op on an existing S3 bucket. It reapplies the Atmos defaults and prints a warning after provisioning completes successfully. The settings are already applied when the warning appears, so it cannot be used to cancel the change:
 
 - Versioning is enabled.
 - Default encryption is set to AES-256 (an existing KMS encryption configuration is replaced).

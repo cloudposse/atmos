@@ -256,7 +256,7 @@ Refresh installed skills from their recorded sources. This updates bundled conte
 
 Omit `<name>` to update installed sources in project scope; use `--scope user` for user installations. A named source or skill uses its declaration's scope unless overridden. Upgrading the Atmos binary alone does not refresh previously installed skill content.
 
-Skills installed from GitHub by an older Atmos release have no recorded source (legacy installations), so `update` does not refresh them: a named update of a legacy non-bundled skill fails with a hint. Reinstall it with `atmos ai skill install <source> --force` to record its source; after that, `update` resolves its Git ref like any other owned installation.
+Skills installed from GitHub by an older Atmos release have no recorded source (legacy installations), so `update` does not refresh them: a named update of a legacy non-bundled skill fails with a hint. Reinstall it with `atmos ai skill install <source> --force` to record its source; after that, `update` resolves its Git ref like any other owned installation. If a legacy copy also exists in a client directory such as `.claude/skills/<name>` without an ownership record, `--force` does not adopt it: the reinstall fails with an ownership error for that client. Back up that copy and move it out of the way first, then reinstall.
 
 Modified owned copies require `--force`; this is separate from `--yes`, which skips confirmation. A manual installation keeps its recorded manual destination on update. New client destinations require explicit client selection when updating a manual installation.
 

@@ -532,11 +532,13 @@ terraform:
       enabled: false  # Backend now managed by Terraform
 ```
 
+This stack-level default has lower priority than a component's own `provision` section. If a component still sets `components.terraform.<component>.provision.backend.enabled: true`, set it to `false` there (or remove it); otherwise missing buckets remain eligible for automatic creation.
+
 See the [Automatic Backend Provisioning](/stacks/components/provision/backend) docs for more migration patterns.
 
 ## Idempotent Operations
 
-The provision command is safe to run multiple times: it creates the bucket only if it is missing and never fails because the bucket already exists. On an existing S3 bucket it reapplies the Atmos defaults (versioning, AES-256 encryption, public access block, and the `Name` and `ManagedBy=Atmos` tag set, replacing existing tags) and prints a warning first:
+The provision command is safe to run multiple times: it creates the bucket only if it is missing and never fails because the bucket already exists. On an existing S3 bucket it reapplies the Atmos defaults (versioning, AES-256 encryption, public access block, and the `Name` and `ManagedBy=Atmos` tag set, replacing existing tags) and prints a warning after provisioning completes successfully. The warning does not give you a chance to cancel, because the settings are already applied when it appears:
 
 ```shell
 $ atmos terraform backend create vpc --stack dev

@@ -32,8 +32,9 @@ dependencies, and be included in affected runs.
   `metadata.locked: true` rejects the commands that change a deployed stack: `apply`/`deploy`,
   `delete`, `changeset execute`, `stackset create`, `stackset update`, and `stackset delete`.
   Previews and reads, such as `diff`/`plan`, still run. A component with `metadata.enabled: false`
-  is skipped by every CloudFormation command, including `render`, `validate`, and `fmt`; the
-  command exits 0 and logs the skip only at the `Info` log level.</dd>
+  is skipped by the CloudFormation operation commands, including `render`, `validate`, and `fmt`; the
+  command exits 0 and logs the skip only at the `Info` log level. Source management commands such as
+  `source pull` do not apply this skip and still act on a disabled component.</dd>
 
   <dt>[`vars`](/stacks/vars)</dt>
   <dd>Variables available to stack template rendering.</dd>

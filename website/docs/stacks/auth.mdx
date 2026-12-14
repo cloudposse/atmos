@@ -492,8 +492,11 @@ Realm is resolved in this order (highest to lowest priority):
 
 1. `ATMOS_AUTH_REALM` environment variable
 2. `auth.realm` in `atmos.yaml` configuration
-3. Derived automatically: the first 16 hex characters of a SHA-256 hash of the absolute path of the directory
-   that contains the loaded `atmos.yaml`, so each project checkout (and each Git worktree) gets its own realm
+3. Derived automatically: the first 16 hex characters of a SHA-256 hash of the configuration path. Atmos cleans
+   that path (the directory that contains the loaded `atmos.yaml`; when several `--config` directories are used,
+   they are joined first), converts it to forward slashes, and lowercases it before hashing. Each distinct
+   normalized configuration path gets its own realm, so separate project checkouts and Git worktrees are isolated,
+   while checkouts that load the same configuration path share a realm
 4. `default` when no `atmos.yaml` was loaded
 
 An explicit realm (1 or 2) is only needed when you want a stable name, for example to share credentials between

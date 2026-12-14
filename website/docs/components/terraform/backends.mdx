@@ -189,7 +189,7 @@ components:
 
 When `workspace_key_prefix` is not set explicitly, Atmos derives it from `metadata.name`, then `metadata.component`, then the Atmos component name, in that order. Both `vpc/1` and `vpc/2` set `metadata.component: vpc`, so both get `workspace_key_prefix: vpc`.
 
-The state is still separated per instance, because each instance gets its own Terraform workspace. For a component that sets `metadata.component`, the default workspace is `<stack>-<component>` with `/` replaced by `-` (for example, `plat-ue2-dev-vpc-1` and `plat-ue2-dev-vpc-2`), so each instance has its own state file under `vpc/`.
+The state is still separated per instance, because each instance gets its own Terraform workspace. For a component whose `metadata.component` names a different component, as in these examples, the default workspace is `<stack>-<component>` with `/` replaced by `-` (for example, `plat-ue2-dev-vpc-1` and `plat-ue2-dev-vpc-2`), so each instance has its own state file under `vpc/`. When `metadata.component` equals the component's own name, there is no base component, and the workspace is just the stack name.
 
 :::tip
 For more patterns on multiple component instances, see [Multiple Component Instances](/design-patterns/inheritance-patterns/multiple-component-instances).

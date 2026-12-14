@@ -63,7 +63,7 @@ The IAM role's trust policy must allow GitHub's OIDC issuer for your repo — se
   <dd>Mark one identity `default: true` (as above), or set the `ATMOS_IDENTITY` env var. Simplest setup — works when CI talks to one cloud account/role.</dd>
 
   <dt>Per-component identity</dt>
-  <dd>Give a component (or a stack, or a component type in a stack) its own `auth` section that marks an identity `default: true`, for example `auth.identities.prod-admin.default: true`, or pass `--identity <name>` on the command. Useful when prod components need a different role than dev. See [Component-Level Configuration](/stacks/auth#component-level-configuration).</dd>
+  <dd>Give a component (or a stack, or a component type in a stack) its own `auth` section that marks an identity `default: true`, for example `auth.identities.prod-admin.default: true` (the identity `prod-admin` must already be defined, with its role, in `atmos.yaml` or the active profile; the component marker only selects it), or pass `--identity <name>` on the command. Useful when prod components need a different role than dev. See [Component-Level Configuration](/stacks/auth#component-level-configuration).</dd>
 
   <dt>Inheritance</dt>
   <dd>Identities flow through the [stack inheritance](/stacks) chain like everything else, so you can set the identity on a base stack and let descendants inherit (or override) it.</dd>

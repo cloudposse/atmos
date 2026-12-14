@@ -403,11 +403,11 @@ locals:
 Error: map has no entry for key "settings"
 ```
 
-For optional values, use Go template conditionals. Look the section up with `index` so a file without a `settings` section does not fail (a plain `.settings` reference errors when the key is missing):
+For optional values, use Go template conditionals. Look up both the section and the key with `index` so a missing `settings` section or a missing `region` key does not fail (a plain `.settings` or `.region` reference errors when the key is missing), and fall back when the lookup is empty:
 
 ```yaml
 locals:
-  safe_region: '{{ with index . "settings" }}{{ .region }}{{ else }}us-west-2{{ end }}'
+  safe_region: '{{ with index . "settings" }}{{ with index . "region" }}{{ . }}{{ else }}us-west-2{{ end }}{{ else }}us-west-2{{ end }}'
 ```
 
 ## Best Practices
