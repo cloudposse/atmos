@@ -37,9 +37,9 @@ type ConfigInitializer interface {
 	// info's AuthManager.
 	DescribeComponent(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, component, stack string) (map[string]any, error)
 	// DescribeComponentStatic returns the component section for component/stack
-	// without authenticating and without evaluating templates or YAML functions,
-	// for dry runs that must make no AWS calls. It fails for a component or stack
-	// that does not exist.
+	// without authenticating and without evaluating YAML functions, for dry runs
+	// that must make no AWS calls. Go templates are rendered so the report shows
+	// the real bucket name. It fails for a component or stack that does not exist.
 	DescribeComponentStatic(component, stack string) (map[string]any, error)
 }
 
@@ -85,7 +85,8 @@ func (d *defaultConfigInitializer) DescribeComponent(atmosConfig *schema.AtmosCo
 	})
 }
 
-// DescribeComponentStatic reads the manifest without authentication or dynamic evaluation for dry runs.
+// DescribeComponentStatic reads the manifest without authentication for dry runs. Go templates
+// are rendered so the report names the real bucket; YAML functions are not evaluated.
 func (d *defaultConfigInitializer) DescribeComponentStatic(component, stack string) (map[string]any, error) {
 	info := schema.ConfigAndStacksInfo{ComponentFromArg: component, Stack: stack}
 	atmosConfig, err := cfg.InitCliConfig(info, true)
@@ -96,7 +97,7 @@ func (d *defaultConfigInitializer) DescribeComponentStatic(component, stack stri
 		AtmosConfig:          &atmosConfig,
 		Component:            component,
 		Stack:                stack,
-		ProcessTemplates:     false,
+		ProcessTemplates:     true,
 		ProcessYamlFunctions: false,
 	})
 }

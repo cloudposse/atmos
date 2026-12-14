@@ -832,6 +832,38 @@ func TestExtractSourceEntry(t *testing.T) {
 	assert.Nil(t, entry)
 }
 
+// TestExtractSourcesFromStackData_SkipsAbstractComponents checks that abstract components are not
+// listed, matching `atmos <type> source list`, while real and explicitly real components are.
+func TestExtractSourcesFromStackData_SkipsAbstractComponents(t *testing.T) {
+	withSource := func(metadata map[string]any) map[string]any {
+		component := map[string]any{"source": map[string]any{"uri": "s3://templates/app.yaml", "version": "1.0"}}
+		if metadata != nil {
+			component["metadata"] = metadata
+		}
+		return component
+	}
+	stackData := map[string]any{
+		"components": map[string]any{
+			"aws/cloudformation": map[string]any{
+				"base-app":  withSource(map[string]any{"type": "abstract"}),
+				"app":       withSource(map[string]any{"component": "app"}),
+				"real-app":  withSource(map[string]any{"type": "real"}),
+				"plain-app": withSource(nil),
+			},
+			"terraform": map[string]any{
+				"base-vpc": withSource(map[string]any{"type": "abstract"}),
+			},
+		},
+	}
+
+	sources := extractSourcesFromStackData("dev", stackData)
+	sortSourcesByTypeComponent(sources)
+	assert.Equal(t, []string{"app", "plain-app", "real-app"}, sourceNamesOf(sources))
+	for _, row := range sources {
+		assert.Equal(t, "aws/cloudformation", row["type"])
+	}
+}
+
 // TestExtractSourceEntry_TagsLabels tests that metadata tags/labels flow onto
 // the source entry.
 func TestExtractSourceEntry_TagsLabels(t *testing.T) {
@@ -948,11 +980,23 @@ func TestExtractSourcesFromStackData(t *testing.T) {
 					"source": map[string]any{"uri": "github.com/example/ami", "version": "3.0.0"},
 				},
 			},
+			"aws/cloudformation": map[string]any{
+				"queue": map[string]any{
+					"source": map[string]any{"uri": "s3://templates/queue.yaml", "version": "4.0.0"},
+				},
+			},
 		},
 	}
 
 	sources := extractSourcesFromStackData("dev", stackData)
-	require.Len(t, sources, 3)
+	require.Len(t, sources, 4)
+	types := map[string]string{}
+	for _, source := range sources {
+		types[source[keyComponent].(string)] = source[keyType].(string)
+	}
+	assert.Equal(t, map[string]string{
+		"vpc": "terraform", "nginx": "helmfile", "ami": "packer", "queue": "aws/cloudformation",
+	}, types, "every component type that can declare a source is listed")
 
 	// Stack data is not a map.
 	sources = extractSourcesFromStackData("dev", "invalid")

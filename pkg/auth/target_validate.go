@@ -242,3 +242,37 @@ func warnTargetIdentityBypassed(options *TargetAuthOptions) {
 	}
 	warnTargetAuthBypass(fmt.Sprintf("%s declares identity %q, but Atmos authentication is disabled (--identity=false or ATMOS_IDENTITY=false), so the AWS SDK default credential chain is used instead.", subject, declared))
 }
+
+// validateDeclaredTargetIdentity rejects a target identity that no auth scope
+// defines, so a dry run fails the same way the real run does when it cannot
+// find the identity. The check applies only when the target's own declaration
+// is the identity that will be used: an explicit --identity replaces it unless
+// the declared identity wins, and disabled authentication ignores it.
+func validateDeclaredTargetIdentity(options *TargetAuthOptions, block map[string]any) error {
+	declared := declaredTargetIdentity(block)
+	if declared == "" || options.AtmosConfig == nil || options.Info == nil || options.Info.AuthDisabled {
+		return nil
+	}
+	requested := cfg.NormalizeIdentityValue(options.RequestedIdentity)
+	if requested == cfg.IdentityFlagDisabledValue || (requested != "" && !options.DeclaredIdentityWins) {
+		return nil
+	}
+	merged, err := MergeComponentAuthFromConfig(&options.AtmosConfig.Auth, options.Info.ComponentSection, options.AtmosConfig, cfg.AuthSectionName)
+	if err == nil {
+		merged, err = MergeComponentAuthFromConfig(merged, options.TargetConfig, options.AtmosConfig, cfg.AuthSectionName)
+	}
+	if err != nil {
+		return targetAuthError(options, errUtils.ErrProvisionTargetAuthInvalid).WithCause(err).Err()
+	}
+	for name := range merged.Identities {
+		if strings.EqualFold(name, declared) {
+			return nil
+		}
+	}
+	return targetAuthError(options, errUtils.ErrProvisionTargetAuthFailed).
+		WithCause(fmt.Errorf(errUtils.ErrWrapWithNameFormat, errUtils.ErrIdentityNotFound, declared)).
+		WithExplanationf("The target's `auth` block selects identity %q, but no identity with that name is defined.", declared).
+		WithHint("Define the identity under `auth.identities` in atmos.yaml or the stack, or correct the identity name in the target's `auth` block.").
+		WithContext("identity", declared).
+		Err()
+}

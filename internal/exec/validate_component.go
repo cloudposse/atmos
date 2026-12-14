@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -151,23 +152,48 @@ func ExecuteValidateComponent(
 	configAndStacksInfo.ComponentFromArg = componentName
 	configAndStacksInfo.Stack = stack
 
-	configAndStacksInfo.ComponentType = cfg.TerraformComponentType
-	configAndStacksInfo, err := ProcessStacks(atmosConfig, configAndStacksInfo, true, true, true, nil, nil)
+	configAndStacksInfo, err := processStacksForValidatedComponent(atmosConfig, configAndStacksInfo)
 	if err != nil {
-		configAndStacksInfo.ComponentType = cfg.HelmfileComponentType
-		configAndStacksInfo, err = ProcessStacks(atmosConfig, configAndStacksInfo, true, true, true, nil, nil)
-		if err != nil {
-			configAndStacksInfo.ComponentType = cfg.PackerComponentType
-			configAndStacksInfo, err = ProcessStacks(atmosConfig, configAndStacksInfo, true, true, true, nil, nil)
-			if err != nil {
-				return false, err
-			}
-		}
+		return false, err
 	}
 
 	componentSection := configAndStacksInfo.ComponentSection
 
 	return ValidateComponent(atmosConfig, componentName, componentSection, schemaPath, schemaType, modulePaths, timeoutSeconds)
+}
+
+// validateComponentTypes are the native component types `validate component`
+// looks the component up in, in order.
+var validateComponentTypes = []string{
+	cfg.TerraformComponentType,
+	cfg.HelmfileComponentType,
+	cfg.PackerComponentType,
+	cfg.HelmComponentType,
+	cfg.KubernetesComponentType,
+	cfg.CloudFormationComponentType,
+}
+
+// processStacksForValidatedComponent finds the component under the first native
+// component type that defines it. When no type defines it, the first error that is
+// not "component not found" is returned, so a real failure in the type that
+// defines the component is not hidden behind a later type's lookup miss.
+func processStacksForValidatedComponent(atmosConfig *schema.AtmosConfiguration, info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+	var firstErr, lastErr error
+	for _, componentType := range validateComponentTypes {
+		info.ComponentType = componentType
+		result, err := ProcessStacks(atmosConfig, info, true, true, true, nil, nil)
+		if err == nil {
+			return result, nil
+		}
+		info, lastErr = result, err
+		if firstErr == nil && !errors.Is(err, errUtils.ErrInvalidComponent) {
+			firstErr = err
+		}
+	}
+	if firstErr != nil {
+		return info, firstErr
+	}
+	return info, lastErr
 }
 
 // ValidateComponent validates the component config using JsonSchema or OPA schema documents.

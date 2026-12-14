@@ -258,3 +258,63 @@ func TestResolveTargetAuthNoSelectionNamesTarget(t *testing.T) {
 	requireTargetContext(t, err)
 	assert.Contains(t, strings.Join(cockroachErrors.GetAllHints(err), " "), "--identity=<name>")
 }
+
+// TestValidateTargetAuthUndefinedIdentity rejects a target identity that no auth
+// scope defines, while keeping every case where that identity is not used.
+func TestValidateTargetAuthUndefinedIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		block        map[string]any
+		requested    string
+		declaredWins bool
+		authDisabled bool
+		wantErr      bool
+	}{
+		{name: "undefined identity", block: map[string]any{"identity": "missing"}, wantErr: true},
+		{name: "undefined default identity marker", block: map[string]any{"identities": map[string]any{"missing": map[string]any{"default": true}}}, wantErr: true},
+		{name: "declared identity wins over the caller", block: map[string]any{"identity": "missing"}, requested: "component", declaredWins: true, wantErr: true},
+		{name: "global identity", block: map[string]any{"identity": "global"}},
+		{name: "case-insensitive match", block: map[string]any{"identity": "GLOBAL"}},
+		{name: "component identity", block: map[string]any{"identity": "component"}},
+		{name: "identity defined by the target", block: map[string]any{
+			"identity":   "deployer",
+			"identities": map[string]any{"deployer": map[string]any{"kind": "aws/user"}},
+		}},
+		{name: "explicit caller identity replaces it", block: map[string]any{"identity": "missing"}, requested: "component"},
+		{name: "authentication disabled by flag", block: map[string]any{"identity": "missing"}, requested: "false"},
+		{name: "authentication disabled for the run", block: map[string]any{"identity": "missing"}, authDisabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options := targetOptions()
+			options.TargetName, options.Info.ComponentFromArg = "artifacts", "vpc"
+			options.Info.AuthDisabled = tc.authDisabled
+			options.TargetConfig = map[string]any{"auth": tc.block}
+			options.RequestedIdentity = tc.requested
+			options.DeclaredIdentityWins = tc.declaredWins
+
+			err := ValidateTargetAuth(options)
+			if !tc.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			if tc.name == "undefined default identity marker" {
+				// The merge itself rejects an undefined default marker, as the real run does.
+				assert.ErrorIs(t, err, errUtils.ErrProvisionTargetAuthInvalid)
+				return
+			}
+			assert.ErrorIs(t, err, errUtils.ErrProvisionTargetAuthFailed)
+			assert.ErrorIs(t, err, errUtils.ErrIdentityNotFound)
+			requireTargetContext(t, err)
+		})
+	}
+}
+
+// TestValidateTargetAuthWithoutConfiguration skips the identity lookup when the
+// caller supplies no Atmos configuration to look it up in.
+func TestValidateTargetAuthWithoutConfiguration(t *testing.T) {
+	options := targetOptions()
+	options.AtmosConfig = nil
+	options.TargetConfig = map[string]any{"auth": map[string]any{"identity": "missing"}}
+	require.NoError(t, ValidateTargetAuth(options))
+}

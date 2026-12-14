@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "timeout": {
-      "type": ["string", "number"],
+      "$ref": "#/definitions/aws_cloudformation_timeout",
       "description": "Default CloudFormation operation timeout using Atmos duration syntax; bare numbers mean seconds."
     },
     "timeout_in_minutes": {
@@ -1585,7 +1585,7 @@
               "x-atmos-replacement": "timeout (use a duration such as 30m)"
             },
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "region": {
@@ -1643,6 +1643,27 @@
         }
       ]
     },
+    "aws_cloudformation_timeout": {
+      "title": "aws_cloudformation_timeout",
+      "description": "Positive CloudFormation operation deadline using Atmos duration syntax: a Go duration such as 30m or 1h30m, days such as 2d, a keyword (minute, hourly, daily, weekly, monthly, yearly), or an ISO-8601 duration such as PT15M. Bare numbers mean seconds. Zero and negative values are rejected. Go templates and YAML functions are checked after they are evaluated.",
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        {
+          "type": "string",
+          "allOf": [
+            {
+              "pattern": "^\\s*(?:(?i:minute|hourly|daily|weekly|monthly|yearly)|\\+?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)|(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)d)?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))*)|(?i:p(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[ymwd])*(?:t(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[hms])+)?))\\s*$|\\{\\{|^\\s*!"
+            },
+            {
+              "pattern": "[1-9]|^\\s*(?i:minute|hourly|daily|weekly|monthly|yearly)\\s*$|\\{\\{|^\\s*!"
+            }
+          ]
+        }
+      ]
+    },
     "aws_cloudformation_component_manifest": {
       "title": "aws_cloudformation_component_manifest",
       "description": "aws/cloudformation component manifest",
@@ -1656,7 +1677,7 @@
           "additionalProperties": false,
           "properties": {
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "overrides": {
@@ -1704,10 +1725,19 @@
               }
             },
             "tags": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
+              "description": "Stack tags: a map of tag names to scalar values (numbers and booleans are sent as strings), or a YAML function such as !labels or !include that produces one.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*!"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": ["string", "number", "boolean"]
+                  }
+                }
+              ]
             },
             "stack_policy": {
               "type": "object",
@@ -2214,10 +2244,7 @@
               "type": "string",
               "description": "Cache time-to-live as a Go duration string (e.g., '24h'). Overrides the global default; a JIT-vendored source cache older than this is re-fetched."
             }
-          },
-          "required": [
-            "uri"
-          ]
+          }
         }
       ]
     },
@@ -2556,9 +2583,6 @@
                     "description": "Name of the declared aws/s3 target used to package a CloudFormation deployment template"
                   }
                 },
-                "required": [
-                  "kind"
-                ],
                 "additionalProperties": true
               }
             }
@@ -3445,7 +3469,7 @@
               "x-atmos-replacement": "timeout (use a duration such as 30m)"
             },
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "region": {

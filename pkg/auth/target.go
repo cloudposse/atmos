@@ -69,8 +69,11 @@ func ValidateTargetAuth(options *TargetAuthOptions) error {
 	if !exists || raw == nil {
 		return nil
 	}
-	_, err := validateTargetAuthBlock(options, raw)
-	return err
+	block, err := validateTargetAuthBlock(options, raw)
+	if err != nil {
+		return err
+	}
+	return validateDeclaredTargetIdentity(options, block)
 }
 
 // authenticateTarget creates an independent manager from the merged target scope.

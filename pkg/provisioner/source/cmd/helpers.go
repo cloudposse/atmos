@@ -35,12 +35,14 @@ func executeDescribeComponentDefault(component, stack string) (map[string]any, e
 }
 
 // executeDescribeTypedComponentDefault restricts lookup to the source command's provider.
+// Go templates are rendered so a source URI or version built from stack variables
+// resolves to its real value; YAML functions are not evaluated.
 func executeDescribeTypedComponentDefault(componentType, component, stack string) (map[string]any, error) {
 	return e.ExecuteDescribeComponent(&e.ExecuteDescribeComponentParams{
 		Component:            component,
 		ComponentType:        componentType,
 		Stack:                stack,
-		ProcessTemplates:     false,
+		ProcessTemplates:     true,
 		ProcessYamlFunctions: false,
 		Skip:                 nil,
 		AuthManager:          nil,
