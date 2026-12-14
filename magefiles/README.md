@@ -384,7 +384,10 @@ Benchmark recovery also waits for CI completion. Completion of Actions workflows
 does not imply that external checks have finished or passed.
 
 Each PR is reconciled under its own deadline, so one slow or failing PR cannot
-starve the PRs behind it. Every failure is logged as a workflow warning
+starve the PRs behind it. `quality:reportPR`, which names exactly one PR, has
+no queue to protect, so that PR may use the whole run budget; this lets a long
+benchmark baseline search finish. Scheduled and event-selected runs keep the
+per-PR deadline even when they select a single PR. Every failure is logged as a workflow warning
 annotation; the run exits non-zero only when every attempted PR failed (a
 systemic problem such as credentials or an outage). Isolated failures are retried
 by the next scheduled run. When the run budget ends, unvisited PRs are left for

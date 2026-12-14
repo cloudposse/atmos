@@ -448,7 +448,7 @@ func (r *Resolver) resolveString(strVal, localName string) (any, error) {
 
 	// Build template context with resolved locals and additional context (settings, vars, etc.).
 	// Start with additional template context from the same file.
-	context := make(map[string]any, len(r.templateContext)+1)
+	context := make(map[string]any, len(r.templateContext))
 	for k, v := range r.templateContext {
 		context[k] = v
 	}

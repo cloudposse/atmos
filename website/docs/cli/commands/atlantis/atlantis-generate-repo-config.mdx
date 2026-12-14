@@ -26,42 +26,38 @@ Run `atmos atlantis generate repo-config --help` to see all the available option
 
 ## Examples
 
+Generate an Atlantis project for every deployable Terraform component in each stack. With the built-in defaults, Atlantis runs `atmos terraform plan` and `atmos terraform apply` for that deployment. Each generated project requires approval before apply.
+
 ```shell
 atmos atlantis generate repo-config
+```
 
-atmos atlantis generate repo-config --output-path /dev/stdout
+The command prints YAML when no output path is configured. Use `--output-path` to write the repository file.
 
+```shell
+atmos atlantis generate repo-config --output-path atlantis.yaml
+```
+
+To include only deployments where `metadata.labels.atlantis` is `true` or `"true"`, run the following command. If no deployments match, the generated configuration disables Atlantis autodiscovery. The Atlantis server can override this setting.
+
+```shell
+atmos atlantis generate repo-config --label=atlantis:true
+```
+
+Atmos filters on merged deployment metadata. If a selector depends on a value that generation cannot resolve, the command reports the component and stack file so you can adjust its label or tag.
+
+Other filters narrow the result by tag, stack, component, or Git changes.
+
+```shell
+atmos atlantis generate repo-config --tags platform,network
+atmos atlantis generate repo-config --stacks dev,qa --components vpc
+atmos atlantis generate repo-config --affected-only --ref refs/heads/main
+```
+
+Atmos uses a single configured template automatically. If several config or project templates are eligible, choose one at the interactive prompt. In CI, select the intended templates explicitly.
+
+```shell
 atmos atlantis generate repo-config --config-template config-1 --project-template project-1
-
-atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks <stack1, stack2>
-
-atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --components <component1, component2>
-
-atmos atlantis generate repo-config --config-template config-1 --project-template project-1 --stacks <stack1> --components <component1, component2>
-
-atmos atlantis generate repo-config --affected-only=true
-
-atmos atlantis generate repo-config --affected-only=true --output-path /dev/stdout
-
-atmos atlantis generate repo-config --affected-only=true --verbose=true
-
-atmos atlantis generate repo-config --affected-only=true --output-path /dev/stdout --verbose=true
-
-atmos atlantis generate repo-config --affected-only=true --repo-path <path_to_cloned_target_repo>
-
-atmos atlantis generate repo-config --affected-only=true --ref refs/heads/main
-
-atmos atlantis generate repo-config --affected-only=true --ref refs/tags/v1.1.0
-
-atmos atlantis generate repo-config --affected-only=true --sha 3a5eafeab90426bd82bf5899896b28cc0bab3073
-
-atmos atlantis generate repo-config --affected-only=true --ref refs/tags/v1.2.0 --sha 3a5eafeab90426bd82bf5899896b28cc0bab3073
-
-atmos atlantis generate repo-config --affected-only=true --ssh-key <path_to_ssh_key>
-
-atmos atlantis generate repo-config --affected-only=true --ssh-key <path_to_ssh_key> --ssh-key-password <password>
-
-atmos atlantis generate repo-config --affected-only=true --clone-target-ref=true
 ```
 
 ## Flags
@@ -81,6 +77,12 @@ atmos atlantis generate repo-config --affected-only=true --clone-target-ref=true
 
   <dt>`--components` <em>(optional)</em></dt>
   <dd>Generate Atlantis projects for the specified components only (comma-separated values).</dd>
+
+  <dt>`--label`, `--labels` <em>(optional)</em></dt>
+  <dd>Match every specified key and value in the deployment's merged `metadata.labels`. Both `--label=atlantis:true` and `--labels=atlantis=true` work. Repeat the flag or separate selectors with commas.</dd>
+
+  <dt>`--tag`, `--tags` <em>(optional)</em></dt>
+  <dd>Match any specified tag in the deployment's merged `metadata.tags`. Repeat the flag or pass comma-separated tag names. When you also specify labels, both filters must match.</dd>
 
   <dt>`--affected-only` <em>(optional)</em></dt>
   <dd>Generate Atlantis projects only for the Atmos components changed<br/>between two Git commits.</dd>
@@ -117,10 +119,10 @@ Refer to [Atlantis Integration](/cli/configuration/integrations/atlantis) for mo
 
 <TryExample example="demo-atlantis">
 
-Generate an Atlantis repository configuration from the included project and configuration templates. No Atlantis server is needed for generation.
+Generate the Atlantis projects `demo-hello` and `qa-hello` for the same Terraform component deployed in two stacks. Open `atlantis.yaml` to see the plan and apply commands for each one.
 
 ```shell
-atmos atlantis generate repo-config --config-template config-1 --project-template project-1
+atmos atlantis generate repo-config
 ```
 
 </TryExample>

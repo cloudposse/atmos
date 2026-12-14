@@ -423,6 +423,58 @@ the input step returns its configured default. Read the result's `.value`,
 `.metadata`, or `.outputs` to pass data to subsequent operations. The step library
 also includes container operations, HTTP requests, archives, and formatted output.
 
+## Run a lifecycle command on a computed stack
+
+In a standalone Starlark script, `stack.new(name, config = {...})` captures
+an Atmos manifest. Its `name` comes from the first argument. The optional
+`vars` keyword supplies the manifest's top-level variables.
+
+```python
+#!/usr/bin/env atmos
+prod = stack.new("prod", config = {
+    "components": {"terraform": {"network": {"metadata": {"component": "vpc"}}}},
+})
+
+def main(args, flags):
+    operations = {"plan": prod.plan, "apply": prod.deploy}
+    operation = operations.get(args["operation"])
+    if operation == None:
+        fail("Expected plan or apply")
+    return operation(flags = {"component": "network"})
+
+cli.command(run = main, args = [cli.arg("operation")])
+```
+
+Save the example as `storefront` in a project with a `vpc` component.
+Run `./storefront plan` after making the script executable. The stack handle
+exposes `plan`, `test`, `deploy`, and `destroy`. Each accepts a `flags`
+dictionary and supplies its own stack selector. The example defines `apply`
+as an alias for `deploy`.
+
+To select the same component by name, call
+`atmos.stack("plan", flags = {"stack": "prod", "component": "network"})`.
+With raw arguments, use
+`atmos.run(["--no-color", "stack", "plan", "--stack=prod", "--component=network"])`.
+The equals sign supplies the component name. A bare `--component` opens the picker.
+Bound methods also accept the lifecycle CLI's `tags` and `labels` filters.
+Pass `flags = {"dry-run": True}` to preview the selected child commands.
+Tasks started by the run handler with `steps.parallel` can call the same methods.
+
+A computed declaration takes precedence over a project stack with the same logical
+name for this invocation. Other project stacks can still supply imports and
+dependencies. In the callback, `describe component`, `describe stacks`,
+`list instances`, and `stack get` read the same inventory as the lifecycle runner.
+For example, to check which Terraform component the plan will use:
+
+```python
+network = atmos.describe("component", "network", flags = {"stack": prod.name}).data
+print(network["metadata"]["component"])  # vpc
+```
+
+Ordinary CLI invocations discover stacks from project manifests. To compare
+revisions with `describe affected` or a lifecycle command's `--affected` flag,
+define the stacks in version-controlled manifests.
+
 ## Continue building
 
 Read the [command declaration reference](/steps/type/script#declaring-a-standalone-command)

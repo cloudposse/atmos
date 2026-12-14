@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"reflect"
 )
 
 // ProvenanceType represents the type of provenance entry.
@@ -47,6 +48,12 @@ type ProvenanceEntry struct {
 
 	// Depth is the inheritance depth (0=parent stack, 1=direct import, 2+=nested imports).
 	Depth int
+
+	// ListLength records the number of elements before list merging changes their indices.
+	ListLength int `json:"-" yaml:"-"`
+
+	// ValueKind distinguishes containers when replaying positional merge precedence.
+	ValueKind reflect.Kind `json:"-" yaml:"-"`
 }
 
 // ProvenanceEntryParams contains parameters for creating a provenance entry.
@@ -61,14 +68,22 @@ type ProvenanceEntryParams struct {
 
 // NewProvenanceEntry creates a new provenance entry.
 func NewProvenanceEntry(params ProvenanceEntryParams) *ProvenanceEntry {
+	list, _ := params.Value.([]any)
 	return &ProvenanceEntry{
-		File:      params.File,
-		Line:      params.Line,
-		Column:    params.Column,
-		Type:      params.Type,
-		ValueHash: hashValue(params.Value),
-		Depth:     params.Depth,
+		ListLength: len(list),
+		ValueKind:  reflect.ValueOf(params.Value).Kind(),
+		File:       params.File,
+		Line:       params.Line,
+		Column:     params.Column,
+		Type:       params.Type,
+		ValueHash:  hashValue(params.Value),
+		Depth:      params.Depth,
 	}
+}
+
+// MatchesValue reports whether this entry records the supplied authored value.
+func (p *ProvenanceEntry) MatchesValue(value any) bool {
+	return p != nil && p.ValueHash == hashValue(value)
 }
 
 // String returns a human-readable representation of the provenance entry.
@@ -96,7 +111,7 @@ func (p *ProvenanceEntry) Equals(other *ProvenanceEntry) bool {
 		p.Column == other.Column &&
 		p.Type == other.Type &&
 		p.ValueHash == other.ValueHash &&
-		p.Depth == other.Depth
+		p.Depth == other.Depth && p.ListLength == other.ListLength && p.ValueKind == other.ValueKind
 }
 
 // Clone creates a deep copy of the provenance entry.
@@ -105,14 +120,8 @@ func (p *ProvenanceEntry) Clone() *ProvenanceEntry {
 		return nil
 	}
 
-	return &ProvenanceEntry{
-		File:      p.File,
-		Line:      p.Line,
-		Column:    p.Column,
-		Type:      p.Type,
-		ValueHash: p.ValueHash,
-		Depth:     p.Depth,
-	}
+	clone := *p
+	return &clone
 }
 
 // IsValid checks if the provenance entry has valid data.

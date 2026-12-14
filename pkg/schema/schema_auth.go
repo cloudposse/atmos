@@ -19,6 +19,10 @@ type AuthConfig struct {
 	// RealmSource indicates how the realm was resolved (env/config/config-path/default).
 	// This is set during config loading and is not user-configurable.
 	RealmSource string `yaml:"-" json:"-" mapstructure:"-"`
+	// Edition is the project's edition pin (the top-level `edition` setting), copied here during
+	// config loading so the auth manager can select edition-gated behavior. It is not
+	// user-configurable under `auth`. Empty means unpinned.
+	Edition string `yaml:"-" json:"-" mapstructure:"-"`
 }
 
 // KeyringConfig defines keyring backend configuration for credential storage.

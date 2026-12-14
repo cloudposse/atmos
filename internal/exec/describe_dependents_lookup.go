@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -136,7 +134,7 @@ func scanComponentForDependents(p *scanComponentParams) ([]schema.Dependent, err
 	}
 
 	var stackComponentVars schema.Context
-	if err := mapstructure.Decode(stackComponentVarsSection, &stackComponentVars); err != nil {
+	if err := decodeDependencyContext(stackComponentVarsSection, &stackComponentVars); err != nil {
 		return nil, fmt.Errorf("decode vars for component %q in stack %q: %w", p.StackComponentName, p.StackName, err)
 	}
 
@@ -274,12 +272,7 @@ func buildDependentEntry(atmosConfig *schema.AtmosConfiguration, args *DescribeD
 			},
 		}
 
-		if spaceliftStackName, err := BuildSpaceliftStackNameFromComponentConfig(atmosConfig, configAndStacksInfo); err == nil {
-			dependent.SpaceliftStack = spaceliftStackName
-		}
-		if atlantisProjectName, err := BuildAtlantisProjectNameFromComponentConfig(atmosConfig, configAndStacksInfo); err == nil {
-			dependent.AtlantisProject = atlantisProjectName
-		}
+		terraformNames.SetDependent(atmosConfig, &configAndStacksInfo, &dependent)
 	}
 
 	if args.IncludeSettings {

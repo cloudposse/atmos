@@ -173,6 +173,7 @@ func (d *DescribeComponentExec) ExecuteDescribeComponentCmd(describeComponentPar
 	// journaled in pkg/edition): only the sections a stack manifest can define.
 	// "full" restores every computed internal field. Queries always run against
 	// the full section so existing yq expressions keep working.
+	provenanceSection := componentSection
 	if query == "" && describeComponentFilter(&atmosConfig) == describeComponentFilterSchema {
 		componentSection = FilterComputedFields(componentSection)
 	}
@@ -194,7 +195,7 @@ func (d *DescribeComponentExec) ExecuteDescribeComponentCmd(describeComponentPar
 		if !ok {
 			return fmt.Errorf("%w: provenance rendering requires a map, got %T", errUtils.ErrInvalidComponent, res)
 		}
-		if err = d.renderProvenance(resMap, mergeContext, &atmosConfig, stackFile, file); err != nil {
+		if err = d.renderProvenance(resMap, provenanceSection, mergeContext, &atmosConfig, stackFile, file); err != nil {
 			return err
 		}
 		PrintErrorModeSummary(describeComponentParams.ErrorMode, collector)
@@ -334,13 +335,12 @@ func writeOutputToFile(file string, output string) error {
 
 // renderProvenance renders component configuration with provenance tracking.
 func (d *DescribeComponentExec) renderProvenance(
-	res map[string]any,
+	res, componentSection map[string]any,
 	mergeContext *m.MergeContext,
 	atmosConfig *schema.AtmosConfiguration,
-	stackFile string,
-	file string,
+	stackFile, file string,
 ) error {
-	output := p.RenderInlineProvenanceWithStackFile(res, mergeContext, atmosConfig, stackFile)
+	output := p.RenderComponentProvenance(res, mergeContext, atmosConfig, stackFile, componentSection)
 
 	// Write to file if specified, otherwise print to stdout
 	if file != "" {

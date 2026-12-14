@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cloudposse/atmos/pkg/component/configuration"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -89,6 +90,28 @@ func TestAffectedConfigurationRevisions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAffectedConfigurationOutputBindings(t *testing.T) {
+	config := &schema.AtmosConfiguration{}
+	comparison := affectedInventoryConfig(config)
+	require.False(t, config.CompareComponentOutputs, "ordinary resolution must keep loading outputs")
+
+	// An unprovisioned dependency can be compared across revisions with no backend.
+	ref := yamlsource.Source{Tag: "!terraform.state", Argument: "network .cidr", ComponentOutput: true}
+	bound, err := processCustomTagsWithContext(comparison, ref.Encode(), "dev", nil, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, ref.Encode(), bound)
+	ref.Argument = "network .subnet"
+	renamed, err := processCustomTagsWithContext(comparison, ref.Encode(), "dev", nil, nil, nil)
+	require.NoError(t, err)
+	require.False(t, deepEqualValues(bound, renamed), "changing the output name must affect the consumer")
+
+	// An authored state lookup in the same inventory is still evaluated. Its invalid
+	// arguments produce a diagnostic without contacting any backend.
+	authored := yamlsource.Source{Tag: "!terraform.state"}
+	_, err = processCustomTagsWithContext(comparison, authored.Encode(), "dev", nil, nil, nil)
+	require.Error(t, err)
 }
 
 func TestAffectedConfigurationForkErrors(t *testing.T) {
@@ -399,4 +422,245 @@ func TestAffectedPolicyInventoryUsesARevisionSession(t *testing.T) {
 
 	_, err = affectedPolicyConfig(config, headRoot, baseRoot)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestAffectedLegacyDependentsWithOutputBoundStage(t *testing.T) {
+	t.Parallel()
+	// The comparison inventory retains the adapter's stage binding instead of reading state.
+	stage := yamlsource.Source{Tag: "!terraform.state", Argument: "env .stage", ComponentOutput: true}.Encode()
+	component := func(stage string, dep map[string]any) map[string]any {
+		return map[string]any{
+			"vars":     map[string]any{"stage": stage, "tenant": "acme"},
+			"settings": map[string]any{"depends_on": []any{dep}},
+		}
+	}
+	components := map[string]any{
+		"vpc":          component(stage+"-prod", map[string]any{"component": "implicit", "stage": "dev"}),
+		"explicit":     component("prod", map[string]any{"component": "vpc", "stage": "dev"}),
+		"implicit":     component("dev", map[string]any{"component": "vpc"}),
+		"other-tenant": component("dev", map[string]any{"component": "vpc", "tenant": "other"}),
+		"other-stack":  component("dev", map[string]any{"component": "vpc", "stack": "other"}),
+	}
+	stacks := map[string]any{"dev": map[string]any{"components": map[string]any{"terraform": components}}}
+	idx, err := buildDependencyIndexWithError(stacks)
+	require.NoError(t, err)
+	a := schema.Affected{Stack: "dev", Component: "vpc", ComponentType: "terraform"}
+	err = addDependentsToAffectedItem(&schema.AtmosConfiguration{}, &a, &dependentsOptions{stacks: stacks, depIdx: idx, directDependents: make(map[ComponentStack][]schema.Dependent)})
+	require.NoError(t, err)
+	names := make([]string, 0, len(a.Dependents))
+	for _, dep := range a.Dependents {
+		names = append(names, dep.Component)
+		if dep.Component == "implicit" {
+			require.Len(t, dep.Dependents, 1)
+			require.Equal(t, "vpc", dep.Dependents[0].Component)
+			require.Empty(t, dep.Dependents[0].Dependents)
+		}
+	}
+	require.ElementsMatch(t, []string{"explicit", "implicit"}, names)
+}
+
+func TestMatchContextFieldWithEmbeddedOutput(t *testing.T) {
+	t.Parallel()
+	output := yamlsource.Source{Tag: "!terraform.state", Argument: "env .namespace", ComponentOutput: true}.Encode()
+	ordinary := yamlsource.Source{Tag: "!terraform.state", Argument: "env .namespace"}.Encode()
+	nested := yamlsource.Source{Tag: "!template", Argument: output}.Encode()
+	for _, value := range []string{output, "prefix-" + output, ordinary + output + "-prod", nested + "-prod"} {
+		require.True(t, matchContextField("blue-prod", value, ""))
+		require.True(t, matchContextField(value, "blue-prod", ""))
+		require.True(t, matchContextField("", "blue-prod", value))
+	}
+	require.False(t, matchContextField("blue-prod", ordinary+"-prod", ""))
+	require.False(t, matchContextField("blue-prod", "green-prod", ""))
+}
+
+func TestAffectedCachesDirectDependentsAcrossPaths(t *testing.T) {
+	t.Parallel()
+	component := func(dependencies ...string) map[string]any {
+		deps := make([]any, 0, len(dependencies))
+		for _, name := range dependencies {
+			deps = append(deps, map[string]any{"component": name})
+		}
+		return map[string]any{"vars": map[string]any{}, "settings": map[string]any{"depends_on": deps}}
+	}
+	components := map[string]any{
+		"root": component(), "left": component("root", "shared"), "right": component("root"),
+		"shared": component("left", "right"), "leaf": component("shared"),
+	}
+	stacks := map[string]any{"dev": map[string]any{"components": map[string]any{"terraform": components}}}
+	index, err := buildDependencyIndexWithError(stacks)
+	require.NoError(t, err)
+	opts := &dependentsOptions{stacks: stacks, depIdx: index, directDependents: make(map[ComponentStack][]schema.Dependent)}
+	a := schema.Affected{Stack: "dev", Component: "root", ComponentType: "terraform"}
+	config := &schema.AtmosConfiguration{}
+	require.NoError(t, addDependentsToAffectedItem(config, &a, opts))
+	require.Len(t, opts.directDependents, len(components))
+	require.Len(t, a.Dependents, 2)
+	for _, branch := range a.Dependents {
+		require.Len(t, branch.Dependents, 1)
+		shared := branch.Dependents[0]
+		require.Equal(t, "shared", shared.Component)
+		require.Len(t, shared.Dependents, 2)
+		for _, child := range shared.Dependents {
+			if branch.Component == "right" && child.Component == "left" {
+				require.Len(t, child.Dependents, 1)
+				require.Equal(t, "shared", child.Dependents[0].Component)
+			} else {
+				require.Empty(t, child.Dependents)
+			}
+		}
+	}
+	// A second lookup must use the unexpanded edges saved for this inventory.
+	delete(index, "shared")
+	direct, err := describeDependentsFor(config, "shared", "dev", opts)
+	require.NoError(t, err)
+	require.Len(t, direct, 2)
+	for _, dep := range direct {
+		require.Empty(t, dep.Dependents)
+	}
+}
+
+func TestAffectedSpaceliftAdminStackScansUnrelatedAttributes(t *testing.T) {
+	t.Parallel()
+
+	output := yamlsource.Source{Tag: "!terraform.state", Argument: "producer .attrs", ComponentOutput: true}.Encode()
+	for _, tc := range []struct {
+		name       string
+		attributes any
+		wantError  bool
+	}{
+		{name: "output binding", attributes: output},
+		{name: "concrete list", attributes: []any{"blue", "green"}},
+		{name: "invalid concrete scalar", attributes: "blue", wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			config := &schema.AtmosConfiguration{}
+			config.Stacks.NamePattern = "{stage}"
+			vars := map[string]any{"attributes": tc.attributes}
+			components := map[string]any{
+				"unrelated": map[string]any{"vars": vars},
+				"producer":  map[string]any{},
+				"admin": map[string]any{
+					"vars":     map[string]any{"stage": "dev"},
+					"settings": map[string]any{"spacelift": map[string]any{"workspace_enabled": true}},
+				},
+			}
+			stacks := map[string]any{"dev": map[string]any{"components": map[string]any{"terraform": components}}}
+			settings := map[string]any{"spacelift": map[string]any{
+				"admin_stack_selector": map[string]any{"component": "admin", "stage": "dev"},
+			}}
+			var affected []schema.Affected
+			_, err := addAffectedSpaceliftAdminStack(config, &affected, &settings, &stacks, "dev", "workload", &schema.ConfigAndStacksInfo{}, false)
+			require.Equal(t, tc.attributes, vars["attributes"])
+			if tc.wantError {
+				require.ErrorContains(t, err, "attributes")
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, affected, 1)
+			require.Equal(t, "admin", affected[0].Component)
+			require.Equal(t, "dev", affected[0].Stack)
+		})
+	}
+}
+
+func TestAffectedSpaceliftAdminStackWithOutputBoundContext(t *testing.T) {
+	t.Parallel()
+	output := yamlsource.Source{Tag: "!terraform.state", Argument: "producer .stage", ComponentOutput: true}.Encode()
+	ordinary := yamlsource.Source{Tag: "!env", Argument: "STAGE"}.Encode()
+	for _, tc := range []struct {
+		name, component, tenant, stage string
+		wantAdmin                      bool
+	}{
+		{"symbolic stage", "admin", "acme", output, true},
+		{"concrete match", "admin", "acme", "dev", true},
+		{"concrete mismatch", "admin", "acme", "prod", false},
+		{"unrelated component", "other", "acme", output, false},
+		{"known tenant mismatch", "admin", "other", output, false},
+		{"non-output source", "admin", "acme", ordinary, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			config := &schema.AtmosConfiguration{Stacks: schema.Stacks{NamePattern: "{tenant}-{stage}"}}
+			settings := map[string]any{"spacelift": map[string]any{
+				"admin_stack_selector": map[string]any{"component": "admin", "tenant": "acme", "stage": "dev"},
+			}}
+			admin := map[string]any{
+				"vars":     map[string]any{"tenant": tc.tenant, "stage": tc.stage},
+				"settings": map[string]any{"spacelift": map[string]any{"workspace_enabled": true}},
+			}
+			stacks := map[string]any{"deployment": map[string]any{
+				"components": map[string]any{"terraform": map[string]any{tc.component: admin}},
+			}}
+			var affected []schema.Affected
+			_, err := addAffectedSpaceliftAdminStack(config, &affected, &settings, &stacks, "dev", "workload", &schema.ConfigAndStacksInfo{}, false)
+			require.NoError(t, err)
+			if !tc.wantAdmin {
+				require.Empty(t, affected)
+				return
+			}
+			require.Len(t, affected, 1)
+			require.Equal(t, "admin", affected[0].Component)
+			require.Equal(t, "deployment", affected[0].Stack)
+		})
+	}
+}
+
+func TestSpaceliftAdminCandidateOrder(t *testing.T) {
+	t.Parallel()
+
+	output := yamlsource.Source{Tag: "!terraform.state", Argument: "producer .stage", ComponentOutput: true}.Encode()
+	enabled := map[string]any{"spacelift": map[string]any{"workspace_enabled": true}}
+	disabled := map[string]any{"spacelift": map[string]any{"workspace_enabled": false}}
+	for _, tc := range []struct {
+		name      string
+		stage     string
+		settings  map[string]any
+		wantError bool
+	}{
+		{"missing settings", output, nil, false},
+		{"missing Spacelift", output, map[string]any{}, false},
+		{"disabled possible match", output, disabled, false},
+		{"disabled definite match", "dev", disabled, true},
+	} {
+		for _, order := range [][]string{{"candidate", "valid"}, {"valid", "candidate"}} {
+			t.Run(tc.name+"/"+order[0]+" first", func(t *testing.T) {
+				t.Parallel()
+
+				config := &schema.AtmosConfiguration{Stacks: schema.Stacks{NamePattern: "{tenant}-{stage}"}}
+				selector := spaceliftAdminSelector{
+					config: config, info: &schema.ConfigAndStacksInfo{},
+					context: schema.Context{Component: "admin", Tenant: "acme", Stage: "dev"},
+					prefix:  "acme-dev",
+				}
+				inventory := func(yield func(string, any) bool) {
+					for _, stack := range order {
+						stage, workspace := "dev", enabled
+						if stack == "candidate" {
+							stage, workspace = tc.stage, tc.settings
+						}
+						admin := map[string]any{"vars": map[string]any{"tenant": "acme", "stage": stage}}
+						if workspace != nil {
+							admin["settings"] = workspace
+						}
+						components := map[string]any{"terraform": map[string]any{"admin": admin}}
+						if !yield(stack, map[string]any{"components": components}) {
+							return
+						}
+					}
+				}
+				var affected []schema.Affected
+				err := selector.appendMatches(inventory, &affected, false)
+				if tc.wantError {
+					require.ErrorContains(t, err, "Spacelift workspace disabled")
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, affected, 1)
+				require.Equal(t, "admin", affected[0].Component)
+				require.Equal(t, "valid", affected[0].Stack)
+			})
+		}
+	}
 }

@@ -633,19 +633,7 @@ func vendorPullWorkflowSandbox(t *testing.T, srcDir string) string {
 // TestVendorPullTripleSlashNormalization tests end-to-end triple-slash URI normalization.
 // This complements the unit tests with integration-level verification.
 func TestVendorPullTripleSlashNormalization(t *testing.T) {
-	// Check for GitHub access with rate limit check.
-	rateLimits := tests.RequireGitHubAccess(t)
-	if rateLimits != nil && rateLimits.Remaining < 10 {
-		t.Skipf("Insufficient GitHub API requests remaining (%d). Test may require ~10 requests.", rateLimits.Remaining)
-	}
-
-	// Use t.Setenv for automatic cleanup.
-	t.Setenv("ATMOS_LOGS_LEVEL", "Debug")
-
-	// Change to test directory.
-	testDir := "../../tests/fixtures/scenarios/vendor-triple-slash"
-	t.Chdir(testDir)
-	t.Cleanup(func() { _ = os.Remove("vendor.lock.yaml") })
+	fixture := newTripleSlashFixture(t)
 
 	// Set up command with global flags.
 	cmd := newTestCommandWithGlobalFlags("pull")
@@ -660,28 +648,7 @@ func TestVendorPullTripleSlashNormalization(t *testing.T) {
 	err := ExecuteVendorPullCommand(cmd, []string{})
 	require.NoError(t, err, "Vendor pull command with triple-slash URI should execute without error")
 
-	// Verify target directory was created.
-	targetDir := filepath.Join("components", "terraform", "s3-bucket")
-	assert.DirExists(t, targetDir, "Target directory should be created")
-
-	// Verify expected files were pulled.
-	expectedFiles := []string{
-		filepath.Join(targetDir, "main.tf"),
-		filepath.Join(targetDir, "outputs.tf"),
-		filepath.Join(targetDir, "variables.tf"),
-		filepath.Join(targetDir, "versions.tf"),
-		filepath.Join(targetDir, "README.md"),
-		filepath.Join(targetDir, "LICENSE"),
-	}
-
-	for _, file := range expectedFiles {
-		assert.FileExists(t, file, "File should be pulled from repository: %s", file)
-	}
-
-	// Clean up.
-	t.Cleanup(func() {
-		os.RemoveAll(targetDir)
-	})
+	fixture.assertVendoredFiles(t)
 }
 
 // TestVendorPullDirectoryVendorBasePathEarlierEdition verifies the earlier-edition anchor when

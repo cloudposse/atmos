@@ -14,6 +14,7 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	"github.com/cloudposse/atmos/pkg/store"
 	_ "github.com/cloudposse/atmos/pkg/store/providers" // Register the built-in store backends.
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -79,7 +80,7 @@ func resolveStackGlobMatches(atmosConfig *schema.AtmosConfiguration, p string) (
 				WithContext("stacks_base_path", atmosConfig.StacksBaseAbsolutePath).
 				Err()
 		}
-		allMatches = append(allMatches, matches...)
+		allMatches = append(allMatches, manifest.FilterStackPaths(matches)...)
 	}
 
 	return allMatches, nil
@@ -189,11 +190,11 @@ func FindAllStackConfigsInPaths(
 }
 
 func checkConfig(atmosConfig *schema.AtmosConfiguration, isProcessStack bool) error {
-	if isProcessStack && len(atmosConfig.Stacks.BasePath) < 1 && !atmosConfig.HasComponentDiscovery() {
+	if isProcessStack && len(atmosConfig.Stacks.BasePath) < 1 && !atmosConfig.HasComponentDiscovery() && len(atmosConfig.ScriptStacks) == 0 {
 		return errUtils.ErrStackBasePathMissing
 	}
 
-	if isProcessStack && len(atmosConfig.Stacks.IncludedPaths) < 1 && !atmosConfig.HasComponentDiscovery() {
+	if isProcessStack && len(atmosConfig.Stacks.IncludedPaths) < 1 && !atmosConfig.HasComponentDiscovery() && len(atmosConfig.ScriptStacks) == 0 {
 		return errUtils.ErrStackIncludedPathsMissing
 	}
 

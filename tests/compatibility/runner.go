@@ -153,9 +153,10 @@ func (r *runner) prepare(c testCase, sandbox, endpoint string) (string, testCase
 			settings[key] = value
 		}
 	}
+	// Keep stack selection independent from the delimiters that each probe tests.
 	config := map[string]any{
 		"base_path": "./", "components": map[string]any{"terraform": map[string]any{"base_path": "components/terraform"}},
-		"stacks":    map[string]any{"base_path": "stacks", "included_paths": []string{"dev"}, "name_template": "{{ .vars.stage }}"},
+		"stacks":    map[string]any{"base_path": "stacks", "included_paths": []string{"dev"}, "name_pattern": "{stage}"},
 		"templates": map[string]any{"settings": settings}, "logs": map[string]any{"level": "Info"},
 	}
 	if err := writeJSON(filepath.Join(work, "atmos.yaml"), config); err != nil {

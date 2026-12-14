@@ -90,7 +90,7 @@ const (
 
 var argumentLexer = lexer.MustSimple([]lexer.SimpleRule{
 	{Name: tokenWhitespace, Pattern: `\s+`},
-	{Name: tokenQuoted, Pattern: `"(?:[^"\r\n]|"")*"|'(?:[^'\r\n]|'')*'`},
+	{Name: tokenQuoted, Pattern: `"(?:[^"]|"")*"|'(?:[^']|'')*'`},
 	{Name: tokenPipe, Pattern: `\|`},
 	{Name: tokenText, Pattern: `[^\s|]+`},
 })

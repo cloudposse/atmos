@@ -50,7 +50,7 @@ func TerraformPreHook(atmosConfig *schema.AtmosConfiguration, stackInfo *schema.
 		return nil
 	}
 
-	authConfig, err := decodeAuthConfigFromStack(stackInfo)
+	authConfig, err := componentAuthConfigFromStack(atmosConfig, stackInfo)
 	if err != nil {
 		return err
 	}
@@ -77,6 +77,17 @@ func TerraformPreHook(atmosConfig *schema.AtmosConfiguration, stackInfo *schema.
 		return err
 	}
 	return nil
+}
+
+// componentAuthConfigFromStack decodes the component auth section and restores the runtime
+// metadata that its map form cannot carry.
+func componentAuthConfigFromStack(atmosConfig *schema.AtmosConfiguration, stackInfo *schema.ConfigAndStacksInfo) (schema.AuthConfig, error) {
+	authConfig, err := decodeAuthConfigFromStack(stackInfo)
+	if err != nil {
+		return schema.AuthConfig{}, err
+	}
+	RestoreComponentAuthMetadata(&authConfig, atmosConfig)
+	return authConfig, nil
 }
 
 func decodeAuthConfigFromStack(stackInfo *schema.ConfigAndStacksInfo) (schema.AuthConfig, error) {

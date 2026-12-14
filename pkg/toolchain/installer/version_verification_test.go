@@ -53,7 +53,7 @@ func TestVerificationUsesDownloadedVersion(t *testing.T) {
 			if operation == "lock" {
 				require.NoError(t, installer.LockTool(tool, "1.0.0"))
 			} else {
-				binary, err := installer.installFromTool(tool, "1.0.0")
+				binary, err := installer.installFromTool(t.Context(), tool, "1.0.0")
 				require.NoError(t, err)
 				assert.FileExists(t, binary)
 				assert.Contains(t, binary, filepath.Join("example", "tool", "1.0.0"))

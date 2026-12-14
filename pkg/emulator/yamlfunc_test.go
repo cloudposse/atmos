@@ -134,3 +134,24 @@ func TestResolveYAMLFunc_DispatchesToResolver(t *testing.T) {
 	assert.Equal(t, "aws", gotRef)
 	assert.Equal(t, "dev", gotStack)
 }
+
+func TestValueForKey_EndpointSchemeFollowsTarget(t *testing.T) {
+	k8s := &Endpoint{Target: TargetKubernetes, Host: "localhost", Ports: map[int]int{6443: 45443}}
+	plain := &Endpoint{Target: TargetAWS, Host: "localhost", Ports: map[int]int{4566: 54321}}
+
+	for _, key := range []string{"endpoint", "url"} {
+		// The Kubernetes API server accepts TLS only.
+		got, err := valueForKey(k8s, &Profile{}, "k3s", "dev", key)
+		require.NoError(t, err)
+		assert.Equal(t, "https://127.0.0.1:45443", got, "key %q", key)
+
+		// Every other target keeps plain HTTP.
+		got, err = valueForKey(plain, &Profile{}, "aws", "dev", key)
+		require.NoError(t, err)
+		assert.Equal(t, "http://127.0.0.1:54321", got, "key %q", key)
+	}
+
+	assert.Equal(t, "https", k8s.Scheme())
+	assert.Equal(t, "http", plain.Scheme())
+	assert.Empty(t, (&Endpoint{Target: TargetKubernetes}).BaseURL())
+}

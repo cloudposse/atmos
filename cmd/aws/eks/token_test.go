@@ -1,9 +1,11 @@
 package eks
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -21,15 +23,24 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-// initTestIO initializes the IO context for tests that call data.Write().
-func initTestIO(t *testing.T) {
+type tokenTestStreams struct {
+	stdout bytes.Buffer
+}
+
+func (s *tokenTestStreams) Input() io.Reader     { return os.Stdin }
+func (s *tokenTestStreams) Output() io.Writer    { return &s.stdout }
+func (s *tokenTestStreams) Error() io.Writer     { return os.Stderr }
+func (s *tokenTestStreams) RawOutput() io.Writer { return &s.stdout }
+func (s *tokenTestStreams) RawError() io.Writer  { return os.Stderr }
+
+func captureTokenOutput(t *testing.T) *bytes.Buffer {
 	t.Helper()
-	ioCtx, err := iolib.NewContext()
-	if err != nil {
-		t.Fatalf("failed to create IO context: %v", err)
-	}
+	streams := &tokenTestStreams{}
+	ioCtx, err := iolib.NewContext(iolib.WithStreams(streams))
+	require.NoError(t, err)
 	data.InitWriter(ioCtx)
-	t.Cleanup(func() { data.Reset() })
+	t.Cleanup(data.Reset)
+	return &streams.stdout
 }
 
 // newTestTokenCmd creates a fresh cobra.Command with token flags for testing.
@@ -379,7 +390,7 @@ func TestExecuteTokenCommand_TokenGenerationFailure(t *testing.T) {
 }
 
 func TestExecuteTokenCommand_Success(t *testing.T) {
-	initTestIO(t)
+	output := captureTokenOutput(t)
 
 	origInitConfig := initCliConfigFn
 	origAuth := authenticateForTokenFn
@@ -410,34 +421,16 @@ func TestExecuteTokenCommand_Success(t *testing.T) {
 		return expectedToken, expectedExpiry, nil
 	}
 
-	// Capture stdout by redirecting data.Write output.
-	// The function calls data.Write which writes to stdout.
-	// We verify the ExecCredential structure via the mocked token instead.
 	cmd := newTestTokenCmd()
 	_ = cmd.Flags().Set("cluster-name", "my-cluster")
 	_ = cmd.Flags().Set("region", "us-east-2")
 	_ = cmd.Flags().Set("identity", "dev-admin")
 
-	// Redirect stdout to capture output.
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-
 	err := executeTokenCommand(cmd, []string{})
-
-	// Restore stdout and read output.
-	w.Close()
-	os.Stdout = oldStdout
-
 	require.NoError(t, err)
 
-	buf := make([]byte, 4096)
-	n, _ := r.Read(buf)
-	output := string(buf[:n])
-
-	// Parse the JSON output.
 	var cred execCredential
-	require.NoError(t, json.Unmarshal([]byte(output), &cred))
+	require.NoError(t, json.Unmarshal(output.Bytes(), &cred))
 	assert.Equal(t, execCredentialAPIVersion, cred.APIVersion)
 	assert.Equal(t, "ExecCredential", cred.Kind)
 	assert.Equal(t, expectedToken, cred.Status.Token)
@@ -448,7 +441,7 @@ func TestExecuteTokenCommand_Success(t *testing.T) {
 }
 
 func TestExecuteTokenCommand_IdentityFromEnvVar(t *testing.T) {
-	initTestIO(t)
+	captureTokenOutput(t)
 
 	origInitConfig := initCliConfigFn
 	origAuth := authenticateForTokenFn
@@ -478,20 +471,12 @@ func TestExecuteTokenCommand_IdentityFromEnvVar(t *testing.T) {
 		return "token", time.Now().Add(15 * time.Minute), nil
 	}
 
-	// Redirect stdout.
-	oldStdout := os.Stdout
-	_, w, _ := os.Pipe()
-	os.Stdout = w
-
 	cmd := newTestTokenCmd()
 	_ = cmd.Flags().Set("cluster-name", "my-cluster")
 	_ = cmd.Flags().Set("region", "us-east-2")
 	// identity flag NOT set — should fall back to ATMOS_IDENTITY env var.
 
 	err := executeTokenCommand(cmd, []string{})
-	w.Close()
-	os.Stdout = oldStdout
-
 	require.NoError(t, err)
 	assert.Equal(t, "env-identity", capturedIdentity)
 }
