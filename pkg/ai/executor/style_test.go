@@ -81,8 +81,8 @@ func TestResponseStyle_ToolSystemPrompt(t *testing.T) {
 	assert.Contains(t, toolSystemPrompt, "Prefer specific tools over generic ones", "the tool guidance is kept")
 }
 
-func TestWithResponseStyle(t *testing.T) {
-	got := withResponseStyle("hello")
+func TestWithSystemGuidance(t *testing.T) {
+	got := withSystemGuidance(responseStylePrompt, "hello")
 
 	assert.True(t, len(got) > len("hello"))
 	assert.Equal(t, "hello", got[len(got)-len("hello"):])

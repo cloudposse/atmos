@@ -116,10 +116,9 @@ func CreateAndAuthenticateManagerWithEnvOverrides(envOverrides map[string]string
 // atmos.yaml / .atmos.d/mcp.yaml) loads the map via Viper, which lowercases
 // all YAML map keys — so an authored `ATMOS_PROFILE: managers` reaches this
 // function as `atmos_profile: managers` and would otherwise be silently
-// dropped. See cloudposse/atmos#2349. The same Viper-lowercasing pitfall is
-// handled separately on the CLI-provider pass-through path by
-// pkg/mcp/client/mcpconfig.go:copyEnv; this function applies the equivalent
-// fix to the auth code path.
+// dropped. See cloudposse/atmos#2349. Config loading now keeps the spelling of
+// these keys, so the uppercase normalization here only matters for callers
+// that pass keys in another case.
 func filterAtmosOverrides(overrides map[string]string) map[string]string {
 	if len(overrides) == 0 {
 		return nil

@@ -515,7 +515,7 @@ func navigateListDown(current, total int) int {
 }
 
 // selectProvider handles the Enter key in provider selection view.
-func (m *ChatModel) selectProvider(configuredProviders []struct{ Name, Description string }) tea.Cmd {
+func (m *ChatModel) selectProvider(configuredProviders []providerChoice) tea.Cmd {
 	if m.selectedProviderIdx >= len(configuredProviders) {
 		return m.returnToChat()
 	}

@@ -97,8 +97,9 @@ func (m *ChatModel) restoreSkillFromSession(sess *session.Session) {
 // convertSessionMessages converts session messages to chat messages.
 func (m *ChatModel) convertSessionMessages(messages []*session.Message, sessionProvider string) {
 	for _, sessionMsg := range messages {
+		// Tag user and assistant messages with the session's provider, as addMessage does.
 		provider := ""
-		if sessionMsg.Role == roleAssistant {
+		if sessionMsg.Role != roleSystem {
 			provider = sessionProvider
 		}
 
@@ -308,26 +309,11 @@ func (m *ChatModel) renderFilteredSessionList(content *strings.Builder, styles *
 // getProviderBadge returns the badge and color for a provider.
 // Provider identity colors are a stable palette, independent of semantic status colors.
 func (m *ChatModel) getProviderBadge(provider string) (string, string) {
-	switch provider {
-	case "anthropic":
-		return "[Claude]", theme.ColorCyan
-	case "openai":
-		return "[GPT]", theme.ColorGreen
-	case "gemini":
-		return "[Gemini]", theme.ColorYellow
-	case "github":
-		return "[GitHub]", theme.ColorGray
-	case "grok":
-		return "[Grok]", theme.ColorPink
-	case "ollama":
-		return "[Ollama]", theme.ColorBlue
-	case "bedrock":
-		return "[Bedrock]", theme.ColorOrange
-	case "azureopenai":
-		return "[Azure]", theme.ColorBlue
-	default:
-		return "[AI]", "240"
+	meta, ok := providerCatalog[provider]
+	if !ok {
+		return "[AI]", defaultBadgeColor
 	}
+	return "[" + meta.Label + "]", meta.BadgeColor
 }
 
 // filterSessions filters sessions by the current provider filter.
@@ -347,44 +333,25 @@ func (m *ChatModel) filterSessions(sessions []*session.Session) []*session.Sessi
 
 // getFilterDisplayName returns the display name for a filter.
 func (m *ChatModel) getFilterDisplayName(filter string) string {
-	switch filter {
-	case filterAll:
+	if filter == filterAll {
 		return "All"
-	case "anthropic":
-		return "Claude"
-	case "openai":
-		return "GPT"
-	case "gemini":
-		return "Gemini"
-	case "github":
-		return "GitHub"
-	case "grok":
-		return "Grok"
-	case "ollama":
-		return "Ollama"
-	case "bedrock":
-		return "Bedrock"
-	case "azureopenai":
-		return "Azure"
-	default:
-		return filter
 	}
+	return providerMetaFor(filter).Label
 }
 
-// cycleFilter cycles to the next provider filter.
+// cycleFilter cycles to the next provider filter. The filters are derived from the
+// registered and configured providers, plus the providers of the listed sessions.
 func (m *ChatModel) cycleFilter() {
-	filters := []string{filterAll, "anthropic", "openai", "gemini", "github", "grok", "ollama", "bedrock", "azureopenai"}
+	filters := m.sessionFilters()
+	m.selectedSessionIndex = 0
 	for i, f := range filters {
 		if f == m.sessionFilter {
 			m.sessionFilter = filters[(i+1)%len(filters)]
-			// Reset selection when filter changes
-			m.selectedSessionIndex = 0
 			return
 		}
 	}
-	// Default to "all" if current filter not found
+	// Default to "all" if current filter not found.
 	m.sessionFilter = filterAll
-	m.selectedSessionIndex = 0
 }
 
 // deleteSession deletes the specified session.

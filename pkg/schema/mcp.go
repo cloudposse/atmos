@@ -46,7 +46,7 @@ func (r *MCPRoutingConfig) IsEnabled() bool {
 // MCPServerConfig represents an external MCP server configured in atmos.yaml
 // under mcp.servers. The core fields (command, args, env) follow the standard
 // MCP server configuration format used by Claude Code, Codex CLI, and Gemini CLI.
-// Atmos-specific extensions (description, auto_start, timeout, identity)
+// Atmos-specific extensions (description, timeout, identity, optional, cwd)
 // provide additional functionality.
 type MCPServerConfig struct {
 	// Standard MCP server fields (compatible with mcpServers JSON format).
@@ -59,8 +59,12 @@ type MCPServerConfig struct {
 
 	// Atmos-specific extensions.
 	Description string `yaml:"description,omitempty" json:"description,omitempty" mapstructure:"description"`
-	AutoStart   bool   `yaml:"auto_start,omitempty" json:"auto_start,omitempty" mapstructure:"auto_start"`
-	Timeout     string `yaml:"timeout,omitempty" json:"timeout,omitempty" mapstructure:"timeout"`
+	// AutoStart is deprecated and has no effect: Atmos starts external MCP servers when a
+	// command needs them. It is still accepted so existing configurations load.
+	AutoStart bool `yaml:"auto_start,omitempty" json:"auto_start,omitempty" mapstructure:"auto_start"`
+	// Timeout limits starting the server (launch, MCP handshake, tool listing) and each later
+	// request to it, such as a tool call or a ping. A duration such as "30s"; defaults to 30s.
+	Timeout string `yaml:"timeout,omitempty" json:"timeout,omitempty" mapstructure:"timeout"`
 	// Identity is the Atmos Auth identity (from the auth section) for credential injection.
 	Identity string `yaml:"identity,omitempty" json:"identity,omitempty" mapstructure:"identity"`
 	// Optional marks a server that may be absent in some consumer contexts. When true and the

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -247,6 +248,15 @@ func (t *BridgedTool) IsRestricted() bool {
 // ServerName returns the server name.
 func (t *BridgedTool) ServerName() string {
 	return t.serverName
+}
+
+// Timeout returns the server's configured request timeout, so the AI tool executor allows a
+// tool call as long as the server's own `timeout` setting does.
+func (t *BridgedTool) Timeout() time.Duration {
+	if t.session == nil {
+		return 0
+	}
+	return t.session.requestTimeout()
 }
 
 // OriginalName returns the tool name without the server prefix.

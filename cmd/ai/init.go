@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cloudposse/atmos/cmd/internal/commandtree"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
@@ -39,6 +40,10 @@ func initializeAIToolsAndExecutor(atmosConfig *schema.AtmosConfiguration, mcpSer
 
 	// Create tool registry.
 	registry := tools.NewRegistry()
+
+	// atmos_list_commands/atmos_command_help read the live command tree through this
+	// injected provider; without it both tools fail with ErrAICommandTreeNotConfigured.
+	commandtree.Install()
 
 	// Register all Atmos tools (components, stacks, validation, etc.).
 	// Pass nil for LSP manager as it's not initialized in the command layer.

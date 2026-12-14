@@ -42,6 +42,14 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 		return nil, err
 	}
 
+	// Import the project context only when requested.
+	if opts.IncludeContext {
+		if err := m.importContext(ctx, session.ID, checkpoint.Context); err != nil {
+			_ = m.storage.DeleteSession(ctx, session.ID)
+			return nil, err
+		}
+	}
+
 	session.MessageCount = len(checkpoint.Messages)
 	return session, nil
 }

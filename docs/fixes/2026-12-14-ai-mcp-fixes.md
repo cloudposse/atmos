@@ -1,0 +1,164 @@
+# Fix: AI and MCP commands, providers, chat and configuration now match their documentation
+
+**Date:** 2026-12-14
+
+## Summary
+
+Many `atmos ai`, `atmos mcp` and AI provider behaviors did not match their documentation or help text. Some
+settings were accepted but never read: per-server MCP `timeout`, Azure `api_version`, the claude-code `model`,
+`mcp add --transport` and `auto_start`. Some flags were ignored, such as `mcp status <name>`. Some commands
+reported success after a failure (`mcp test`, tool failures in `ai exec`). A few tools and prompts silently
+dropped content: ATMOS.md without tools, skill prompts in chat, and the command tree tools in `atmos ai`. This
+change makes the code do what the documentation says. Where the documentation described something that does not
+exist, the documentation is corrected instead.
+
+## Context
+
+- `atmos mcp start` required `ai.enabled`, although `mcp.enabled` is documented as the MCP server's own,
+  sufficient opt-in. Its help also named `ai.tools.enabled` as required and called the HTTP transport SSE; the
+  server uses Streamable HTTP.
+- The AI tool executor capped every tool call at 30 seconds, and the MCP client used fixed limits instead of the
+  per-server `timeout`.
+- `instructions.NewManager` joined an empty `file` setting onto the base path, so `ai.instructions.enabled: true`
+  without `file` read the project directory instead of `ATMOS.md`. Requests without tools never included ATMOS.md.
+- The provider `cache` block used plain booleans, so a block that set only one flag could not leave the other at
+  its documented default.
+- The MCP server builds its own chat-independent tool set (`#3886` permission and masking behavior is kept as is).
+  Nothing here weakens the permission checker, masking, consent or skill scoping.
+
+## Changes
+
+- MCP server (`cmd/mcp/server/start.go`, `cmd/mcp/server/markdown/atmos_mcp_start.md`): `atmos mcp start` no
+  longer requires `ai.enabled`; `mcp.enabled: true` is the only requirement, and the `ai.tools` permission
+  settings still apply. The help no longer lists `ai.enabled`/`ai.tools.enabled` as required and names the HTTP
+  transport Streamable HTTP. The comment about tool registration now says that registration stops at the first
+  error. Docs: `mcp/start.mdx`, `ai/mcp-server.mdx`, `ai/troubleshooting.mdx`.
+- Command tree tools (`cmd/internal/commandtree/`, `cmd/ai/init.go`): `atmos_list_commands` and
+  `atmos_command_help` now work in `atmos ai chat`, `ask` and `exec`. The command tree provider is installed there
+  as well as in `atmos mcp start`.
+- `execute_atmos_command` description (`pkg/ai/tools/atmos/execute_command.go`): it points the model to
+  `describe_affected`, the real tool name.
+- `atmos ai exec` exit codes (`cmd/ai/exec.go`): tool failures now exit with status 2 as documented. Other
+  failures exit with 1. The error unwraps to its cause.
+- `--ai` configuration hints (`pkg/ai/analyze/analyze.go`):
+  - The API key hints use each client's own variable name, so Grok now shows `XAI_API_KEY`. OpenRouter,
+    DeepSeek and Z.AI are included.
+  - The hints say that the key is read only through `api_key`.
+  - The docs no longer claim that `ATMOS_*_API_KEY` or bare provider variables are read on their own:
+    `global-flags.mdx`, `environment-variables.mdx`, `configuration/ai/index.mdx`, `ai/troubleshooting.mdx`.
+- Azure OpenAI (`pkg/schema/ai.go`, `pkg/ai/agent/azureopenai/client.go`): new provider setting `api_version`.
+  It is sent as the `api-version` query parameter and header. The default stays `2024-02-15-preview`. The schema
+  and the provider docs are updated.
+- Provider timeouts (docs only): providers have no timeout of their own; the docs now point to the global
+  `ai.timeout_seconds`.
+- Project instructions (`pkg/ai/instructions/memory.go`, `pkg/ai/executor/executor.go`): an empty
+  `ai.instructions.file` now means `ATMOS.md`. `atmos ai ask` and `exec` include ATMOS.md without tools too:
+  - providers that take a system prompt get it there;
+  - other providers get it ahead of the question.
+- Claude Code provider (`pkg/ai/agent/claudecode/client.go`): a configured `model` is passed as `--model`. The
+  default leaves the choice to Claude Code.
+- Prompt caching flags (`pkg/schema/ai.go`, `pkg/ai/agent/anthropic/client.go`, `pkg/ai/agent/bedrock/cache.go`):
+  `cache_system_prompt` and `cache_project_instructions` are independent. Each omitted flag keeps its default
+  (`true`), so `cache_system_prompt: false` alone no longer turns ATMOS.md caching off or both back on.
+- Inline skills (`pkg/ai/skills/loader.go`): an `ai.skills` entry without a `source` must set `description` and
+  `system_prompt`. Otherwise it is skipped with a warning that names the missing settings.
+- `ai.tools.mode` schema (`pkg/schema/ai.go`, `pkg/datafetcher/schema/atmos/config/1.0.json`): the schema accepts
+  the mode in any letter case, as Atmos does at runtime, and still rejects unknown modes.
+- External MCP tool timeouts (`pkg/ai/tools/executor.go`, `pkg/ai/tools/types.go`, `pkg/mcp/client/bridge.go`):
+  tools can set their own execution limit. External MCP tools use their server's `timeout`, so a tool call in
+  `atmos ai` commands can run longer than the 30-second default for Atmos's own tools.
+- `atmos mcp install --all-clients` / `uninstall --all-clients` at project scope:
+  - Clients that support only user scope (claude-desktop, windsurf, cline, cline-cli, copilot-cli,
+    antigravity) are skipped, with a notice, instead of failing the command.
+  - Naming such a client explicitly at project scope still fails, with a hint to use `--scope user`.
+- `mcp.servers.<name>.auto_start` and `atmos mcp add --auto-start`: deprecated, because nothing read them.
+  The field still loads. The flag is hidden and prints a warning.
+- `atmos mcp add --transport` is written to the server `type`. `http` with a command target is rejected, and
+  so is `stdio` with a URL target.
+- `atmos mcp export` and the MCP config passed to CLI AI providers keep the spelling of env keys. Names that
+  differ only in case, such as `TOKEN` and `token`, are no longer merged or upper-cased.
+- `atmos mcp export` and project-scope `atmos mcp install` warn when an exported env or header value looks like a
+  secret, such as a resolved `!env` credential. The warning names the server and key, never the value.
+- `atmos mcp test` exits with status 1 when any check fails.
+- `atmos mcp status <name...>` checks only the named servers. An unknown name is an error.
+- The per-server MCP `timeout` replaces the fixed 60s and 120s limits. It limits:
+  - the start handshake;
+  - the tool listing;
+  - each tool call;
+  - each ping.
+
+  Start returns at the deadline even when an unresponsive HTTP server delays cleanup.
+- Stdio MCP servers started for `atmos ai` commands keep running after tool registration. Before, they were
+  stopped as soon as registration finished.
+- `atmos mcp install --yes` overwrites an existing server entry that differs, as `atmos mcp add --yes` does.
+- Chat provider switching (docs, `cli/commands/ai/chat.mdx`): switching providers starts a separate conversation
+  thread for the new provider, because messages from one provider cannot be replayed to another.
+- Chat provider lists (`pkg/ai/tui/chat_provider_catalog.go`, `chat_providers.go`, `sessions.go`,
+  `pkg/ai/registry/registry.go`):
+  - The provider switcher and the create-session form are built from the provider registry. They show the
+    providers configured in `ai.providers`, or all registered providers when none of them is configured, so CLI
+    providers, OpenRouter, DeepSeek and Z.AI are offered.
+  - The session picker's provider filter uses the same list.
+- Resumed chat skill (`pkg/ai/tui/chat.go`): `atmos ai chat --session <name>` restores the skill the session was
+  using.
+- Missing-skills hint (`pkg/ai/tui/chat_welcome.go`): when no skill is installed or configured, the chat shows a
+  hint to install skills.
+- Auto-compact in chat (`pkg/ai/tui/chat_compact.go`, `chat_ai.go`): with `ai.sessions.auto_compact.enabled`,
+  chat sessions compact the stored history before each request. The transcript on screen is unchanged.
+- Resumed chat history (`pkg/ai/tui/chat.go`, `sessions.go`): a resumed conversation sends the stored user
+  messages as well as the assistant messages.
+- Session export and import context (`pkg/ai/session/context_items.go`, `export.go`, `import.go`):
+  - `atmos ai sessions export --context` includes the project instructions file, the working directory and
+    the files recorded for the session.
+  - `atmos ai sessions import` stores the context only when `--context` is set (the default).
+- Chat system prompt without tools (`pkg/ai/tui/chat_ai.go`): chat always sends the skill's system prompt and
+  ATMOS.md, also when no tools are registered. ATMOS.md is sent once instead of twice.
+- Anthropic system messages (`pkg/ai/agent/anthropic/client.go`): system messages in the conversation history
+  are sent in the request's `system` field instead of being dropped. An empty tool list is no longer sent.
+- `atmos ai skill update` help (`cmd/ai/skill/markdown/atmos_ai_skill_update.md`, `cmd/ai/skill/update.go`) and
+  the `atmos-ai` agent skill (`agent-skills/skills/atmos-ai/SKILL.md`) match the documented behavior:
+  - `update` refreshes skills installed from Git repositories too;
+  - `--path` adds a manual destination alongside the canonical copy.
+
+  The agent skill also reflects the MCP server requirement, API key handling and the MCP export and
+  status/test behavior above.
+- LSP (`cmd/lsp/command.go`, `website/docs/lsp/*.mdx`, `website/docs/cli/configuration/lsp/index.mdx`):
+  - The `atmos lsp start` help no longer lists go-to-definition, which is not implemented.
+  - The LSP docs say that the LSP client is not yet connected to Atmos AI, so the `lsp` section has no
+    effect.
+
+## Validation
+
+- `go build ./...`: passed.
+- `go vet` on every changed package: clean.
+- `gofumpt -l` on every changed Go file: clean.
+- `go test` passed on:
+  - every changed package;
+  - `./pkg/ai/...`, `./pkg/mcp/...`, `./cmd/mcp/...` and `./cmd/ai/...`;
+  - `./pkg/datafetcher/...`, `./pkg/config/...` and `./cmd/aws/...`.
+- New tests cover each fix. Among them:
+  - `TestSetupMCPServer_AINotEnabled`;
+  - `TestInitializeAIToolsAndExecutor_CommandTreeToolsWork` and `TestInstallProvidesRegisteredCommands`;
+  - `TestExecuteAtmosCommandTool_DescriptionNamesRealTools`;
+  - `TestExitWithError_ExitCodeAndUnwrap`;
+  - `TestValidateAIConfig_APIKeyHintNamesClientEnvVar`;
+  - `TestNewClient_SendsConfiguredAPIVersion` and `TestResolveAPIVersion`;
+  - `TestExecuteSimple_IncludesProjectInstructions` and `TestNewManager_EmptyFilePathDefaultsToAtmosMD`;
+  - `TestBuildArgs_Model`;
+  - `TestCacheConfig_OmittedFieldsKeepDefaults` and `TestAICacheSettings_BlockDefaults`;
+  - `TestLoadSkills_InlineSkillRequiresDescriptionAndSystemPrompt`;
+  - `TestAIToolsModeSchemaIsCaseInsensitive`;
+  - `TestExecute_UsesToolTimeout` and `TestBridgedTool_TimeoutFollowsServerConfig`;
+  - the MCP client tests in `pkg/mcp/client/timeout_test.go`, `pkg/mcp/install/all_clients_scope_test.go` and
+    `cmd/mcp/client`;
+  - the chat and session tests in `pkg/ai/tui` and `pkg/ai/session`.
+- The new tests use generated mocks or local test servers only, and isolate `HOME` and the XDG directories where
+  they touch user configuration.
+- `go generate ./pkg/config/schema` regenerated `pkg/datafetcher/schema/atmos/config/1.0.json`.
+- `golangci-lint` was not run locally; CI runs it.
+- Help screengrabs and the website build were not regenerated in this change.
+
+## Follow-ups
+
+- The Bedrock client drops system messages from the conversation history, as the Anthropic client did. Chat no
+  longer relies on them, but providers called through history-only paths could still lose them.

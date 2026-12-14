@@ -77,21 +77,6 @@ const (
 	providerAnthropic = "anthropic"
 )
 
-// availableProviders lists all AI providers that can be switched between during a session.
-var availableProviders = []struct {
-	Name        string
-	Description string
-}{
-	{providerAnthropic, "Anthropic (Claude) - Industry-leading reasoning and coding"},
-	{"openai", "OpenAI (GPT) - Most popular, widely adopted models"},
-	{"gemini", "Google (Gemini) - Strong multimodal capabilities"},
-	{"github", "GitHub Models - Zero-secret CI with the built-in GITHUB_TOKEN"},
-	{"grok", "xAI (Grok) - Real-time data access"},
-	{"ollama", "Ollama - Local models for privacy and offline use"},
-	{"bedrock", "AWS Bedrock - Enterprise-grade AI with AWS security and compliance"},
-	{"azureopenai", "Azure OpenAI - Enterprise OpenAI with Microsoft Azure integration"},
-}
-
 // viewMode represents the current view mode of the TUI.
 type viewMode int
 
@@ -129,7 +114,7 @@ type ChatModel struct {
 	renameMode           bool                  // Whether we're in rename mode
 	renameSessionID      string                // ID of session to rename
 	renameInput          textinput.Model       // Text input for new session name
-	sessionFilter        string                // Current provider filter ("all", "anthropic", "openai", "gemini", "grok")
+	sessionFilter        string                // Current provider filter ("all" or a provider name)
 	messageHistory       []string              // History of user messages for navigation
 	historyIndex         int                   // Current position in history (-1 = not navigating)
 	historyBuffer        string                // Temporary buffer for current input when navigating
@@ -146,6 +131,7 @@ type ChatModel struct {
 	skillRegistry        *skills.Registry      // Registry of available skills
 	currentSkill         *skills.Skill         // Currently active skill
 	selectedSkillIdx     int                   // Selected skill index in skill selection UI
+	skillsMissing        bool                  // True when no skill is installed or configured and the fallback skill is used
 	loadingText          string                // Text to display next to spinner
 	turnSteps            []turnStep            // Steps (AI calls + tool executions) in the current turn
 }
@@ -182,7 +168,7 @@ func NewChatModel(p ChatModelParams) (*ChatModel, error) {
 	}
 
 	renderer := initMarkdownRenderer(atmosConfig)
-	skillRegistry, currentSkill, err := initSkills(atmosConfig)
+	skillState, err := initSkills(atmosConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -211,8 +197,9 @@ func NewChatModel(p ChatModelParams) (*ChatModel, error) {
 		renderedMessages:     make([]string, 0),
 		maxHistoryMessages:   maxHistoryMessages,
 		maxHistoryTokens:     maxHistoryTokens,
-		skillRegistry:        skillRegistry,
-		currentSkill:         currentSkill,
+		skillRegistry:        skillState.registry,
+		currentSkill:         skillState.current,
+		skillsMissing:        skillState.missing,
 		loadingText:          "AI is thinking...",
 	}
 
@@ -227,6 +214,9 @@ func NewChatModel(p ChatModelParams) (*ChatModel, error) {
 			log.Debugf("Failed to load session messages: %v", loadErr)
 		}
 	}
+
+	// A resumed session keeps the skill it was using, as when switching sessions in the TUI.
+	model.restoreSkillFromSession(sess)
 
 	return model, nil
 }
@@ -323,8 +313,15 @@ func getHistoryLimits(atmosConfig *schema.AtmosConfiguration) (int, int) {
 	return atmosConfig.AI.MaxHistoryMessages, atmosConfig.AI.MaxHistoryTokens
 }
 
+// chatSkillState is the skill setup of a new chat model.
+type chatSkillState struct {
+	registry *skills.Registry
+	current  *skills.Skill
+	missing  bool // True when no skill was loaded and the fallback skill is used.
+}
+
 // initSkills loads the skill registry and determines the current skill.
-func initSkills(atmosConfig *schema.AtmosConfiguration) (*skills.Registry, *skills.Skill, error) {
+func initSkills(atmosConfig *schema.AtmosConfiguration) (chatSkillState, error) {
 	var loader skills.SkillLoader
 	installer, installerErr := marketplace.NewInstaller(version.Version)
 	if installerErr == nil {
@@ -333,12 +330,13 @@ func initSkills(atmosConfig *schema.AtmosConfiguration) (*skills.Registry, *skil
 
 	skillRegistry, err := skills.LoadSkills(atmosConfig, loader)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to load skills: %w", err)
+		return chatSkillState{}, fmt.Errorf("failed to load skills: %w", err)
 	}
 
+	missing := len(skillRegistry.List()) == 0
 	currentSkill := resolveCurrentSkill(atmosConfig, skillRegistry)
 
-	return skillRegistry, currentSkill, nil
+	return chatSkillState{registry: skillRegistry, current: currentSkill, missing: missing}, nil
 }
 
 // resolveCurrentSkill determines which skill should be active.
@@ -401,9 +399,10 @@ func (m *ChatModel) loadSessionMessages() error {
 	}
 
 	for _, msg := range sessionMessages {
-		// Preserve the provider for assistant messages.
+		// Tag user and assistant messages with the session's provider, as addMessage does, so
+		// the resumed conversation is sent to the provider in full.
 		provider := ""
-		if msg.Role == roleAssistant {
+		if msg.Role != roleSystem {
 			provider = sessionProvider
 		}
 

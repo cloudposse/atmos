@@ -8,14 +8,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/cloudposse/atmos/pkg/ai"
-	"github.com/cloudposse/atmos/pkg/ai/agent/anthropic"
-	"github.com/cloudposse/atmos/pkg/ai/agent/azureopenai"
-	"github.com/cloudposse/atmos/pkg/ai/agent/bedrock"
-	"github.com/cloudposse/atmos/pkg/ai/agent/gemini"
-	"github.com/cloudposse/atmos/pkg/ai/agent/github"
-	"github.com/cloudposse/atmos/pkg/ai/agent/grok"
-	"github.com/cloudposse/atmos/pkg/ai/agent/ollama"
-	"github.com/cloudposse/atmos/pkg/ai/agent/openai"
 	"github.com/cloudposse/atmos/pkg/ai/instructions"
 	"github.com/cloudposse/atmos/pkg/ai/session"
 	"github.com/cloudposse/atmos/pkg/ai/skills"
@@ -68,33 +60,21 @@ func RunChat(opts ChatOptions) error {
 	return err
 }
 
-// getConfiguredProviders returns only the providers that are configured in atmos.yaml.
-func (m *ChatModel) getConfiguredProviders() []struct {
+// providerChoice is a provider entry in the provider switcher.
+type providerChoice struct {
 	Name        string
 	Description string
-} {
-	if m.atmosConfig == nil || m.atmosConfig.AI.Providers == nil {
-		return availableProviders
+}
+
+// getConfiguredProviders returns the providers offered by the provider switcher: the
+// registered providers configured in atmos.yaml, or every registered provider when none is.
+func (m *ChatModel) getConfiguredProviders() []providerChoice {
+	names := m.providerNames()
+	choices := make([]providerChoice, 0, len(names))
+	for _, name := range names {
+		choices = append(choices, providerChoice{Name: name, Description: providerMetaFor(name).Description})
 	}
-
-	configured := make([]struct {
-		Name        string
-		Description string
-	}, 0)
-
-	for _, provider := range availableProviders {
-		// Check if this provider is configured.
-		if _, exists := m.atmosConfig.AI.Providers[provider.Name]; exists {
-			configured = append(configured, provider)
-		}
-	}
-
-	// If no providers are configured, show all (fallback for backward compatibility).
-	if len(configured) == 0 {
-		return availableProviders
-	}
-
-	return configured
+	return choices
 }
 
 // ProviderWithModel represents a provider with its configured model.
@@ -104,80 +84,22 @@ type ProviderWithModel struct {
 	Model       string
 }
 
-// providerDisplayNames maps provider names to their display names.
-var providerDisplayNames = map[string]string{
-	providerAnthropic: "Anthropic (Claude)",
-	"openai":          "OpenAI (GPT)",
-	"gemini":          "Google (Gemini)",
-	"github":          "GitHub Models",
-	"grok":            "xAI (Grok)",
-	"ollama":          "Ollama (Local)",
-	"bedrock":         "AWS Bedrock",
-	"azureopenai":     "Azure OpenAI",
-}
-
-// providerDefaultModels maps each provider to the DefaultModel its client falls back to.
-var providerDefaultModels = map[string]string{
-	providerAnthropic: anthropic.DefaultModel,
-	"openai":          openai.DefaultModel,
-	"gemini":          gemini.DefaultModel,
-	"github":          github.DefaultModel,
-	"grok":            grok.DefaultModel,
-	"ollama":          ollama.DefaultModel,
-	"bedrock":         bedrock.DefaultModel,
-	"azureopenai":     azureopenai.DefaultModel,
-}
-
-// defaultProviderModels is the fallback list when no providers are configured.
-var defaultProviderModels = []ProviderWithModel{
-	{Name: providerAnthropic, DisplayName: "Anthropic (Claude)", Model: anthropic.DefaultModel},
-	{Name: "openai", DisplayName: "OpenAI (GPT)", Model: openai.DefaultModel},
-	{Name: "gemini", DisplayName: "Google (Gemini)", Model: gemini.DefaultModel},
-	{Name: "github", DisplayName: "GitHub Models", Model: github.DefaultModel},
-	{Name: "grok", DisplayName: "xAI (Grok)", Model: grok.DefaultModel},
-	{Name: "ollama", DisplayName: "Ollama (Local)", Model: ollama.DefaultModel},
-	{Name: "bedrock", DisplayName: "AWS Bedrock", Model: bedrock.DefaultModel},
-	{Name: "azureopenai", DisplayName: "Azure OpenAI", Model: azureopenai.DefaultModel},
-}
-
-// getConfiguredProvidersForCreate returns configured providers with their models from atmos.yaml.
+// getConfiguredProvidersForCreate returns the providers offered by the create-session form,
+// with the model from atmos.yaml or, when omitted, the model the client falls back to.
 func (m *ChatModel) getConfiguredProvidersForCreate() []ProviderWithModel {
-	if m.atmosConfig == nil || m.atmosConfig.AI.Providers == nil {
-		return defaultProviderModels
-	}
-
-	configured := make([]ProviderWithModel, 0)
-
-	for _, provider := range availableProviders {
-		providerConfig, exists := m.atmosConfig.AI.Providers[provider.Name]
-		if !exists {
-			continue
+	names := m.providerNames()
+	providers := make([]ProviderWithModel, 0, len(names))
+	for _, name := range names {
+		meta := providerMetaFor(name)
+		model := meta.DefaultModel
+		if m.atmosConfig != nil {
+			if providerConfig := m.atmosConfig.AI.Providers[name]; providerConfig != nil && providerConfig.Model != "" {
+				model = providerConfig.Model
+			}
 		}
-
-		displayName := providerDisplayNames[provider.Name]
-		if displayName == "" {
-			displayName = provider.Name
-		}
-
-		// An omitted model uses the provider's default, as the client does.
-		model := providerDefaultModels[provider.Name]
-		if providerConfig != nil && providerConfig.Model != "" {
-			model = providerConfig.Model
-		}
-
-		configured = append(configured, ProviderWithModel{
-			Name:        provider.Name,
-			DisplayName: displayName,
-			Model:       model,
-		})
+		providers = append(providers, ProviderWithModel{Name: name, DisplayName: meta.DisplayName, Model: model})
 	}
-
-	// If no providers are configured, return all with defaults.
-	if len(configured) == 0 {
-		return defaultProviderModels
-	}
-
-	return configured
+	return providers
 }
 
 // providerSelectView renders the provider selection interface.

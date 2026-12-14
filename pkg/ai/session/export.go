@@ -30,7 +30,7 @@ func (m *Manager) ExportSession(ctx context.Context, sessionID string, outputPat
 	}
 
 	// Build checkpoint.
-	checkpoint := m.buildCheckpoint(session, messages, opts)
+	checkpoint := m.buildCheckpoint(ctx, session, messages, opts)
 
 	// Determine format from file extension if not specified.
 	format := opts.Format
@@ -63,7 +63,7 @@ func (m *Manager) ExportSessionByName(ctx context.Context, sessionName string, o
 }
 
 // buildCheckpoint builds a checkpoint from a session and messages.
-func (m *Manager) buildCheckpoint(session *Session, messages []*Message, opts ExportOptions) *Checkpoint {
+func (m *Manager) buildCheckpoint(ctx context.Context, session *Session, messages []*Message, opts ExportOptions) *Checkpoint {
 	warnIfCheckpointMayNotReimport(session, messages)
 
 	checkpoint := &Checkpoint{
@@ -113,7 +113,7 @@ func (m *Manager) buildCheckpoint(session *Session, messages []*Message, opts Ex
 
 	// Add context if requested.
 	if opts.IncludeContext {
-		checkpoint.Context = m.extractContext()
+		checkpoint.Context = m.extractContext(ctx, session.ID)
 	}
 
 	// Get current user for exported_by field.
@@ -142,21 +142,6 @@ func warnIfCheckpointMayNotReimport(session *Session, messages []*Message) {
 	case len(messages) == 0:
 		ui.Warning(fmt.Sprintf("session %q has no messages; the exported checkpoint will not be re-importable", session.Name))
 	}
-}
-
-// extractContext extracts project context for the checkpoint.
-func (m *Manager) extractContext() *CheckpointContext {
-	context := &CheckpointContext{}
-
-	// TODO: Load ATMOS.md content from memory manager when memory is enabled.
-	// For now, this is a placeholder for future enhancement.
-
-	// Get working directory.
-	if wd, err := os.Getwd(); err == nil {
-		context.WorkingDirectory = wd
-	}
-
-	return context
 }
 
 // exportJSON exports checkpoint as JSON.

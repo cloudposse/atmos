@@ -90,13 +90,16 @@ func TestResolveInstallScope(t *testing.T) {
 	})
 }
 
-func TestMCPConflictHandlerYesSkips(t *testing.T) {
+// TestMCPConflictHandlerYesOverwrites verifies --yes accepts the overwrite prompt, as
+// `atmos mcp add --yes` does.
+func TestMCPConflictHandlerYesOverwrites(t *testing.T) {
 	overwrite, err := mcpConflictHandler(true)(mcpinstall.Target{}, "atmos-pro")
 	require.NoError(t, err)
-	assert.False(t, overwrite)
+	assert.True(t, overwrite)
 }
 
-func TestInstallServersYesSkipsExistingServer(t *testing.T) {
+func TestInstallServersYesOverwritesExistingServer(t *testing.T) {
+	isolateUserDirs(t)
 	base := t.TempDir()
 	path := filepath.Join(base, ".mcp.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{"mcpServers":{"test":{"command":"old"}}}`), 0o600))
@@ -112,8 +115,43 @@ func TestInstallServersYesSkipsExistingServer(t *testing.T) {
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Contains(t, string(data), `"old"`)
-	assert.NotContains(t, string(data), `"new"`)
+	assert.Contains(t, string(data), `"new"`)
+	assert.NotContains(t, string(data), `"old"`)
+}
+
+// TestInstallServersAllClientsProjectScopeSkipsUserOnlyClients verifies --all-clients at
+// project scope succeeds and writes the project configs instead of failing on the first
+// client that only supports user scope.
+func TestInstallServersAllClientsProjectScopeSkipsUserOnlyClients(t *testing.T) {
+	isolateUserDirs(t)
+	base := t.TempDir()
+
+	err := installServers(&schema.AtmosConfiguration{BasePath: base}, map[string]schema.MCPServerConfig{
+		"test": {Command: "echo"},
+	}, installCommandOptions{
+		clients:    append([]string(nil), mcpinstall.SupportedClients...),
+		scope:      mcpinstall.ScopeProject,
+		allClients: true,
+		yes:        true,
+	})
+	require.NoError(t, err)
+
+	_, err = os.Stat(filepath.Join(base, ".mcp.json"))
+	require.NoError(t, err, "the claude-code project config is written")
+	_, err = os.Stat(filepath.Join(base, ".cursor", "mcp.json"))
+	require.NoError(t, err, "the cursor project config is written")
+}
+
+func TestReportSkippedClients(t *testing.T) {
+	stderr := setupCapturedUI(t)
+
+	reportSkippedClients(nil)
+	assert.Empty(t, stderr.String())
+
+	reportSkippedClients([]string{mcpinstall.ClientClaudeDesktop, mcpinstall.ClientWindsurf})
+	out := stripANSI(stderr.String())
+	assert.Contains(t, out, "claude-desktop, windsurf")
+	assert.Contains(t, out, "--scope user")
 }
 
 func TestWithUserScopeCwd(t *testing.T) {

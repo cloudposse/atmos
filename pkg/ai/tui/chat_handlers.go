@@ -352,13 +352,7 @@ func (m *ChatModel) handleProviderSwitched(msg providerSwitchedMsg) {
 	}
 
 	// Add system message indicating the switch.
-	providerName := msg.provider
-	for _, p := range availableProviders {
-		if p.Name == msg.provider {
-			providerName = p.Description
-			break
-		}
-	}
+	providerName := providerMetaFor(msg.provider).Description
 	m.addMessage(roleSystem, fmt.Sprintf("\U0001f504 Switched to %s (model: %s)\n\nStarting fresh conversation with this provider.", providerName, msg.providerConfig.Model))
 
 	// Force viewport update to show the message immediately.

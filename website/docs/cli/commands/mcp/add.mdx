@@ -53,7 +53,7 @@ atmos mcp add [preset-name|url|command] [flags]
   <dt>`--name`, `-n`</dt>
   <dd>Server name. Auto-inferred from the URL or command if not provided (presets use their own default name, e.g. `self` → `atmos`).</dd>
   <dt>`--transport`, `-t`</dt>
-  <dd>Transport for a URL target. Only `http` is supported today; other values (e.g. `sse`) are rejected.</dd>
+  <dd>Server transport, written to the server's `type`: `http` for an `http(s)://` URL target, or `stdio` for a local command. When omitted, it is inferred from the target. A transport that does not fit the target (for example `http` with a command) is rejected, as are other values such as `sse`.</dd>
   <dt>`--env`</dt>
   <dd>Environment variable for a stdio server, `KEY=VALUE` (repeatable).</dd>
   <dt>`--header`, `-H`</dt>
@@ -63,9 +63,7 @@ atmos mcp add [preset-name|url|command] [flags]
   <dt>`--identity`</dt>
   <dd>Atmos Auth identity (from the `auth` section) for credential injection.</dd>
   <dt>`--timeout`</dt>
-  <dd>Connection timeout, as a Go duration string (e.g. `30s`).</dd>
-  <dt>`--auto-start`</dt>
-  <dd>Start the server automatically when Atmos starts.</dd>
+  <dd>Timeout for starting the server and for each request to it, as a duration (e.g. `30s`). Default: `30s`.</dd>
   <dt>`--install`</dt>
   <dd>Also install into detected AI clients immediately after adding.</dd>
   <dt>`--yes`, `-y`</dt>

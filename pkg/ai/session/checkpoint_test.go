@@ -1147,7 +1147,7 @@ func TestManager_BuildCheckpoint(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			checkpoint := manager.buildCheckpoint(session, tt.messages, tt.opts)
+			checkpoint := manager.buildCheckpoint(context.Background(), session, tt.messages, tt.opts)
 			require.NotNil(t, checkpoint)
 			tt.check(t, checkpoint)
 		})
@@ -1158,14 +1158,14 @@ func TestExtractContext(t *testing.T) {
 	manager, cleanup := setupTestManager(t)
 	defer cleanup()
 
-	context := manager.extractContext()
+	checkpointContext := manager.extractContext(context.Background(), "no-such-session")
 
-	assert.NotNil(t, context)
+	assert.NotNil(t, checkpointContext)
 	// Working directory should be set.
-	assert.NotEmpty(t, context.WorkingDirectory)
-	// Other fields should be empty for now (placeholder implementation).
-	assert.Empty(t, context.ProjectInstructions)
-	assert.Empty(t, context.FilesAccessed)
+	assert.NotEmpty(t, checkpointContext.WorkingDirectory)
+	// The test project has no ATMOS.md and the session has no stored context.
+	assert.Empty(t, checkpointContext.ProjectInstructions)
+	assert.Empty(t, checkpointContext.FilesAccessed)
 }
 
 func TestExportJSON_ErrorHandling(t *testing.T) {

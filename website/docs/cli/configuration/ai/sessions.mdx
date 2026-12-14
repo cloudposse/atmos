@@ -158,6 +158,8 @@ Supported time units for `--older-than`: `h` (hours), `d` (days), `w` (weeks), `
 
 Auto-compact summarizes older messages instead of dropping them, allowing sessions to continue indefinitely without losing context. When a session reaches its trigger threshold, the oldest messages are summarized into a concise summary that preserves infrastructure decisions and technical details.
 
+Auto-compact runs before each request in `atmos ai chat` sessions and when `atmos ai ask` or `atmos ai exec` resume a session with `--session`. In chat, the summary replaces the compacted messages in what is sent to the AI provider; the chat transcript on screen keeps the original messages. A summary covers the whole session, so after a provider switch it is sent to the active provider.
+
 <File title="atmos.yaml">
 ```yaml
 ai:

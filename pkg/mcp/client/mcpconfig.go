@@ -136,21 +136,17 @@ func WriteMCPConfigToTempFile(servers map[string]schema.MCPServerConfig, toolcha
 	return tmpPath, nil
 }
 
-// copyEnv returns a copy of the env map with keys uppercased.
-// Viper lowercases all YAML map keys, but env vars are conventionally UPPERCASE.
-// This restores the expected casing (e.g., aws_region → AWS_REGION).
+// copyEnv returns a copy of the env map with keys as written. Config loading
+// keeps the spelling of mcp.servers.<name>.env keys, so names that differ only
+// in case (TOKEN and token) are distinct variables and both are kept.
 func copyEnv(env map[string]string) map[string]string {
-	return copyStringMapWithKeyFunc(env, strings.ToUpper)
+	return copyStringMap(env)
 }
 
 func copyStringMap(m map[string]string) map[string]string {
-	return copyStringMapWithKeyFunc(m, func(k string) string { return k })
-}
-
-func copyStringMapWithKeyFunc(m map[string]string, keyFunc func(string) string) map[string]string {
 	result := make(map[string]string, len(m))
 	for k, v := range m {
-		result[keyFunc(k)] = v
+		result[k] = v
 	}
 	return result
 }

@@ -291,20 +291,35 @@ func TestCopyEnv(t *testing.T) {
 	assert.False(t, hasC)
 }
 
-func TestCopyEnv_UppercasesKeys(t *testing.T) {
-	// Simulates Viper-lowercased env keys being restored.
-	lowercased := map[string]string{
-		"aws_region":           "us-east-1",
-		"fastmcp_log_level":    "ERROR",
-		"read_operations_only": "true",
+// TestCopyEnv_PreservesKeyCase verifies env keys are copied as written. Config loading keeps
+// the spelling of mcp.servers.<name>.env keys, so names that differ only in case (TOKEN and
+// token) are distinct variables and must both reach the client config.
+func TestCopyEnv_PreservesKeyCase(t *testing.T) {
+	t.Parallel()
+
+	env := map[string]string{
+		"AWS_REGION": "us-east-1",
+		"TOKEN":      "upper",
+		"token":      "lower",
+		"MixedCase":  "mixed",
 	}
-	result := copyEnv(lowercased)
-	assert.Equal(t, "us-east-1", result["AWS_REGION"])
-	assert.Equal(t, "ERROR", result["FASTMCP_LOG_LEVEL"])
-	assert.Equal(t, "true", result["READ_OPERATIONS_ONLY"])
-	// Original lowercase keys should not exist.
-	_, hasLower := result["aws_region"]
-	assert.False(t, hasLower)
+	result := copyEnv(env)
+	assert.Equal(t, env, result)
+}
+
+// TestGenerateMCPConfig_PreservesEnvKeyCase verifies the pass-through config handed to CLI
+// providers keeps case-distinct env keys.
+func TestGenerateMCPConfig_PreservesEnvKeyCase(t *testing.T) {
+	t.Parallel()
+
+	servers := map[string]schema.MCPServerConfig{
+		"demo": {Command: "demo", Env: map[string]string{"TOKEN": "upper", "token": "lower"}},
+	}
+	config := GenerateMCPConfig(servers, "")
+	env := config.MCPServers["demo"].Env
+	require.Len(t, env, 2)
+	assert.Equal(t, "upper", env["TOKEN"])
+	assert.Equal(t, "lower", env["token"])
 }
 
 func TestCopyEnv_Nil(t *testing.T) {

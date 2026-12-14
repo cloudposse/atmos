@@ -833,7 +833,9 @@ func TestStartCmd_LongDescriptionComprehensive(t *testing.T) {
 
 	// Check for key information in long description.
 	assert.Contains(t, cmd.Long, "Claude Desktop", "long description should mention Claude Desktop")
-	assert.Contains(t, cmd.Long, "Server-Sent Events", "long description should mention SSE")
+	assert.Contains(t, cmd.Long, "Streamable HTTP", "long description should name the HTTP transport")
+	assert.NotContains(t, cmd.Long, "Server-Sent Events", "the HTTP transport is Streamable HTTP, not the SSE transport")
+	assert.NotContains(t, cmd.Long, "`ai.tools.enabled: true`", "ai.tools.enabled is not required by the MCP server")
 	assert.Contains(t, cmd.Long, "Ctrl+C", "long description should mention interrupt signal")
 }
 
@@ -2159,7 +2161,7 @@ func TestStartHTTPServer_HighPort(t *testing.T) {
 	}
 }
 
-// TestLogServerInfo_HTTPTransportDetails tests that HTTP transport logs include SSE and message endpoints.
+// TestLogServerInfo_HTTPTransportDetails tests that HTTP transport logs include the MCP and health endpoints.
 func TestLogServerInfo_HTTPTransportDetails(t *testing.T) {
 	registry := tools.NewRegistry()
 	executor := tools.NewExecutor(registry, nil, tools.DefaultTimeout)
@@ -2167,7 +2169,7 @@ func TestLogServerInfo_HTTPTransportDetails(t *testing.T) {
 	server := mcp.NewServer(adapter)
 
 	// This test verifies that logServerInfo handles HTTP transport correctly.
-	// The function logs SSE and message endpoints for HTTP transport.
+	// The function logs the MCP and health endpoints for HTTP transport.
 	addresses := []string{
 		"localhost:8080",
 		"0.0.0.0:3000",
@@ -2851,17 +2853,24 @@ func TestSetupMCPServer_MCPNotEnabled(t *testing.T) {
 	assert.True(t, errors.Is(err, errUtils.ErrMCPNotEnabled))
 }
 
-// TestSetupMCPServer_AINotEnabled tests setupMCPServer when AI is not enabled.
+// TestSetupMCPServer_AINotEnabled tests that setupMCPServer starts when ai.enabled is false:
+// mcp.enabled is the MCP server's own, sufficient opt-in.
 func TestSetupMCPServer_AINotEnabled(t *testing.T) {
-	tmpDir := createTestAtmosDirWithMCP(t, true, false, true)
+	tmpDir := createTestAtmosDirWithMCP(t, true, false, false)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
 
-	// setupMCPServer should return error because AI is not enabled.
 	server, err := setupMCPServer()
 
-	assert.Error(t, err)
-	assert.Nil(t, server)
-	assert.True(t, errors.Is(err, errUtils.ErrAINotEnabled))
+	require.NoError(t, err)
+	require.NotNil(t, server)
+	assert.Equal(t, "atmos-mcp-server", server.ServerInfo().Name)
+
+	// Tools are registered even though ai.enabled and ai.tools.enabled are false.
+	registryRaw, _, err := initializeAIComponents(&schema.AtmosConfiguration{})
+	require.NoError(t, err)
+	registry, ok := registryRaw.(*tools.Registry)
+	require.True(t, ok)
+	assert.Positive(t, registry.Count())
 }
 
 func TestSetupMCPServer_StartsWithoutStackManifests(t *testing.T) {
@@ -2956,9 +2965,9 @@ func TestExecuteMCPServer_ConfigLoadError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to load configuration")
 }
 
-// TestExecuteMCPServer_AINotEnabledError tests executeMCPServer when AI is not enabled.
-func TestExecuteMCPServer_AINotEnabledError(t *testing.T) {
-	tmpDir := createTestAtmosDir(t, false, true)
+// TestExecuteMCPServer_MCPNotEnabledError tests executeMCPServer when the MCP server is not enabled.
+func TestExecuteMCPServer_MCPNotEnabledError(t *testing.T) {
+	tmpDir := createTestAtmosDirWithMCP(t, false, true, true)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
 
 	// Create a command with valid transport.
@@ -2969,14 +2978,14 @@ func TestExecuteMCPServer_AINotEnabledError(t *testing.T) {
 
 	err := executeMCPServer(cmd, nil)
 
-	// Should fail because AI is not enabled.
+	// Should fail because the MCP server is not enabled.
 	assert.Error(t, err)
-	assert.True(t, errors.Is(err, errUtils.ErrAINotEnabled))
+	assert.True(t, errors.Is(err, errUtils.ErrMCPNotEnabled))
 }
 
 func TestExecuteMCPServer_DoesNotPrintStoppedWhenSetupFails(t *testing.T) {
 	stderr := setupMCPServerCapturedUI(t)
-	tmpDir := createTestAtmosDir(t, false, true)
+	tmpDir := createTestAtmosDirWithMCP(t, false, true, true)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
 
 	cmd := &cobra.Command{}
@@ -2987,7 +2996,7 @@ func TestExecuteMCPServer_DoesNotPrintStoppedWhenSetupFails(t *testing.T) {
 	err := executeMCPServer(cmd, nil)
 
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, errUtils.ErrAINotEnabled))
+	assert.True(t, errors.Is(err, errUtils.ErrMCPNotEnabled))
 	assert.NotContains(t, stderr.String(), "MCP server stopped")
 }
 

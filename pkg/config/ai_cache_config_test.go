@@ -47,7 +47,7 @@ ai:
         cache_system_prompt: true
         cache_project_instructions: false
 `,
-			want: &schema.AICacheSettings{Enabled: boolPtr(true), CacheSystemPrompt: true, CacheProjectInstructions: false},
+			want: &schema.AICacheSettings{Enabled: boolPtr(true), CacheSystemPrompt: boolPtr(true), CacheProjectInstructions: boolPtr(false)},
 		},
 		{
 			name:     "nested cache block omitting enabled decodes to nil",
@@ -61,7 +61,21 @@ ai:
       cache:
         cache_system_prompt: true
 `,
-			want: &schema.AICacheSettings{CacheSystemPrompt: true},
+			want: &schema.AICacheSettings{CacheSystemPrompt: boolPtr(true)},
+		},
+		{
+			name:     "nested cache block disabling only the system prompt keeps the other block unset",
+			provider: "anthropic",
+			yaml: `
+ai:
+  enabled: true
+  providers:
+    anthropic:
+      model: claude-sonnet-4-6
+      cache:
+        cache_system_prompt: false
+`,
+			want: &schema.AICacheSettings{CacheSystemPrompt: boolPtr(false)},
 		},
 		{
 			name:     "nested cache block disabled",
@@ -91,7 +105,7 @@ ai:
         cache_system_prompt: true
         cache_project_instructions: true
 `,
-			want: &schema.AICacheSettings{Enabled: boolPtr(true), CacheSystemPrompt: true, CacheProjectInstructions: true},
+			want: &schema.AICacheSettings{Enabled: boolPtr(true), CacheSystemPrompt: boolPtr(true), CacheProjectInstructions: boolPtr(true)},
 		},
 	}
 

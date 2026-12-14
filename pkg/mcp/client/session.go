@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -146,14 +147,21 @@ func prepareEnv(ctx context.Context, config *ParsedConfig, opts []StartOption) (
 }
 
 // connectAndDiscover spawns the MCP server, performs the handshake, and lists tools.
+//
+// The handshake and the tool listing are limited by the server's timeout. The subprocess is
+// not tied to ctx: callers start servers under a short-lived context and call their tools
+// later, so the process lives until Stop closes the session.
 func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	s.client = mcpsdk.NewClient(&mcpsdk.Implementation{
 		Name:    "atmos",
 		Version: version.Version,
 	}, nil)
 
-	transport := s.buildTransport(ctx, env)
-	session, err := s.client.Connect(ctx, transport, nil)
+	transport := s.buildTransport(context.WithoutCancel(ctx), env)
+	startCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
+
+	session, err := connectWithin(startCtx, s.client, transport)
 	if err != nil {
 		s.status = StatusError
 		s.lastError = fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerStartFailed, s.name, err)
@@ -161,11 +169,13 @@ func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	}
 	s.session = session
 
-	toolsResult, err := s.session.ListTools(ctx, nil)
+	toolsResult, err := s.session.ListTools(startCtx, nil)
 	if err != nil {
 		s.status = StatusError
 		s.lastError = fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerToolListFailed, s.name, err)
-		_ = s.session.Close()
+		// Close in the background: closing an unresponsive HTTP server's session can block
+		// past the timeout that just expired.
+		go func(cs *mcpsdk.ClientSession) { _ = cs.Close() }(s.session)
 		s.session = nil
 		return s.lastError
 	}
@@ -174,6 +184,36 @@ func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	s.status = StatusRunning
 	s.lastError = nil
 	return nil
+}
+
+// connectResult carries the outcome of a Connect call made in a goroutine.
+type connectResult struct {
+	session *mcpsdk.ClientSession
+	err     error
+}
+
+// connectWithin runs the MCP handshake and returns when it finishes or when ctx is done,
+// whichever comes first. The SDK cleans up a failed handshake by closing the connection,
+// which for an unresponsive HTTP server can block well past the deadline; that cleanup
+// continues in the background so the timeout is honored. A session that connects after
+// the deadline is closed.
+func connectWithin(ctx context.Context, client *mcpsdk.Client, transport mcpsdk.Transport) (*mcpsdk.ClientSession, error) {
+	done := make(chan connectResult, 1)
+	go func() {
+		session, err := client.Connect(ctx, transport, nil)
+		done <- connectResult{session: session, err: err}
+	}()
+	select {
+	case result := <-done:
+		return result.session, result.err
+	case <-ctx.Done():
+		go func() {
+			if late := <-done; late.session != nil {
+				_ = late.session.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
 }
 
 func (s *Session) buildTransport(ctx context.Context, env []string) mcpsdk.Transport {
@@ -251,7 +291,9 @@ func (s *Session) CallTool(ctx context.Context, toolName string, args map[string
 		return nil, fmt.Errorf("%w: %s", errUtils.ErrMCPServerNotRunning, s.name)
 	}
 
-	return s.session.CallTool(ctx, &mcpsdk.CallToolParams{
+	callCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
+	return s.session.CallTool(callCtx, &mcpsdk.CallToolParams{
 		Name:      toolName,
 		Arguments: args,
 	})
@@ -267,7 +309,19 @@ func (s *Session) Ping(ctx context.Context) error {
 		return fmt.Errorf("%w: %s", errUtils.ErrMCPServerNotRunning, s.name)
 	}
 
-	return s.session.Ping(ctx, nil)
+	pingCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
+	return s.session.Ping(pingCtx, nil)
+}
+
+// requestTimeout returns the server's configured timeout, or the default when none is set.
+// It limits the start handshake and each request (tool call, ping); a shorter deadline
+// already on the caller's context still applies.
+func (s *Session) requestTimeout() time.Duration {
+	if s.config == nil || s.config.Timeout <= 0 {
+		return defaultTimeout
+	}
+	return s.config.Timeout
 }
 
 // StartOption is a function that modifies the subprocess environment before starting.

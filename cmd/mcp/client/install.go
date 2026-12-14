@@ -20,6 +20,7 @@ import (
 	uiutils "github.com/cloudposse/atmos/internal/tui/utils"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
+	mcpclient "github.com/cloudposse/atmos/pkg/mcp/client"
 	mcpinstall "github.com/cloudposse/atmos/pkg/mcp/install"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -311,7 +312,15 @@ func installServers(
 		return err
 	}
 	reportMCPInstallResult(result, opts.dryRun)
+	if opts.scope == mcpinstall.ScopeProject && hasWrittenServers(result) {
+		warnClearTextSecrets("the project MCP client config files", mcpclient.GenerateMCPConfig(servers, ""))
+	}
 	return nil
+}
+
+// hasWrittenServers reports whether Install wrote (or, in dry-run mode, would write) any entry.
+func hasWrittenServers(result *mcpinstall.Result) bool {
+	return len(result.AddedServers) > 0 || len(result.UpdatedServers) > 0
 }
 
 // withUserScopeCwd returns a copy of servers with Cwd set to the absolute
@@ -342,10 +351,13 @@ func installBasePath(atmosConfig *schema.AtmosConfiguration) string {
 	return "."
 }
 
+// mcpConflictHandler decides whether an existing, different server entry in a
+// client config is overwritten. With --yes the prompt is skipped and the entry
+// is overwritten, matching `atmos mcp add --yes`; otherwise the user is asked.
 func mcpConflictHandler(yes bool) mcpinstall.ConflictFunc {
 	if yes {
 		return func(mcpinstall.Target, string) (bool, error) {
-			return false, nil
+			return true, nil
 		}
 	}
 	return func(target mcpinstall.Target, serverName string) (bool, error) {
@@ -378,4 +390,15 @@ func reportMCPInstallResult(result *mcpinstall.Result, dryRun bool) {
 	for _, path := range result.GitignoredFiles {
 		ui.Successf("Added `%s` to .gitignore", path)
 	}
+	reportSkippedClients(result.SkippedClients)
+}
+
+// reportSkippedClients explains why --all-clients left out user-scope-only clients during a
+// project-scope run, and how to include them.
+func reportSkippedClients(clients []string) {
+	if len(clients) == 0 {
+		return
+	}
+	ui.Infof("Skipped %s: these clients only support user scope; run again with `--scope user` to include them.",
+		strings.Join(clients, ", "))
 }

@@ -2617,7 +2617,7 @@ func TestRenderMarkdown(t *testing.T) {
 }
 
 // =============================================================================
-// chat_ai.go: getAtmosMemory, prependMemoryContext tests
+// chat_ai.go: getAtmosMemory tests
 // =============================================================================
 
 func TestGetAtmosMemory(t *testing.T) {
@@ -2633,27 +2633,6 @@ func TestGetAtmosMemory(t *testing.T) {
 
 		result := model.getAtmosMemory()
 		assert.Equal(t, "", result)
-	})
-}
-
-func TestPrependMemoryContext(t *testing.T) {
-	client := &mockAIClient{
-		model:     "test-model",
-		maxTokens: 4096,
-	}
-
-	t.Run("nil memory manager returns messages unchanged", func(t *testing.T) {
-		model, err := NewChatModel(ChatModelParams{Client: client})
-		require.NoError(t, err)
-		model.memoryMgr = nil
-
-		messages := []types.Message{
-			{Role: "user", Content: "hello"},
-		}
-
-		result := model.prependMemoryContext(messages)
-		assert.Len(t, result, 1)
-		assert.Equal(t, "hello", result[0].Content)
 	})
 }
 

@@ -212,9 +212,9 @@ func TestExtractCacheConfig(t *testing.T) {
 			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
 		},
 		{
-			name:     "omitted enabled with system prompt only",
-			settings: &schema.AICacheSettings{CacheSystemPrompt: true},
-			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: false},
+			name:     "omitted enabled with system prompt only keeps project instructions at default",
+			settings: &schema.AICacheSettings{CacheSystemPrompt: boolPtr(true)},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
 		},
 		{
 			name:     "enabled without fine-grained settings caches both",
@@ -222,9 +222,19 @@ func TestExtractCacheConfig(t *testing.T) {
 			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
 		},
 		{
-			name:     "enabled with system prompt only",
-			settings: &schema.AICacheSettings{Enabled: boolPtr(true), CacheSystemPrompt: true},
-			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: false},
+			name:     "enabled with system prompt only keeps project instructions at default",
+			settings: &schema.AICacheSettings{Enabled: boolPtr(true), CacheSystemPrompt: boolPtr(true)},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
+		},
+		{
+			name:     "only system prompt disabled",
+			settings: &schema.AICacheSettings{CacheSystemPrompt: boolPtr(false)},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: false, cacheProjectInstructions: true},
+		},
+		{
+			name:     "both blocks explicitly disabled",
+			settings: &schema.AICacheSettings{CacheSystemPrompt: boolPtr(false), CacheProjectInstructions: boolPtr(false)},
+			want:     cacheConfig{enabled: true},
 		},
 	}
 

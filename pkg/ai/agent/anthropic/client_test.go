@@ -482,8 +482,8 @@ func TestExtractCacheConfig(t *testing.T) {
 							Model: "claude-sonnet-4-5-20250929",
 							Cache: &schema.AICacheSettings{
 								Enabled:                  boolPtr(true),
-								CacheSystemPrompt:        true,
-								CacheProjectInstructions: false, // Only cache system prompt.
+								CacheSystemPrompt:        boolPtr(true),
+								CacheProjectInstructions: boolPtr(false), // Only cache system prompt.
 							},
 						},
 					},
@@ -528,7 +528,7 @@ func TestExtractCacheConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "Cache enabled with both options true by default",
+			name: "Cache enabled with both options explicitly false caches nothing",
 			atmosConfig: &schema.AtmosConfiguration{
 				AI: schema.AISettings{
 					Enabled: true,
@@ -537,8 +537,8 @@ func TestExtractCacheConfig(t *testing.T) {
 							Model: "claude-sonnet-4-5-20250929",
 							Cache: &schema.AICacheSettings{
 								Enabled:                  boolPtr(true),
-								CacheSystemPrompt:        false,
-								CacheProjectInstructions: false,
+								CacheSystemPrompt:        boolPtr(false),
+								CacheProjectInstructions: boolPtr(false),
 							},
 						},
 					},
@@ -546,8 +546,8 @@ func TestExtractCacheConfig(t *testing.T) {
 			},
 			expectedCache: &cacheConfig{
 				enabled:                  true,
-				cacheSystemPrompt:        true, // Defaults to true when both are false.
-				cacheProjectInstructions: true, // Defaults to true when both are false.
+				cacheSystemPrompt:        false,
+				cacheProjectInstructions: false,
 			},
 		},
 	}
@@ -904,8 +904,8 @@ func TestExtractCacheConfig_OnlySystemPrompt(t *testing.T) {
 				"anthropic": {
 					Cache: &schema.AICacheSettings{
 						Enabled:                  boolPtr(true),
-						CacheSystemPrompt:        true,
-						CacheProjectInstructions: false,
+						CacheSystemPrompt:        boolPtr(true),
+						CacheProjectInstructions: boolPtr(false),
 					},
 				},
 			},
@@ -927,8 +927,8 @@ func TestExtractCacheConfig_OnlyProjectInstructions(t *testing.T) {
 				"anthropic": {
 					Cache: &schema.AICacheSettings{
 						Enabled:                  boolPtr(true),
-						CacheSystemPrompt:        false,
-						CacheProjectInstructions: true,
+						CacheSystemPrompt:        boolPtr(false),
+						CacheProjectInstructions: boolPtr(true),
 					},
 				},
 			},
@@ -2014,30 +2014,42 @@ func TestExtractConfig_PartialOverrides(t *testing.T) {
 	}
 }
 
-// TestCacheConfig_BothFalseDefaults tests the special case where both cache options are false.
-func TestCacheConfig_BothFalseDefaultsToTrue(t *testing.T) {
-	// When cache is enabled but both options are false, they default to true.
-	atmosConfig := &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Enabled: true,
-			Providers: map[string]*schema.AIProviderConfig{
-				"anthropic": {
-					Cache: &schema.AICacheSettings{
-						Enabled:                  boolPtr(true),
-						CacheSystemPrompt:        false,
-						CacheProjectInstructions: false,
-					},
-				},
-			},
+// TestCacheConfig_OmittedFieldsKeepDefaults tests that a cache block setting only one block
+// keeps the other block at its default (true).
+func TestCacheConfig_OmittedFieldsKeepDefaults(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings *schema.AICacheSettings
+		want     cacheConfig
+	}{
+		{
+			name:     "only system prompt disabled",
+			settings: &schema.AICacheSettings{CacheSystemPrompt: boolPtr(false)},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: false, cacheProjectInstructions: true},
+		},
+		{
+			name:     "only project instructions disabled",
+			settings: &schema.AICacheSettings{CacheProjectInstructions: boolPtr(false)},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: false},
+		},
+		{
+			name:     "enabled with no block settings caches both",
+			settings: &schema.AICacheSettings{Enabled: boolPtr(true)},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
 		},
 	}
 
-	cache := extractCacheConfig(atmosConfig)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			atmosConfig := &schema.AtmosConfiguration{}
+			atmosConfig.AI.Providers = map[string]*schema.AIProviderConfig{"anthropic": {Cache: tt.settings}}
 
-	// According to the code, when both are false, they default to true.
-	assert.True(t, cache.enabled)
-	assert.True(t, cache.cacheSystemPrompt)
-	assert.True(t, cache.cacheProjectInstructions)
+			got := extractCacheConfig(atmosConfig)
+
+			require.NotNil(t, got)
+			assert.Equal(t, tt.want, *got)
+		})
+	}
 }
 
 // TestBuildSystemPrompt_WithSpecialCharacters tests system prompts with special characters.
@@ -2238,13 +2250,13 @@ func TestExtractCacheConfig_OmittedEnabled(t *testing.T) {
 			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
 		},
 		{
-			name:     "system prompt only",
-			settings: &schema.AICacheSettings{CacheSystemPrompt: true},
-			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: false},
+			name:     "system prompt only keeps project instructions at default",
+			settings: &schema.AICacheSettings{CacheSystemPrompt: boolPtr(true)},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
 		},
 		{
 			name:     "explicit false with block selection stays disabled",
-			settings: &schema.AICacheSettings{Enabled: boolPtr(false), CacheSystemPrompt: true},
+			settings: &schema.AICacheSettings{Enabled: boolPtr(false), CacheSystemPrompt: boolPtr(true)},
 			want:     cacheConfig{enabled: false},
 		},
 	}

@@ -34,23 +34,22 @@ This walkthrough gets you from zero to querying stacks in Claude Desktop.
 
 **Prerequisites:** Atmos v1.63.0+ and [Claude Desktop](https://claude.ai/download) v0.7.0+.
 
-### 1. Enable MCP and AI in atmos.yaml
+### 1. Enable MCP in atmos.yaml
 
 <File title="atmos.yaml">
 ```yaml
 mcp:
-  enabled: true                 # required — MCP is off by default
+  enabled: true                 # required - MCP is off by default
 ai:
-  enabled: true
   tools:
-    enabled: true
     mode: allow                  # optional, smoother experience
 ```
 </File>
 
 :::info
-The MCP server is **disabled by default**. You must explicitly set `mcp.enabled: true` in addition to
-enabling AI. This ensures that enabling AI chat features does not inadvertently expose an MCP endpoint.
+The MCP server is **disabled by default**. `mcp.enabled: true` is its only requirement: `ai.enabled` and
+`ai.tools.enabled` control `atmos ai chat`, `ask` and `exec`, not the MCP server. Enabling AI chat features
+therefore never exposes an MCP endpoint on its own. The `ai.tools` permission settings still apply to MCP tool calls.
 :::
 
 ### 2. Configure Claude Desktop

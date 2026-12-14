@@ -1,0 +1,101 @@
+package client
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	mcpclient "github.com/cloudposse/atmos/pkg/mcp/client"
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+func newStatusTestManager(t *testing.T) *mcpclient.Manager {
+	t.Helper()
+	mgr, err := mcpclient.NewManager(map[string]schema.MCPServerConfig{
+		"alpha": {Command: "alpha-server"},
+		"beta":  {Command: "beta-server"},
+		"gamma": {Command: "gamma-server"},
+	})
+	require.NoError(t, err)
+	return mgr
+}
+
+func TestSelectStatusSessions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no names selects every server", func(t *testing.T) {
+		t.Parallel()
+		sessions, err := selectStatusSessions(newStatusTestManager(t), nil)
+		require.NoError(t, err)
+		require.Len(t, sessions, 3)
+		assert.Equal(t, "alpha", sessions[0].Name())
+		assert.Equal(t, "gamma", sessions[2].Name())
+	})
+
+	t.Run("names select only those servers, in order, once each", func(t *testing.T) {
+		t.Parallel()
+		sessions, err := selectStatusSessions(newStatusTestManager(t), []string{"gamma", "alpha", "gamma"})
+		require.NoError(t, err)
+		require.Len(t, sessions, 2)
+		assert.Equal(t, "gamma", sessions[0].Name())
+		assert.Equal(t, "alpha", sessions[1].Name())
+	})
+
+	t.Run("unknown name is an error", func(t *testing.T) {
+		t.Parallel()
+		_, err := selectStatusSessions(newStatusTestManager(t), []string{"alpha", "missing"})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errUtils.ErrMCPServerNotFound)
+	})
+}
+
+func TestStatusCmd_AcceptsServerNames(t *testing.T) {
+	assert.Equal(t, "status [name...]", statusCmd.Use)
+	require.NotNil(t, statusCmd.Args)
+	assert.NoError(t, statusCmd.Args(statusCmd, []string{"alpha", "beta"}))
+}
+
+// TestExecuteMCPStatus_UnknownNameFails verifies `atmos mcp status <name>` honors the name:
+// a name that is not configured fails instead of printing the status of every server.
+func TestExecuteMCPStatus_UnknownNameFails(t *testing.T) {
+	isolateUserDirs(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.yaml"), []byte(`
+mcp:
+  servers:
+    broken:
+      command: "nonexistent-binary-that-does-not-exist-xyz"
+`), 0o644))
+	t.Chdir(dir)
+
+	err := executeMCPStatus(&cobra.Command{}, []string{"missing"})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrMCPServerNotFound)
+}
+
+// TestExecuteMCPStatus_NamedServerIsChecked verifies a known name is checked and the command
+// completes (a failing server is shown as an error row, not returned as an error).
+func TestExecuteMCPStatus_NamedServerIsChecked(t *testing.T) {
+	isolateUserDirs(t)
+	stderr := setupCapturedUI(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.yaml"), []byte(`
+mcp:
+  servers:
+    broken:
+      command: "nonexistent-binary-that-does-not-exist-xyz"
+    other:
+      command: "another-nonexistent-binary-xyz"
+`), 0o644))
+	t.Chdir(dir)
+
+	require.NoError(t, executeMCPStatus(&cobra.Command{}, []string{"broken"}))
+	out := stripANSI(stderr.String())
+	assert.Contains(t, out, "broken")
+	assert.NotContains(t, out, "other", "only the named server is checked")
+}

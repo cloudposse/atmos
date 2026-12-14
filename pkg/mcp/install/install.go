@@ -182,6 +182,10 @@ type Result struct {
 	// distinct from SkippedServers, which means a declined overwrite
 	// confirmation during Install.
 	NotFoundServers []string
+	// SkippedClients lists clients that --all-clients selected but that have
+	// no config at the requested scope (user-scope-only clients during a
+	// project-scope install), so nothing was written for them.
+	SkippedClients []string
 }
 
 type Installer struct {
@@ -366,7 +370,7 @@ func (i *Installer) Install(servers map[string]schema.MCPServerConfig) (*Result,
 		return nil, errNoMCPServersSelected
 	}
 	result := &Result{}
-	targets, err := i.targets()
+	targets, err := i.targets(result)
 	if err != nil {
 		return result, err
 	}
@@ -396,7 +400,7 @@ func (i *Installer) Uninstall(names []string) (*Result, error) {
 		return nil, errNoMCPServersSelected
 	}
 	result := &Result{}
-	targets, err := i.targets()
+	targets, err := i.targets(result)
 	if err != nil {
 		return result, err
 	}
@@ -408,15 +412,25 @@ func (i *Installer) Uninstall(names []string) (*Result, error) {
 	return result, nil
 }
 
-func (i *Installer) targets() ([]Target, error) {
+// targets resolves the config file of every selected client. With AllClients,
+// a client that has no config at the requested scope (a user-scope-only client
+// during a project-scope install) is skipped and recorded in
+// result.SkippedClients instead of failing the whole run; an explicitly named
+// client still fails with a hint to use --scope user.
+func (i *Installer) targets(result *Result) ([]Target, error) {
 	targets := make([]Target, 0, len(i.opts.Clients))
 	for _, client := range i.opts.Clients {
+		if i.opts.AllClients && i.opts.Scope == ScopeProject && globalOnlyClients[client] {
+			result.SkippedClients = append(result.SkippedClients, client)
+			continue
+		}
 		target, err := ResolveTarget(i.opts.BasePath, i.opts.HomeDir, i.opts.Scope, client)
 		if err != nil {
 			return nil, err
 		}
 		targets = append(targets, target)
 	}
+	sort.Strings(result.SkippedClients)
 	return targets, nil
 }
 

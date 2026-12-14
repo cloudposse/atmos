@@ -592,3 +592,38 @@ func TestValidateAIConfig_NotEnabledHintUsesAnthropicDefault(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, strings.Join(cockroachErrors.GetAllHints(err), "\n"), "model: "+anthropic.DefaultModel+"\n")
 }
+
+func TestValidateAIConfig_APIKeyHintNamesClientEnvVar(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		provider string
+		envVar   string
+	}{
+		{provider: "grok", envVar: "XAI_API_KEY"},
+		{provider: "openrouter", envVar: "OPENROUTER_API_KEY"},
+		{provider: "deepseek", envVar: "DEEPSEEK_API_KEY"},
+		{provider: "zai", envVar: "ZAI_API_KEY"},
+		{provider: "anthropic", envVar: "ANTHROPIC_API_KEY"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.provider, func(t *testing.T) {
+			t.Parallel()
+
+			err := ValidateAIConfig(&schema.AtmosConfiguration{
+				AI: schema.AISettings{
+					Enabled:         true,
+					DefaultProvider: tt.provider,
+					Providers: map[string]*schema.AIProviderConfig{
+						tt.provider: {Model: "m"},
+					},
+				},
+			})
+			require.ErrorIs(t, err, atmosErrors.ErrAIAPIKeyNotFound)
+			hints := strings.Join(cockroachErrors.GetAllHints(err), "\n")
+			assert.Contains(t, hints, "api_key: !env "+tt.envVar)
+			assert.Contains(t, hints, "reads the key only through `api_key`")
+			assert.NotContains(t, hints, "GROK_API_KEY")
+		})
+	}
+}

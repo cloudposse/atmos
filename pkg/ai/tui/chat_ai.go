@@ -49,15 +49,33 @@ If atmos_list_stacks returns zero stacks, this is a new Atmos project that doesn
 stacks written yet. Treat this as an opportunity, not an error: proactively offer to help the
 user create their first stack and component rather than just reporting that none exist.`
 
+// defaultNoToolsSystemPrompt is the default system prompt when no tools are registered.
+const defaultNoToolsSystemPrompt = `You are an AI assistant for Atmos infrastructure management.
+You do not have tools in this session, so you cannot read files or run commands. Answer from
+the conversation and the project instructions, and tell the user which Atmos commands to run
+when they need information you do not have.`
+
 // buildFilteredMessages builds message history filtered by the current provider.
 // Only includes messages from the current provider session for complete isolation.
 func (m *ChatModel) buildFilteredMessages() []aiTypes.Message {
+	return m.buildFilteredMessagesAfter(0)
+}
+
+// buildFilteredMessagesAfter builds the provider-filtered history without the oldest skip
+// conversation messages, which auto-compact replaced with summaries.
+func (m *ChatModel) buildFilteredMessagesAfter(skip int) []aiTypes.Message {
 	currentProvider := m.getCurrentProvider()
 
 	messages := make([]aiTypes.Message, 0, len(m.messages)+1)
 	for _, msg := range m.messages {
 		// Skip system messages (UI-only notifications).
 		if msg.Role == roleSystem {
+			continue
+		}
+
+		// Skip the conversation messages that were compacted into a summary.
+		if skip > 0 {
+			skip--
 			continue
 		}
 
@@ -114,26 +132,14 @@ func (m *ChatModel) applyHistoryLimits(messages []aiTypes.Message) []aiTypes.Mes
 	return messages
 }
 
-// prependMemoryContext prepends a system message with ATMOS.md context if available.
-func (m *ChatModel) prependMemoryContext(messages []aiTypes.Message) []aiTypes.Message {
-	if m.memoryMgr == nil {
-		return messages
-	}
-
-	memoryContext := m.memoryMgr.GetContext()
-	if memoryContext == "" {
-		return messages
-	}
-
-	return append([]aiTypes.Message{{
-		Role:    aiTypes.RoleSystem,
-		Content: memoryContext,
-	}}, messages...)
-}
-
 // buildSystemPrompt constructs the system prompt from the current skill and skill registry.
+// Without a skill prompt, the default prompt depends on whether any tool is registered, so
+// the model is never told it has tools when it has none.
 func (m *ChatModel) buildSystemPrompt() string {
-	systemPrompt := defaultSystemPrompt
+	systemPrompt := defaultNoToolsSystemPrompt
+	if m.hasRegisteredTools() {
+		systemPrompt = defaultSystemPrompt
+	}
 
 	if m.currentSkill != nil && m.currentSkill.SystemPrompt != "" {
 		systemPrompt = m.currentSkill.SystemPrompt
@@ -161,16 +167,6 @@ func (m *ChatModel) getAtmosMemory() string {
 		return ""
 	}
 	return m.memoryMgr.GetContext()
-}
-
-// handleNoToolsResponse handles the AI response path when no tools are available.
-func (m *ChatModel) handleNoToolsResponse(ctx context.Context, messages []aiTypes.Message) tea.Msg {
-	response, err := m.sendAIRequestNoTools(ctx, messages)
-	if err != nil {
-		return aiErrorMsg(formatAPIError(err))
-	}
-
-	return aiResponseMsg{content: response, usage: nil}
 }
 
 // handleActionIntentRetry prompts the AI to use tools when it expressed intent but did not.
@@ -211,7 +207,8 @@ func (m *ChatModel) handleActionIntentRetry(reqCtx *aiRequestCtx, response *aiTy
 	return aiResponseMsg{content: combinedContent, usage: combineUsage(response.Usage, retryResponse.Usage)}
 }
 
-// handleToolsResponse handles the AI response path when tools are available.
+// handleToolsResponse sends the request with the system prompt, ATMOS.md and the offered tools
+// (possibly none), and handles tool calls in the response.
 func (m *ChatModel) handleToolsResponse(ctx context.Context, messages []aiTypes.Message, availableTools []tools.Tool) tea.Msg {
 	reqCtx := &aiRequestCtx{
 		ctx:            ctx,
@@ -259,11 +256,15 @@ func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Con
 			return aiErrorMsg("Request cancelled")
 		}
 
+		// Run auto-compact for the session when enabled. Compacted messages are replaced
+		// by their summaries.
+		summaries, compacted := m.runAutoCompact(ctx)
+
 		// Build message history filtered by provider.
-		messages := m.buildFilteredMessages()
+		messages := m.buildFilteredMessagesAfter(compacted)
 
 		// Apply sliding window to limit conversation history if configured.
-		messages = m.applyHistoryLimits(messages)
+		messages = append(summaries, m.applyHistoryLimits(messages)...)
 
 		// Add current user message.
 		messages = append(messages, aiTypes.Message{
@@ -271,21 +272,10 @@ func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Con
 			Content: userMessage,
 		})
 
-		// Apply instructions context if available by prepending a system message.
-		messages = m.prependMemoryContext(messages)
-
-		// Check if tools are available (narrowed to the active skill's allowed tools).
-		availableTools := m.availableTools()
-
-		// Use the system-prompt path when tools are available, or when a registry exists but the
-		// active skill filtered every tool out. The skill's instructions must still be sent, without
-		// restoring the tools it does not allow.
-		if len(availableTools) > 0 || m.hasRegisteredTools() {
-			return m.handleToolsResponse(ctx, messages, availableTools)
-		}
-
-		// Fallback to message with history but no tools.
-		return m.handleNoToolsResponse(ctx, messages)
+		// Always use the system-prompt path, so the skill's instructions and ATMOS.md (sent as
+		// atmosMemory) reach the model also when no tools are registered, or when the active
+		// skill filtered every tool out. Disallowed tools are never restored.
+		return m.handleToolsResponse(ctx, messages, m.availableTools())
 	}
 }
 
@@ -310,15 +300,6 @@ func (m *ChatModel) sendTurnStepFinished(err error) {
 func (m *ChatModel) sendAIRequest(ctx context.Context, systemPrompt, atmosMemory string, messages []aiTypes.Message, availableTools []tools.Tool) (*aiTypes.Response, error) {
 	m.sendTurnStepStarted(turnStepKindAICall, aiCallStepLabel)
 	resp, err := m.client.SendMessageWithSystemPromptAndTools(ctx, systemPrompt, atmosMemory, messages, availableTools)
-	m.sendTurnStepFinished(err)
-	return resp, err
-}
-
-// sendAIRequestNoTools wraps SendMessageWithHistory with the same turn-step events, for the
-// path where no tools are registered.
-func (m *ChatModel) sendAIRequestNoTools(ctx context.Context, messages []aiTypes.Message) (string, error) {
-	m.sendTurnStepStarted(turnStepKindAICall, aiCallStepLabel)
-	resp, err := m.client.SendMessageWithHistory(ctx, messages)
 	m.sendTurnStepFinished(err)
 	return resp, err
 }

@@ -149,7 +149,7 @@ ai:
   <dd>Maximum tokens in conversation history. More precise, approximate counting (~10-20% accuracy). If both limits are set, whichever is hit first wins (default: `0` = unlimited)</dd>
 
   <dt>`timeout_seconds`</dt>
-  <dd>Request timeout in seconds (default: `60`). For the `claude-code` provider this counts the AI's working time. Time spent waiting for you at a tool approval prompt does not count.</dd>
+  <dd>Request timeout in seconds for every provider (default: `60`). It is a global setting; providers have no timeout of their own. For the `claude-code` provider this counts the AI's working time. Time spent waiting for you at a tool approval prompt does not count.</dd>
 
   <dt>`max_tool_iterations`</dt>
   <dd>Maximum number of tool execution loops per AI request. Increase for complex queries that require many tool calls (e.g., IAM audit across multiple regions). Default: `25`</dd>
@@ -178,9 +178,11 @@ Each provider in the `providers` map supports:
   <dt>`base_url`</dt>
   <dd>Custom API endpoint (required for Grok, Azure OpenAI; AWS region for Bedrock)</dd>
 
-  <dt>`timeout_seconds`</dt>
-  <dd>Per-provider request timeout override</dd>
+  <dt>`api_version`</dt>
+  <dd>Azure OpenAI REST API version (for example `2025-04-01-preview`). Used only by `azureopenai`; when omitted, Atmos uses `2024-02-15-preview`.</dd>
 </dl>
+
+The request timeout is global: set `ai.timeout_seconds`. There is no per-provider timeout.
 
 ## Multi-Provider Configuration
 
@@ -260,11 +262,10 @@ Setting history too low (4-6 messages) causes the AI to lose important context. 
 
 <Terminal title="shell">
 ```bash
-# API Keys (alternative to api_key with !env in config)
-export ATMOS_ANTHROPIC_API_KEY="your-key"
-export ATMOS_OPENAI_API_KEY="your-key"
-export ATMOS_GEMINI_API_KEY="your-key"
-export ATMOS_XAI_API_KEY="your-key"
+# API keys: export the variable your provider's api_key reads with !env,
+# for example api_key: !env "ANTHROPIC_API_KEY". Atmos does not read
+# provider API keys from the environment on its own.
+export ANTHROPIC_API_KEY="your-key"
 
 # Context Control (overrides ai.send_context; prompt_on_send still applies)
 export ATMOS_AI_SEND_CONTEXT=true

@@ -13,6 +13,12 @@ import Experimental from '@site/src/components/Experimental'
 
 <Experimental />
 
+:::warning Not connected yet
+The LSP client is not yet connected to Atmos AI. `atmos ai chat`, `ask`, `exec` and `atmos mcp start` do not
+start the servers configured in `lsp.servers`, so the `validate_file_lsp` tool is not available. The `lsp`
+section is accepted in `atmos.yaml` but currently has no effect, including on `atmos lsp start`.
+:::
+
 Atmos includes an **LSP client** that connects to external Language Server Protocol (LSP) servers for file validation.
 This enables **Atmos AI** to detect syntax errors, validate YAML structure, and check Terraform/HCL syntax with precise line numbers and warnings.
 

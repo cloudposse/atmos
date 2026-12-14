@@ -1178,9 +1178,12 @@ func TestGetConfiguredProvidersForCreate(t *testing.T) {
 	})
 
 	t.Run("default providers use each provider's DefaultModel", func(t *testing.T) {
-		for _, p := range defaultProviderModels {
-			assert.Equal(t, providerDefaultModels[p.Name], p.Model, p.Name)
+		providers := (&ChatModel{}).getConfiguredProvidersForCreate()
+		require.NotEmpty(t, providers)
+		for _, p := range providers {
+			assert.Equal(t, providerMetaFor(p.Name).DefaultModel, p.Model, p.Name)
 		}
+		assert.Equal(t, anthropic.DefaultModel, providers[0].Model)
 	})
 
 	t.Run("returns default providers when no config", func(t *testing.T) {
@@ -1919,6 +1922,11 @@ func (m *mockAIClientWithHistory) SendMessageWithHistory(ctx context.Context, me
 	return m.response, m.err
 }
 
+func (m *mockAIClientWithHistory) SendMessageWithSystemPromptAndTools(ctx context.Context, systemPrompt, atmosMemory string, messages []types.Message, availableTools []tools.Tool) (*types.Response, error) {
+	m.receivedMessages = messages
+	return m.mockAIClient.SendMessageWithSystemPromptAndTools(ctx, systemPrompt, atmosMemory, messages, availableTools)
+}
+
 func TestChatModel_ProviderFilteredHistory(t *testing.T) {
 	t.Run("filters messages by provider when building history", func(t *testing.T) {
 		// Create a mock client that tracks the messages it receives
@@ -2285,8 +2293,17 @@ func TestChatModel_CycleFilter(t *testing.T) {
 		assert.Equal(t, "azureopenai", m.sessionFilter)
 	})
 
-	t.Run("cycles from azureopenai back to all", func(t *testing.T) {
+	t.Run("cycles from azureopenai to deepseek", func(t *testing.T) {
 		m.sessionFilter = "azureopenai"
+		m.cycleFilter()
+		assert.Equal(t, "deepseek", m.sessionFilter)
+	})
+
+	t.Run("cycles from the last registered provider back to all", func(t *testing.T) {
+		filters := m.sessionFilters()
+		require.Greater(t, len(filters), 9)
+		assert.Equal(t, "all", filters[0])
+		m.sessionFilter = filters[len(filters)-1]
 		m.cycleFilter()
 		assert.Equal(t, "all", m.sessionFilter)
 	})
@@ -2921,6 +2938,11 @@ func (m *mockClientWithHistory) SendMessageWithToolsAndHistory(ctx context.Conte
 func (m *mockClientWithHistory) SendMessageWithHistory(ctx context.Context, messages []types.Message) (string, error) {
 	m.lastMessages = messages
 	return m.mockAIClient.SendMessageWithHistory(ctx, messages)
+}
+
+func (m *mockClientWithHistory) SendMessageWithSystemPromptAndTools(ctx context.Context, systemPrompt, atmosMemory string, messages []types.Message, availableTools []tools.Tool) (*types.Response, error) {
+	m.lastMessages = messages
+	return m.mockAIClient.SendMessageWithSystemPromptAndTools(ctx, systemPrompt, atmosMemory, messages, availableTools)
 }
 
 // TestSlidingWindowBehavior tests that sliding window correctly limits conversation history.

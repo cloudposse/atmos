@@ -3716,3 +3716,25 @@ func TestExecCommand_StandardParserServer(t *testing.T) {
 		assert.True(t, v.GetBool("context"), "context should be true from ATMOS_AI_CONTEXT env var")
 	})
 }
+
+func TestExitWithError_ExitCodeAndUnwrap(t *testing.T) {
+	tests := []struct {
+		name string
+		code int
+	}{
+		{name: "tool error exits with 2", code: 2},
+		{name: "other errors exit with 1", code: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := exitWithError(tt.code, "tool_error", fmt.Errorf("%w: boom", errUtils.ErrAIToolExecutionFailed))
+
+			assert.Equal(t, tt.code, errUtils.GetExitCode(result))
+			assert.ErrorIs(t, result, errUtils.ErrAIToolExecutionFailed)
+
+			var execErr *execError
+			require.ErrorAs(t, result, &execErr)
+			assert.Equal(t, tt.code, execErr.ExitCode())
+		})
+	}
+}
