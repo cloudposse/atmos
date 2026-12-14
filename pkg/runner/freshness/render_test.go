@@ -668,3 +668,15 @@ func TestChecker_ArtifactHasherReadFailureIsNotMissing(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrReadFile, "other read failures still stop the run")
 	assert.NotErrorIs(t, err, errUtils.ErrFreshnessArtifactMissing)
 }
+
+func TestPlanRender(t *testing.T) {
+	readsFacts := schema.MustCondition("!cel checksum.changed")
+	ignoresFacts := schema.MustCondition("!cel false")
+	inputs := StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"src/**"}}}
+
+	assert.Equal(t, RenderNever, PlanRender(readsFacts, StepDeclarations{}), "a step without declarations never renders them")
+	assert.Equal(t, RenderBeforeWhen, PlanRender(readsFacts, inputs), "a condition on facts needs them first")
+	assert.Equal(t, RenderBeforeWhen, PlanRender(EffectiveWhen(schema.Condition{}, inputs), inputs), "the implicit condition reads the checksum")
+	assert.Equal(t, RenderAfterWhen, PlanRender(ignoresFacts, inputs), "a condition that ignores facts is evaluated first")
+	assert.Equal(t, RenderAfterWhen, PlanRender(ignoresFacts, StepDeclarations{Preconditions: &schema.Preconditions{}}))
+}

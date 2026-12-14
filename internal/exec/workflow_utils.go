@@ -639,7 +639,7 @@ func ExecuteWorkflow(
 		// The step `stack` attribute overrides the stack in the `command` and the workflow `stack` attribute.
 		// The stack defined on the command line has the highest priority.
 		// Resolved ahead of the freshness check so the step's `artifacts.images` render with the stack the step runs with.
-		finalStack := resolveWorkflowStepStack(workflowDefinition, &step, commandLineStack)
+		finalStack := workflowPkg.ResolveStepStack(workflowDefinition, &step, commandLineStack)
 
 		// If step doesn't specify identity, use command-line identity (if provided).
 		if stepIdentity == "" && commandLineIdentity != "" {
@@ -659,25 +659,19 @@ func ExecuteWorkflow(
 		conditionContext.Status = conditionStatus
 		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
 		effectiveWhen := freshness.EffectiveWhen(step.When, declared)
-		hasFreshness := step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil
-		// Render the freshness declarations before evaluating `when:` only when the condition
-		// reads freshness facts. A condition that holds or fails regardless of them is evaluated
-		// first, so a step it skips never renders its environment, and an env template error on
-		// a skipped step neither fails the workflow nor flips the status later steps check.
-		needsFacts := hasFreshness && freshness.MentionsAnyFreshnessFact(effectiveWhen)
-		envLayers := workflowFreshnessEnvParams{
-			workflowEnv:   workflowDefinition.Env,
-			persistentEnv: persistentEnv,
-			baseEnv:       baseEnv,
-			stack:         finalStack,
-			identity:      freshnessIdentity,
-			authManager:   authManager,
-		}
+		// A condition that holds or fails regardless of freshness facts is evaluated first, so a step
+		// it skips never renders its environment, and an env template error on a skipped step
+		// neither fails the workflow nor flips the status later steps check.
+		renderTiming := freshness.PlanRender(effectiveWhen, declared)
+		freshnessEnv := workflowStepFreshnessEnv(&step, authManager, &workflowPkg.WorkflowFreshnessEnv{
+			WorkflowEnv: workflowDefinition.Env, PersistentEnv: persistentEnv, BaseEnv: baseEnv,
+			Stack: finalStack, Identity: freshnessIdentity,
+		})
 		// renderDeclared renders the step's freshness declarations into declared. It reports false
 		// when the step failed on its environment (recorded as a step failure) and returns any
 		// other render error, which is fatal to the workflow.
 		renderDeclared := func() (bool, error) {
-			rendered, stepErr, fatalErr := renderWorkflowStepFreshness(&step, &envLayers, declared)
+			rendered, stepErr, fatalErr := workflowPkg.RenderWorkflowStepFreshness(stepExecutorVariables(), &step, freshnessEnv, declared)
 			if fatalErr != nil {
 				return false, fatalErr
 			}
@@ -689,7 +683,7 @@ func ExecuteWorkflow(
 			declared = rendered
 			return true, nil
 		}
-		if needsFacts {
+		if renderTiming == freshness.RenderBeforeWhen {
 			ok, renderErr := renderDeclared()
 			if renderErr != nil {
 				return renderErr
@@ -703,7 +697,7 @@ func ExecuteWorkflow(
 			// the step's own template variables, including the stack flag it runs with and the environment it runs with as `.env`
 			// (the copy in declared).
 			stepEnvSource := &workflowPkg.WorkflowStepEnv{BaseEnv: baseEnv, WorkflowEnv: workflowDefinition.Env, PersistentEnv: persistentEnv, Step: &step, Resolve: workflowVars.ResolveWithFallback}
-			facts, factsErr := computeWorkflowStepFacts(freshnessChecker, &declared, id, &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: stepIdentity, Resolve: workflowVars.Resolve, ResolveWith: workflowVars.ResolveWith, Env: stepEnvSource, When: effectiveWhen})
+			facts, factsErr := workflowPkg.ComputeStepFacts(freshnessChecker, &declared, id, &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: stepIdentity, Resolve: workflowVars.Resolve, ResolveWith: workflowVars.ResolveWith, Env: stepEnvSource, When: effectiveWhen})
 			if factsErr != nil {
 				return factsErr
 			}
@@ -724,7 +718,7 @@ func ExecuteWorkflow(
 			}
 			continue
 		}
-		if hasFreshness && !needsFacts {
+		if renderTiming == freshness.RenderAfterWhen {
 			// The step runs regardless of freshness facts, but its rendered inputs still record
 			// the sources checksum after it succeeds, and an env template error still fails it.
 			ok, renderErr := renderDeclared()
@@ -1286,6 +1280,26 @@ func ExecuteWorkflow(
 // in-process against Cobra's own per-command flag/context state (see
 // pkg/taskgraph/adapters/cobra_command.go), not this shared executor.
 var stepExecutorState *stepPkg.StepExecutor
+
+// stepExecutorVariables returns the shared step executor's variables, or nil before the executor
+// is initialized.
+func stepExecutorVariables() *stepPkg.Variables {
+	if stepExecutorState == nil {
+		return nil
+	}
+	return stepExecutorState.Variables()
+}
+
+// workflowStepFreshnessEnv returns a workflow step's freshness environment, assembled by
+// prepareStepEnvironment exactly as the step's execution environment is (PATH merging and identity
+// credentials included). The caller's value is copied, not modified.
+func workflowStepFreshnessEnv(step *schema.WorkflowStep, authManager auth.AuthManager, base *workflowPkg.WorkflowFreshnessEnv) *workflowPkg.WorkflowFreshnessEnv {
+	env := *base
+	env.PrepareEnv = func(identity string, workflowEnv, persistentEnv, stepEnv map[string]string) ([]string, error) {
+		return prepareStepEnvironment(env.BaseEnv, identity, step.Name, authManager, workflowEnv, persistentEnv, stepEnv)
+	}
+	return &env
+}
 
 type extendedStepOptions struct {
 	Identity      string

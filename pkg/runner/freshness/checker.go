@@ -192,6 +192,36 @@ func MentionsAnyFreshnessFact(when schema.Condition) bool {
 	return false
 }
 
+// RenderTiming says when a step's freshness declarations render relative to its `when:` check.
+type RenderTiming int
+
+const (
+	// RenderNever means the step declares no inputs, artifacts, or preconditions.
+	RenderNever RenderTiming = iota
+	// RenderBeforeWhen means the condition reads freshness facts, so the declarations render and the
+	// facts are computed before the condition is evaluated.
+	RenderBeforeWhen
+	// RenderAfterWhen means the condition decides without freshness facts. It is evaluated first,
+	// so a step it skips never renders its environment or patterns; a step that runs renders its
+	// declarations afterwards, so its rendered inputs record the sources checksum once it succeeds.
+	RenderAfterWhen
+)
+
+// PlanRender returns when a step's freshness declarations render, given the step's effective
+// condition (see EffectiveWhen). Workflow steps and custom command steps share this decision.
+func PlanRender(effectiveWhen schema.Condition, declared StepDeclarations) RenderTiming {
+	defer perf.Track(nil, "freshness.PlanRender")()
+
+	switch {
+	case declared.Inputs == nil && declared.Artifacts == nil && declared.Preconditions == nil:
+		return RenderNever
+	case MentionsAnyFreshnessFact(effectiveWhen):
+		return RenderBeforeWhen
+	default:
+		return RenderAfterWhen
+	}
+}
+
 // freshnessNeeds records which facts a step's effective `when:` actually references, so Compute
 // only does the expensive work (hashing, statting, building per-file records) for what's needed.
 type freshnessNeeds struct {

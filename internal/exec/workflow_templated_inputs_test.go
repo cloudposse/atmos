@@ -17,6 +17,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	"github.com/cloudposse/atmos/pkg/schema"
+	workflowPkg "github.com/cloudposse/atmos/pkg/workflow"
 )
 
 // appendLineCommand returns a shell command that appends the line "ran" to path. The path is quoted for the
@@ -404,6 +405,12 @@ func TestExecuteWorkflow_TemplatedInputsEnvUsesStepStack(t *testing.T) {
 	assert.Equal(t, 4, countLines(t, webLog), "the web step has no inputs and runs every time")
 }
 
+// renderWorkflowFreshnessDeclarations renders declared the way ExecuteWorkflow does, with the shared
+// executor's variables and the step environment prepareStepEnvironment assembles.
+func renderWorkflowFreshnessDeclarations(step *schema.WorkflowStep, env *workflowPkg.WorkflowFreshnessEnv, authManager authTypes.AuthManager, declared freshness.StepDeclarations) (freshness.StepDeclarations, error) {
+	return workflowPkg.RenderWorkflowFreshness(stepExecutorVariables(), step, workflowStepFreshnessEnv(step, authManager, env), declared)
+}
+
 // TestRenderWorkflowFreshnessDeclarations_IdentityEnv verifies that a step with an identity renders
 // patterns that read {{ .env.* }} with the identity's environment, which replaces keys such as
 // AWS_PROFILE exactly as it does when the step runs, and that a step whose patterns read no env
@@ -424,9 +431,9 @@ func TestRenderWorkflowFreshnessDeclarations_IdentityEnv(t *testing.T) {
 				return append(env, "AWS_PROFILE=build"), nil
 			})
 		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.AWS_PROFILE }}.lock"}}}
-		params := workflowFreshnessEnvParams{baseEnv: baseEnv, identity: "build", authManager: manager}
+		params := workflowPkg.WorkflowFreshnessEnv{BaseEnv: baseEnv, Identity: "build"}
 
-		got, err := renderWorkflowFreshnessDeclarations(step, &params, declared)
+		got, err := renderWorkflowFreshnessDeclarations(step, &params, manager, declared)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"build.lock"}, got.Inputs.Sources)
 	})
@@ -435,12 +442,12 @@ func TestRenderWorkflowFreshnessDeclarations_IdentityEnv(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		manager := authTypes.NewMockAuthManager(ctrl) // Any call fails the test.
 		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .flags.stack }}.lock", "main.go"}}}
-		params := workflowFreshnessEnvParams{baseEnv: baseEnv, stack: "dev", identity: "build", authManager: manager}
+		params := workflowPkg.WorkflowFreshnessEnv{BaseEnv: baseEnv, Stack: "dev", Identity: "build"}
 
-		got, err := renderWorkflowFreshnessDeclarations(step, &params, declared)
+		got, err := renderWorkflowFreshnessDeclarations(step, &params, manager, declared)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"dev.lock", "main.go"}, got.Inputs.Sources)
-		assert.Equal(t, "build", params.identity, "the caller's params keep the identity for a later render")
+		assert.Equal(t, "build", params.Identity, "the caller's params keep the identity for a later render")
 	})
 
 	t.Run("an identity environment that cannot be prepared fails the step", func(t *testing.T) {
@@ -449,15 +456,15 @@ func TestRenderWorkflowFreshnessDeclarations_IdentityEnv(t *testing.T) {
 		manager.EXPECT().GetCachedCredentials(gomock.Any(), "build").Return(&authTypes.WhoamiInfo{}, nil)
 		manager.EXPECT().PrepareShellEnvironment(gomock.Any(), "build", gomock.Any()).Return(nil, errors.New("boom"))
 		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.AWS_PROFILE }}.lock"}}}
-		params := workflowFreshnessEnvParams{baseEnv: baseEnv, identity: "build", authManager: manager}
+		params := workflowPkg.WorkflowFreshnessEnv{BaseEnv: baseEnv, Identity: "build"}
 
-		_, err := renderWorkflowFreshnessDeclarations(step, &params, declared)
+		_, err := renderWorkflowFreshnessDeclarations(step, &params, manager, declared)
 		require.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve)
 	})
 
 	t.Run("a step without an identity keeps the inherited value", func(t *testing.T) {
 		declared := freshness.StepDeclarations{Inputs: &schema.Inputs{Sources: []string{"{{ .env.AWS_PROFILE }}.lock"}}}
-		got, err := renderWorkflowFreshnessDeclarations(step, &workflowFreshnessEnvParams{baseEnv: baseEnv}, declared)
+		got, err := renderWorkflowFreshnessDeclarations(step, &workflowPkg.WorkflowFreshnessEnv{BaseEnv: baseEnv}, nil, declared)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"old.lock"}, got.Inputs.Sources)
 	})
