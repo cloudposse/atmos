@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/huh"
@@ -385,7 +386,12 @@ func targetsFolder(componentConfig map[string]any, folder string) bool {
 
 // sameFolder reports whether two declared component folders name the same directory. Forms such as
 // "./vpc" and "vpc/" are normalized the same way component path resolution normalizes them.
+// A declared folder that is still an unrendered template cannot be compared, so it is treated as a
+// match and the effective folder is verified after rendering.
 func sameFolder(a, b string) bool {
+	if strings.Contains(a, "{{") {
+		return true
+	}
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 

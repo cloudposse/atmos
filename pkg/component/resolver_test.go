@@ -1175,3 +1175,37 @@ func TestFindComponentMatches_KeyPointingToAnotherFolder(t *testing.T) {
 		})
 	}
 }
+
+// TestFindComponentMatches_TemplatedFolderKeepsDirectKeyMatch verifies that a component whose declared
+// folder is an unrendered template is not rejected, because the effective folder cannot be known
+// before rendering, while a plain differing folder is still rejected.
+func TestFindComponentMatches_TemplatedFolderKeepsDirectKeyMatch(t *testing.T) {
+	tests := []struct {
+		name   string
+		config map[string]any
+		want   []string
+	}{
+		{
+			name:   "templated metadata.component",
+			config: map[string]any{"metadata": map[string]any{"component": "{{ .vars.folder }}"}},
+			want:   []string{"vpc"},
+		},
+		{
+			name:   "templated component",
+			config: map[string]any{"component": "{{ .vars.folder }}"},
+			want:   []string{"vpc"},
+		},
+		{
+			name:   "different plain folder is rejected",
+			config: map[string]any{"metadata": map[string]any{"component": "other"}},
+			want:   nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findComponentMatches(map[string]any{"vpc": tt.config}, "vpc")
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
