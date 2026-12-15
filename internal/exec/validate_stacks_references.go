@@ -255,5 +255,10 @@ func (c *referenceChecker) unresolved(value string) bool {
 		return false
 	}
 	fields := strings.Fields(value)
-	return len(fields) > 0 && functionpkg.IsValidYAMLTag(fields[0])
+	// IsValidYAMLTag also accepts a bare name (`env`), which runtime leaves as text, so require
+	// the tag prefix too.
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], functionpkg.YAMLTagPrefix) {
+		return false
+	}
+	return functionpkg.IsValidYAMLTag(fields[0])
 }
