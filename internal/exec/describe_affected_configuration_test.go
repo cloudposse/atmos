@@ -675,7 +675,7 @@ func TestAffectedSameNameKinds(t *testing.T) {
 		return v
 	}
 	stacks := map[string]any{"prod": map[string]any{"components": map[string]any{
-		"terraform": map[string]any{"web": instance("infra", "")},
+		"terraform": map[string]any{"web": instance("infra", ""), "child": instance("app", "helmfile")},
 		"helmfile":  map[string]any{"web": instance("app", "terraform"), "child": instance("app", "helmfile")},
 	}}}
 	opts := &dependentsOptions{stacks: stacks, depIdx: buildDependencyIndex(stacks), directDependents: make(map[string][]schema.Dependent), RecordMetadata: true}
@@ -686,6 +686,28 @@ func TestAffectedSameNameKinds(t *testing.T) {
 	apps := pruneDependentsBySelectors(a.Dependents, AffectedFilter{Labels: map[string]string{"tier": "app"}})
 	require.Len(t, apps, 1)
 	require.Equal(t, "helmfile", apps[0].ComponentType)
-	require.Len(t, apps[0].Dependents, 1)
-	require.Equal(t, "child", apps[0].Dependents[0].Component)
+	children := apps[0].Dependents
+	require.Len(t, children, 2)
+	require.Equal(t, "child", children[0].Component)
+	require.Equal(t, "child", children[1].Component)
+	require.Equal(t, []string{"helmfile", "terraform"}, []string{children[0].ComponentType, children[1].ComponentType})
+}
+
+func TestTypedDependencyInclusion(t *testing.T) {
+	t.Parallel()
+	tf := schema.Dependent{Component: "child", Stack: "prod", ComponentType: "terraform", StackSlug: "prod-child"}
+	helm := tf
+	helm.ComponentType = "helmfile"
+	peers := []schema.Dependent{tf, helm}
+	processPeerDependencies(&peers)
+	require.False(t, peers[0].IncludedInDependents)
+	require.False(t, peers[1].IncludedInDependents)
+	affected := []schema.Affected{
+		{Component: "web", Stack: "prod", ComponentType: "terraform", StackSlug: "prod-web", Dependents: []schema.Dependent{helm}},
+		{Component: "child", Stack: "prod", ComponentType: "terraform", StackSlug: "prod-child"},
+		{Component: "child", Stack: "prod", ComponentType: "helmfile", StackSlug: "prod-child"},
+	}
+	processIncludedInDependencies(&affected)
+	require.False(t, affected[1].IncludedInDependents)
+	require.True(t, affected[2].IncludedInDependents)
 }
