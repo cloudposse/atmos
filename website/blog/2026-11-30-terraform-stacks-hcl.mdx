@@ -1,37 +1,36 @@
 ---
 slug: terraform-stacks-hcl
-title: "Use Terraform Stacks HCL with Atmos"
+title: "Bring your Terraform Stacks configuration to Atmos"
 authors: [osterman]
 tags: [feature, experimental]
 ---
 
-If your payments project already declares its components and deployments in Terraform Stacks HCL, duplicating them in Atmos gives you two inventories to maintain. The experimental [Stack Adapter](/components/terraform/hcl-stacks) lets Atmos read the existing declarations.
+Getting started with Atmos should be easier if you already use Terraform. If you’re moving off HCP Terraform, your Terraform Stacks files already describe your modules and how you deploy them. The experimental Stack Adapter lets Atmos read those declarations, so you can keep the supported parts of your configuration and run the underlying modules with Terraform or OpenTofu.
 
 <!--truncate-->
 
 ## The Problem
 
-A payments team might call its deployment `prod` in Terraform Stacks and `production` in Atmos. Keeping a second list of components in `production` means updating it every time the team adds a component to `prod`.
+Moving to OpenTofu raises two separate questions. Can you keep the Stack definitions you’ve already written? And who will manage the resources that HCP Terraform tracks today? Reusing the HCL answers part of the first question. The second requires a state migration.
 
 ## The Fix
 
-Atmos can discover the deployment and list its `network` and `app` components under `prod`. To use the name `production`, [import the deployment into an Atmos stack](/components/terraform/hcl-stacks#discover-deployments-or-import-them-by-name). Both components then appear under the importing name.
+The adapter reads local `*.tfcomponent.hcl` files for component definitions and `*.tfdeploy.hcl` files for deployment inputs. Atmos can show you that inventory while HCP Terraform continues to manage the infrastructure. This gives you a way to evaluate Atmos and OpenTofu before changing who runs your deployments. [Stack Adapter guide](/components/terraform/hcl-stacks)
+
+### How state differs
+
+HCP Terraform Stacks keeps **one state file per deployment**. That file tracks every component in the deployment. [How HCP Terraform stores Stack state](https://developer.hashicorp.com/terraform/cloud-docs/stacks/state)
+
+In Atmos, **each component instance has its own state**. Components in a stack can share a workspace name, usually the stack name. With S3, Atmos typically uses a component-specific `workspace_key_prefix`, so two components in the same workspace write to different state paths. [How Atmos organizes workspaces and state](/components/terraform/workspaces)
+
+Importing the HCL leaves the HCP state untouched. Before handing an existing deployment to Atmos, plan how each component’s resources will move to its own state destination. Keep HCP responsible for applies until that handoff is complete.
 
 ## How to Use It
 
-For example, this manifest imports the deployment from the `payments` directory under the Atmos stack name `production`.
+Start with discovery. Enable the adapter for the directories containing your Terraform Stacks files, then run `atmos list instances` to see which components and deployments Atmos recognizes. Use `atmos describe component <component> -s <stack>` to inspect the resolved inputs. You can also [import a deployment by name](/components/terraform/hcl-stacks#discover-deployments-or-import-them-by-name).
 
-```yaml title="stacks/production.yaml"
-name: production
-import:
-  - path: tfdeploy://payments
-    deployment: prod
-```
-
-Run [`atmos describe component app -s production`](/cli/commands/describe/component) to inspect the imported configuration. To reuse the same components with inputs from another Atmos stack, import `tfcomponent://payments` there.
-
-Discovery leaves HCP Terraform in control of deployments it already manages. If you want Atmos to execute a deployment, explicitly configure its final stack name under [`managed_stacks`](/components/terraform/hcl-stacks#state-ownership-and-dependencies) and give each component a state destination. Atmos runs the underlying modules with Terraform or OpenTofu. Importing declarations leaves existing HCP state in place.
+Check your configuration against the [supported HCL features](/components/terraform/hcl-stacks#limits-and-provider-actions). The adapter supports local module sources and direct references between components. Remote component sources, dynamic component expansion, and HCP services such as deployment orchestration and identity stores remain outside its scope. When you’re ready for Atmos to run the modules, select Terraform or OpenTofu, configure each component’s backend, and opt the stack into [`managed_stacks`](/components/terraform/hcl-stacks#state-ownership-and-dependencies).
 
 ## Get Involved
 
-Try the [payments example](/components/terraform/hcl-stacks#try-the-payments-example) with your own deployment names. If an import behaves differently from what you expect, [open an Atmos issue](https://github.com/cloudposse/atmos/issues/new/choose) with a minimal manifest and the inventory you expected.
+Which Terraform Stacks feature would you need for your migration? [Share your use case](https://github.com/cloudposse/atmos/discussions).

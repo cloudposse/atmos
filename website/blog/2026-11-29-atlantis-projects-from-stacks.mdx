@@ -1,13 +1,13 @@
 ---
 slug: atlantis-projects-from-stacks
-title: "Generate Atlantis projects from your Atmos stacks"
+title: "We dusted off the Atmos config generator for Atlantis"
 authors: [osterman]
 tags: [feature, dx]
 cast: "/casts/examples/demo-atlantis/repo-config.cast"
 castTitle: "Atlantis calls Atmos to plan and apply"
 ---
 
-Deploying the same Terraform component in a second stack used to mean updating an Atlantis template and checking that its workflow targeted the new stack. Atmos now generates the project and its plan and apply commands from each deployment in your stack manifests. [Atlantis generator reference](/cli/commands/atlantis/generate-repo-config)
+Atmos has had an Atlantis config generator for years. We revisited it because a working Atmos repo already tells you which components run in each stack and how to plan and apply them. You can now run `atmos atlantis generate repo-config` to turn those stack definitions into Atlantis projects, complete with the commands Atlantis runs when someone opens a pull request and approves a plan.
 
 <!--truncate-->
 
@@ -19,11 +19,11 @@ import CastEmbed from '@site/src/components/CastEmbed'
 
 ## The problem
 
-Suppose you deploy `hello` to stacks `demo` and `qa`. Each has its own backend and inputs, but both can use the Terraform workspace `default`. An Atlantis workflow that hardcodes `-s demo` would plan the demo deployment even if the Atlantis project were named `qa-hello`.
+The old generator could write the project list, but you still had to supply templates for how Atlantis should run Terraform. That left you maintaining a second description of something Atmos already knew. Even the Terraform workspace name can be ambiguous when the same component uses the `default` workspace in two different stacks.
 
 ## The fix
 
-Atmos generates a project named `demo-hello` that runs `atmos terraform plan hello -s demo` and a project named `qa-hello` that targets `-s qa`. Each workflow saves its plan to the file Atlantis provides. After approval, Atlantis passes that file to Atmos for apply.
+Each generated project now calls Atmos with the component and stack name. Atmos selects the variables, backend, and workspace just as it would for a local plan. Atlantis shows the plan on the pull request and, after approval, passes that saved plan back to Atmos to apply. The built-in workflow works without a template, and you can keep using your existing templates for custom workflows.
 
 ## How to use it
 

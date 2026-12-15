@@ -1,28 +1,16 @@
 ---
 slug: custom-command-help-and-lifecycle
-title: "Custom Commands Get Examples, Experimental Status, and Deprecation"
+title: "Help your team discover and use your custom Atmos commands"
 authors: [osterman]
 tags: [feature, dx]
 ---
-A team's custom commands often become the main way people use Atmos in that repository, yet their help was a
-single line of text. Usage examples had to be packed into the description, which also showed up in every
-command listing. There was no way to warn people that a new command might still change, and no way to retire
-an old command without breaking the scripts that still call it.
+When you give your team a custom Atmos command, you can put the instructions right where people look for them. A teammate can open `--help`, copy a working example, and see whether a command is still experimental. When you replace a command, you can point people to its successor while their existing scripts keep running.
+
 <!--truncate-->
 
-## The Problem
+## Give each command a useful help page
 
-Built-in Atmos commands have a short summary for listings, a longer help body, an `EXAMPLES` section, an
-`[EXPERIMENTAL]` badge when they are still settling, and a deprecation notice when they are on their way out.
-Custom commands had only `description`. That left teams with three workarounds:
-
-- Write long, multi-line descriptions full of examples, which cluttered `atmos --help`.
-- Announce experimental commands in a README or chat message that nobody reads at the moment they run the command.
-- Delete or rename a command and fix the CI jobs and scripts that broke afterward.
-
-## The Fix
-
-Custom commands now use the same help and lifecycle features as built-in commands:
+Use the one-line summary to help someone choose a command from `atmos --help`. Once they’ve chosen it, the command’s own help page can explain when to use it and show an invocation they can adapt. As the command evolves, you can use the same experimental and deprecation notices your team sees on built-in Atmos commands.
 
 - [`long_description`](/cli/configuration/commands/command#help-text-and-examples) is the body of
   `atmos <command> --help`, so `description` can stay a one-line summary.
@@ -45,7 +33,7 @@ Standalone scripts get the same features. [`cli.command`](/functions/automation/
 `long_description`, `examples`, `experimental`, and `deprecated`, and [`cli.flag`](/functions/automation/cli.flag)
 accepts `internal` and `deprecated` next to its existing `env` binding.
 
-Required inputs that can be picked from a list are now asked for in an interactive terminal. When a required
+In an interactive terminal, Atmos can help a teammate choose a required input. When a required
 flag or argument with [`values`](/cli/configuration/commands/flags#prompting-for-missing-values), or one that
 provides a stack or component, is missing, Atmos shows a picker titled with the input's description and a hint
 for skipping the prompt next time. Standalone scripts do the same for `cli.arg` and `cli.flag` declarations with
@@ -126,5 +114,4 @@ cli.command(
 
 ## Get Involved
 
-Tell us what else your custom commands need to feel like part of Atmos. Open an issue or start a discussion in the
-[Atmos repository](https://github.com/cloudposse/atmos).
+What’s the first example you’d put in your most-used command’s help page? Share it in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).

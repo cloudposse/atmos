@@ -1,11 +1,11 @@
 ---
 slug: toolchain-system-packages
-title: "Use local package managers with the Atmos toolchain"
+title: "Manage system packages alongside Atmos tools"
 authors: [osterman]
 tags: [feature]
 ---
 
-When your laptop uses Homebrew and your CI runner uses apt, adding a dependency often means editing two setup scripts. Now both machines can read the same checked-in `.tool-versions` file for the tools and system packages your project needs. Run [`atmos toolchain packages install`](/cli/commands/toolchain/packages) on either machine and Atmos checks the local package manager’s records, reuses packages that satisfy your list, and installs what’s missing.
+When we introduced the Atmos toolchain, we chose to install tools in a directory managed by Atmos. That gave each project control over which version it ran. But sometimes all your build needs is a library that Homebrew or apt already manages. You can now list that dependency alongside your pinned tools in `.tool-versions`. Atmos asks the local package manager to install it if it’s missing.
 
 <!--truncate-->
 
@@ -15,14 +15,16 @@ A build that needs OpenSSL headers asks for Homebrew’s `openssl@3` on a Mac, `
 
 ## The Fix
 
-Suppose your build needs jq 1.7.1 and the OpenSSL development headers. Check these two lines into `.tool-versions`.
+mise already lets projects declare system packages. We brought that idea into the Atmos toolchain using the same version file, aliases, and install command that Atmos projects already use. [How mise handles system packages](https://mise.jdx.dev/faq.html#can-mise-install-system-packages-or-tools-that-work-without-mise)
+
+Suppose you want Atmos to pin jq to 1.7.1 and your operating system to supply the OpenSSL headers. Both requirements fit in `.tool-versions`.
 
 ```text
 mise:jq 1.7.1
 openssl-dev present
 ```
 
-With `mise:jq`, you can pin jq by its mise name without knowing its Aqua identifier. Atmos resolves it to `jqlang/jq` and applies your verification policy during installation. By default, it checks the upstream checksum when one is available. [Mise registry support](/cli/commands/toolchain/registry/usage#mise-registry)
+For jq, Atmos looks up the short name in the mise registry, finds the Aqua recipe for `jqlang/jq`, and installs the pinned binary using your Atmos verification policy. For the headers, `present` means the version supplied by your package manager is sufficient. [mise registry support in Atmos](/cli/commands/toolchain/registry/usage#mise-registry)
 
 ## How to Use It
 
@@ -47,7 +49,7 @@ toolchain:
             apk: openssl-dev
 ```
 
-The `present` requirement accepts the version recorded by the local package manager. If your Debian runner already has `libssl-dev`, Atmos reuses it. On a Mac missing the headers, Atmos selects `openssl@3`.
+If your Debian runner already has `libssl-dev`, Atmos reuses it. On a Mac missing the headers, Atmos asks Homebrew to install `openssl@3`.
 
 Check what this machine has, then preview the command Atmos would run for any missing packages.
 

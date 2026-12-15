@@ -4,10 +4,11 @@ title: "Build a Container Image Once, Deploy It Anywhere"
 authors: [osterman]
 tags: [feature]
 ---
-Environments that run the same commit should run the same image. When the image build lives next to the
-deployment, though, every environment builds it again: dev builds it, staging builds it, production builds
-it. Each rebuild costs minutes, and each one produces different bytes under the same tag. The usual fix is
-a shell wrapper that asks the registry whether the image exists before deciding to build.
+One of the most common deployment mistakes we see is rebuilding the same commit for every environment.
+A fresh build can pick up a newer dependency, so the image you deploy to production can differ from the one you tested in staging.
+Atmos now makes it easier to promote that tested image all the way to production. Tell the build step which
+image it publishes, and Atmos skips the build when it finds that image in the registry.
+
 <!--truncate-->
 
 ## The Problem
