@@ -1,6 +1,10 @@
 package clean
 
-import "errors"
+import (
+	"errors"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+)
 
 // Error variables for the clean package.
 var (
@@ -14,7 +18,7 @@ var (
 	ErrReadDir                   = errors.New("error reading directory")
 	ErrFailedFoundStack          = errors.New("failed to find stack folders")
 	ErrCollectFiles              = errors.New("failed to collect files")
-	ErrDeletePath                = errors.New("failed to delete")
+	ErrDeletePath                = errUtils.ErrCleanDeletePath
 	ErrEmptyEnvDir               = errors.New("ENV TF_DATA_DIR is empty")
 	ErrResolveEnvDir             = errors.New("error resolving TF_DATA_DIR path")
 	ErrRefusingToDeleteDir       = errors.New("refusing to delete root directory")

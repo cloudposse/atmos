@@ -26,6 +26,10 @@ func DeletePath(fullPath string, objectName string) error {
 		ui.Errorf("Cannot delete %s: path does not exist", normalizedObjectName)
 		return err
 	}
+	if err != nil {
+		ui.Errorf("Cannot delete %s: %v", normalizedObjectName, err)
+		return err
+	}
 	if fileInfo.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%w: %s", errUtils.ErrRefuseDeleteSymbolicLink, normalizedObjectName)
 	}
@@ -79,13 +83,17 @@ func deleteFolders(folders []Directory, relativePath string, atmosConfig *schema
 
 // deleteCollectedPath deletes one collected path. A path that is already gone counts as
 // deleted: it was removed with a parent folder earlier in the same clean (for example, a stack
-// folder under terraform.tfstate.d). A symbolic link is never deleted: it is skipped with a
-// warning. Any other failure is returned.
+// folder under terraform.tfstate.d). A collected path that is itself a symbolic link is not
+// deleted: it is skipped with a warning. Any other failure, including a path that cannot be
+// inspected, is returned.
 func deleteCollectedPath(fullPath, objectName string) error {
 	// The path was collected under the component folder; TF_DATA_DIR is checked by IsValidDataDir.
 	_, statErr := os.Lstat(fullPath) //nolint:gosec // Existence check on a path this command collected.
 	if errors.Is(statErr, fs.ErrNotExist) {
 		return nil
+	}
+	if statErr != nil {
+		return statErr
 	}
 	err := deletePath(fullPath, objectName)
 	if errors.Is(err, errUtils.ErrRefuseDeleteSymbolicLink) {

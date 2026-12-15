@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -125,4 +126,30 @@ func TestExecuteCleanDeletion_SuccessReturnsNil(t *testing.T) {
 
 	require.NoError(t, executeCleanDeletion(folders, nil, "vpc", &schema.AtmosConfiguration{BasePath: tempDir}))
 	assert.NoFileExists(t, planfile)
+}
+
+func TestDeletePath_InspectionFailureIsReturned(t *testing.T) {
+	// A NUL byte makes Lstat fail with an error other than "not exist" on every platform.
+	err := DeletePath("bad\x00path", "bad")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestDeleteFolders_InspectionFailureIsReturnedAndLaterFilesAreDeleted(t *testing.T) {
+	tempDir := t.TempDir()
+	planfile := writeFile(t, filepath.Join(tempDir, "vpc", "dev.planfile"))
+
+	folders := []Directory{{
+		Name:     "vpc",
+		FullPath: filepath.Join(tempDir, "vpc"),
+		Files: []ObjectInfo{
+			{FullPath: "bad\x00path", Name: "bad"},
+			{FullPath: planfile, Name: "dev.planfile"},
+		},
+	}}
+
+	err := deleteFolders(folders, "vpc", &schema.AtmosConfiguration{BasePath: tempDir})
+	require.ErrorIs(t, err, ErrDeletePath)
+	require.ErrorIs(t, err, errUtils.ErrCleanDeletePath)
+	assert.NoFileExists(t, planfile, "files after the failed one are still deleted")
 }

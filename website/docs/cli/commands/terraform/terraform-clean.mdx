@@ -26,7 +26,7 @@ atmos terraform clean <component> -s <stack> [--skip-lock-file] [--force] [--dry
 
 :::warning
 The `clean` command, by default, deletes all Terraform-related files, including local state files, but will prompt for confirmation before proceeding. Using the `--force` flag skips the confirmation prompt and executes the deletion immediately.
-If a file or folder cannot be deleted, the command reports it and exits with an error. Symbolic links are never deleted: they are skipped with a warning.
+If a file or folder cannot be deleted, the command reports it and exits with an error. A collected path that is itself a symbolic link is not deleted: it is skipped with a warning. Symbolic links inside a deleted folder (such as `.terraform`) are removed with the folder, but their targets are left alone.
 Use these flags with extreme caution as they can lead to irreversible data loss.
 :::
 

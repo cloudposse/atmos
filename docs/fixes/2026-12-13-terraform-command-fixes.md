@@ -43,9 +43,10 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
   `backend.tf.json` when `components.terraform.auto_generate_backend_file` is enabled, and keeps
   `.terraform.lock.hcl` when `--skip-lock-file` is set.
 - `pkg/terraform/clean/deleter.go`, `pkg/terraform/clean/clean.go`: deletion failures are joined and returned
-  (wrapped in `ErrDeletePath`), so the command exits with an error when a collected path is left behind. A
+  (wrapped in `ErrCleanDeletePath`, aliased as `clean.ErrDeletePath`), so the command exits with an error when a collected path is left behind. A
   path that is already gone (removed with a parent folder earlier in the same clean, such as a stack folder
-  under `terraform.tfstate.d`) counts as deleted, and a symbolic link is still never deleted: it is skipped
+  under `terraform.tfstate.d`) counts as deleted, a path that cannot be inspected is returned as a failure (it used to reach a nil
+  dereference in `DeletePath`), and a collected path that is itself a symbolic link is still not deleted: it is skipped
   with a warning instead of failing the clean.
 - `cmd/terraform/clean.go`, `pkg/terraform/clean/clean.go`, `website/docs/cli/commands/terraform/terraform-clean.mdx`:
   `--everything` is documented as deprecated with no effect (behavior unchanged; the flag is still accepted).

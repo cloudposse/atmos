@@ -110,6 +110,7 @@ var (
 	ErrSpecifiedConfigNotFound               = errors.New("specified config file not found")
 	ErrImportMatchNotFound                   = errors.New("failed to find a match for the import")
 	ErrRefuseDeleteSymbolicLink              = errors.New("refusing to delete symbolic link")
+	ErrCleanDeletePath                       = errors.New("failed to delete")
 	ErrRefuseWriteThroughSymlink             = errors.New("refusing to write through symbolic link")
 	ErrNoDocsGenerateEntry                   = errors.New("no docs.generate entry found")
 	ErrMissingDocType                        = errors.New("doc-type argument missing")
