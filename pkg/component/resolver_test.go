@@ -1236,6 +1236,23 @@ func TestFindComponentMatches_AliasFolderSpellings(t *testing.T) {
 	}
 }
 
+// TestFindComponentMatches_TemplatedAliasIsNotCleaned verifies that an unrendered template alias is not cleaned
+// into a literal folder name: `{{ .vars.folder }}/../vpc` must not match the `vpc` folder, so the direct key
+// resolves alone instead of producing an ambiguity, with the default and with custom delimiters.
+func TestFindComponentMatches_TemplatedAliasIsNotCleaned(t *testing.T) {
+	stack := map[string]any{
+		"vpc":     map[string]any{},
+		"vpc-dev": map[string]any{"metadata": map[string]any{"component": "{{ .vars.folder }}/../vpc"}},
+	}
+	assert.Equal(t, []string{"vpc"}, findComponentMatches(stack, "vpc"))
+
+	custom := map[string]any{
+		"vpc":     map[string]any{},
+		"vpc-dev": map[string]any{"component": "[[ .vars.folder ]]/../vpc"},
+	}
+	assert.Equal(t, []string{"vpc"}, findComponentMatchesWithDelims(custom, "vpc", "[["))
+}
+
 // TestFindComponentMatchesWithDelims_CustomDelimiters verifies that the unrendered-template check
 // honors the configured template delimiters, including a component-level override, and that a
 // plain differing folder is still rejected.

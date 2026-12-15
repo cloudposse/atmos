@@ -357,7 +357,7 @@ func findComponentMatchesWithDelims(
 			continue
 		}
 
-		if configIsMap && aliasesFolder(componentConfigMap, componentName) {
+		if configIsMap && aliasesFolder(componentConfigMap, componentName, projectLeftDelim) {
 			matches = append(matches, stackKey)
 		}
 	}
@@ -371,15 +371,16 @@ func findComponentMatchesWithDelims(
 
 // aliasesFolder reports whether a component configuration references the given folder by name through
 // its 'component' field or, when that is not a match, its 'metadata.component' field.
-func aliasesFolder(componentConfig map[string]any, componentName string) bool {
+func aliasesFolder(componentConfig map[string]any, componentName string, projectLeftDelim string) bool {
+	leftDelim := componentLeftDelim(componentConfig, projectLeftDelim)
 	// Check 'component' field for alias.
-	if comp, ok := componentConfig[ComponentKey].(string); ok && sameFolderName(comp, componentName) {
+	if comp, ok := componentConfig[ComponentKey].(string); ok && sameFolderName(comp, componentName, leftDelim) {
 		return true
 	}
 
 	// Check 'metadata.component' field for alias.
 	if metadata, ok := componentConfig["metadata"].(map[string]any); ok {
-		if metaComp, ok := metadata[ComponentKey].(string); ok && sameFolderName(metaComp, componentName) {
+		if metaComp, ok := metadata[ComponentKey].(string); ok && sameFolderName(metaComp, componentName, leftDelim) {
 			return true
 		}
 	}
@@ -456,11 +457,15 @@ func sameFolder(a, b, leftDelim string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-// sameFolderName reports whether two component folder declarations name the same folder once cleaned the way
+// sameFolderName reports whether a component folder declaration names the given folder once cleaned the way
 // named execution cleans a component path: a leading "./", a trailing slash and either separator style do not
-// make two declarations differ.
-func sameFolderName(a, b string) bool {
-	return path.Clean(filepath.ToSlash(a)) == path.Clean(filepath.ToSlash(b))
+// make them differ. A declaration that is still an unrendered template is compared as written, since cleaning
+// it (for example `{{ .vars.folder }}/../vpc` to `vpc`) would invent a folder the template does not name.
+func sameFolderName(declared, folder, leftDelim string) bool {
+	if strings.Contains(declared, leftDelim) {
+		return declared == folder
+	}
+	return path.Clean(filepath.ToSlash(declared)) == path.Clean(filepath.ToSlash(folder))
 }
 
 // handleComponentMatches processes the match results and returns appropriate errors or the resolved component.
