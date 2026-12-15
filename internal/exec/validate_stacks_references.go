@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	functionpkg "github.com/cloudposse/atmos/pkg/function"
 	fnparser "github.com/cloudposse/atmos/pkg/function/parser"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -241,6 +242,8 @@ func (c *referenceChecker) deferUnresolvedNames(depsSection map[string]any) map[
 
 // unresolved reports whether value is resolved only later: it holds a template expression or
 // a YAML function (an explicit tag, or a plain function string in editions that dispatch them).
+// A plain string counts only when it starts with a registered function tag: runtime dispatch
+// leaves any other `!...` string as it is, so it is compared as a literal.
 func (c *referenceChecker) unresolved(value string) bool {
 	if strings.Contains(value, c.leftDelim) {
 		return true
@@ -248,5 +251,9 @@ func (c *referenceChecker) unresolved(value string) bool {
 	if _, ok := yamlsource.Decode(value); ok {
 		return true
 	}
-	return c.plainStrings && strings.HasPrefix(strings.TrimSpace(value), "!")
+	if !c.plainStrings {
+		return false
+	}
+	fields := strings.Fields(value)
+	return len(fields) > 0 && functionpkg.IsValidYAMLTag(fields[0])
 }

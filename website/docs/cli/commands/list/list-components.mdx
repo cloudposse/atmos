@@ -158,7 +158,7 @@ Each component exposes fields such as `component`, `type`, `component_type`, `st
 
 **Note:** A component is kept when the query returns `true` or an object (what `select(...)` returns
 for a match) and dropped when it returns `false` or nothing. Any other result, such as the string from
-`.component` or the list from `.[].component`, returns an error. Because any object keeps the component,
+`.component` or the list from `[.component]`, returns an error. Because any object keeps the component,
 a query such as `.vars` keeps every component that has `vars` rather than failing. The check runs on the
 query result for each component, so it is skipped when no components are left to run the query against
 (for example, when other filters remove them all). Use `--columns` to choose the fields that are shown,

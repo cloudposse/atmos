@@ -189,6 +189,8 @@ func TestReferenceChecker_Unresolved(t *testing.T) {
 		{name: "encoded YAML function", value: encoded, want: true},
 		{name: "plain function string when dispatched", plainStrings: true, value: "!env DEP_TARGET", want: true},
 		{name: "plain function string when not dispatched", value: "!env DEP_TARGET", want: false},
+		{name: "plain unknown function string is a literal", plainStrings: true, value: "!notafunction", want: false},
+		{name: "plain unknown function string with arguments is a literal", plainStrings: true, value: "!notafunction vpc", want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
