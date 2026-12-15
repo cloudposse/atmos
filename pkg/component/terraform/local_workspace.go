@@ -2,10 +2,12 @@ package terraform
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 	"github.com/cloudposse/atmos/pkg/terraform/backend"
@@ -40,7 +42,7 @@ func scopeLocalPlanWorkspace(config *schema.AtmosConfiguration, info *schema.Con
 		if _, err := os.Stat(filepath.Join(layout.Workspaces, workspace)); os.IsNotExist(err) {
 			return nil
 		} else if err != nil {
-			return err
+			return fmt.Errorf("%w: inspect workspace %q: %w", errUtils.ErrTerraformWorkspaceOp, workspace, err)
 		}
 	}
 	if err := checkConfigurationWorkspace(info); err != nil {

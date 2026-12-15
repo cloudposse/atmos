@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/viper"
@@ -74,6 +75,19 @@ func binaries(t *testing.T, commands ...string) string {
 	return bin
 }
 
+func TestVersionLineReleasesInheritedOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX subprocess to hold stdout")
+	}
+	root := t.TempDir()
+	probe := filepath.Join(root, "probe")
+	write(t, probe, "#!/bin/sh\n(/bin/sleep 3; touch exited) &\necho 'Terraform v1.0.0'\n")
+	require.NoError(t, os.Chmod(probe, 0o700))
+	line := versionLine(t.Context(), root, probe)
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(root, "exited")); return err == nil }, 10*time.Second, 100*time.Millisecond)
+	require.Equal(t, "version unavailable", line)
+}
+
 func TestSelectEngine(t *testing.T) {
 	for _, tt := range []struct {
 		name, files, commands, explicit, configured, pins, expected, failure string
@@ -89,6 +103,8 @@ func TestSelectEngine(t *testing.T) {
 		{name: "configured", files: "main.tf", commands: "terraform tofu", configured: "terraform", expected: "terraform"},
 		{name: "pin tofu", files: "main.tf", commands: "terraform tofu", pins: "opentofu/opentofu 8.7.6", expected: "tofu"},
 		{name: "two pins", files: "main.tf", commands: "terraform tofu", pins: "hashicorp/terraform 8.7.6\ntofu 8.7.6", failure: choiceHint},
+		{name: "explicit ignores unselected conflicting aliases", files: "main.tf", commands: "terraform", explicit: "terraform", pins: "tofu 8.7.6\nopentofu 8.8.8", expected: "terraform"},
+		{name: "explicit retains selected conflict", files: "main.tf", commands: "tofu", explicit: "tofu", pins: "tofu 8.7.6\nopentofu 8.8.8", failure: "conflicting tofu versions"},
 		{name: "conflicting aliases", files: "main.tf", commands: "tofu", pins: "tofu 8.7.6\nopentofu 8.8.8", failure: "conflicting tofu versions"},
 		{name: "wrong version", files: "main.tf", commands: "terraform", pins: "terraform 8.7.5", failure: "reports"},
 		{name: "unavailable pin", files: "main.tf", commands: "terraform", pins: "opentofu 8.7.5", failure: "unavailable"},

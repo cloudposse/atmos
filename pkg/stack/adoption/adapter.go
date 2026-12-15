@@ -118,7 +118,7 @@ func selectMatch(path string, matches []candidate) (Adapter, string, error) {
 func inspectSource(path string) (Source, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return Source{}, err
+		return Source{}, fmt.Errorf("%w: %w", errUtils.ErrStatFile, err)
 	}
 	source := Source{Path: path, IsDir: info.IsDir()}
 	if info.Mode().IsRegular() {
@@ -129,7 +129,7 @@ func inspectSource(path string) (Source, error) {
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return source, err
+		return source, fmt.Errorf("%w: %w", errUtils.ErrReadDirectory, err)
 	}
 	source.Files = FileNames(entries)
 	return source, nil

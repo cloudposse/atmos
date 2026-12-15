@@ -14,8 +14,10 @@ import (
 	"gopkg.in/yaml.v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/flags"
+	"github.com/cloudposse/atmos/pkg/naming"
 	"github.com/cloudposse/atmos/pkg/schema"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 	stackimports "github.com/cloudposse/atmos/pkg/stack/imports"
@@ -37,10 +39,18 @@ func (r *request) registrationWorkspace(ctx context.Context, engine Engine, entr
 		return "", err
 	}
 	workspace, err := verifiedWorkspace(dataDir, layout, cmp.Or(r.Workspace, entry.Metadata.Workspace))
+	if err == nil && workspace != cfg.TerraformDefaultWorkspace && !localWorkspacesEnabled(r.Config) {
+		return "", fmt.Errorf("%w: workspace %q cannot be adopted when components.terraform.workspaces_enabled is false", errUtils.ErrInvalidStackConfig, workspace)
+	}
 	if err != nil || r.ShareState || entry.Metadata.Component == relative {
 		return workspace, err
 	}
 	return r.checkStateTarget(layout, workspace)
+}
+
+// Adoption resolves only local backends; runtime naming owns the workspace policy.
+func localWorkspacesEnabled(config *schema.AtmosConfiguration) bool {
+	return config == nil || naming.WorkspacesEnabled(config, &schema.ConfigAndStacksInfo{})
 }
 
 func (r *request) checkStateTarget(layout backend.LocalState, workspace string) (string, error) {
@@ -72,23 +82,34 @@ func (r *request) chooseStateTarget(layout backend.LocalState, current, owner st
 	if !r.Interactive {
 		return "", fmt.Errorf("%w: %s; choose another existing --workspace or pass --share-state to share it intentionally", errUtils.ErrInvalidStackConfig, message)
 	}
-	names := []string{"default"}
-	entries, err := os.ReadDir(layout.Workspaces)
-	if err != nil && !os.IsNotExist(err) {
+	names, err := r.alternativeWorkspaces(layout, current)
+	if err != nil {
 		return "", err
 	}
-	for _, e := range entries {
-		if e.IsDir() && e.Name() != "default" {
-			names = append(names, e.Name())
-		}
-	}
-	names = slices.DeleteFunc(names, func(name string) bool { return name == current || r.atlantisWorkspace != "" })
 	selected, err := promptStateTarget("workspace", message+". Choose a target or press Esc to cancel.", append(names, share))
 	if err == nil && selected == share {
 		r.ShareState = true
 		return current, nil
 	}
 	return selected, err
+}
+
+// Atlantis fixes the workspace in its own project configuration.
+func (r *request) alternativeWorkspaces(layout backend.LocalState, current string) ([]string, error) {
+	if r.atlantisWorkspace != "" || !localWorkspacesEnabled(r.Config) {
+		return nil, nil
+	}
+	names := []string{cfg.TerraformDefaultWorkspace}
+	entries, err := os.ReadDir(layout.Workspaces)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() != cfg.TerraformDefaultWorkspace {
+			names = append(names, entry.Name())
+		}
+	}
+	return slices.DeleteFunc(names, func(name string) bool { return name == current }), nil
 }
 
 func (r *request) registeredStateTargets() (map[string]string, error) {
@@ -120,9 +141,18 @@ func indexManifestStates(file, base string, config *schema.AtmosConfiguration, o
 		units:         make(map[string]bool),
 		entries:       make(map[string]deployment),
 		visiting:      make(map[string]bool),
+		files:         make(map[string]*stateManifest),
 		componentDirs: make(map[string]componentDataDir),
 	}
-	stack, err := inventory.load(file)
+	if err := inventory.load(file); err != nil {
+		return err
+	}
+	if inventory.repeated {
+		if err := inventory.reapply(file); err != nil {
+			return err
+		}
+	}
+	stack, err := inventory.files[file].manifest.literalStackName(config)
 	if err != nil {
 		return err
 	}
@@ -130,8 +160,19 @@ func indexManifestStates(file, base string, config *schema.AtmosConfiguration, o
 		return fmt.Errorf("%w: cannot establish native state with a workspace template or pattern in %s", errUtils.ErrInvalidStackConfig, inventory.workspaceOverride)
 	}
 	stack = cmp.Or(stack, strings.TrimSuffix(filepath.Base(file), ".yaml"))
+	return inventory.indexOwners(stack, base, config, owners)
+}
+
+func (inventory *stateInventory) indexOwners(stack, base string, config *schema.AtmosConfiguration, owners map[string]string) error {
 	for _, name := range slices.Sorted(maps.Keys(inventory.entries)) {
 		entry := inventory.entries[name]
+		if entry.Metadata.Workspace == "" {
+			// Standalone components without a base use the stack name as their workspace.
+			entry.Metadata.Workspace = strings.ReplaceAll(stack, "/", "-")
+		}
+		if !localWorkspacesEnabled(config) {
+			entry.Metadata.Workspace = cfg.TerraformDefaultWorkspace
+		}
 		label := fmt.Sprintf("component %s in Atmos stack %s (workspace %s)", name, stack, entry.Metadata.Workspace)
 		dir := filepath.Join(base, filepath.FromSlash(entry.Metadata.Component))
 		setting := inventory.dataDir(name)
@@ -146,7 +187,15 @@ func indexManifestStates(file, base string, config *schema.AtmosConfiguration, o
 	return nil
 }
 
+// stateManifest records only literal, locally resolved import edges.
+type stateManifest struct {
+	manifest *adoptionManifest
+	imports  []string
+}
+
 type stateInventory struct {
+	files                    map[string]*stateManifest
+	repeated                 bool
 	stacks                   string
 	units                    map[string]bool
 	entries                  map[string]deployment
@@ -158,29 +207,61 @@ type stateInventory struct {
 	overrideDir              dataDirSetting
 }
 
-func (i *stateInventory) load(file string) (string, error) {
+func (i *stateInventory) load(file string) error {
 	if i.visiting[file] {
-		return "", fmt.Errorf("%w: cyclic import of %s", errUtils.ErrInvalidStackConfig, file)
+		return fmt.Errorf("%w: cyclic import of %s", errUtils.ErrInvalidStackConfig, file)
+	}
+	if i.files[file] != nil {
+		i.repeated = true
+		return nil
 	}
 	i.visiting[file] = true
 	defer delete(i.visiting, file)
 	data, _, err := stackadoption.ReadRegular(file)
 	if err != nil {
-		return "", err
+		return err
 	}
 	var manifest adoptionManifest
 	if err := yaml.Unmarshal(data, &manifest); err != nil {
-		return "", fmt.Errorf("%s: %w", file, err)
+		return fmt.Errorf("%s: %w", file, err)
 	}
+	i.files[file] = &stateManifest{manifest: &manifest}
 	for _, item := range manifest.Import {
 		if err := i.loadImport(file, item); err != nil {
-			return "", err
+			return err
 		}
 	}
-	return manifest.Name, i.collectEntries(file, &manifest)
+	return i.collectEntries(file, &manifest, len(i.visiting) > 1)
 }
 
-func (i *stateInventory) collectEntries(file string, manifest *adoptionManifest) error {
+// The first traversal validates ordered unit/native ownership and cycles. A shared
+// file may appear again after a sibling overrides it. For the flattened state fields,
+// only the last occurrence of each assignment matters. Walk in reverse import order
+// to find those occurrences in linear time, then apply them from lowest precedence.
+func (i *stateInventory) reapply(root string) error {
+	var reverse []string
+	seen := make(map[string]bool)
+	var visit func(string)
+	visit = func(file string) {
+		if seen[file] {
+			return
+		}
+		seen[file] = true
+		reverse = append(reverse, file)
+		for _, child := range slices.Backward(i.files[file].imports) {
+			visit(child)
+		}
+	}
+	visit(root)
+	for _, file := range slices.Backward(reverse) {
+		if err := i.collectEntries(file, i.files[file].manifest, file != root); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (i *stateInventory) collectEntries(file string, manifest *adoptionManifest, imported bool) error {
 	i.collectDataDirs(manifest)
 	var metadata map[string]any
 	node := manifest.Shared["metadata"]
@@ -190,7 +271,7 @@ func (i *stateInventory) collectEntries(file string, manifest *adoptionManifest)
 	if overridesStateWorkspace(metadata) {
 		i.workspaceOverride = file
 	}
-	inherited := len(i.visiting) > 1 || len(manifest.Import) > 0 || len(manifest.Shared) > 0
+	inherited := imported || len(manifest.Import) > 0 || len(manifest.Shared) > 0
 	return i.addEntries(file, manifest, inherited)
 }
 
@@ -199,7 +280,13 @@ func (i *stateInventory) addEntries(file string, manifest *adoptionManifest, inh
 		entry := manifest.Components.Terraform[name]
 		i.componentDirs[name] = i.componentDirs[name].overlay(entry.Fields)
 		implicit := entry.Metadata.Component == "" && entry.Metadata.Workspace == "" && entry.Metadata.Other["inherits"] == nil
-		if implicit && (i.units[name] || !inherited) {
+		if implicit && (i.units[name] || (!inherited && entry.Metadata.Other["type"] == "abstract")) {
+			continue
+		}
+		// Only standalone literal components have unambiguous filename/workspace defaults.
+		if implicit && !inherited && entry.hasLiteralDefaults(name) {
+			entry.Metadata.Component = name
+			i.entries[name] = entry
 			continue
 		}
 		if i.units[name] || !literalTarget(entry) {
@@ -208,6 +295,12 @@ func (i *stateInventory) addEntries(file string, manifest *adoptionManifest, inh
 		i.entries[name] = entry
 	}
 	return nil
+}
+
+// A legacy base or computed name needs the full stack processor.
+func (entry *deployment) hasLiteralDefaults(name string) bool {
+	_, legacyBase := entry.Fields["component"]
+	return !legacyBase && filepath.IsLocal(name) && !overridesStateWorkspace(entry.Metadata.Other) && !stackimports.IsTemplatedPath(name)
 }
 
 // A workspace pattern or template takes precedence over terraform_workspace.
@@ -258,7 +351,8 @@ func (i *stateInventory) loadLocalImport(path, file string) error {
 		if stackimports.IsTemplateFile(match) {
 			return fmt.Errorf("%w: cannot establish state owners from template %s", errUtils.ErrInvalidStackConfig, match)
 		}
-		if _, err := i.load(match); err != nil {
+		i.files[file].imports = append(i.files[file].imports, match)
+		if err := i.load(match); err != nil {
 			return err
 		}
 	}

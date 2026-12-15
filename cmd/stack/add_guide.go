@@ -12,6 +12,8 @@ import (
 
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	helmcli "helm.sh/helm/v4/pkg/cli"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	uiutils "github.com/cloudposse/atmos/internal/tui/utils"
@@ -61,7 +63,7 @@ func adoptionPath(ctx context.Context, r *adoption.Registration, cwd string, arg
 		for _, root := range roots {
 			rel, err := filepath.Rel(cwd, root.Path)
 			if err != nil {
-				return "", err
+				return "", fmt.Errorf("%w: %w", errUtils.ErrPathResolution, err)
 			}
 			options = append(options, huh.NewOption(fmt.Sprintf("%s (%s)", rel, root.Kind), rel))
 		}
@@ -76,8 +78,26 @@ func adoptionPath(ctx context.Context, r *adoption.Registration, cwd string, arg
 	return adoptionText(ctx, "Deployment path (for example ./infra/network)", "", func(s string) bool { return s != "" })
 }
 
+// registrationReplayFlags retains the project and identity selected on the
+// original invocation. Relative config and source paths resolve from cwd.
+func registrationReplayFlags(cmd *cobra.Command, cwd string) []string {
+	flags := []string{"--chdir=" + cwd}
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		switch f.Name {
+		case "base-path", "config", "config-path", "profile", "identity":
+			value := f.Value.String()
+			if f.Value.Type() == "stringSlice" {
+				value = strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")
+			}
+			flags = append(flags, "--"+f.Name+"="+value)
+		}
+	})
+	return flags
+}
+
 func guideStackAdd(cmd *cobra.Command, r *adoption.Registration, cwd string, args []string) error {
 	ctx := cmd.Context()
+	r.ReplayFlags = registrationReplayFlags(cmd, cwd)
 	a, selected, err := guidedSource(ctx, r, cwd, args)
 	if err != nil {
 		return err
@@ -111,7 +131,7 @@ func guidedSource(ctx context.Context, r *adoption.Registration, cwd string, arg
 	r.SourcePath = path
 	r.Dir, err = filepath.Abs(path)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("%w: %w", errUtils.ErrPathResolution, err)
 	}
 	a, selected, err := r.Adapters.Detect(r.Dir)
 	if err != nil {
@@ -122,7 +142,7 @@ func guidedSource(ctx context.Context, r *adoption.Registration, cwd string, arg
 	}
 	stat, err := os.Stat(selected)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("%w: %w", errUtils.ErrStatFile, err)
 	}
 	if !stat.IsDir() {
 		selected = filepath.Dir(selected)
@@ -176,7 +196,7 @@ func askHelmTarget(ctx context.Context, r *adoption.Registration, dir string) (b
 	if r.Namespace != "" {
 		return askRelease, nil
 	}
-	value, err := adoptionText(ctx, "Kubernetes namespace", "default", func(s string) bool { return s != "" })
+	value, err := adoptionText(ctx, "Kubernetes namespace", helmcli.New().Namespace(), func(s string) bool { return s != "" })
 	r.Namespace = value
 	return true, err
 }

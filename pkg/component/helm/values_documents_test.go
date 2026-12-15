@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -76,4 +77,13 @@ func TestValidateAdoptionInputs(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "crds"), 0o700))
 	write("crds/web.yaml", "kind: CustomResourceDefinition\n")
 	require.ErrorContains(t, ValidateAdoptionInputs(dir, nil), filepath.Join("crds", "web.yaml"))
+}
+
+func TestLoadValuesUnterminatedBufferBoundary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "values.yaml")
+	value := strings.Repeat("a", 4093)
+	require.NoError(t, os.WriteFile(path, []byte("x: "+value), 0o600))
+	values, err := loadValuesFile(path)
+	require.NoError(t, err)
+	require.Equal(t, value, values["x"])
 }

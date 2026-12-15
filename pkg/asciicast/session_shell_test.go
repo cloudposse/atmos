@@ -382,6 +382,7 @@ func TestFailedInputReapsShellThatKeepsRunning(t *testing.T) {
 				}
 				err := finishFailedSessionAction(t.Context(), state, proc, "test-shell", errSessionInputWrite)
 				require.ErrorIs(t, err, errSessionInputWrite)
+				require.ErrorIs(t, err, errUtils.ErrWriteToStream)
 				require.NotErrorIs(t, err, errUtils.ErrCastSessionShellExited)
 			})
 		})

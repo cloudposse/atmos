@@ -11,7 +11,7 @@ import EmbedExample from '@site/src/components/EmbedExample'
 import Experimental from '@site/src/components/Experimental'
 
 <Intro>
-Save a stack as `stacks/dev.yaml` and select it with `-s dev`. By default Atmos uses the filename without its extension. Set `name` in the manifest to choose a different name, or configure `name_template` when you need a project-wide naming convention.
+Atmos discovers files that match `stacks.included_paths`. With the default `orgs/**/*` pattern and no naming override, select `stacks/orgs/acme/dev.yaml` with `-s orgs/acme/dev`. The stack name is the path relative to `stacks.base_path`, without the extension. To select `stacks/dev.yaml` with `-s dev`, include `"*.yaml"` in `stacks.included_paths`. Set `name` in the manifest to choose a different name, or configure `name_template` when you need a project-wide naming convention.
 </Intro>
 
 <Experimental />

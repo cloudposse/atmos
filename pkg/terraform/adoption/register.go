@@ -12,7 +12,9 @@ import (
 	"gopkg.in/yaml.v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/schema"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 	"github.com/cloudposse/atmos/pkg/terraform/backend"
 	y "github.com/cloudposse/atmos/pkg/yaml"
 )
@@ -210,7 +212,7 @@ func (r *request) relativeRoot(componentBase string) (string, error) {
 }
 
 type adoptionManifest struct {
-	Name       string
+	Name       yaml.Node
 	Import     []any
 	Shared     map[string]yaml.Node `yaml:",inline"`
 	Components struct {
@@ -218,12 +220,38 @@ type adoptionManifest struct {
 	}
 }
 
+func (m *adoptionManifest) literalStackName(config *schema.AtmosConfiguration) (string, error) {
+	node := &m.Name
+	if node.Kind == 0 {
+		return "", nil
+	}
+	if node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	var configured []string
+	if config != nil {
+		configured = config.Templates.Settings.Delimiters
+	}
+	delims, err := delimiters.Parse(configured)
+	if err != nil {
+		return "", err
+	}
+	if node.ShortTag() != "!!str" || delims.ContainsAny(node.Value) {
+		return "", fmt.Errorf("%w: cannot establish native state from a computed stack name", errUtils.ErrInvalidStackConfig)
+	}
+	return node.Value, nil
+}
+
 func (r *request) manifestEntry(original []byte, file, name string) (deployment, bool, error) {
 	var manifest adoptionManifest
 	if err := yaml.Unmarshal(original, &manifest); err != nil {
 		return deployment{}, false, err
 	}
-	if (manifest.Name != "" && manifest.Name != r.Stack) || len(manifest.Import) > 0 {
+	nameInFile, err := manifest.literalStackName(r.Config)
+	if err != nil {
+		return deployment{}, false, err
+	}
+	if (nameInFile != "" && nameInFile != r.Stack) || len(manifest.Import) > 0 {
 		return deployment{}, false, fmt.Errorf("%w: %s is not a standalone manifest for stack %s", errUtils.ErrInvalidStackConfig, file, r.Stack)
 	}
 	if len(manifest.Shared) > 0 {

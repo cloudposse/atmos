@@ -355,7 +355,11 @@ func (r *request) registerAtlantis(ctx context.Context, p *atlantisProject, file
 	if !stackadoption.ValidName(imported.Name) {
 		return fmt.Errorf("%w: choose a component name with --name", errUtils.ErrInvalidComponent)
 	}
-	imported.Explicit, err = p.engine(r.Explicit)
+	command := r.Explicit
+	if p.Distribution == "" {
+		command, _ = commandPreference(command, r.configuredCommand(deployment{}))
+	}
+	imported.Explicit, err = p.engine(command)
 	if err != nil {
 		return err
 	}

@@ -272,7 +272,7 @@ export const roadmapConfig = {
       tagline: 'Sane defaults, full configurability',
       description:
         'Too many parameters, too much configuration. Everything should just work out of the box while remaining fully customizable.',
-      progress: 99,
+      progress: 98,
       status: 'in-progress',
       milestones: [
         { label: 'Register existing deployments in Atmos stacks', status: 'shipped', quarter: 'q4-2026', pr: 3783, changelog: 'register-existing-deployments', docs: '/quick-start/try-your-tool', description: 'Discover existing Terraform, OpenTofu, Terragrunt, Atlantis, Helm, and Packer sources with atmos stack add. Initialize one or more CloudFormation stacks from an existing template with atmos aws cfn init.' },

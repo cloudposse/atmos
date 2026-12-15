@@ -153,6 +153,19 @@ func TestAtlantisRegistration(t *testing.T) {
 	require.ErrorContains(t, r.saveAtlantis(t.Context()), "not bound")
 }
 
+func TestAtlantisUsesConfiguredDistribution(t *testing.T) {
+	r := registration(t)
+	t.Setenv("ATMOS_COMPONENTS_TERRAFORM_COMMAND", "tofu")
+	require.NoError(t, os.Rename(filepath.Join(r.Dir, "main.tf"), filepath.Join(r.Dir, "main.tofu")))
+	r.Dir = filepath.Join(r.Project, "atlantis.yaml")
+	write(t, r.Dir, "version: 3\nprojects: [{dir: infra/net}]")
+	r.AtlantisBuiltinPlan = true
+	require.NoError(t, r.saveAtlantis(t.Context()))
+	manifest, err := os.ReadFile(filepath.Join(r.Project, "stacks", "dev.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(manifest), "command: tofu")
+}
+
 func TestAtlantisProjectInputs(t *testing.T) {
 	r := registration(t)
 	r.AtlantisBuiltinPlan = true

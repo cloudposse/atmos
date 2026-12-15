@@ -2,9 +2,11 @@ package adoption
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
 	y "github.com/cloudposse/atmos/pkg/yaml"
@@ -44,7 +46,10 @@ func (f *File) Write() error {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(f.Path), configDirMode); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errUtils.ErrCreateDirectory, err)
 	}
-	return filesystem.NewOSFileSystem().WriteFileAtomic(f.Path, f.After, f.mode)
+	if err := filesystem.NewOSFileSystem().WriteFileAtomic(f.Path, f.After, f.mode); err != nil {
+		return fmt.Errorf("%w: %w", errUtils.ErrWriteFile, err)
+	}
+	return nil
 }

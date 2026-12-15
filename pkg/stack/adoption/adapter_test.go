@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -99,4 +100,10 @@ func TestUnsupportedSourceOptions(t *testing.T) {
 	}
 	r := Registration{Name: "valid"}
 	require.NoError(t, r.CheckOptions(a))
+}
+
+func TestMissingSourcePreservesCause(t *testing.T) {
+	_, err := inspectSource(filepath.Join(t.TempDir(), "missing"))
+	require.ErrorIs(t, err, errUtils.ErrStatFile)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }

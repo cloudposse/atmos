@@ -65,7 +65,7 @@ The first and third commands run Terragrunt in `live/dev/vpc`. Your plan shows t
 
 ## Atlantis
 
-From a repository with a version 3 `atlantis.yaml`, list the projects first. In this example, `network-dev` names a workflow in the file that uses Atlantis’s built-in plan step.
+From a repository with a version 3 `atlantis.yaml`, list the projects first. In this example, the project `network-dev` uses the `network` workflow, which runs Atlantis’s built-in plan step.
 
 ```shell
 atmos stack add ./atlantis.yaml --dry-run

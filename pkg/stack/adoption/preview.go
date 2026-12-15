@@ -47,6 +47,7 @@ func (r *Registration) SaveCommand() string {
 	if r.ReplaceVarFiles {
 		args = append(args, "--replace-var-files")
 	}
+	args = append(args, r.ReplayFlags...)
 	return shellescape.QuoteCommand(append(args, "--interactive=false"))
 }
 

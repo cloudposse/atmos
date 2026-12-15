@@ -28,6 +28,76 @@ func registration(t *testing.T) request {
 	return request{Registration: stackadoption.Registration{Project: project, Dir: root, Stack: "dev", Output: io.Discard, Adapters: Adapters()}}
 }
 
+func TestSelectTerraformConfigurationFile(t *testing.T) {
+	r := registration(t)
+	write(t, filepath.Join(r.Dir, "image.pkr.hcl"), "")
+	for _, name := range []string{"main.tf", "stack.tf.json", "module.tofu", "stack.tofu.json"} {
+		path := filepath.Join(r.Dir, name)
+		write(t, path, "")
+		adapter, root, err := r.Adapters.Detect(path)
+		require.NoError(t, err)
+		require.Equal(t, terraform, adapter.Kind())
+		require.Equal(t, r.Dir, root)
+	}
+}
+
+func TestRegistrationDefaultStateOwner(t *testing.T) {
+	r := registration(t)
+	r.Explicit, r.Stack, r.Workspace = terraform, "prod", "dev"
+	stacks := filepath.Join(r.Project, "stacks")
+	write(t, filepath.Join(stacks, "dev.yaml"), "components: {terraform: {infra/net: {command: terraform}}}")
+	require.NoError(t, os.MkdirAll(filepath.Join(r.Dir, "terraform.tfstate.d", "dev"), 0o700))
+	require.ErrorContains(t, r.Save(t.Context()), "component infra/net in Atmos stack dev (workspace dev)")
+	require.NoFileExists(t, filepath.Join(stacks, "prod.yaml"))
+	r.ShareState = true
+	require.NoError(t, r.Save(t.Context()))
+}
+
+func TestRegistrationDefaultStateOwnerNaming(t *testing.T) {
+	r := registration(t)
+	r.Explicit, r.Workspace, r.Stack = terraform, "qa-dev", "prod"
+	stacks := filepath.Join(r.Project, "stacks")
+	owner := filepath.Join(stacks, "dev.yaml")
+	components := "components: {terraform: {infra/net: {command: terraform}}}"
+	write(t, owner, "name: qa/dev\n"+components)
+	require.NoError(t, os.MkdirAll(filepath.Join(r.Dir, "terraform.tfstate.d", r.Workspace), 0o700))
+	require.ErrorContains(t, r.Save(t.Context()), "component infra/net in Atmos stack qa/dev (workspace qa-dev)")
+	for _, name := range []string{"'{{ .vars.stage }}'", "!env STAGE"} {
+		write(t, owner, "name: "+name+"\n"+components)
+		require.ErrorContains(t, r.Save(t.Context()), "computed stack name")
+	}
+	r.Config = &schema.AtmosConfiguration{}
+	for _, stacksConfig := range []schema.Stacks{
+		{IncludedPaths: []string{"nested/*.yaml"}},
+		{IncludedPaths: []string{"*.yaml"}, NameTemplate: "{{ .vars.stage }}"},
+		{IncludedPaths: []string{"*.yaml"}, NamePattern: "{stage}"},
+	} {
+		r.Config.Stacks = stacksConfig
+		require.ErrorContains(t, r.Save(t.Context()), "filename-named")
+	}
+	require.NoFileExists(t, filepath.Join(stacks, "prod.yaml"))
+}
+
+func TestRegistrationDisabledWorkspaces(t *testing.T) {
+	r := registration(t)
+	r.Config = &schema.AtmosConfiguration{}
+	r.Config.Stacks.IncludedPaths = []string{"*.yaml"}
+	r.Config.TerraformDirAbsolutePath = r.Project
+	stacks := filepath.Join(r.Project, "stacks")
+	r.Config.StacksBaseAbsolutePath = stacks
+	disabled := false
+	r.Config.Components.Terraform.WorkspacesEnabled = &disabled
+	require.NoError(t, os.MkdirAll(filepath.Join(r.Dir, "terraform.tfstate.d", "blue"), 0o700))
+	r.Explicit, r.Workspace = terraform, "blue"
+	require.ErrorContains(t, r.Save(t.Context()), "workspaces_enabled is false")
+	require.NoFileExists(t, filepath.Join(stacks, "dev.yaml"))
+	write(t, filepath.Join(stacks, "prod.yaml"), "components: {terraform: {net: {metadata: {component: infra/net, terraform_workspace: blue}}}}")
+	r.Workspace = "default"
+	require.ErrorContains(t, r.Save(t.Context()), "component net in Atmos stack prod (workspace default)")
+	r.ShareState = true
+	require.NoError(t, r.Save(t.Context()))
+}
+
 func TestRegistration(t *testing.T) {
 	r := registration(t)
 	file := filepath.Join(r.Project, "stacks", "dev.yaml")

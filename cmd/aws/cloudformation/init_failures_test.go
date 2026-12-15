@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 	y "github.com/cloudposse/atmos/pkg/yaml"
 )
@@ -54,7 +55,7 @@ func TestInitRequiresWritableLockDirectory(t *testing.T) {
 	for _, key := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
 		t.Setenv(key, "")
 	}
-	require.Error(t, withInitLock(cmd, config, register))
+	require.ErrorIs(t, withInitLock(cmd, config, register), errUtils.ErrCacheDir)
 
 	dir := t.TempDir()
 	for _, key := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
@@ -64,7 +65,7 @@ func TestInitRequiresWritableLockDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(cache, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(cache, "atmos"), []byte("occupied"), 0o600))
-	require.Error(t, withInitLock(cmd, config, register))
+	require.ErrorIs(t, withInitLock(cmd, config, register), errUtils.ErrCreateDirectory)
 }
 
 func TestInitManifestFilesystemConflicts(t *testing.T) {
@@ -130,4 +131,12 @@ func TestInitPreservesUneditableComponents(t *testing.T) {
 			require.Equal(t, tc.manifest, string(m.data))
 		})
 	}
+}
+
+func TestInitMissingTemplatePreservesFilesystemError(t *testing.T) {
+	cmd := guidedInitCommand(t)
+	cmd.SetArgs([]string{"missing.yaml", "--ci"})
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorIs(t, err, errUtils.ErrStatFile)
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/component"
@@ -234,4 +235,19 @@ func TestStackAddProviderAdoption(t *testing.T) {
 	after, err := os.ReadFile(manifest)
 	require.NoError(t, err)
 	require.Equal(t, data, after)
+}
+
+func TestRegistrationReplayFlags(t *testing.T) {
+	cmd := &cobra.Command{}
+	cmd.Flags().String("chdir", "", "")
+	cmd.Flags().String("base-path", "", "")
+	cmd.Flags().StringSlice("config-path", nil, "")
+	cmd.Flags().Bool("dry-run", false, "")
+	require.NoError(t, cmd.ParseFlags([]string{"--chdir", "sub", "--base-path=project", "--config-path", `"overrides,dev",common`, "--dry-run"}))
+	cwd := filepath.Join(t.TempDir(), "sub")
+	replay := registrationReplayFlags(cmd, cwd)
+	require.ElementsMatch(t, []string{"--chdir=" + cwd, "--base-path=project", `--config-path="overrides,dev",common`}, replay)
+	r := stackadoption.Registration{SourcePath: "./image", Stack: "dev", ReplayFlags: replay}
+	require.Contains(t, r.SaveCommand(), "--chdir="+cwd)
+	require.NotContains(t, r.SaveCommand(), "--dry-run")
 }

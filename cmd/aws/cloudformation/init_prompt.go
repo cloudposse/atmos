@@ -26,7 +26,7 @@ func selectInitTemplate(cmd *cobra.Command, args []string, interactive bool) (st
 	}
 	paths, err := discoverTemplates(cmd.Context(), os.DirFS("."))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrReadDirectory, err)
 	}
 	if len(paths) == 0 {
 		return "", fmt.Errorf("%w: no CloudFormation templates found under the current directory; pass a template path explicitly", errUtils.ErrMissingInput)
@@ -107,5 +107,8 @@ func promptInitFields(cmd *cobra.Command, fields ...huh.Field) error {
 	if errors.Is(err, huh.ErrUserAborted) {
 		return errUtils.ErrUserAborted
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPromptFailed, err)
+	}
+	return nil
 }

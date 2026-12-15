@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/spf13/viper"
@@ -28,11 +29,22 @@ const (
 // TerragruntUnit identifies one explicitly selected unit without evaluating HCL.
 func TerragruntUnit(path string) (string, error) {
 	defer perf.Track(nil, "terraformadoption.TerragruntUnit")()
+	if err := checkUnitPath(path); err != nil {
+		return "", err
+	}
+	return selectUnit(path)
+}
+
+func checkUnitPath(path string) error {
 	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
 		if part == ".terragrunt-cache" || part == ".terragrunt-stack" {
-			return "", fmt.Errorf("%w: select the source unit outside %s", errUtils.ErrInvalidComponent, part)
+			return fmt.Errorf("%w: select the source unit outside %s", errUtils.ErrInvalidComponent, part)
 		}
 	}
+	return nil
+}
+
+func selectUnit(path string) (string, error) {
 	if filepath.Base(path) == stackFile {
 		return "", stackDeclaration(path)
 	}
@@ -61,7 +73,14 @@ func regularUnit(path string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: expected a regular unit file at %s", errUtils.ErrInvalidComponent, path)
 	}
-	return path, nil
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	if err := checkUnitPath(resolved); err != nil {
+		return "", err
+	}
+	return resolved, nil
 }
 
 type terragruntTool struct{ path, version string }
@@ -87,6 +106,7 @@ func unitTool(ctx context.Context, unit, project, savedPin string, config *schem
 	ctx, cancel := context.WithTimeout(ctx, nativeVersionTimeout)
 	defer cancel()
 	probe := exec.CommandContext(ctx, path, "--version")
+	probe.WaitDelay = time.Second
 	probe.Dir = dir
 	out, err := probe.Output()
 	if err != nil {
@@ -119,10 +139,12 @@ func unitPin(dirs []string) (string, error) {
 		}
 		short, _ := toolchain.GetDefaultVersion(tv, tg)
 		full, _ := toolchain.GetDefaultVersion(tv, "gruntwork-io/terragrunt")
+		short = strings.TrimPrefix(short, "v")
+		full = strings.TrimPrefix(full, "v")
 		if short != "" && full != "" && short != full {
 			return "", fmt.Errorf("%w: conflicting terragrunt pins in %s", errUtils.ErrInvalidToolSpec, dir)
 		}
-		if pin := strings.TrimPrefix(cmp.Or(short, full), "v"); pin != "" {
+		if pin := cmp.Or(short, full); pin != "" {
 			if pin == "system" {
 				return "", nil
 			}

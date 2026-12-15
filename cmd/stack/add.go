@@ -1,6 +1,7 @@
 package stack
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cloudposse/atmos/cmd/internal"
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/component"
 	"github.com/cloudposse/atmos/pkg/component/packer"
@@ -38,7 +40,7 @@ func newStackAddCommand() *cobra.Command {
 		}
 		project, err := os.Getwd()
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: working directory: %w", errUtils.ErrPathResolution, err)
 		}
 		target, _ := cmd.Flags().GetString("stack")
 		preview, _ := cmd.Flags().GetBool("dry-run")

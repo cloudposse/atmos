@@ -49,7 +49,7 @@ func evidenceDirectories(dir, project string) []string {
 	}
 }
 
-func projectPins(dirs []string) (map[string]string, error) {
+func projectPins(dirs []string, selected string) (map[string]string, error) {
 	pins := map[string]string{}
 	for _, here := range dirs {
 		manifest, err := toolchain.LoadToolVersions(filepath.Join(here, ".tool-versions"))
@@ -59,7 +59,7 @@ func projectPins(dirs []string) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		pins, err = enginePins(manifest, here)
+		pins, err = enginePins(manifest, here, selected)
 		if err != nil {
 			return nil, err
 		}
@@ -145,7 +145,7 @@ func workflowHints(repo, dir string, h evidence) error {
 	return nil
 }
 
-func enginePins(manifest *toolchain.ToolVersions, here string) (map[string]string, error) {
+func enginePins(manifest *toolchain.ToolVersions, here, selected string) (map[string]string, error) {
 	pins := map[string]string{}
 	for key, versions := range manifest.Tools {
 		var command string
@@ -157,7 +157,7 @@ func enginePins(manifest *toolchain.ToolVersions, here string) (map[string]strin
 		default:
 			continue
 		}
-		if prev := pins[command]; prev != "" && prev != versions[0] {
+		if prev := pins[command]; (selected == "" || selected == command) && prev != "" && prev != versions[0] {
 			return nil, fmt.Errorf("%w: conflicting %s versions in %s/.tool-versions", errUtils.ErrInvalidToolSpec, command, here)
 		}
 		pins[command] = versions[0]

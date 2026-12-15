@@ -69,7 +69,7 @@ func (r *Registration) varInclude(target VarFileTarget, ref string) (*yaml.Node,
 	}
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return nil, fmt.Errorf("variable file %q (relative to %s): %w", ref, target.Dir, err)
+		return nil, fmt.Errorf("%w: variable file %q (relative to %s): %w", errUtils.ErrPathResolution, ref, target.Dir, err)
 	}
 	if _, err := RelativeDirectory(r.Project, path); err != nil {
 		return nil, err
@@ -79,14 +79,14 @@ func (r *Registration) varInclude(target VarFileTarget, ref string) (*yaml.Node,
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrStatFile, err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%w: expected a regular variable file at %s", errUtils.ErrInvalidComponent, path)
 	}
 	values, err := filetype.ParseFileByExtension(os.ReadFile, path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s: %w", errUtils.ErrInvalidComponent, path, err)
 	}
 	if _, ok := values.(map[string]any); !ok {
 		return nil, fmt.Errorf("%w: %s must contain a variable assignment map", errUtils.ErrInvalidComponent, ref)
@@ -97,11 +97,11 @@ func (r *Registration) varInclude(target VarFileTarget, ref string) (*yaml.Node,
 func includeReference(manifest, path string) (*yaml.Node, error) {
 	anchor, err := filesystem.CanonicalPath(filepath.Dir(manifest))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 	}
 	rel, err := filepath.Rel(anchor, path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 	}
 	rel = filepath.ToSlash(rel)
 	if !strings.HasPrefix(rel, "../") {
@@ -126,7 +126,7 @@ func varNode(data []byte, path string) (*yaml.Node, error) {
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s: %w", errUtils.ErrInvalidStackConfig, path, err)
 	}
 	if len(doc.Content) == 0 {
 		return nil, nil
@@ -210,7 +210,7 @@ func savedReferences(current *yaml.Node, path, dir, kind string) ([]string, erro
 	for _, n := range current.Content {
 		rel, err := filepath.Rel(dir, filepath.Join(filepath.Dir(path), literalInclude(n)))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 		}
 		files = append(files, filepath.ToSlash(rel))
 	}

@@ -20,13 +20,15 @@ import (
 	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/process"
+	"github.com/cloudposse/atmos/pkg/reexec"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 const (
-	configFileMode = 0o644
-	configDirMode  = 0o755
-	lockDirMode    = 0o700
+	configFileMode        = 0o644
+	configDirMode         = 0o755
+	lockDirMode           = 0o700
+	runtimeBasePathSource = "runtime"
 )
 
 const starterConfig = `base_path: ./
@@ -89,24 +91,36 @@ func initializeTemplate(cmd *cobra.Command, source templateSource, info *schema.
 	if !apply {
 		return nil
 	}
+	projectFlags := initProjectFlags(config, fresh)
 	if !interactive {
-		return savedApplyHelp(cmd, info.Stack, source.names)
+		return savedApplyHelp(cmd, info.Stack, source.names, projectFlags...)
 	}
-	return applyInitialized(cmd, info.Stack, source.names)
+	return applyInitialized(cmd, info.Stack, source.names, projectFlags...)
 }
 
-func applyInitialized(cmd *cobra.Command, stackName string, names []string) error {
+func initProjectFlags(config *schema.AtmosConfiguration, fresh bool) []string {
+	if !fresh || config.BasePathSource != runtimeBasePathSource {
+		return nil
+	}
+	// --base-path controls data paths, but does not select atmos.yaml.
+	// Quote this single filename for the global string-slice flag's CSV parser.
+	file := filepath.Join(config.BasePathAbsolute, "atmos.yaml")
+	return []string{`--config="` + strings.ReplaceAll(file, `"`, `""`) + `"`}
+}
+
+func applyInitialized(cmd *cobra.Command, stackName string, names []string, projectFlags ...string) error {
 	// Start apply with fresh project discovery. The current process may already
 	// have cached both the old project configuration and the old stack inventory.
 	binary, err := os.Executable()
 	if err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrResolveExecutablePath, err)
 	}
-	forwarded := initApplyFlags(cmd, false)
+	forwarded := append(initApplyFlags(cmd, false), projectFlags...)
+	env := reexec.FilterChdirEnv(os.Environ())
 	for _, name := range names {
 		args := append([]string{"aws", "cfn", "apply", name, "-s", stackName}, forwarded...)
 		result := process.NewDefaultRunner().Run(cmd.Context(), process.TaskSpec{
-			Command: binary, Args: args, Streams: process.Streams{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()},
+			Command: binary, Args: args, Env: env, Streams: process.Streams{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()},
 		})
 		if err := result.Err; err != nil {
 			return fmt.Errorf("apply %s: %w", name, err)
@@ -152,10 +166,11 @@ func initApplyFlags(cmd *cobra.Command, standalone bool) []string {
 	return forwarded
 }
 
-func savedApplyHelp(cmd *cobra.Command, stackName string, names []string) error {
+func savedApplyHelp(cmd *cobra.Command, stackName string, names []string, projectFlags ...string) error {
 	reason := errUtils.Build(errUtils.ErrInteractiveModeNotAvailable).
 		WithExplanationf("Saved %s in Atmos stack %s. Deployment requires explicit approval. Run the following commands to deploy.", strings.Join(names, ", "), stackName)
 	options := append([]string{"--auto-approve"}, initApplyFlags(cmd, true)...)
+	options = append(options, projectFlags...)
 	for _, name := range names {
 		reason.WithHint(formatApplyCommand(stackName, name, options))
 	}
@@ -187,18 +202,18 @@ func initNames(path string, names []string) ([]string, error) {
 func templatePath(template string) (string, error) {
 	path, err := filepath.Abs(template)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 	}
 	stat, err := os.Stat(path)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrStatFile, err)
 	}
 	if !stat.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: template must be a regular file: %s", errUtils.ErrInvalidFlagValue, template)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrReadFile, err)
 	}
 	if err := validateTemplateShape(data); err != nil {
 		return "", fmt.Errorf("%s: %w", template, err)
@@ -213,9 +228,12 @@ func initTemplateConfig(info *schema.ConfigAndStacksInfo) (*schema.AtmosConfigur
 	}
 	fresh := len(cfg.LoadedConfigFiles()) == 0
 	if fresh {
-		root, err := os.Getwd()
-		if err != nil {
-			return nil, false, err
+		root := config.BasePathAbsolute
+		if config.BasePathSource != runtimeBasePathSource {
+			root, err = os.Getwd()
+			if err != nil {
+				return nil, false, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrWorkingDirAccessFailed, err)
+			}
 		}
 		config.BasePathAbsolute = root
 		config.CloudFormationDirAbsolutePath = root
@@ -228,11 +246,11 @@ func initTemplateConfig(info *schema.ConfigAndStacksInfo) (*schema.AtmosConfigur
 func withInitLock(cmd *cobra.Command, config *schema.AtmosConfiguration, register func() error) error {
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCacheDir, err)
 	}
 	lockDir := filepath.Join(cacheDir, "atmos", "locks")
 	if err := os.MkdirAll(lockDir, lockDirMode); err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCreateDirectory, err)
 	}
 	lock := filelock.New(filepath.Join(lockDir, fmt.Sprintf("cfn-init-%x.lock", sha256.Sum256([]byte(config.StacksBaseAbsolutePath)))))
 	if err := lock.WithExclusive(cmd.Context(), register); err != nil {

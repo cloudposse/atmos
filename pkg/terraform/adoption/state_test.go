@@ -91,7 +91,7 @@ func TestStateIndexErrors(t *testing.T) {
 	base := r.Project
 	file := filepath.Join(base, "manifest.yaml")
 	owners := map[string]string{}
-	write(t, file, "name: renamed\ncomponents:\n  terraform:\n    skipped: {}\n    sample:\n      metadata: {component: infra/net, terraform_workspace: default}\n")
+	write(t, file, "name: renamed\ncomponents:\n  terraform:\n    skipped: {metadata: {type: abstract}}\n    sample:\n      metadata: {component: infra/net, terraform_workspace: default}\n")
 	require.NoError(t, indexManifestStates(file, base, nil, owners))
 	require.Len(t, owners, 1)
 	for _, v := range owners {
@@ -233,6 +233,21 @@ func TestStateOwnersFromLocalImports(t *testing.T) {
 	r.Dir = filepath.Join(r.Project, "other")
 	write(t, filepath.Join(r.Dir, "main.tf"), "")
 	require.NoError(t, r.Save(t.Context()))
+}
+
+func TestSharedStateImportPrecedence(t *testing.T) {
+	r := registration(t)
+	r.Stack = "target"
+	r.Explicit = terraform
+	stacks := filepath.Join(r.Project, "stacks")
+	// The second reference to common must restore its owner after alternate overrides it.
+	write(t, filepath.Join(stacks, "catalog", "common.yaml"), "components: {terraform: {app: {metadata: {component: infra/net, terraform_workspace: default}}}}")
+	write(t, filepath.Join(stacks, "catalog", "alternate.yaml"), "components: {terraform: {app: {metadata: {component: other, terraform_workspace: default}}}}")
+	write(t, filepath.Join(stacks, "catalog", "left.yaml"), "import: [catalog/common, catalog/alternate]")
+	write(t, filepath.Join(stacks, "catalog", "right.yaml"), "import: [catalog/common]")
+	write(t, filepath.Join(stacks, "prod.yaml"), "import: [catalog/left, catalog/right]")
+	write(t, filepath.Join(r.Project, "other", "main.tf"), "")
+	require.ErrorContains(t, r.Save(t.Context()), "component app in Atmos stack prod (workspace default)")
 }
 
 func TestUnresolvedStateImports(t *testing.T) {

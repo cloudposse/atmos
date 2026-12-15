@@ -11,6 +11,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
+	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -36,6 +37,9 @@ func TestAdoptionPlan(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 	require.NoError(t, cmd.ParseFlags([]string{"--command", bin}))
+	task, err := adoptionPlanTask(cmd, dir, dir, bin, nil)
+	require.NoError(t, err)
+	require.Equal(t, process.InterruptGraceful, task.Interrupt)
 	orig := compat.GetSeparated()
 	t.Cleanup(func() { compat.SetSeparated(orig) })
 	compat.SetSeparated([]string{"-var-file=base vars.tfvars", "-var-file=dev.tfvars"})
@@ -107,6 +111,9 @@ func TestTerragruntPathPlan(t *testing.T) {
 	require.ErrorContains(t, runAdoptionPlan(cmd, []string{"."}), "needs terragrunt")
 	require.NoError(t, os.WriteFile("terragrunt", []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'terragrunt version v1.2.1'; else printf '%s\\n' \"$@\"; fi\n"), 0o700))
 	require.NoError(t, runAdoptionPlan(cmd, []string{"."}))
+	task, err := adoptionPlanTask(cmd, dir, dir, "", nil)
+	require.NoError(t, err)
+	require.Equal(t, process.InterruptGraceful, task.Interrupt)
 	require.Contains(t, result.String(), "Terragrunt unit:")
 	require.Contains(t, result.String(), "run\n--\nplan")
 	require.NoError(t, os.WriteFile("terragrunt.stack.hcl", nil, 0o600))

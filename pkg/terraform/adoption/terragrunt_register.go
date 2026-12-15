@@ -102,7 +102,7 @@ func (u *unitRegistration) pinEngine(ctx context.Context, dir, project, command 
 	if _, err := y.Get(u.manifest.Before, y.ComponentPath(terraform, u.name, "dependencies.tools."+command)); err == nil {
 		return nil
 	}
-	pins, err := projectPins(evidenceDirectories(dir, project))
+	pins, err := projectPins(evidenceDirectories(dir, project), command)
 	if err != nil {
 		return err
 	}

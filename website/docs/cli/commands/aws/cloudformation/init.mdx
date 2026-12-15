@@ -12,6 +12,31 @@ import Intro from '@site/src/components/Intro'
 Register an existing CloudFormation template under one or more AWS stack names. Atmos writes the configuration for each deployment.
 </Intro>
 
+## Usage
+
+```shell
+atmos aws cloudformation init [template] [flags]
+```
+
+<details>
+<summary>Show command help</summary>
+
+```text
+      --apply             Preview and interactively apply each requested component after initialization
+
+      --ci                Use noninteractive CI mode.
+
+  -h, --help              help for init
+
+  -i, --identity string   Identity to use for authentication (use without value to select interactively)
+
+      --name stringArray  AWS stack and component name (repeatable, defaults to the template filename stem)
+```
+
+</details>
+
+## Examples
+
 From your project directory, start the guided initializer.
 
 ```shell
@@ -22,7 +47,7 @@ atmos aws cfn init
 2. Enter the AWS stack name. Press Enter to use `queue`, or enter `orders-blue, orders-green` to register two deployments of this template.
 3. Choose the Atmos stack that groups the deployments. Press Enter to accept `dev`.
 
-In a new project Atmos creates `atmos.yaml` and `stacks/dev.yaml`. The filename gives the Atmos stack its name, `dev`. Each AWS stack gets its own component pointing to your original template. Initialization only writes local configuration.
+In a new project Atmos creates `atmos.yaml` and `stacks/dev.yaml`. The manifest sets the Atmos stack name to `dev`. Each AWS stack gets its own component pointing to your original template. Initialization only writes local configuration.
 
 | Atmos stack | Component | AWS CloudFormation stack |
 | --- | --- | --- |
@@ -43,7 +68,7 @@ atmos aws cfn apply orders-blue -s dev
 
 To deploy all CloudFormation components in this Atmos stack, run `atmos aws cfn apply --all -s dev`. To add another deployment later, repeat `init` with another name. Templates with named resources must allow those resources to coexist in the target account and region.
 
-## Scripts and explicit inputs
+### Scripts and explicit inputs
 
 Supply the path or any flag to skip that question. This command registers the two deployments shown above.
 
@@ -64,10 +89,28 @@ atmos aws cfn apply orders-green -s dev --auto-approve
 
 If you pass `init --apply` with prompts disabled, Atmos saves the registrations, exits with an error, and prints the standalone apply command for each instance. Declining an interactive apply also leaves the registrations available.
 
-## Options
+## Arguments
 
-- Repeat `--name` for each instance. The suggested name is the template filename without its extension.
-- Use `-s staging` to choose another Atmos stack. The default is `dev`.
-- Add `--dry-run` to preview initialization.
+<dl>
+  <dt>`template` <em>(optional in a terminal)</em></dt>
+  <dd>Path to the existing CloudFormation template. Omit it to choose from discovered templates interactively.</dd>
+</dl>
+
+## Flags
+
+<dl>
+  <dt>`--name`</dt>
+  <dd>AWS stack and component name. Repeat for each instance. Defaults to the template filename stem.</dd>
+  <dt>`--stack`, `-s`</dt>
+  <dd>Destination Atmos stack. Defaults to `dev`.</dd>
+  <dt>`--dry-run`</dt>
+  <dd>Preview the configuration changes.</dd>
+  <dt>`--apply`</dt>
+  <dd>Preview and confirm each deployment interactively after registration.</dd>
+  <dt>`--ci`</dt>
+  <dd>Use noninteractive mode. Supply the template path explicitly.</dd>
+  <dt>`--identity`, `-i`</dt>
+  <dd>Select the identity used for authentication.</dd>
+</dl>
 
 For Rain-specific template directives, see [Migrating from Rain](/migration/rain).

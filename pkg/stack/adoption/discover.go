@@ -3,6 +3,7 @@ package adoption
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -36,7 +37,7 @@ func (adapters Adapters) Discover(ctx context.Context, root string) ([]Candidate
 	skip := map[string]bool{}
 	err := fs.WalkDir(os.DirFS(root), scanRoot, func(rel string, e fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errUtils.ErrReadDirectory, err)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -48,14 +49,12 @@ func (adapters Adapters) Discover(ctx context.Context, root string) ([]Candidate
 		if skipSourceDirectory(rel, e.Name(), skip[path]) {
 			return fs.SkipDir
 		}
-		candidates, err := adapters.candidatesIn(path)
+		candidates, chart, err := adapters.candidatesIn(path)
 		if err != nil {
 			return err
 		}
-		for _, c := range candidates {
-			if c.Kind == "helm" {
-				skip[filepath.Join(path, "charts")] = true
-			}
+		if chart {
+			skip[filepath.Join(path, "charts")] = true
 		}
 		result = append(result, candidates...)
 		return nil
@@ -69,7 +68,7 @@ func skipSourceDirectory(rel, name string, vendored bool) bool {
 
 // A directory provider owns its files. A separate wrapper file (e.g. atlantis.yaml)
 // can represent the same directory while remaining selectable by its own path.
-func (adapters Adapters) candidatesIn(path string) ([]Candidate, error) {
+func (adapters Adapters) candidatesIn(path string) ([]Candidate, bool, error) {
 	var native, wrappers []Candidate
 	kind := ""
 	adapter, _, err := adapters.Detect(path)
@@ -77,25 +76,28 @@ func (adapters Adapters) candidatesIn(path string) ([]Candidate, error) {
 		kind = adapter.Kind()
 		native = append(native, Candidate{path, kind})
 	} else if !errors.Is(err, errUtils.ErrInvalidComponent) {
-		return nil, err
+		return nil, false, err
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return nil, err
+		return nil, false, fmt.Errorf("%w: %w", errUtils.ErrReadDirectory, err)
 	}
+	chart := kind == "helm"
 	for _, e := range entries {
 		if !visibleFile(e) {
 			continue
 		}
+		// A co-located wrapper can hide this chart from the selectable list.
+		chart = chart || e.Name() == "Chart.yaml"
 		file := filepath.Join(path, e.Name())
 		found, wrapped := adapters.fileCandidates(file, kind)
 		native = append(native, found...)
 		wrappers = append(wrappers, wrapped...)
 	}
 	if len(wrappers) > 0 {
-		return wrappers, nil
+		return wrappers, chart, nil
 	}
-	return native, nil
+	return native, chart, nil
 }
 
 func (adapters Adapters) fileCandidates(file, kind string) (native, wrappers []Candidate) {
@@ -140,7 +142,7 @@ func (c *inputConvention) descend(root fs.FS, dir string, e fs.DirEntry) error {
 	}
 	entries, err := fs.ReadDir(root, dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errUtils.ErrReadDirectory, err)
 	}
 	for _, entry := range entries {
 		if visibleFile(entry) && hasExtension(entry.Name(), c.templates) {
@@ -160,7 +162,7 @@ func DiscoverVarFiles(source, kind string) (VariableInputs, error) {
 	}
 	info, err := os.Stat(source)
 	if err != nil {
-		return inputs, err
+		return inputs, fmt.Errorf("%w: %w", errUtils.ErrStatFile, err)
 	}
 	if !info.IsDir() {
 		source = filepath.Dir(source)
@@ -168,7 +170,7 @@ func DiscoverVarFiles(source, kind string) (VariableInputs, error) {
 	root := os.DirFS(source)
 	err = fs.WalkDir(root, scanRoot, func(rel string, e fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errUtils.ErrReadDirectory, err)
 		}
 		if e.IsDir() {
 			return c.descend(root, rel, e)

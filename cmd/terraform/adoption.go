@@ -35,11 +35,11 @@ func runAdoptionPlan(cmd *cobra.Command, args []string) error {
 	}
 	project, err := os.Getwd()
 	if err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrWorkingDirAccessFailed, err)
 	}
 	dir, err := filepath.Abs(args[0])
 	if err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 	}
 	explicit, err := flags.ComponentCommand(cmd, "terraform")
 	if err != nil {
@@ -70,14 +70,14 @@ func adoptionPlanTask(cmd *cobra.Command, dir, project, explicit string, args []
 			return process.TaskSpec{}, err
 		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "Terragrunt unit: %s\n", unit)
-		return process.TaskSpec{Command: native.Binary, Dir: native.WorkingDir, Args: native.Args, Env: native.Env}, nil
+		return process.TaskSpec{Command: native.Binary, Dir: native.WorkingDir, Args: native.Args, Env: native.Env, Interrupt: process.InterruptGraceful}, nil
 	}
 	engine, err := terraformadoption.Select(cmd.Context(), dir, project, terraformadoption.Selection{Explicit: explicit, Interactive: !ci.ModeEnabled(cmd) && flags.IsInteractive()})
 	if err != nil {
 		return process.TaskSpec{}, err
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "Engine: %s (%s)\n", engine.Command, engine.Reason)
-	return process.TaskSpec{Command: engine.Command, Path: engine.Path, Dir: dir, Args: append([]string{"plan"}, args...)}, nil
+	return process.TaskSpec{Command: engine.Command, Path: engine.Path, Dir: dir, Args: append([]string{"plan"}, args...), Interrupt: process.InterruptGraceful}, nil
 }
 
 func validateAdoptionPlan(cmd *cobra.Command) error {

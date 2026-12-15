@@ -17,12 +17,14 @@ import (
 	y "github.com/cloudposse/atmos/pkg/yaml"
 )
 
+const pathErrorFormat = "%w: %s: %w"
+
 // WriteFiles applies the registration's dry-run policy to prepared files.
 func (r *Registration) WriteFiles(files ...*File) error {
 	defer perf.Track(nil, "adoption.Registration.WriteFiles")()
 
 	for _, file := range files {
-		if err := r.reviewFile(file.Path, file.Before); err != nil {
+		if err := r.reviewProposal(file.Path, file.Before, file.After); err != nil {
 			return err
 		}
 	}
@@ -32,7 +34,7 @@ func (r *Registration) WriteFiles(files ...*File) error {
 		if r.DryRun {
 			rel, err := filepath.Rel(r.Project, file.Path)
 			if err != nil {
-				return err
+				return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 			}
 			printChange(r.Output, filepath.ToSlash(rel), file.Before, file.After)
 		} else if err := file.Write(); err != nil {
@@ -86,11 +88,13 @@ func (r *Registration) configuredLocalBase(kind, base string, project *File) (st
 	base = resolveBase(r.Project, base)
 	canonical, err := filesystem.CanonicalPath(base)
 	if base != "" && err != nil {
-		return "", err
+		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 	}
 	if base != "" {
-		if _, err := os.Stat(canonical); !os.IsNotExist(err) {
-			return canonical, err
+		if _, err := os.Stat(canonical); err == nil {
+			return canonical, nil
+		} else if !os.IsNotExist(err) {
+			return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrStatFile, err)
 		}
 	}
 	_, explicit := y.GetType(project.Before, "components."+y.QuotePathSegment(kind)+".base_path")
@@ -110,7 +114,7 @@ func (r *Registration) setLocalBase(project *File, kind, dir string) (string, er
 	}
 	rel, err := filepath.Rel(r.Project, base)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 	}
 	err = project.Set("components."+y.QuotePathSegment(kind)+".base_path", filepath.ToSlash(rel), y.TypeString)
 	return base, err
@@ -122,7 +126,7 @@ func RelativeDirectory(base, dir string) (string, error) {
 
 	base, err := filepath.EvalSymlinks(base)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 	}
 	rel, err := filepath.Rel(base, dir)
 	if err != nil || !filepath.IsLocal(rel) {
@@ -145,7 +149,7 @@ func (manifest *standaloneManifest) accepts(stack string) bool {
 func (r *Registration) insertLocalEntry(file *File, component *LocalComponent, name, dir string, entry map[string]any) error {
 	var manifest standaloneManifest
 	if err := yaml.Unmarshal(file.Before, &manifest); err != nil {
-		return err
+		return fmt.Errorf(pathErrorFormat, errUtils.ErrInvalidStackConfig, file.Path, err)
 	}
 	if !manifest.accepts(r.Stack) {
 		return fmt.Errorf("%w: %s is not a standalone manifest for %s", errUtils.ErrInvalidStackConfig, file.Path, r.Stack)
@@ -176,7 +180,7 @@ func (r *Registration) insertLocalEntry(file *File, component *LocalComponent, n
 func verifyLocalEntry(current *yaml.Node, entry map[string]any, name, path string, orderedVars bool) error {
 	var fields map[string]any
 	if err := current.Decode(&fields); err != nil {
-		return err
+		return fmt.Errorf(pathErrorFormat, errUtils.ErrInvalidStackConfig, path, err)
 	}
 	if orderedVars {
 		delete(fields, "vars")
@@ -184,10 +188,10 @@ func verifyLocalEntry(current *yaml.Node, entry map[string]any, name, path strin
 	var expected map[string]any
 	raw, err := yaml.Marshal(entry)
 	if err != nil {
-		return err
+		return fmt.Errorf(pathErrorFormat, errUtils.ErrInvalidStackConfig, path, err)
 	}
 	if err := yaml.Unmarshal(raw, &expected); err != nil {
-		return err
+		return fmt.Errorf(pathErrorFormat, errUtils.ErrInvalidStackConfig, path, err)
 	}
 	if !reflect.DeepEqual(expected, fields) {
 		return fmt.Errorf("%w: component %s already exists with different settings in %s", errUtils.ErrInvalidComponent, name, path)
@@ -205,7 +209,7 @@ type VarFileTarget struct {
 func setYAMLData(content []byte, path string, value any) ([]byte, error) {
 	data, err := yaml.Marshal(value)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf(pathErrorFormat, errUtils.ErrInvalidStackConfig, path, err)
 	}
 	encoded := base64.StdEncoding.EncodeToString(data)
 	return y.SetRaw(content, path, "(\""+encoded+"\" | @base64d | from_yaml)")
@@ -236,7 +240,7 @@ func (r *Registration) WriteLocalComponent(component *LocalComponent) error {
 	}
 	dir, err := filepath.EvalSymlinks(component.Dir)
 	if err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 	}
 	layout, err := r.localLayout(component.Kind, dir, component.ConfiguredBase)
 	if err != nil {

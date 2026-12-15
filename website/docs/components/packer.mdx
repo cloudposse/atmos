@@ -19,6 +19,8 @@ Atmos natively supports opinionated workflows for [HashiCorp Packer](https://www
 
 For a complete list of supported commands, please see the Atmos [packer](/cli/commands/packer/usage) documentation.
 
+For noninteractive deployment selection, pass `--ci` and supply the component and stack explicitly, for example `atmos packer validate image -s dev --ci`.
+
 ## Why Use Packer with Atmos?
 
 Packer components in Atmos allow you to:

@@ -66,12 +66,37 @@ func TestTerragruntMarkerAndNativeCommand(t *testing.T) {
 	}
 }
 
+func TestTerragruntRejectsLinkedGeneratedUnit(t *testing.T) {
+	for _, cache := range []string{".terragrunt-cache", ".terragrunt-stack"} {
+		t.Run(cache, func(t *testing.T) {
+			root := t.TempDir()
+			generated := filepath.Join(root, cache, "unit")
+			write(t, filepath.Join(generated, unitFile), "")
+			alias := filepath.Join(root, "selected")
+			if err := os.Symlink(generated, alias); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			for _, path := range []string{alias, filepath.Join(alias, unitFile)} {
+				_, err := TerragruntUnit(path)
+				require.ErrorContains(t, err, cache)
+			}
+			// A normal source directory may also contain a link to a generated unit file.
+			normal := filepath.Join(root, "normal")
+			require.NoError(t, os.Mkdir(normal, 0o700))
+			require.NoError(t, os.Symlink(filepath.Join(generated, unitFile), filepath.Join(normal, unitFile)))
+			_, err := TerragruntUnit(normal)
+			require.ErrorContains(t, err, cache)
+		})
+	}
+}
+
 func TestTerragruntToolPins(t *testing.T) {
 	r, unit := selectedUnit(t)
 	versions := filepath.Join(r.Dir, ".tool-versions")
 	for _, tc := range []struct{ manifest, want, failure string }{
 		{"terragrunt 1.2.1", "1.2.1", ""},
 		{"gruntwork-io/terragrunt v1.2.1", "1.2.1", ""},
+		{"terragrunt v1.2.1\ngruntwork-io/terragrunt 1.2.1", "1.2.1", ""},
 		{"terragrunt system", "", ""},
 		{"terragrunt latest", "", "exact terragrunt pin"},
 		{"terragrunt 1.0.0\ngruntwork-io/terragrunt 1.2.1", "", "conflicting"},

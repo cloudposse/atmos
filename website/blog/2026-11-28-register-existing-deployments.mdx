@@ -19,10 +19,10 @@ Run `atmos stack add` in a terminal to discover existing deployments. Choose a s
 
 ## How to Use It
 
-Suppose your initialized Terraform root is in `infra/network` and uses local state. From the repository root, run:
+Suppose your initialized Terraform root is in `infra/network` and uses local state and its development state is in the native `default` workspace. From the repository root, run:
 
 ```shell
-atmos stack add
+atmos stack add --workspace default
 ```
 
 Choose `infra/network`, enter `dev` for the Atmos stack, and accept `network` as the component name. If your usual plan uses extra varfiles, select them in the same order. After saving, run:

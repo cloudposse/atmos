@@ -62,16 +62,21 @@ func selectPair(info *schema.ConfigAndStacksInfo, inventory map[string]any, prom
 	if err != nil {
 		return err
 	}
+	if info.ComponentFromArg == "" {
+		info.ComponentPrompted = true
+	}
+	if info.Stack == "" {
+		info.StackPrompted = true
+	}
 	info.ComponentFromArg, info.Stack = name, stack
 	return nil
 }
 
 func deploymentsByComponent(info *schema.ConfigAndStacksInfo, inventory map[string]any) map[string][]string {
 	options := map[string][]string{}
+	// Describe has already filtered by physical or logical stack identifier.
+	// Its result keys are the logical names, even for a physical selector.
 	for stack, raw := range inventory {
-		if info.Stack != "" && stack != info.Stack {
-			continue
-		}
 		doc, _ := raw.(map[string]any)
 		kinds, _ := doc["components"].(map[string]any)
 		components, _ := kinds[info.ComponentType].(map[string]any)

@@ -36,7 +36,13 @@ func TestSelectPair(t *testing.T) {
 	} {
 		info := schema.ConfigAndStacksInfo{ComponentType: "helm", ComponentFromArg: tc.initial, Stack: tc.stack}
 		choices = nil
-		require.NoError(t, selectPair(&info, manifest, prompt))
+		inventory := manifest
+		if tc.stack != "" {
+			inventory = map[string]any{tc.stack: manifest[tc.stack]}
+		}
+		require.NoError(t, selectPair(&info, inventory, prompt))
+		require.Equal(t, tc.initial == "", info.ComponentPrompted)
+		require.Equal(t, tc.stack == "", info.StackPrompted)
 		require.Equal(t, tc.selected, info.ComponentFromArg)
 		require.Equal(t, tc.wantStack, info.Stack)
 		require.Equal(t, tc.prompts, choices)
@@ -57,7 +63,7 @@ func TestSelectPair(t *testing.T) {
 	require.ErrorIs(t, selectPair(&info, manifest, prompt), errUtils.ErrNoOptionsAvailable)
 	info.ComponentFromArg = ""
 	info.Stack = "empty"
-	require.ErrorContains(t, selectPair(&info, manifest, prompt), `stack "empty" contains no deployable helm components`)
+	require.ErrorContains(t, selectPair(&info, map[string]any{"empty": manifest["empty"]}, prompt), `stack "empty" contains no deployable helm components`)
 	info.Stack = ""
 	require.ErrorContains(t, selectPair(&info, nil, prompt), "no deployable helm components were found")
 }
@@ -81,14 +87,20 @@ func TestResolveFromProject(t *testing.T) {
 	require.NoError(t, Resolve(cmd, &info))
 	require.Empty(t, info.Stack)
 	require.NoError(t, cmd.Flags().Set("ci", "false"))
-	require.NoError(t, os.WriteFile("atmos.yaml", []byte("base_path: .\nstacks:\n  base_path: stacks\n  included_paths: ['*.yaml']\n"), 0o600))
+	require.NoError(t, os.WriteFile("atmos.yaml", []byte("base_path: .\nstacks:\n  base_path: stacks\n  included_paths: ['org/*.yaml']\n"), 0o600))
 	require.Error(t, Resolve(cmd, &info))
-	require.NoError(t, os.Mkdir("stacks", 0o700))
-	f := filepath.Join("stacks", "dev.yaml")
-	require.NoError(t, os.WriteFile(f, []byte("components: {packer: {image: {metadata: {component: image}}}}"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join("stacks", "org"), 0o700))
+	f := filepath.Join("stacks", "org", "west.yaml")
+	require.NoError(t, os.WriteFile(f, []byte("name: dev\ncomponents: {packer: {image: {metadata: {component: image}}}}"), 0o600))
 	require.NoError(t, Resolve(cmd, &info))
 	require.Equal(t, "image", info.ComponentFromArg)
 	require.Equal(t, "dev", info.Stack)
+	physical := schema.ConfigAndStacksInfo{ComponentType: "packer", Stack: "org/west"}
+	require.NoError(t, Resolve(cmd, &physical))
+	require.Equal(t, "dev", physical.Stack)
+	require.Equal(t, "image", physical.ComponentFromArg)
+	require.True(t, physical.ComponentPrompted)
+	require.False(t, physical.StackPrompted)
 	require.NoError(t, os.Remove(f))
 	require.NoError(t, Resolve(cmd, &info))
 }

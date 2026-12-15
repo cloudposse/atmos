@@ -9,6 +9,7 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 )
 
@@ -50,7 +51,7 @@ func packerAssignments(project, dir, name string) (hcl.Attributes, error) {
 	}
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return nil, fmt.Errorf("variable file %q (relative to %s): %w", name, dir, err)
+		return nil, fmt.Errorf("%w: variable file %q (relative to %s): %w", errUtils.ErrReadFile, name, dir, err)
 	}
 	if _, err := stackadoption.RelativeDirectory(project, path); err != nil {
 		return nil, err
@@ -84,7 +85,7 @@ func missingPackerEnvironment(variables map[string]bool) []string {
 func automaticPackerInputs(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: list Packer inputs in %q: %w", errUtils.ErrReadFile, dir, err)
 	}
 	var inputs []string
 	for _, entry := range entries {

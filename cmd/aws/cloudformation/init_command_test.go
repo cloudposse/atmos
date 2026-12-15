@@ -18,6 +18,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/reexec"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -25,7 +26,7 @@ import (
 // child process so this test never invokes a CloudFormation deployment.
 func TestMain(m *testing.M) {
 	if len(os.Args) >= 5 && slices.Equal(os.Args[1:4], []string{"aws", "cfn", "apply"}) {
-		if err := json.NewEncoder(os.Stdout).Encode(os.Args[1:]); err != nil || os.Args[4] == "fail" {
+		if err := json.NewEncoder(os.Stdout).Encode(os.Args[1:]); err != nil || os.Args[4] == "fail" || os.Getenv(reexec.AtmosChdirEnvVar) != "" {
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -90,6 +91,7 @@ func TestInitTemplateCommand(t *testing.T) {
 	require.NoError(t, cmd.Flags().Set("profile", "two"))
 	var child bytes.Buffer
 	cmd.SetOut(&child)
+	t.Setenv(reexec.AtmosChdirEnvVar, "already-entered")
 	require.ErrorContains(t, applyInitialized(cmd, "dev", []string{"blue", "fail", "later"}), "apply fail")
 	require.Contains(t, child.String(), `"--profile=one","--profile=two"`)
 	require.NotContains(t, child.String(), "later")
@@ -236,4 +238,56 @@ func TestInitInheritedManifest(t *testing.T) {
 	failure = errors.New("inventory unavailable")
 	_, _, err = existingManifest(c, "dev")
 	require.ErrorIs(t, err, failure)
+}
+
+func TestInitNestedManifestApplyLookup(t *testing.T) {
+	cmd := guidedInitCommand(t)
+	require.NoError(t, os.WriteFile("atmos.yaml", []byte(strings.Replace(starterConfig, "*.yaml", "deploy/*.yaml", 1)), 0o600))
+	require.NoError(t, os.WriteFile("queue.yaml", []byte("Resources: {}"), 0o600))
+	cmd.SetArgs([]string{"queue.yaml", "-s", "dev", "--ci"})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	require.Contains(t, out.String(), "atmos aws cfn apply queue -s dev")
+
+	info := schema.ConfigAndStacksInfo{Stack: "dev"}
+	config, err := cfg.InitCliConfig(info, true)
+	require.NoError(t, err)
+	file, entries, err := existingManifest(&config, info.Stack)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(config.StacksBaseAbsolutePath, "deploy", "dev.yaml"), file)
+	require.True(t, entries["queue"])
+}
+
+func TestInitExternalBasePath(t *testing.T) {
+	cmd := guidedInitCommand(t)
+	cmd.SetContext(t.Context())
+	base := filepath.Join(t.TempDir(), "project, infra")
+	require.NoError(t, os.Mkdir(base, 0o700))
+	template := filepath.Join(base, "queue.yaml")
+	require.NoError(t, os.WriteFile(template, []byte("Resources: {}"), 0o600))
+	info := schema.ConfigAndStacksInfo{AtmosBasePath: base, Stack: "dev"}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	require.NoError(t, initializeTemplate(cmd, templateSource{template, []string{"queue"}}, &info, false, false))
+	file := filepath.Join(base, "atmos.yaml")
+	require.FileExists(t, file)
+	require.FileExists(t, filepath.Join(base, "stacks", "dev.yaml"))
+	require.NoFileExists(t, "atmos.yaml")
+	require.NoDirExists(t, "stacks")
+	_, printed, found := strings.Cut(out.String(), "  atmos ")
+	require.True(t, found)
+	args, err := shlex.Split(printed)
+	require.NoError(t, err)
+	replay := &cobra.Command{}
+	configFiles := replay.Flags().StringSlice("config", nil, "")
+	replay.Flags().StringP("stack", "s", "", "")
+	require.NoError(t, replay.ParseFlags(args))
+	require.Equal(t, []string{file}, *configFiles)
+	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{AtmosConfigFilesFromArg: *configFiles}, true)
+	require.NoError(t, err)
+	manifest, components, err := existingManifest(&config, "dev")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(base, "stacks", "dev.yaml"), manifest)
+	require.True(t, components["queue"])
 }

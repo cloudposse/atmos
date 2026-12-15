@@ -59,7 +59,7 @@ type Registration struct {
 	ShareState, ReplaceVarFiles   bool
 	OnPreview                     func(Registration)
 	reviewed                      map[string]reviewedFile
-	reviewedManifest              *[sha256.Size]byte
+	ReplayFlags                   []string // Explicit global options needed to reproduce a preview command.
 	VarFiles, Values              []string
 	Config                        *schema.AtmosConfiguration // Nil for an unconfigured project.
 	Defaults                      *schema.AtmosConfiguration // CLI defaults, including plugin policy in a fresh project.
@@ -77,7 +77,7 @@ func (r *Registration) Save(ctx context.Context) error {
 	// Use one lock identity even when the checkout is reached through a symlink.
 	project, err := filepath.EvalSymlinks(r.Project)
 	if err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 	}
 	request := *r
 	request.Project = project
@@ -89,11 +89,11 @@ func (r *Registration) Save(ctx context.Context) error {
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCacheDir, err)
 	}
 	locks := filepath.Join(cache, "atmos", "locks")
 	if err := os.MkdirAll(locks, lockDirMode); err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCreateDirectory, err)
 	}
 	lock := filelock.New(filepath.Join(locks, fmt.Sprintf("stack-add-%x.lock", sha256.Sum256([]byte(project)))))
 	return lock.WithExclusive(ctx, func() error { return request.adoptReviewed(ctx) })
@@ -146,7 +146,7 @@ func StandaloneDestination(dir, stackName string) (string, error) {
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrReadDirectory, err)
 	}
 	var match string
 	for _, entry := range entries {
@@ -177,7 +177,7 @@ func DirectoryExists(path string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrStatFile, err)
 	}
 	if !info.IsDir() {
 		return false, fmt.Errorf("%w: expected a directory at %s", errUtils.ErrInvalidStackConfig, path)
@@ -194,20 +194,23 @@ func ReadRegular(path string) ([]byte, os.FileMode, error) {
 		return nil, configFileMode, nil
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrInvalidStackConfig, err)
 	}
 	if !stat.Mode().IsRegular() {
 		return nil, 0, fmt.Errorf("%w: expected a regular file: %s", errUtils.ErrInvalidStackConfig, path)
 	}
 	data, err := os.ReadFile(path)
-	return data, stat.Mode().Perm(), err
+	if err != nil {
+		return nil, 0, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrInvalidStackConfig, err)
+	}
+	return data, stat.Mode().Perm(), nil
 }
 
 // WriteManifest previews or persists a validated standalone manifest with its original permissions.
 func (r *Registration) WriteManifest(file string, original, data []byte, mode os.FileMode) error {
 	defer perf.Track(nil, "adoption.Registration.WriteManifest")()
 
-	if err := r.reviewManifest(file, original, data); err != nil {
+	if err := r.reviewProposal(file, original, data); err != nil {
 		return err
 	}
 	stacksDir := filepath.Dir(file)
@@ -218,7 +221,7 @@ func (r *Registration) WriteManifest(file string, original, data []byte, mode os
 		}
 		path, err := filepath.Rel(r.Project, file)
 		if err != nil {
-			return err
+			return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 		}
 		printChange(r.Output, filepath.ToSlash(path), original, data)
 		return nil
@@ -233,14 +236,14 @@ func (r *Registration) WriteManifest(file string, original, data []byte, mode os
 		return nil
 	}
 	if err := os.MkdirAll(stacksDir, configDirMode); err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCreateDirectory, err)
 	}
 	return filesystem.NewOSFileSystem().WriteFileAtomic(file, data, mode)
 }
 
 // Compare the proposed manifest, including its ordered include paths. The
 // contents of those native files stay live and can change after confirmation.
-func (r *Registration) reviewManifest(path string, before, after []byte) error {
+func (r *Registration) reviewProposal(path string, before, after []byte) error {
 	if r.reviewed == nil {
 		return nil
 	}
@@ -248,9 +251,11 @@ func (r *Registration) reviewManifest(path string, before, after []byte) error {
 		return err
 	}
 	proposal := sha256.Sum256(after)
+	version := r.reviewed[path]
 	if r.DryRun {
-		r.reviewedManifest = &proposal
-	} else if r.reviewedManifest == nil || *r.reviewedManifest != proposal {
+		version.proposal = proposal
+		r.reviewed[path] = version
+	} else if version.proposal != proposal {
 		return ErrPreviewChanged
 	}
 	return nil
@@ -263,7 +268,7 @@ func manifestName(path, filename string) (string, error) {
 	}
 	var header struct{ Name string }
 	if err := yaml.Unmarshal(data, &header); err != nil {
-		return "", fmt.Errorf("%s: %w", path, err)
+		return "", fmt.Errorf("%w: %s: %w", errUtils.ErrInvalidStackConfig, path, err)
 	}
 	name := header.Name
 	if name == "" {
@@ -282,15 +287,15 @@ func (r *Registration) reviewFile(path string, before []byte) error {
 		r.reviewed[path] = version
 		return nil
 	}
-	if prior, ok := r.reviewed[path]; !ok || prior != version {
+	if prior, ok := r.reviewed[path]; !ok || prior.digest != version.digest || prior.exists != version.exists {
 		return fmt.Errorf("%w: %s changed after preview; review the registration again", errUtils.ErrInvalidStackConfig, path)
 	}
 	return nil
 }
 
 type reviewedFile struct {
-	digest [sha256.Size]byte
-	exists bool
+	digest, proposal [sha256.Size]byte
+	exists           bool
 }
 
 func (r *Registration) adoptReviewed(ctx context.Context) error {

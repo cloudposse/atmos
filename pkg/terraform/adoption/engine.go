@@ -52,11 +52,11 @@ func Select(ctx context.Context, dir, project string, opts Selection) (Engine, e
 		return Engine{}, err
 	}
 	dirs := evidenceDirectories(dir, project)
-	pins, err := projectPins(dirs)
+	cmd, reason := commandPreference(opts.Explicit, opts.Configured)
+	pins, err := projectPins(dirs, cmd)
 	if err != nil {
 		return Engine{}, err
 	}
-	cmd, reason := commandPreference(opts.Explicit, opts.Configured)
 	if cmd != "" {
 		if !tf && cmd == terraform {
 			return Engine{}, fmt.Errorf("%w: Terraform cannot read a root containing only OpenTofu configuration", errUtils.ErrInvalidComponent)
@@ -189,6 +189,7 @@ func versionLine(ctx context.Context, dir, path string) string {
 	ctx, cancel := context.WithTimeout(ctx, nativeVersionTimeout)
 	defer cancel()
 	probe := exec.CommandContext(ctx, path, "version")
+	probe.WaitDelay = time.Second
 	probe.Dir = dir
 	out, err := probe.Output()
 	if err != nil {

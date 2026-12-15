@@ -60,7 +60,7 @@ var (
 	ErrSimulateActionMissingCallback = errUtils.ErrSimulateActionMissingCallback
 
 	errSessionProcessWaitTimeout = errors.New("timed out waiting for cast session process to exit")
-	errSessionInputWrite         = errors.New("write to cast session shell")
+	errSessionInputWrite         = fmt.Errorf("%w: cast session shell", errUtils.ErrWriteToStream)
 )
 
 // SessionAction describes one scripted action to perform in an interactive cast session.

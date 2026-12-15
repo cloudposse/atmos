@@ -75,6 +75,9 @@ build { sources = ["source.file.example"] }`)
 	explicit := filepath.Join(dir, "explicit.pkrvars.hcl")
 	write(t, explicit, "fromfile = \"file-secret\"\nundeclared = \"other-secret\"")
 	t.Setenv("PKR_VAR_env", "env-secret")
+	// Setenv restores the original value after this test, including its absence.
+	t.Setenv("PKR_VAR_missing", "")
+	require.NoError(t, os.Unsetenv("PKR_VAR_missing"))
 	out := new(bytes.Buffer)
 	r := stackadoption.Registration{Dir: dir, Project: dir, Output: out, VarFiles: []string{explicit}}
 	variables := map[string]bool{}

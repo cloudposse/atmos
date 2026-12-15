@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -40,8 +41,34 @@ func jsonSchemaInstance(data any) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.UseNumber()
 	var instance any
-	err = decoder.Decode(&instance)
-	return instance, err
+	if err := decoder.Decode(&instance); err != nil {
+		return nil, err
+	}
+	return instance, validateSchemaNumbers(instance)
+}
+
+// The schema validator evaluates JSON numbers as rationals. Reject numbers its
+// parser cannot represent before passing the normalized instance to it.
+func validateSchemaNumbers(value any) error {
+	switch v := value.(type) {
+	case json.Number:
+		if _, ok := new(big.Rat).SetString(v.String()); !ok {
+			return fmt.Errorf("%w: number outside the supported schema range", errUtils.ErrValidation)
+		}
+	case []any:
+		for _, child := range v {
+			if err := validateSchemaNumbers(child); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for _, child := range v {
+			if err := validateSchemaNumbers(child); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // ValidateWithJsonSchema validates the data structure using the provided JSON Schema document.

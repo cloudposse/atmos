@@ -33,14 +33,14 @@ func registerTemplate(cmd *cobra.Command, config *schema.AtmosConfiguration, fre
 	if filepath.Clean(template) == filepath.Clean(file) {
 		return fmt.Errorf("%w: template and Atmos manifest must be different files: %s", errUtils.ErrInvalidStackConfig, file)
 	}
-	m, err := templateManifestData(config, file, info.Stack)
+	m, err := templateManifestData(file, info.Stack)
 	if err != nil {
 		return err
 	}
 	m.template = template
 	dir, err := filepath.Rel(config.CloudFormationDirAbsolutePath, filepath.Dir(template))
 	if err != nil {
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
 	}
 	if err := m.addInstances(names, inherited, filepath.ToSlash(dir), filepath.Base(template)); err != nil {
 		return err
@@ -50,7 +50,7 @@ func registerTemplate(cmd *cobra.Command, config *schema.AtmosConfiguration, fre
 			return err
 		}
 	}
-	reportTemplate(cmd, m, info, names)
+	reportTemplate(cmd, m, info, names, initProjectFlags(config, fresh))
 	return nil
 }
 
@@ -95,7 +95,7 @@ func initManifest(config *schema.AtmosConfiguration, name string) (string, error
 		if _, err := os.Stat(file); err == nil {
 			existing = append(existing, file)
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", err
+			return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrStatFile, err)
 		}
 	}
 	if len(existing) == 1 {
@@ -148,10 +148,10 @@ func ensureStarter(config *schema.AtmosConfiguration) error {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		if err := filesystem.NewOSFileSystem().WriteFileAtomic(path, []byte(starterConfig), configFileMode); err != nil {
-			return err
+			return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrWriteFile, err)
 		}
 	case err != nil:
-		return err
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrReadFile, err)
 	case string(existing) != starterConfig:
 		return fmt.Errorf("%w: existing project configuration at %s; retry with its configuration", errUtils.ErrInvalidStackConfig, path)
 	}
@@ -166,10 +166,10 @@ func (m *templateManifest) persist(config *schema.AtmosConfiguration, fresh bool
 	}
 	if !bytes.Equal(m.original, m.data) {
 		if err := os.MkdirAll(filepath.Dir(file), configDirMode); err != nil {
-			return err
+			return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCreateDirectory, err)
 		}
 		if err := filesystem.NewOSFileSystem().WriteFileAtomic(file, m.data, m.mode); err != nil {
-			return err
+			return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrWriteFile, err)
 		}
 	}
 	return nil
@@ -228,7 +228,7 @@ func manifestCandidates(config *schema.AtmosConfiguration, name string) []string
 func checkManifestName(file, name string, stacks *schema.Stacks) (string, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrReadFile, err)
 	}
 	explicit, err := y.Get(data, "name")
 	if err == nil && explicit != name {
@@ -243,24 +243,24 @@ func checkManifestName(file, name string, stacks *schema.Stacks) (string, error)
 	return file, nil
 }
 
-func templateManifestData(config *schema.AtmosConfiguration, file, stackName string) (*templateManifest, error) {
+func templateManifestData(file, stackName string) (*templateManifest, error) {
 	data, err := os.ReadFile(file)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrReadFile, err)
 	}
 	original := data
 	mode := os.FileMode(configFileMode)
 	if err == nil {
 		stat, err := os.Lstat(file)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrStatFile, err)
 		}
 		if !stat.Mode().IsRegular() {
 			return nil, fmt.Errorf("%w: expected a regular manifest: %s", errUtils.ErrInvalidStackConfig, file)
 		}
 		mode = stat.Mode().Perm()
 	}
-	if len(data) == 0 && (config.Stacks.NameTemplate != "" || config.Stacks.NamePattern != "") {
+	if len(data) == 0 {
 		data, err = y.SetWithType(data, "name", stackName, "string")
 		if err != nil {
 			return nil, err
@@ -291,7 +291,7 @@ func (m *templateManifest) addInstances(names []string, inherited map[string]boo
 	return nil
 }
 
-func reportTemplate(cmd *cobra.Command, m *templateManifest, info *schema.ConfigAndStacksInfo, names []string) {
+func reportTemplate(cmd *cobra.Command, m *templateManifest, info *schema.ConfigAndStacksInfo, names, projectFlags []string) {
 	fmt.Fprintf(cmd.OutOrStdout(), "Atmos stack: %s\nTemplate: %s\nManifest: %s\n", info.Stack, y.DisplayPath(m.template), y.DisplayPath(m.file))
 	if bytes.Equal(m.original, m.data) {
 		fmt.Fprintln(cmd.OutOrStdout(), "Already configured.")
@@ -299,7 +299,7 @@ func reportTemplate(cmd *cobra.Command, m *templateManifest, info *schema.Config
 	if info.DryRun {
 		fmt.Fprintln(cmd.OutOrStdout(), "Preview only.")
 	}
-	options := initApplyFlags(cmd, true)
+	options := append(initApplyFlags(cmd, true), projectFlags...)
 	for _, name := range names {
 		fmt.Fprintf(cmd.OutOrStdout(), "AWS stack: %s\n  %s\n", name, formatApplyCommand(info.Stack, name, options))
 	}

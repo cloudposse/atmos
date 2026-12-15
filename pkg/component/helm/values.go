@@ -1,6 +1,7 @@
 package helm
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -142,13 +143,16 @@ func stringArrayFlag(flags map[string]any, name string) []string {
 }
 
 func loadValuesFile(path string) (map[string]any, error) {
-	file, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read Helm values file %q: %w", path, err)
 	}
-	defer file.Close()
-
-	values, err := loader.LoadValues(file)
+	// The Kubernetes YAML reader drops an unterminated final line exactly at
+	// a buffer boundary. Preserve already terminated YAML, including block scalars.
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		data = append(data, '\n')
+	}
+	values, err := loader.LoadValues(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse Helm values file %q: %w", path, err)
 	}

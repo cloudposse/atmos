@@ -74,6 +74,7 @@ func TestGuideFreshPackerAndCorrectSavedOrder(t *testing.T) {
 }
 
 func TestGuideHelmDefaultsAndCancellation(t *testing.T) {
+	t.Setenv("HELM_NAMESPACE", "team-preview")
 	for _, end := range []string{"y", "n", "ESC"} {
 		t.Run(end, func(t *testing.T) {
 			r := localRegistration(t, "helm")
@@ -87,7 +88,9 @@ func TestGuideHelmDefaultsAndCancellation(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			require.FileExists(t, filepath.Join(r.Project, "stacks", "dev.yaml"))
+			saved, readErr := os.ReadFile(filepath.Join(r.Project, "stacks", "dev.yaml"))
+			require.NoError(t, readErr)
+			require.Contains(t, string(saved), "namespace: team-preview")
 		})
 	}
 }
@@ -399,4 +402,34 @@ func TestReviewAtlantisInputChanges(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHelmPreviewRejectsChangedValuesTarget(t *testing.T) {
+	r := localRegistration(t, "helm")
+	base := filepath.Join(r.Dir, "base.yaml")
+	prod := filepath.Join(r.Dir, "prod.yaml")
+	link := filepath.Join(r.Dir, "selected.yaml")
+	writeAdoptionFile(t, base, "tag: base\n")
+	writeAdoptionFile(t, prod, "tag: prod\n")
+	require.NoError(t, os.Symlink(base, link))
+	r.Values = []string{link}
+	var log bytes.Buffer
+	r.Output = &log
+	preview, err := previewRegistration(t.Context(), &r)
+	require.NoError(t, err)
+	require.Contains(t, log.String(), "base.yaml")
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(prod, link))
+	require.ErrorIs(t, preview.Save(t.Context()), adoption.ErrPreviewChanged)
+	manifest := filepath.Join(r.Project, "stacks", "dev.yaml")
+	require.NoFileExists(t, manifest)
+	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
+	log.Reset()
+	updated, err := previewRegistration(t.Context(), preview)
+	require.NoError(t, err)
+	require.Contains(t, log.String(), "prod.yaml")
+	require.NoError(t, updated.Save(t.Context()))
+	saved, err := os.ReadFile(manifest)
+	require.NoError(t, err)
+	require.Contains(t, string(saved), "prod.yaml")
 }

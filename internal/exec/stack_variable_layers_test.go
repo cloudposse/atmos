@@ -244,6 +244,8 @@ func TestStaticVariableLayersRejectLiteralStrings(t *testing.T) {
 }
 
 func TestValidateVariableNumbers(t *testing.T) {
+	_, errRange := jsonSchemaInstance(map[string]any{"values": []any{scalar.Number("1e1000001")}})
+	require.ErrorIs(t, errRange, errUtils.ErrValidation)
 	require.NoError(t, processNullKeyManifest(t, "components:\n  terraform:\n    vpc:\n      vars:\n        big: !!float 1e500\n"))
 	// The two values round to the same binary float; schema validation must
 	// still reject the lower value when an exact lower bound is declared.

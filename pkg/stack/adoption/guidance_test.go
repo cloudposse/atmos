@@ -43,7 +43,7 @@ func (a guidedAdapter) Detect(s Source) (Match, error) {
 
 func TestDiscoverLocalProjects(t *testing.T) {
 	root := t.TempDir()
-	for _, f := range []string{"provider/main.tf", "chart/Chart.yaml", "chart/charts/child/Chart.yaml", "hooks/wrap.yaml", "provider/wrap.yaml", ".git/hide/main.tf", "vendor/a/main.tf", "one/two/three/four/five/six/main.tf", "unrelated"} {
+	for _, f := range []string{"provider/main.tf", "chart/Chart.yaml", "chart/charts/child/Chart.yaml", "wrapperchart/Chart.yaml", "wrapperchart/wrap.yaml", "wrapperchart/charts/child/Chart.yaml", "hooks/wrap.yaml", "provider/wrap.yaml", ".git/hide/main.tf", "vendor/a/main.tf", "one/two/three/four/five/six/main.tf", "unrelated"} {
 		guidanceFile(t, root, f, "")
 	}
 	require.NoError(t, os.Symlink(root, filepath.Join(root, "cycle")))
@@ -56,7 +56,7 @@ func TestDiscoverLocalProjects(t *testing.T) {
 		require.NoError(t, e)
 		rel = append(rel, r.Kind+":"+filepath.ToSlash(p))
 	}
-	require.Equal(t, []string{"helm:chart", "wrapper:hooks/wrap.yaml", "wrapper:provider/wrap.yaml"}, rel)
+	require.Equal(t, []string{"helm:chart", "wrapper:hooks/wrap.yaml", "wrapper:provider/wrap.yaml", "wrapper:wrapperchart/wrap.yaml"}, rel)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err = adapters.Discover(ctx, root)

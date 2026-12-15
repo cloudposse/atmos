@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/cloudposse/atmos/pkg/perf"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
@@ -36,10 +37,17 @@ func (rootAdapter) Options() []string {
 func (rootAdapter) Detect(s stackadoption.Source) (stackadoption.Match, error) {
 	defer perf.Track(nil, "adoption.rootAdapter.Detect")()
 
-	if s.IsDir && slices.ContainsFunc(s.Files, func(name string) bool { return configSuffix(name, ".tf") || configSuffix(name, ".tofu") }) {
+	if !s.IsDir && isRootSourceFile(filepath.Base(s.Path)) {
+		return stackadoption.Match{Path: filepath.Dir(s.Path)}, nil
+	}
+	if s.IsDir && slices.ContainsFunc(s.Files, isRootSourceFile) {
 		return stackadoption.Match{Path: s.Path}, nil
 	}
 	return stackadoption.Match{}, nil
+}
+
+func isRootSourceFile(name string) bool {
+	return !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "~") && (configSuffix(name, ".tf") || configSuffix(name, ".tofu"))
 }
 
 func (rootAdapter) Adopt(ctx context.Context, r *stackadoption.Registration, path string) error {
