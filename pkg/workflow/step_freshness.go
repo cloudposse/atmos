@@ -552,6 +552,23 @@ func BeginStepRecord(ctx context.Context, p *StepRecordParams) (*StepRecord, err
 	return record, nil
 }
 
+// BeginStepDeadline starts the `timeout:` of a step that records no freshness state, so a wait the
+// caller runs before the step's work, such as the readiness gate for background services, counts
+// against the same deadline as the work, its retries and backoff. It returns nil when the step type
+// gives `timeout:` another meaning or the step sets none. The record holds no lock and saves nothing.
+func BeginStepDeadline(ctx context.Context, step *schema.WorkflowStep, stepType string, vars *stepPkg.Variables) (*StepRecord, error) {
+	defer perf.Track(nil, "workflow.BeginStepDeadline")()
+
+	if step == nil || strings.TrimSpace(step.Timeout) == "" || !stepPkg.StepTimeoutBoundsRetries(stepType) {
+		return nil, nil
+	}
+	deadline, err := stepPkg.StartStepDeadline(ctx, step, vars)
+	if err != nil {
+		return nil, err
+	}
+	return &StepRecord{skip: true, deadline: deadline}, nil
+}
+
 // Context returns the context the step's work runs under: the deadline BeginStepRecord started,
 // or parent when it started none.
 func (r *StepRecord) Context(parent context.Context) context.Context {

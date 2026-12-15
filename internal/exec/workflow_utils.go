@@ -924,8 +924,8 @@ func ExecuteWorkflow(
 
 			// Implicit readiness gate: before running a foreground step, block until every
 			// background service started so far is healthy. Already-gated services are skipped.
-			// The gate counts against the step's own `timeout:` when its freshness record started
-			// one, and still ends when the run is interrupted.
+			// The gate counts against the step's own `timeout:`, whether or not the step records
+			// freshness, and still ends when the run is interrupted.
 			if !handled && err == nil {
 				gateCtx, releaseGate := stepRecord.Bound(runCtx)
 				err = workflowPkg.GatePendingBackground(gateCtx, bgRegistry, bgGated)
@@ -1202,6 +1202,9 @@ func ExecuteWorkflow(
 			if recordErr == nil {
 				stepEnv = stepRecord.WithEnv(stepEnv)
 			}
+		} else {
+			// A step with no freshness record still starts its `timeout:` before the readiness gate.
+			stepRecord, recordErr = workflowPkg.BeginStepDeadline(context.Background(), &step, commandType, stepVars())
 		}
 		if recordErr != nil {
 			// A record that cannot start, such as an artifact lock wait that reaches the step's

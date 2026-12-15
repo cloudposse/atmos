@@ -561,8 +561,9 @@ func TestExecuteWorkflow_ArtifactLockTimeoutFailsTheStep(t *testing.T) {
 	defer holder.Release()
 
 	lockedLog := filepath.Join(tmpDir, "locked.txt")
-	afterLog := filepath.Join(tmpDir, "after.txt")
-	workflowFor := func(continueCondition schema.Condition) *schema.WorkflowDefinition {
+	// Each subtest passes its own log for the step after the timeout, so neither depends on what the
+	// other wrote.
+	workflowFor := func(continueCondition schema.Condition, afterLog string) *schema.WorkflowDefinition {
 		return &schema.WorkflowDefinition{
 			Steps: []schema.WorkflowStep{
 				{
@@ -577,19 +578,21 @@ func TestExecuteWorkflow_ArtifactLockTimeoutFailsTheStep(t *testing.T) {
 	}
 
 	t.Run("continue forgives the timeout and the next step runs", func(t *testing.T) {
+		afterLog := filepath.Join(tmpDir, "after-continue.txt")
 		err := ExecuteWorkflow(atmosConfig, "lock-timeout-continue", "/path/to/workflow.yaml",
-			workflowFor(schema.MustCondition(schema.ConditionPredicateAlways)), false, "", "", "")
+			workflowFor(schema.MustCondition(schema.ConditionPredicateAlways), afterLog), false, "", "", "")
 		require.NoError(t, err)
 		assert.Equal(t, 0, countLines(t, lockedLog), "the step whose lock wait timed out does not run")
 		assert.Equal(t, 1, countLines(t, afterLog), "the step after the forgiven failure runs")
 	})
 
 	t.Run("without continue the workflow fails with a step timeout", func(t *testing.T) {
+		afterLog := filepath.Join(tmpDir, "after-fail.txt")
 		err := ExecuteWorkflow(atmosConfig, "lock-timeout-fail", "/path/to/workflow.yaml",
-			workflowFor(schema.Condition{}), false, "", "", "")
+			workflowFor(schema.Condition{}, afterLog), false, "", "", "")
 		require.ErrorIs(t, err, errUtils.ErrStepTimeout)
 		require.ErrorIs(t, err, errUtils.ErrFreshnessArtifactLock)
 		assert.Equal(t, 0, countLines(t, lockedLog))
-		assert.Equal(t, 1, countLines(t, afterLog), "the next step is skipped after an unforgiven failure")
+		assert.Equal(t, 0, countLines(t, afterLog), "the next step is skipped after an unforgiven failure")
 	})
 }

@@ -675,3 +675,39 @@ func TestStepRecord(t *testing.T) {
 		assert.Equal(t, parent, record.Context(parent))
 	})
 }
+
+func TestBeginStepDeadline(t *testing.T) {
+	t.Run("no deadline without a timeout or for a type that gives timeout another meaning", func(t *testing.T) {
+		for _, tc := range []struct {
+			step     *schema.WorkflowStep
+			stepType string
+		}{
+			{step: nil, stepType: schema.TaskTypeShell},
+			{step: &schema.WorkflowStep{Name: "build"}, stepType: schema.TaskTypeShell},
+			{step: &schema.WorkflowStep{Name: "pause", Timeout: "5s"}, stepType: "sleep"},
+		} {
+			record, err := BeginStepDeadline(t.Context(), tc.step, tc.stepType, nil)
+			require.NoError(t, err)
+			assert.Nil(t, record)
+		}
+	})
+
+	t.Run("the deadline bounds a wait run before the work and is reported as a step timeout", func(t *testing.T) {
+		record, err := BeginStepDeadline(t.Context(), &schema.WorkflowStep{Name: "build", Type: schema.TaskTypeShell, Timeout: "20ms"}, schema.TaskTypeShell, nil)
+		require.NoError(t, err)
+		require.NotNil(t, record)
+		defer record.Release()
+
+		assert.Empty(t, record.Env(), "a deadline-only record holds no artifact lock")
+		ctx, release := record.Bound(t.Context())
+		defer release()
+		<-ctx.Done()
+		require.ErrorIs(t, record.Wrap(ctx.Err()), errUtils.ErrStepTimeout)
+		require.NoError(t, record.Finish(true), "a deadline-only record saves nothing")
+	})
+
+	t.Run("an invalid timeout fails before the step runs", func(t *testing.T) {
+		_, err := BeginStepDeadline(t.Context(), &schema.WorkflowStep{Name: "build", Timeout: "soon"}, schema.TaskTypeShell, nil)
+		require.ErrorIs(t, err, errUtils.ErrStepTimeoutInvalid)
+	})
+}
