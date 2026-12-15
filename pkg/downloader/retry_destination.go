@@ -24,7 +24,8 @@ type destinationSnapshot struct {
 // snapshotDestination records the current state of path.
 func snapshotDestination(path string) (destinationSnapshot, error) {
 	snapshot := destinationSnapshot{path: path}
-	info, err := os.Lstat(path)
+	// The path is the download destination Atmos chose, not user-controlled input.
+	info, err := os.Lstat(path) //nolint:gosec // Stat of the download destination passed by Atmos.
 	if errors.Is(err, fs.ErrNotExist) {
 		return snapshot, nil
 	}
