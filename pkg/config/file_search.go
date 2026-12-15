@@ -36,7 +36,7 @@ func matchesStackFilePattern(filePath, stackName string) bool {
 	defer perf.Track(nil, "config.matchesStackFilePattern")()
 
 	// Always include template files for normal operations (imports, etc.)
-	patterns := append(getStackFilePatterns(stackName, true), stackName+manifest.HCLExtension, stackName+manifest.StarExtension)
+	patterns := stackManifestPatterns(stackName)
 	for _, pattern := range patterns {
 		if filePath == pattern || strings.HasSuffix(filePath, "/"+pattern) {
 			return true
@@ -100,4 +100,10 @@ func SearchConfigFile(configPath string, atmosConfig *schema.AtmosConfiguration)
 	}
 
 	return "", fmt.Errorf("%w '%s' ('%s' + '%s')", errUtils.ErrImportMatchNotFound, configPath, dir, base)
+}
+
+// stackManifestPatterns includes native declarations only for stack searches.
+// General configuration discovery still accepts YAML and templates alone.
+func stackManifestPatterns(path string) []string {
+	return append(getStackFilePatterns(path, true), path+manifest.HCLExtension, path+manifest.StarExtension)
 }

@@ -1,30 +1,103 @@
+---
+tags: [Automation]
+related_docs:
+  - label: Stack discovery
+    url: /cli/configuration/stacks
+  - label: Describe affected
+    url: /cli/commands/describe/affected
+  - label: Stack conversion
+    url: /cli/commands/stack/stack-convert
+---
+
 # Starlark stacks
 
-Run these commands here with a build of Atmos from this checkout. The example
-uses local Terraform components without providers. No Terraform state is needed.
+The production entry in `stacks/deploy/prod.atmos.star` declares the whole application.
 
-```shell
-atmos list instances --format json
-atmos validate stacks
-atmos describe component api -s prod --process-functions=false
-atmos describe dependents network -s prod --process-functions=false
-atmos stack plan -s prod --dry-run
-atmos stack export -s prod --format yaml
-atmos stack export -s prod --format hcl
+```python
+apps = module.load("../catalog/apps.star")
+apps.web_app("storefront-prod", cidr="10.40.0.0/16", ami_id="ami-0123456789abcdef0", replicas=4)
 ```
 
-The YAML and HCL stacks each declare a network. The Starlark entry declares
-another network and calls the same service factory twice. The API requests four
-replicas and the worker inherits two. Change the default in
-`stacks/catalog/service.star`, commit, and run
+Loading the catalog adds nothing to inventory. Calling `web_app` declares four
+components under the calling file. Staging uses its own CIDR and AMI and keeps
+the default of two replicas. Production requests four.
+
+## Preview deployment
+
+The executable [Custom CLI App](https://atmos.tools/scripting/standalone-cli-apps)
+`./bring-up <environment>` invokes `atmos stack deploy` for the named stack.
+Keep `--dry-run` for offline use. Omitting it requests a real deployment.
+
+```python
+#!/usr/bin/env atmos
+def main(args, flags):
+    atmos.stack("deploy", flags={"stack": args["environment"], "all": True, "dry-run": flags["dry-run"]})
+
+cli.command(
+    description="Bring up an application environment",
+    args=[cli.arg("environment")],
+    flags=[cli.flag("dry-run", type="bool")],
+    run=main,
+)
+```
+
+With the candidate `atmos` on PATH, run these commands in this directory.
+
+```shell
+./bring-up --help
+./bring-up dev --dry-run
+./bring-up storefront-prod --dry-run
+atmos list instances --format json
+atmos validate stacks
+atmos describe component cluster -s storefront-prod --process-functions=false
+atmos describe dependents network -s storefront-prod --process-functions=false
+atmos stack plan -s storefront-prod --dry-run
+atmos stack export -s storefront-prod --format yaml
+atmos stack export -s storefront-prod --format hcl
+```
+
+The YAML `dev` and HCL `test` stacks each contain only a network. For
+`storefront-prod`, the dry run skips Packer and schedules Terraform `network`,
+Terraform `cluster`, then Helmfile `web`. The cluster consumes
+`network.output("subnet_ids")`. The chart uses `cluster.output("cluster_name")`
+as an annotation. Both references survive export.
+
+## Supply the worker image
+
+A separate release job runs `atmos packer init worker-image -s storefront-prod`
+and `atmos packer build worker-image -s storefront-prod` with a compatible
+EKS-optimized AL2023 x86_64 base image in `PKR_VAR_eks_base_ami`. It reads
+the fresh single-region manifest and commits the published ID as `ami_id` in
+the entry for that region. To replay only the lookup offline in a fresh checkout,
+use the sample manifest and remove the copy afterwards.
+
+```shell
+cp -n fixtures/packer-manifest.json components/packer/worker-image/manifest.json
+atmos packer output worker-image -s storefront-prod --query '.builds[-1].artifact_id | split(":")[1]'
+rm components/packer/worker-image/manifest.json
+```
+
+The fixture returns `ami-0123456789abcdef0`. The catalog passes this literal to
+`cluster.vars.worker_ami_id`. Terraform sets `aws_launch_template.workers.image_id`
+from that variable and pins the managed node group to the template ID and version.
+Changing the image version alone leaves the selected AMI unchanged.
+
+The IDs are examples. Real deployment requires AWS credentials, matching regional
+images, a VPC with private subnets tagged `Tier=private` in multiple zones, and
+`TF_VAR_cluster_role_arn` and `TF_VAR_node_role_arn`. For initial bring-up,
+apply network and cluster separately, verify ready nodes and access to the private
+endpoint, and select the correct kubeconfig context before running
+`atmos helmfile apply web -s storefront-prod`. The dry run verifies ordering only.
+
+Change the default replica count in `stacks/catalog/apps.star`, commit, and run
 `atmos describe affected --base "$(git rev-parse HEAD^)" --process-functions=false`.
-Only the worker should change.
+Only the staging web service should change.
 
 ## Authoring and export
 
-Include `deploy/**/*.atmos.star` in the stack discovery patterns. Load local
+Include `deploy/**/*.atmos.star` in the [stack discovery patterns](https://atmos.tools/cli/configuration/stacks). Load local
 `.star` libraries relative to the calling file with `module.load` or `load`.
-Declare stacks in the entry file. Each call to `component.new` captures its
+Declare stacks directly or call a factory from an entry file. Each call to `component.new` captures its
 variables and settings by value. Use `component=` to select the implementation
 and `kind=` to override the default Terraform kind. The declaration host has no
 process, tool installation, environment, state, or lifecycle APIs. Standalone
@@ -33,7 +106,8 @@ Atmos scripts keep their own command and lifecycle APIs.
 Pass a Terraform producer's `output("name")` directly in a consumer's variables.
 Atmos records a dependency and defers the state lookup. Keep function processing
 off for offline inspection. Normal evaluation uses the same function policies as
-YAML. Call `prod.export(format="yaml")` or `prod.export(format="hcl")` after
+YAML. Assign the factory result to `app` and call
+`app.export(format="yaml")` or `app.export(format="hcl")` after
 declaring components to get that entry's current manifest as a string.
 
 The CLI selects the logical stack, including explicitly named parents. Shared

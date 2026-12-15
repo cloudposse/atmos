@@ -54,7 +54,7 @@ func resolveStackGlobMatches(atmosConfig *schema.AtmosConfiguration, p string) (
 	ext := filepath.Ext(p)
 	if ext == "" {
 		// Get all patterns since filtering is done later.
-		patterns = getStackFilePatterns(p, true)
+		patterns = stackManifestPatterns(p)
 	}
 
 	var allMatches []string

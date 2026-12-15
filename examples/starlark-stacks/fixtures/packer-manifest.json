@@ -1,0 +1,9 @@
+{
+  "builds": [
+    {
+      "name": "worker",
+      "builder_type": "amazon-ebs",
+      "artifact_id": "us-east-1:ami-0123456789abcdef0"
+    }
+  ]
+}

@@ -1,6 +1,2 @@
-catalog = module.load("../catalog/service.star")
-
-prod = stack.new(name="prod")
-network = component.new("network", stack=prod, component="vpc", vars={"cidr": "10.40.0.0/16"})
-catalog.service(prod, "api", network, replicas=4)
-catalog.service(prod, "worker", network)
+apps = module.load("../catalog/apps.star")
+apps.web_app("storefront-prod", cidr="10.40.0.0/16", ami_id="ami-0123456789abcdef0", replicas=4)

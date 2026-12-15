@@ -253,3 +253,104 @@ component.new("shared",stack=p,vars={"owner":%q})
 		})
 	}
 }
+
+func TestStackManifestFactoryOwners(t *testing.T) {
+	root, err := filepath.Abs("../../examples/starlark-stacks")
+	require.NoError(t, err)
+	t.Chdir(root)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
+	t.Setenv("ATMOS_BASE_PATH", root)
+	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+	require.NoError(t, err)
+	original := stateGetter
+	stateGetter = NewMockTerraformStateGetter(gomock.NewController(t))
+	t.Cleanup(func() { stateGetter = original })
+	require.NoError(t, ValidateStacks(&config))
+	for _, tc := range []struct {
+		entry, cidr, ami string
+		replicas         int
+	}{{"prod", "10.40.0.0/16", "ami-0123456789abcdef0", 4}, {"staging", "10.41.0.0/16", "ami-0fedcba9876543210", 2}} {
+		name := "storefront-" + tc.entry
+		for _, component := range []string{"web", "network", "worker-image", "cluster"} {
+			result, err := ExecuteDescribeComponentWithContext(DescribeComponentContextParams{AtmosConfig: &config, Component: component, Stack: name})
+			require.NoError(t, err)
+			require.Equal(t, "deploy/"+tc.entry, filepath.ToSlash(result.StackFile))
+			vars := result.ComponentSection["vars"].(map[string]any)
+			switch component {
+			case "network":
+				require.Equal(t, tc.cidr, vars["cidr"])
+			case "worker-image":
+				require.Equal(t, "2026.12.1", vars["image_version"])
+			case "cluster":
+				require.Equal(t, tc.ami, vars["worker_ami_id"])
+				require.Contains(t, fmt.Sprint(vars["subnet_ids"]), "network "+name+" .subnet_ids")
+				require.Equal(t, map[string]any{"components": []any{map[string]any{"name": "network"}}}, result.ComponentSection["dependencies"])
+			case "web":
+				require.Equal(t, tc.replicas, vars["replicas"])
+				require.Contains(t, fmt.Sprint(vars["cluster_name"]), "cluster "+name+" .cluster_name")
+				require.Equal(t, map[string]any{"components": []any{map[string]any{"kind": "terraform", "name": "cluster"}}}, result.ComponentSection["dependencies"])
+			}
+		}
+		for _, format := range []string{"yaml", "hcl"} {
+			data, err := ExportStack(t.Context(), &config, name, format)
+			require.NoError(t, err)
+			require.Contains(t, string(data), "network "+name+" .subnet_ids")
+			require.Contains(t, string(data), "cluster "+name+" .cluster_name")
+			require.Contains(t, string(data), tc.ami)
+		}
+	}
+}
+
+func TestSharedExportResolvesComponentPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("ATMOS_BASE_PATH", dir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", dir)
+	writeIncidentFile(t, dir, "atmos.yaml", `base_path: .
+stacks:
+  base_path: stacks
+  included_paths: ["**/*"]
+components:
+  terraform:
+    base_path: components/terraform
+`)
+	writeIncidentFile(t, dir, "stacks/parent.yaml", `name: prod
+vars: {owner: global, items: [global]}
+settings: {tier: global}
+components:
+  terraform:
+    base:
+      metadata: {type: abstract}
+      vars: {owner: inherited}
+      settings: {tier: inherited}
+    web:
+      metadata: {inherits: [base]}
+    other:
+      settings: {list_merge_strategy: replace}
+      vars: {items: [local]}
+`)
+	writeIncidentFile(t, dir, "stacks/sibling.atmos.star", `s=stack.new("prod")
+component.new("api",stack=s)`)
+	for _, name := range []string{"api", "web", "other"} {
+		writeIncidentFile(t, dir, "components/terraform/"+name+"/main.tf", "")
+	}
+	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+	require.NoError(t, err)
+	config.Settings.ListMergeStrategy = "append"
+	for _, format := range []string{"yaml", "hcl"} {
+		data, err := ExportStack(t.Context(), &config, "prod", format)
+		require.NoError(t, err)
+		path := "result.yaml"
+		if format == "hcl" {
+			path = "result.atmos.hcl"
+		}
+		writeIncidentFile(t, dir, path, string(data))
+		result, err := ProcessYAMLConfigFileWithOptions(&config, dir, filepath.Join(dir, path), StackLoadOptions{})
+		require.NoError(t, err)
+		group := result.DeepMergedConfig["components"].(map[string]any)["terraform"].(map[string]any)
+		web := group["web"].(map[string]any)
+		require.Equal(t, "inherited", web["vars"].(map[string]any)["owner"])
+		require.Equal(t, "inherited", web["settings"].(map[string]any)["tier"])
+		require.Equal(t, []any{"local"}, group["other"].(map[string]any)["vars"].(map[string]any)["items"])
+	}
+}

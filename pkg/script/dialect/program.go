@@ -18,7 +18,7 @@ import (
 // preserve every authored source location without forking the upstream parser.
 func Compile(fileOptions *syntax.FileOptions, filename, source string, globals starlark.StringDict) (*starlark.Program, error) {
 	defer perf.Track(nil, "dialect.Compile")()
-	adapted, positions := LoadAttributes(source)
+	adapted, positions := loadAttributes(source)
 	file, err := fileOptions.Parse(filename, adapted, 0)
 	if err != nil {
 		return nil, err
@@ -37,11 +37,10 @@ func Compile(fileOptions *syntax.FileOptions, filename, source string, globals s
 	return starlark.FileProgram(file, globals.Has)
 }
 
-// LoadAttributes skips strings and comments; all other syntax is still checked
+// loadAttributes skips strings and comments; all other syntax is still checked
 // by the upstream parser. Raw/byte prefixes need no special handling because
 // quotes and backslash escapes delimit their contents in the same way.
-func LoadAttributes(source string) (string, map[[2]int32]bool) {
-	defer perf.Track(nil, "dialect.LoadAttributes")()
+func loadAttributes(source string) (string, map[[2]int32]bool) {
 	if !strings.Contains(source, "load") {
 		return source, nil
 	}

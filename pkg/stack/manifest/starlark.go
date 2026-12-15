@@ -61,17 +61,19 @@ func DecodeNative(ctx context.Context, path, source string, read func(string) (s
 }
 
 type declarations struct {
-	entry   string
-	read    func(string) (string, error)
-	modules map[string]starlark.StringDict
-	docs    []Document
+	entry        string
+	read         func(string) (string, error)
+	modules      map[string]starlark.StringDict
+	docs         []Document
+	nodes        int
+	initializing int
 }
 
 func (d *declarations) exec(t *starlark.Thread, path, source string) (starlark.StringDict, error) {
 	globals := starlark.StringDict{
 		"module":    namespace("module", "load", d.loadModule),
 		"stack":     namespace("stack", "new", d.stack),
-		"component": namespace("component", "new", newComponent),
+		"component": namespace("component", "new", d.newComponent),
 		"print":     starlark.None,
 	}
 	opts := &syntax.FileOptions{TopLevelControl: true}
@@ -130,6 +132,10 @@ func (d *declarations) load(t *starlark.Thread, name string) (starlark.StringDic
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", path, err)
 	}
+	// Only module initialization is restricted. Once it returns, calling
+	// an exported factory contributes declarations to the current entry.
+	d.initializing++
+	defer func() { d.initializing-- }()
 	values, err := d.exec(t, path, source)
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", path, err)

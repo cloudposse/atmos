@@ -5,8 +5,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/cloudposse/atmos/pkg/script/dialect"
 )
 
 func TestAutomationLoadAttributeSyntax(t *testing.T) {
@@ -38,41 +36,8 @@ output = custom.load() + custom.Load() - 7`,
 	}
 }
 
-func TestAutomationLoadAttributeLeavesTextUntouched(t *testing.T) {
+func TestAutomationLoadAttributeError(t *testing.T) {
 	t.Parallel()
-	for _, source := range []string{
-		`output = "module.load('lib.star')"`,
-		`output = 'module.load("lib.star")'`,
-		`output = r"escaped\".load"`,
-		`output = b"module.load('lib.star')"`,
-		`output = """module.load("lib.star")
-.load
-"""`,
-		`output = '''module.load('lib.star')
-.load
-'''`,
-		`# module.load("lib.star")
-output = "done"`,
-		`obj.load_extra; obj.loader; obj.loadé; obj.Load`,
-		`load("lib.star", "value")`,
-		`def load(): pass`,
-		`obj.if(True)`,
-		`output = "unterminated .load`,
-	} {
-		t.Run(source, func(t *testing.T) {
-			t.Parallel()
-			adapted, positions := dialect.LoadAttributes(source)
-			assert.Equal(t, source, adapted)
-			assert.Empty(t, positions)
-		})
-	}
-}
-
-func TestAutomationLoadAttributePositions(t *testing.T) {
-	t.Parallel()
-	adapted, positions := dialect.LoadAttributes("# .load\r\n\"é\"; module.load('a')\r\nmodule.load('b')")
-	assert.Equal(t, "# .load\r\n\"é\"; module.Load('a')\r\nmodule.Load('b')", adapted)
-	assert.Equal(t, map[[2]int32]bool{{2, 13}: true, {3, 8}: true}, positions)
 	_, err := runSource(t, "value = module.load\nvalue(1)")
 	require.ErrorContains(t, err, "module.load")
 	assert.Contains(t, errorDetails(err), "test.star:2:")

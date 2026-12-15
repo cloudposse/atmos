@@ -3,15 +3,12 @@ package exec
 import (
 	"context"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	componentcfg "github.com/cloudposse/atmos/pkg/component"
-	"github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	stackexport "github.com/cloudposse/atmos/pkg/stack/export"
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
 )
 
@@ -44,7 +41,10 @@ func ExportStack(ctx context.Context, config *schema.AtmosConfiguration, name, f
 	if len(parents) == 1 {
 		return manifest.Export(*selected, format)
 	}
-	doc, err := composeExport(config, name, parents)
+	doc, err := stackexport.Compose(name, parents, func(path string, parent map[string]any) (map[string]any, error) {
+		resolved, _, err := ProcessStackConfig(config, config.StacksBaseAbsolutePath, config.TerraformDirAbsolutePath, config.HelmfileDirAbsolutePath, config.PackerDirAbsolutePath, config.AnsibleDirAbsolutePath, path, parent, false, false, "", map[string]map[string][]string{}, nil, true)
+		return resolved, err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -71,61 +71,6 @@ func exportParents(config *schema.AtmosConfiguration, inputs []stackManifestInpu
 		parents[input.path] = result.DeepMergedConfig
 	}
 	return parents, nil
-}
-
-// Scope parent defaults to their own instances. Combining the globals first
-// would leak one parent's defaults into its siblings.
-func composeExport(config *schema.AtmosConfiguration, name string, parents map[string]map[string]any) (manifest.Document, error) {
-	groups := map[string]any{}
-	doc := manifest.Document{Name: name, Config: map[string]any{"name": name, "components": groups}}
-	state := exportState{config: config, owners: map[string]string{}}
-	for _, path := range slices.Sorted(maps.Keys(parents)) {
-		parent := parents[path]
-		defaults := maps.Clone(parent)
-		for _, key := range []string{"components", "import", "name"} {
-			delete(defaults, key)
-		}
-		for _, key := range slices.Sorted(maps.Keys(defaults)) {
-			if key != "vars" && key != "settings" {
-				return doc, fmt.Errorf("%w: %s: unsupported shared stack field %s", errUtils.ErrInvalidStackManifest, path, key)
-			}
-		}
-		kinds, _ := parent["components"].(map[string]any)
-		for _, kind := range slices.Sorted(maps.Keys(kinds)) {
-			if groups[kind] == nil {
-				groups[kind] = map[string]any{}
-			}
-			members, _ := kinds[kind].(map[string]any)
-			if err := state.appendGroup(groups[kind].(map[string]any), members, defaults, path, kind); err != nil {
-				return doc, err
-			}
-		}
-	}
-	return doc, nil
-}
-
-type exportState struct {
-	config *schema.AtmosConfiguration
-	owners map[string]string
-}
-
-func (state exportState) appendGroup(group, members, defaults map[string]any, path, kind string) error {
-	for _, name := range slices.Sorted(maps.Keys(members)) {
-		instance, _ := members[name].(map[string]any)
-		value, err := merge.Merge(state.config, []map[string]any{defaults, instance})
-		if err != nil {
-			return err
-		}
-		id := kind + "/" + name
-		if previous, ok := group[name].(map[string]any); ok {
-			if !componentcfg.ConfigsEqual([]map[string]any{previous, value}) {
-				return fmt.Errorf("%w: conflicting %s in %s and %s", errUtils.ErrInvalidStackManifest, id, state.owners[id], path)
-			}
-			continue
-		}
-		group[name], state.owners[id] = value, path
-	}
-	return nil
 }
 
 func exportParentMatches(config *schema.AtmosConfiguration, input stackManifestInput, name string) (bool, error) {

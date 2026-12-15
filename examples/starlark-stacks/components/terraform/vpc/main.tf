@@ -2,6 +2,18 @@ variable "cidr" {
   type = string
 }
 
-output "vpc_id" {
-  value = "vpc-${substr(sha256(var.cidr), 0, 8)}"
+data "aws_vpc" "selected" {
+  cidr_block = var.cidr
+}
+
+data "aws_subnets" "workers" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.selected.id]
+  }
+  tags = { Tier = "private" }
+}
+
+output "subnet_ids" {
+  value = sort(data.aws_subnets.workers.ids)
 }

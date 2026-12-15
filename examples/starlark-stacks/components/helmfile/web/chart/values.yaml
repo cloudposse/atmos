@@ -1,0 +1,2 @@
+replicas: 2
+clusterName: local

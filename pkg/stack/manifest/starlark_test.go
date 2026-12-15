@@ -111,3 +111,42 @@ defaults.clear()
 		require.Equal(t, map[string]any{"vars": map[string]any{"tags": map[string]any{"owner": want}}}, group[key])
 	}
 }
+
+func TestDeclarationBudgetAcrossComponents(t *testing.T) {
+	t.Parallel()
+	docs, err := DecodeNative(t.Context(), "budget.atmos.star", `s=stack.new("prod")
+values=[0]*50000
+component.new("one",stack=s,vars={"items":values})
+component.new("two",stack=s,vars={"items":values})
+`, nil)
+	require.ErrorContains(t, err, "two.vars.items")
+	require.ErrorContains(t, err, "oversized declaration")
+	require.Nil(t, docs)
+}
+
+func TestLibraryInitializationCannotDeclareStacks(t *testing.T) {
+	t.Parallel()
+	const library = `def create(name):
+    return stack.new(name)
+`
+	const entry = `lib=module.load("lib.star")
+stack.new("entry")
+`
+	for _, extra := range []string{"", "stack.new('hidden')", "create('hidden')", "module.load('nested.star')"} {
+		read := func(path string) (string, error) {
+			if path == "nested.star" {
+				return "stack.new('nested')", nil
+			}
+			return library + extra, nil
+		}
+		docs, err := DecodeNative(t.Context(), "entry.atmos.star", entry, read)
+		if extra != "" {
+			require.ErrorContains(t, err, "initialization")
+			require.Nil(t, docs)
+			continue
+		}
+		require.NoError(t, err)
+		require.Len(t, docs, 1)
+		require.Equal(t, "entry", docs[0].Name)
+	}
+}

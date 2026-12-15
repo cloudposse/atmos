@@ -1,0 +1,37 @@
+package export
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestComposeUsesResolvedSectionsAndCanonicalOwners(t *testing.T) {
+	t.Parallel()
+	parent := func(owner string) map[string]any {
+		return map[string]any{"components": map[string]any{"terraform": map[string]any{"web": map[string]any{
+			"vars":     map[string]any{"owner": owner},
+			"metadata": map[string]any{"inherits": []any{"base"}, "component": "service"},
+		}}}}
+	}
+	resolve := func(_ string, value map[string]any) (map[string]any, error) { return value, nil }
+	parents := map[string]map[string]any{"b": parent("team"), "a": parent("team")}
+	doc, err := Compose("prod", parents, resolve)
+	require.NoError(t, err)
+	members := doc.Config["components"].(map[string]any)["terraform"].(map[string]any)
+	require.Equal(t, map[string]any{"vars": map[string]any{"owner": "team"}, "metadata": map[string]any{"component": "service"}}, members["web"])
+	parents["b"] = parent("other")
+	_, err = Compose("prod", parents, resolve)
+	require.ErrorContains(t, err, "conflicting terraform/web in a and b")
+	parents["b"]["env"] = map[string]any{"key": "value"}
+	_, err = Compose("prod", parents, resolve)
+	require.ErrorContains(t, err, "unsupported shared stack field env")
+}
+
+func TestComposeRejectsMissingAndUnsupportedFields(t *testing.T) {
+	t.Parallel()
+	_, err := materialize(map[string]any{"hooks": map[string]any{}}, nil)
+	require.ErrorContains(t, err, "unsupported shared component field hooks")
+	state := composition{}
+	require.ErrorContains(t, state.addInstance("entry", "terraform", "web", nil, nil), "unable to export terraform/web")
+}

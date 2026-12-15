@@ -30,45 +30,49 @@ When you adopt the HCL version, update your imports and discovery patterns so At
 
 ### Define a computed stack in Starlark
 
-In the [Starlark stacks example](https://github.com/cloudposse/atmos/tree/main/examples/starlark-stacks), two services share a network. A catalog function gives each service two replicas by default. The API overrides that default, and the worker keeps it.
-
-```python title="stacks/catalog/service.star"
-def service(stack, name, network, replicas=2):
-    return component.new(name, stack=stack, component="service", vars={
-        "replicas": replicas,
-        "vpc_id": network.output("vpc_id"),
-    })
-```
+In the [storefront example](https://github.com/cloudposse/atmos/tree/main/examples/starlark-stacks), one catalog call declares the application.
 
 ```python title="stacks/deploy/prod.atmos.star"
-catalog = module.load("../catalog/service.star")
-
-prod = stack.new(name="prod")
-network = component.new("network", stack=prod, component="vpc", vars={"cidr": "10.40.0.0/16"})
-catalog.service(prod, "api", network, replicas=4)
-catalog.service(prod, "worker", network)
+apps = module.load("../catalog/apps.star")
+apps.web_app("storefront-prod", cidr="10.40.0.0/16", ami_id="ami-0123456789abcdef0", replicas=4)
 ```
 
-Include `deploy/**/*.atmos.star` alongside your YAML and HCL patterns in `stacks.included_paths`. Atmos discovers the entry file and loads the catalog relative to it. From `examples/starlark-stacks`, inspect the stack without reading Terraform state.
+Include `deploy/**/*.atmos.star` in [`stacks.included_paths`](/cli/configuration/stacks). Loading the module adds no stacks. Calling `web_app` declares four components and deploys nothing.
+
+- Packer defines a versioned EKS worker image. A separate release job builds it, reads the AMI ID from the build manifest with `atmos packer output`, and commits that ID as `ami_id`. The example uses a fixture ID.
+- Terraform looks up private subnets. The EKS cluster component consumes `network.output("subnet_ids")` and passes `ami_id` through `worker_ami_id` to the launch template’s `image_id`. The managed node group uses that template and version.
+- Helmfile deploys the web chart with four replicas and annotates it with `cluster.output("cluster_name")`. Staging uses the catalog default of two replicas.
+
+### Run the deployment command
+
+This executable [Custom CLI App](/scripting/standalone-cli-apps) calls [`atmos stack deploy`](/cli/commands/stack/usage). Keep `--dry-run` to preview the commands.
+
+```python title="bring-up"
+#!/usr/bin/env atmos
+def main(args, flags):
+    atmos.stack("deploy", flags={"stack": args["environment"], "all": True, "dry-run": flags["dry-run"]})
+
+cli.command(
+    description="Bring up an application environment",
+    args=[cli.arg("environment")],
+    flags=[cli.flag("dry-run", type="bool")],
+    run=main,
+)
+```
+
+From `examples/starlark-stacks`, run the following commands.
 
 ```shell
-atmos list instances --format json
-atmos validate stacks
-atmos describe component api -s prod --process-functions=false
-atmos describe dependents network -s prod --process-functions=false
-atmos stack export -s prod --format yaml
-atmos stack export -s prod --format hcl
+./bring-up --help
+./bring-up dev --dry-run
+./bring-up storefront-prod --dry-run
+atmos describe component cluster -s storefront-prod --process-functions=false
+atmos stack export -s storefront-prod --format hcl
 ```
 
-The API has four replicas. Both services depend on `network`. The YAML export keeps `!terraform.state network prod .vpc_id`, and the HCL export keeps the same lookup as `atmos::terraform::state("network prod .vpc_id")`. Export supports Terraform outputs from the same stack. A callback or an output without a supported encoding produces an error.
+The YAML `dev` stack previews only the network. For `storefront-prod`, Atmos skips Packer and schedules Terraform network, Terraform cluster, then Helmfile web. For a new cluster, verify node readiness and select the target kubeconfig context before running `atmos helmfile apply web -s storefront-prod`.
 
-Change the catalog default to three replicas and commit the change. Compare with the previous revision using [`atmos describe affected`](/cli/commands/describe/affected#usage).
-
-```shell
-atmos describe affected --base "$(git rev-parse HEAD^)" --process-functions=false
-```
-
-Only `worker` changes because `api` still requests four replicas. For a preview stack that exists only during a CI run, use the [standalone script lifecycle methods](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack).
+Both YAML and HCL exports preserve the deferred Terraform lookups. Change the catalog default to three replicas and commit it. [`atmos describe affected`](/cli/commands/describe/affected#usage) against the previous revision reports only the staging web service.
 
 ## Get Involved
 

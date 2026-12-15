@@ -1,0 +1,10 @@
+#!/usr/bin/env atmos
+def main(args, flags):
+    atmos.stack("deploy", flags={"stack": args["environment"], "all": True, "dry-run": flags["dry-run"]})
+
+cli.command(
+    description="Bring up an application environment",
+    args=[cli.arg("environment")],
+    flags=[cli.flag("dry-run", type="bool")],
+    run=main,
+)

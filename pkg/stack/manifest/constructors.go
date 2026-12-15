@@ -37,11 +37,11 @@ func (d *declarations) stack(t *starlark.Thread, b *starlark.Builtin, args starl
 			return nil, fmt.Errorf("%w: stack %q already declared", errUtils.ErrInvalidStackManifest, name)
 		}
 	}
-	if caller(t) != d.entry {
-		return nil, fmt.Errorf("%w: declare stacks in %s, not in libraries", errUtils.ErrInvalidStackManifest, d.entry)
+	if d.initializing != 0 {
+		return nil, fmt.Errorf("%w: module initialization cannot declare stacks; call a factory from %s", errUtils.ErrInvalidStackManifest, d.entry)
 	}
 	doc := Document{Name: name, Config: map[string]any{nameKey: name}, Positions: u.PositionMap{}}
-	c := capture{thread: t, doc: doc}
+	c := capture{nodes: &d.nodes, thread: t, doc: doc}
 	c.record(nameKey)
 	if vars != nil {
 		value, err := c.copy("vars", vars, 0)
@@ -93,7 +93,7 @@ func section(parent map[string]any, key string) map[string]any {
 	return child
 }
 
-func newComponent(t *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (d *declarations) newComponent(t *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var name, impl string
 	kind := "terraform"
 	var owner *stackHandle
@@ -110,7 +110,7 @@ func newComponent(t *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, 
 		return nil, fmt.Errorf("%w: %s.%s already declared", errUtils.ErrInvalidStackManifest, owner.doc.Name, path)
 	}
 	component := section(group, name)
-	c := capture{thread: t, doc: owner.doc, component: component, name: name}
+	c := capture{nodes: &d.nodes, thread: t, doc: owner.doc, component: component, name: name, kind: kind}
 	c.record(path)
 	if impl != "" {
 		section(component, "metadata")["component"] = impl
@@ -158,7 +158,8 @@ type capture struct {
 	doc       Document
 	component map[string]any
 	name      string
-	nodes     int
+	kind      string
+	nodes     *int
 }
 
 func (c *capture) record(path string) {
@@ -180,7 +181,7 @@ func (c *capture) record(path string) {
 }
 
 func (c *capture) reference(path string, ref *output) (any, error) {
-	if ref.kind != "terraform" || ref.owner.doc.Name != c.doc.Name || c.component == nil || ref.name == c.name {
+	if ref.kind != "terraform" || ref.owner.doc.Name != c.doc.Name || c.component == nil || (ref.kind == c.kind && ref.name == c.name) {
 		return nil, fmt.Errorf("%w: %s.%s: expected another Terraform producer in this stack, got %s/%s/%s", errUtils.ErrInvalidStackManifest, c.doc.Name, path, ref.kind, ref.owner.doc.Name, ref.name)
 	}
 	deps := section(c.component, "dependencies")
@@ -190,7 +191,11 @@ func (c *capture) reference(path string, ref *output) (any, error) {
 			return ref.node(), nil
 		}
 	}
-	deps["components"] = append(edges, map[string]any{nameKey: ref.name})
+	edge := map[string]any{nameKey: ref.name}
+	if c.kind != ref.kind {
+		edge["kind"] = ref.kind
+	}
+	deps["components"] = append(edges, edge)
 	return ref.node(), nil
 }
 
@@ -199,8 +204,8 @@ func (r *output) node() *yaml.Node {
 }
 
 func (c *capture) copy(path string, v starlark.Value, depth int) (any, error) {
-	c.nodes++
-	if depth > maxDepth || c.nodes > maxNodes {
+	(*c.nodes)++
+	if depth > maxDepth || *c.nodes > maxNodes {
 		return nil, fmt.Errorf("%w: %s.%s: cyclic or oversized declaration", errUtils.ErrInvalidStackManifest, c.doc.Name, path)
 	}
 	c.record(path)
