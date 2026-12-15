@@ -4,44 +4,30 @@ title: "Unknown Sections Under components.terraform Are Now Errors"
 authors: [aknysh]
 tags: [enhancement, dx]
 ---
-A typo in a configuration file should not be silent. Until now, a misspelled setting under
-`components.terraform` in `atmos.yaml`, or a provider section for a plugin package you forgot to
-enable, did nothing and reported nothing. Atmos now stops with an error that names the key and tells
-you how to fix it, and projects pinned to an earlier edition keep the old behavior with a warning.
+
+We started ignoring [unknown keys under `components.terraform`](/cli/configuration/components/terraform#unknown-sections)
+to keep unrelated settings from breaking stack commands. That compatibility fix also hid misspellings and sections for disabled plugins.
+Atmos now names those keys so you can correct them. Unpinned projects and those [pinned to an edition](/cli/configuration/edition)
+on or after `2026-12-07` get an error. Earlier editions warn and keep running. If Atmos can’t tell which
+providers an enabled plugin exports, it skips this check in every edition.
 
 <!--truncate-->
 
-## The Problem
-
-The `components.terraform` section holds two kinds of keys: the
-[Terraform settings](/cli/configuration/components/terraform#configuration-reference) Atmos knows, and
-sections that a configuration provider reads, such as `terragrunt` or a provider exported by a plugin
-package. Atmos had no way to tell a mistake from a section meant for a provider, so it ignored any key it
-did not recognize.
-
-That kept unrelated mappings from breaking stack commands, but it also hid real mistakes:
-
-- A misspelled setting, such as `auto_generate_backend_fle: true`, was ignored, so the backend file was
-  never generated and nothing said why.
-- A section for a plugin package that was not enabled did nothing.
-- A team's own mapping under `components.terraform` looked like configuration but had no effect.
-
-## The Fix
+## Which keys Atmos recognizes
 
 Each key under `components.terraform` must now be one of these:
 
-- a built-in Terraform setting;
-- a section for a built-in configuration provider, such as `terragrunt`;
+- a [built-in Terraform setting](/cli/configuration/components/terraform#configuration-reference),
+- a section for a built-in configuration provider, such as [`terragrunt`](/migration/terragrunt), or
 - a section for a provider that an enabled plugin package exports.
 
-Any other key is an [unknown section](/cli/configuration/components/terraform#unknown-sections). Atmos
-reports every unknown key in one error and suggests the fix: correct a misspelled name, enable the plugin
-package that provides the section, or remove it.
+Atmos checks the plugin lock file or a local build’s manifest to find out which providers an enabled
+package exports. If Atmos can’t determine those exports without installing the package, the package
+might provide an unfamiliar section. In that case, Atmos reports neither errors nor warnings for
+unknown sections, regardless of edition.
 
-Atmos reads which sections an enabled plugin package provides from the plugin lock file, or from the
-manifest of a local build, without installing anything. When it cannot tell, for example because the
-package has no lock entry yet or its entry no longer matches the declared version, it does not report
-unknown sections.
+Otherwise, Atmos names every unknown key in one error or logs one warning per key, depending on the
+edition. Correct the spelling, enable the plugin package that provides the section, or remove the key.
 
 ## How to Use It
 
