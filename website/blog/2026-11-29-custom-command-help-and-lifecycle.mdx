@@ -1,80 +1,42 @@
 ---
 slug: custom-command-help-and-lifecycle
-title: "Introduce and retire custom Atmos commands without breaking scripts"
+title: "Custom Commands Get Examples, Experimental Status, and Deprecation"
 authors: [osterman]
 tags: [feature, dx]
 ---
 
-As more team workflows move into [custom Atmos commands](/cli/configuration/commands/command), those commands become a shared interface for people and CI. We extended the lifecycle controls we use for built-in commands so you can [mark a command experimental](/cli/configuration/commands/command#experimental-commands) or [deprecate it](/cli/configuration/commands/command#deprecated-commands) and point people to its replacement while existing scripts keep running.
+As you move more of your team’s workflows into [custom Atmos commands](/cli/configuration/commands/command), you’re building a CLI of your own. We wanted people to learn those commands the same way they learn the ones we ship. You can now put [examples in `--help`](/cli/configuration/commands/command#help-text-and-examples), [mark a new command experimental](/cli/configuration/commands/command#experimental-commands), and tell people what to use when you [deprecate an old one](/cli/configuration/commands/command#deprecated-commands).
 
 <!--truncate-->
 
-## The Problem
+## Show people how to try a command
 
-A new command may still change, while an older one may need to stay available for months. Built-in Atmos commands already signaled those stages. Custom commands had just one description for both the command listing and the help page. Removing an old command broke every script that still called it.
+Here’s part of the output from `atmos preview --help` for a custom command that previews Terraform changes.
 
-## The Fix
+```text
+USAGE
 
-Mark a command experimental while its interface is taking shape. When you retire it, use the deprecation message to explain how to migrate. You can put [instructions and examples](/cli/configuration/commands/command#help-text-and-examples) in the replacement’s help page and keep its listing short.
+    $ atmos preview <component> [flags]
 
-- [`long_description`](/cli/configuration/commands/command#help-text-and-examples) is the body of
-  `atmos <command> --help`, so `description` can stay a one-line summary.
-- [`examples`](/cli/configuration/commands/command#help-text-and-examples) is a list of shell snippets shown in
-  the `EXAMPLES` section of help.
-- [`experimental: true`](/cli/configuration/commands/command#experimental-commands) adds the `[EXPERIMENTAL]`
-  badge and follows [`settings.experimental`](/cli/configuration/settings/experimental), exactly like the
-  experimental commands that ship with Atmos. Subcommands inherit it.
-- [`deprecated`](/cli/configuration/commands/command#deprecated-commands) keeps a command runnable, prints your
-  message each time it runs, and removes it from help listings and completion.
+ARGUMENTS
 
-Flags get two matching fields, described in
-[Internal and Deprecated Flags](/cli/configuration/commands/flags#internal-and-deprecated-flags):
-`internal: true` hides a flag from help but keeps it working, and `deprecated` prints a message whenever the flag
-is used. Flags can also read their value from an environment variable with
-[`env`](/cli/configuration/commands/flags#environment-variables). The command line still wins, and an `env` value
-satisfies `required`.
+  component  (required)
 
-Standalone scripts get the same features. [`cli.command`](/functions/automation/cli.command) accepts
-`long_description`, `examples`, `experimental`, and `deprecated`, and [`cli.flag`](/functions/automation/cli.flag)
-accepts `internal` and `deprecated` next to its existing `env` binding.
+EXAMPLES
 
-In an interactive terminal, Atmos can help a teammate choose a required input. When a required
-flag or argument with [`values`](/cli/configuration/commands/flags#prompting-for-missing-values), or one that
-provides a stack or component, is missing, Atmos shows a picker titled with the input's description and a hint
-for skipping the prompt next time. Standalone scripts do the same for `cli.arg` and `cli.flag` declarations with
-`choices`. In CI and other non-interactive runs, a missing input still fails right away.
+    atmos preview vpc -s dev
+```
 
-## How to Use It
+An AI coding agent can run the same help command to discover how your repository works. The example shows that `vpc` goes in the component argument and `-s dev` selects the stack.
+
+Here’s the definition in `atmos.yaml`. It runs [`atmos terraform plan`](/cli/commands/terraform/plan) without applying changes.
 
 ```yaml
 commands:
-  - name: deploy
-    description: Deploy a component to a stack
-    long_description: |
-      Deploy a component to a stack.
-
-      Runs a plan first, then applies it without a prompt.
-    experimental: true
+  - name: preview
+    description: Preview changes to a Terraform component
     examples:
-      - |
-        # Deploy the VPC to the dev stack
-        atmos deploy vpc -s plat-ue2-dev
-      - atmos deploy eks -s plat-ue2-prod
-    arguments:
-      - name: component
-        required: true
-    flags:
-      - name: stack
-        shorthand: s
-      - name: environment
-        deprecated: use --stack instead
-    steps:
-      # --stack wins; the deprecated --environment still works as a fallback.
-      - atmos terraform apply {{ .Arguments.component }} -s {{ or .Flags.stack .Flags.environment }} -auto-approve
-
-  - name: apply-component
-    description: Deploy a component to a stack
-    deprecated: use `atmos deploy` instead
+      - atmos preview vpc -s dev
     arguments:
       - name: component
         required: true
@@ -83,46 +45,19 @@ commands:
         shorthand: s
         required: true
     steps:
-      - atmos deploy {{ .Arguments.component }} -s {{ .Flags.stack }}
+      - atmos terraform plan {{ .Arguments.component }} -s {{ .Flags.stack }}
 ```
 
-Now `atmos --help` lists `deploy [EXPERIMENTAL]` with its one-line summary, and `atmos deploy --help` shows the
-longer description and both examples.
+## From experimental to deprecated
 
-Examples in `--help` also help coding agents use your team’s commands. An agent can run
-`atmos deploy --help` and see `atmos deploy vpc -s plat-ue2-dev`. That example shows the agent
-where to put the component name and which flag selects the stack.
+While you’re trying out `preview`, add `experimental: true` alongside `description`. Help shows an `[EXPERIMENTAL]` badge, and [`settings.experimental`](/cli/configuration/settings/experimental) controls whether the command can run. Remove the marker when the interface is stable.
 
-Running the old command still works and tells people where to go:
+If your team later decides to use the built-in command directly, add `deprecated: use atmos terraform plan instead` to the `preview` definition. Atmos hides `preview` from command listings and completion. Running `atmos preview vpc -s dev` prints this warning:
 
-```shell
-$ atmos apply-component vpc -s plat-ue2-dev
-Command "apply-component" is deprecated, use `atmos deploy` instead
+```text
+⚠ Command "preview" is deprecated, use atmos terraform plan instead
 ```
 
-If your team wants to block experimental commands in CI, set `settings.experimental: disable`. Your own
-experimental commands then fail the same way the built-in ones do.
+The warning doesn’t forward anything. The old command still runs its steps because you’ve kept it defined. Before removing it, update callers to run `atmos terraform plan vpc -s dev` directly.
 
-A standalone script declares the same things in code:
-
-```python
-#!/usr/bin/env atmos
-def main(args, flags):
-    print("deploying", args["component"], "to", flags["stack"])
-
-cli.command(
-    run = main,
-    description = "Deploy a component to a stack",
-    examples = ["./deploy.star vpc --stack=plat-ue2-dev"],
-    experimental = True,
-    args = [cli.arg("component")],
-    flags = [
-        cli.flag("stack", shorthand = "s", env = "DEPLOY_STACK"),
-        cli.flag("dump", type = "bool", internal = True, env = "DEPLOY_DUMP"),
-    ],
-)
-```
-
-## Get Involved
-
-What’s the first example you’d put in your most-used command’s help page? Share it in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).
+You can also [deprecate individual flags](/cli/configuration/commands/flags#internal-and-deprecated-flags) or [add help and examples to standalone scripts](/functions/automation/cli.command).
