@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"context"
 	stderrors "errors"
 	"fmt"
 	"hash/fnv"
@@ -283,7 +284,7 @@ func computeStackFileName(atmosConfig *schema.AtmosConfiguration, filePath strin
 	}
 
 	// Remove known stack/template suffixes (longest first to handle .yaml.tmpl correctly).
-	return trimStackSuffix(rel, u.YamlTemplateExtension, u.YmlTemplateExtension, u.YamlFileExtension, u.YmlFileExtension, manifest.HCLExtension)
+	return trimStackSuffix(rel, u.YamlTemplateExtension, u.YmlTemplateExtension, u.YamlFileExtension, u.YmlFileExtension, manifest.HCLExtension, manifest.StarExtension)
 }
 
 // buildLocalsResult builds an extractLocalsResult from raw config and resolved locals context.
@@ -650,7 +651,7 @@ func processYAMLConfigFilesWithOptions(
 			}
 			name, err := cfg.StaticStackManifestName(atmosConfig, input.path, input.document.Name)
 			relative := u.TrimBasePathFromPath(stacksBasePath+"/", input.path)
-			physical := trimStackSuffix(relative, manifest.HCLExtension)
+			physical := trimStackSuffix(relative, manifest.HCLExtension, manifest.StarExtension)
 			return err == nil && input.key(stacksBasePath) != loadOptions.selectedStack && name != loadOptions.selectedStack && relative != loadOptions.selectedStack && physical != loadOptions.selectedStack
 		})
 	}
@@ -895,6 +896,8 @@ type StackSourceReader interface {
 // StackLoadOptions tunes how ProcessYAMLConfigFileWithOptions loads a manifest and its imports.
 // The zero value matches ProcessYAMLConfigFile with empty parent context.
 type StackLoadOptions struct {
+	// Context cancels declaration evaluation, including loaded libraries.
+	Context       context.Context
 	selectedStack string
 	input         stackManifestInput
 	// Reader supplies the content of the manifest and of every manifest it imports, in place of the

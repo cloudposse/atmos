@@ -1,0 +1,8 @@
+name: dev
+components:
+  terraform:
+    network:
+      metadata:
+        component: vpc
+      vars:
+        cidr: 10.50.0.0/16

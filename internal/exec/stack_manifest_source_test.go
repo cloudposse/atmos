@@ -1,13 +1,19 @@
 package exec
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
+	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/manifest"
 )
 
 func TestHCLManifestImportsAndNamedStacks(t *testing.T) {
@@ -115,4 +121,135 @@ func TestRecursiveImportOfMultiStackRoot(t *testing.T) {
 	_, stacks, _, _, err := ProcessYAMLConfigFiles(&schema.AtmosConfiguration{}, root, "", "", "", "", []string{path}, false, false, false)
 	require.ErrorContains(t, err, "an import must identify a single stack manifest, found 2 stacks")
 	require.Empty(t, stacks)
+}
+
+func TestStackManifestServiceParity(t *testing.T) {
+	fixtures, err := filepath.Abs("testdata/stack-format-parity")
+	require.NoError(t, err)
+	sources := map[string][]byte{}
+	for _, ext := range []string{".yaml", ".atmos.hcl", ".atmos.star"} {
+		source, err := os.ReadFile(filepath.Join(fixtures, "service"+ext))
+		require.NoError(t, err)
+		sources["service"+ext] = source
+	}
+	docs, err := manifest.DecodeNative(t.Context(), "service.atmos.star", string(sources["service.atmos.star"]), nil)
+	require.NoError(t, err)
+	for ext, format := range map[string]string{".yaml": "yaml", ".atmos.hcl": "hcl"} {
+		sources["export"+ext], err = manifest.Export(docs[0], format)
+		require.NoError(t, err)
+	}
+	for file, src := range sources {
+		t.Run(file, func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
+			t.Setenv("ATMOS_BASE_PATH", root)
+			for _, dir := range []string{"stacks", "components/terraform/app", "components/terraform/network"} {
+				require.NoError(t, os.MkdirAll(dir, 0o700))
+			}
+			require.NoError(t, os.WriteFile("atmos.yaml", []byte(`base_path: .
+stacks:
+  base_path: stacks
+  included_paths: ["**/*.yaml", "**/*.atmos.hcl", "**/*.atmos.star"]
+components:
+  terraform:
+    base_path: components/terraform
+`), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join("stacks", file), src, 0o600))
+			config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+			require.NoError(t, err)
+			config.TrackProvenance = true
+			original := stateGetter
+			getter := NewMockTerraformStateGetter(gomock.NewController(t))
+			stateGetter = getter
+			t.Cleanup(func() { stateGetter = original })
+			result, err := ExecuteDescribeComponentWithContext(DescribeComponentContextParams{AtmosConfig: &config, Component: "app", Stack: "production"})
+			require.NoError(t, err)
+			require.Equal(t, strings.Split(file, ".")[0], result.StackFile)
+			require.Equal(t, "app", result.ComponentSection["component"])
+			require.Equal(t, map[string]any{"components": []any{map[string]any{"name": "network"}}}, result.ComponentSection["dependencies"])
+			vars := result.ComponentSection["vars"].(map[string]any)
+			require.Equal(t, 3, vars["replicas"])
+			require.Equal(t, "team", vars["owner"])
+			require.Contains(t, fmt.Sprint(vars["id"]), "network production .id")
+			dir := t.TempDir()
+			t.Setenv("ATMOS_POLICY_DIR", dir)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "deny.yaml"), []byte(`apiVersion: atmos/v1
+kind: Policy
+metadata: {name: safety}
+spec:
+  policies:
+    state:
+      on: function
+      action: deny
+      rule: input.name == 'terraform.state'
+`), 0o600))
+			params := DescribeComponentContextParams{AtmosConfig: &config, Component: "app", Stack: "production", ProcessYamlFunctions: true}
+			_, err = ExecuteDescribeComponentWithContext(params)
+			require.ErrorIs(t, err, errUtils.ErrPolicyDenied)
+			t.Setenv("ATMOS_POLICY_DIR", "")
+			getter.EXPECT().GetState(gomock.Any(), gomock.Any(), "production", "network", ".id", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("id-42", nil)
+			resolved, err := ExecuteDescribeComponentWithContext(params)
+			require.NoError(t, err)
+			require.Equal(t, "id-42", resolved.ComponentSection["vars"].(map[string]any)["id"])
+		})
+	}
+}
+
+func TestStarlarkMixedParents(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		t.Run(fmt.Sprint("conflict=", conflict), func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			t.Setenv("ATMOS_BASE_PATH", root)
+			t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
+			for _, dir := range []string{"stacks", "components/terraform/app", "components/terraform/network", "components/terraform/shared"} {
+				require.NoError(t, os.MkdirAll(dir, 0o700))
+			}
+			require.NoError(t, os.WriteFile("atmos.yaml", []byte(`base_path: .
+stacks:
+  base_path: stacks
+  included_paths: ["**/*.yaml", "**/*.atmos.star"]
+components:
+  terraform:
+    base_path: components/terraform
+`), 0o600))
+			require.NoError(t, os.WriteFile("stacks/a.yaml", []byte(`name: prod
+vars: {owner: platform}
+components:
+  terraform:
+    network: {}
+    shared:
+      vars: {owner: common}
+`), 0o600))
+			owner := "common"
+			if conflict {
+				owner = "conflict"
+			}
+			require.NoError(t, os.WriteFile("stacks/b.atmos.star", []byte(fmt.Sprintf(`p = stack.new("prod", vars={"owner":"apps"})
+component.new("app",stack=p)
+component.new("shared",stack=p,vars={"owner":%q})
+`, owner)), 0o600))
+			config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+			require.NoError(t, err)
+			data, err := ExportStack(t.Context(), &config, "prod", "yaml")
+			if conflict {
+				require.ErrorContains(t, err, "a.yaml")
+				require.ErrorContains(t, err, "b.atmos.star")
+				require.Empty(t, data)
+				require.ErrorContains(t, ValidateStacks(&config), "shared")
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, ValidateStacks(&config))
+			require.Contains(t, string(data), "owner: apps")
+			require.Contains(t, string(data), "owner: platform")
+			for name, expected := range map[string][]string{"shared": {"a", "common"}, "network": {"a", "platform"}, "app": {"b", "apps"}} {
+				result, err := ExecuteDescribeComponentWithContext(DescribeComponentContextParams{AtmosConfig: &config, Component: name, Stack: "prod"})
+				require.NoError(t, err)
+				require.Equal(t, expected[0], result.StackFile)
+				require.Equal(t, expected[1], result.ComponentSection["vars"].(map[string]any)["owner"])
+			}
+		})
+	}
 }

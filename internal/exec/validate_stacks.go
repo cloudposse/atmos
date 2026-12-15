@@ -275,7 +275,7 @@ func stackManifestsToValidate(atmosConfig *schema.AtmosConfiguration, stacksDirM
 	}
 
 	for _, path := range atmosConfig.StackConfigFilesAbsolutePaths {
-		if manifest.IsHCL(path) {
+		if manifest.IsNative(path) {
 			includeStackAbsPaths = append(includeStackAbsPaths, path)
 		}
 	}

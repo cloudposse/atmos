@@ -1,0 +1,13 @@
+name: production
+vars:
+  owner: team
+components:
+  terraform:
+    network: {}
+    app:
+      vars:
+        replicas: 3
+        id: !terraform.state network production .id
+      dependencies:
+        components:
+          - name: network

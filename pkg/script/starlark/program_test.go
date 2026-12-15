@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cloudposse/atmos/pkg/script/dialect"
 )
 
 func TestAutomationLoadAttributeSyntax(t *testing.T) {
@@ -59,7 +61,7 @@ output = "done"`,
 	} {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
-			adapted, positions := loadAttributes(source)
+			adapted, positions := dialect.LoadAttributes(source)
 			assert.Equal(t, source, adapted)
 			assert.Empty(t, positions)
 		})
@@ -68,7 +70,7 @@ output = "done"`,
 
 func TestAutomationLoadAttributePositions(t *testing.T) {
 	t.Parallel()
-	adapted, positions := loadAttributes("# .load\r\n\"é\"; module.load('a')\r\nmodule.load('b')")
+	adapted, positions := dialect.LoadAttributes("# .load\r\n\"é\"; module.load('a')\r\nmodule.load('b')")
 	assert.Equal(t, "# .load\r\n\"é\"; module.Load('a')\r\nmodule.Load('b')", adapted)
 	assert.Equal(t, map[[2]int32]bool{{2, 13}: true, {3, 8}: true}, positions)
 	_, err := runSource(t, "value = module.load\nvalue(1)")

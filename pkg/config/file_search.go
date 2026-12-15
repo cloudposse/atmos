@@ -36,7 +36,7 @@ func matchesStackFilePattern(filePath, stackName string) bool {
 	defer perf.Track(nil, "config.matchesStackFilePattern")()
 
 	// Always include template files for normal operations (imports, etc.)
-	patterns := append(getStackFilePatterns(stackName, true), stackName+manifest.HCLExtension)
+	patterns := append(getStackFilePatterns(stackName, true), stackName+manifest.HCLExtension, stackName+manifest.StarExtension)
 	for _, pattern := range patterns {
 		if filePath == pattern || strings.HasSuffix(filePath, "/"+pattern) {
 			return true

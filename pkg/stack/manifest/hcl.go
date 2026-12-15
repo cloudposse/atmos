@@ -33,7 +33,9 @@ func IsHCL(path string) bool {
 // Glob results may be cached and shared with other callers.
 func FilterStackPaths(paths []string) []string {
 	defer perf.Track(nil, "manifest.FilterStackPaths")()
-	foreign := func(path string) bool { return strings.HasSuffix(path, ".hcl") && !IsHCL(path) }
+	foreign := func(path string) bool {
+		return (strings.HasSuffix(path, ".hcl") || strings.HasSuffix(path, ".star")) && !IsNative(path)
+	}
 	if !slices.ContainsFunc(paths, foreign) {
 		return paths
 	}

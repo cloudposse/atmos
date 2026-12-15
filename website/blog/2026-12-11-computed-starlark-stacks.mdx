@@ -1,58 +1,75 @@
 ---
 slug: computed-starlark-stacks
-title: "Plan a computed Starlark stack and convert manifests between YAML and HCL"
+title: "Convert stacks between YAML and HCL or define them in Starlark"
 authors: [osterman]
 tags: [feature]
 ---
 
-When a preview environment gets its name at runtime, your script may need to write a manifest under the stacks directory, run a plan, and clean up the file. A standalone Atmos script can now define the stack in memory and plan it in the same invocation. For stacks you keep in source control, you can also [convert existing manifests between YAML and native Atmos HCL](/cli/commands/stack/stack-convert#usage).
+Atmos stacks started with YAML manifests. Now you can also write manifests in native Atmos HCL and use `atmos stack convert` to move existing stacks between the two formats. When a stack depends on inputs you only know at runtime, you can define it in Starlark. For example, a CI job can pass a pull request number to a script that builds the preview stack in memory and plans it in the same run.
 
 <!--truncate-->
 
 ## The Problem
 
-Suppose each pull request gets its own network. Every preview uses the same Terraform component, but the stack name changes with the pull request number. Two jobs sharing a checkout would also have to keep their generated manifests out of each other’s inventory.
+Changing a file extension is easy. Translating an entire stack means carrying over its component settings, imports, and functions. An environment lookup such as [`!env AWS_REGION`](/functions/yaml/env#usage) needs to remain a lookup when you change formats.
 
 ## The Fix
 
-Declare the component once with [`stack.new`](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack) and supply the stack name as a script argument. The returned stack has its own `plan`, `test`, `deploy`, and `destroy` methods. The declaration lasts for this invocation. Keep a version-controlled manifest for stacks you want to compare across revisions with [`atmos describe affected`](/cli/commands/describe/affected#usage).
+The converter translates one manifest at a time. It keeps import paths and turns the YAML lookup into `atmos::env("AWS_REGION")` in HCL, so the stack still reads the environment when Atmos evaluates it. Comments and formatting can change.
 
 ## How to Use It
 
-In an Atmos project with a Terraform component called `vpc`, save this script as `preview-network`. The dry run shows which command Atmos would execute for the network.
-
-```python title="preview-network"
-#!/usr/bin/env atmos
-
-def main(args, flags):
-    preview = stack.new(args["name"], config = {
-        "components": {
-            "terraform": {"network": {"metadata": {"component": "vpc"}}},
-        },
-    })
-    return preview.plan(flags = {"component": "network", "dry-run": True})
-
-cli.command(run = main, args = [cli.arg("name")])
-```
-
-```shell
-chmod +x preview-network
-./preview-network pr-42
-```
-
-Atmos prints `Would plan terraform/pr-42/network`. Inside the same command you can inspect the computed stack with [`atmos.describe`](/functions/automation/atmos.describe#read-a-component-as-data). [Computed stack lifecycle guide](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack)
-
-### Convert a manifest you already maintain
-
-To try native Atmos HCL on a version-controlled stack, write a preview outside your stacks directory. Convert it back to YAML on stdout to compare with the original.
+To try HCL with an existing production stack, write the converted file outside your stacks directory. Then convert it back to YAML on stdout to compare with the original.
 
 ```shell
 atmos stack convert stacks/deploy/prod.yaml --to hcl --output prod-preview.atmos.hcl
 atmos stack convert prod-preview.atmos.hcl --to yaml
 ```
 
-Conversion preserves import paths and deferred Atmos functions. For example, [`!env AWS_REGION`](/functions/yaml/env#usage) becomes `atmos::env("AWS_REGION")` in HCL. Comments and formatting can change. When you adopt the HCL file, update imports and discovery patterns so Atmos selects a single manifest for the stack. [Stack conversion guide](/cli/commands/stack/stack-convert)
+When you adopt the HCL version, update your imports and discovery patterns so Atmos selects one manifest for the stack. Follow the [stack conversion guide](/cli/commands/stack/stack-convert#examples) for the migration steps.
+
+### Define a computed stack in Starlark
+
+In the [Starlark stacks example](https://github.com/cloudposse/atmos/tree/main/examples/starlark-stacks), two services share a network. A catalog function gives each service two replicas by default. The API overrides that default, and the worker keeps it.
+
+```python title="stacks/catalog/service.star"
+def service(stack, name, network, replicas=2):
+    return component.new(name, stack=stack, component="service", vars={
+        "replicas": replicas,
+        "vpc_id": network.output("vpc_id"),
+    })
+```
+
+```python title="stacks/deploy/prod.atmos.star"
+catalog = module.load("../catalog/service.star")
+
+prod = stack.new(name="prod")
+network = component.new("network", stack=prod, component="vpc", vars={"cidr": "10.40.0.0/16"})
+catalog.service(prod, "api", network, replicas=4)
+catalog.service(prod, "worker", network)
+```
+
+Include `deploy/**/*.atmos.star` alongside your YAML and HCL patterns in `stacks.included_paths`. Atmos discovers the entry file and loads the catalog relative to it. From `examples/starlark-stacks`, inspect the stack without reading Terraform state.
+
+```shell
+atmos list instances --format json
+atmos validate stacks
+atmos describe component api -s prod --process-functions=false
+atmos describe dependents network -s prod --process-functions=false
+atmos stack export -s prod --format yaml
+atmos stack export -s prod --format hcl
+```
+
+The API has four replicas. Both services depend on `network`. The YAML export keeps `!terraform.state network prod .vpc_id`, and the HCL export keeps the same lookup as `atmos::terraform::state("network prod .vpc_id")`. Export supports Terraform outputs from the same stack. A callback or an output without a supported encoding produces an error.
+
+Change the catalog default to three replicas and commit the change. Compare with the previous revision using [`atmos describe affected`](/cli/commands/describe/affected#usage).
+
+```shell
+atmos describe affected --base "$(git rev-parse HEAD^)" --process-functions=false
+```
+
+Only `worker` changes because `api` still requests four replicas. For a preview stack that exists only during a CI run, use the [standalone script lifecycle methods](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack).
 
 ## Get Involved
 
-How does your team name and configure preview stacks? Share an example in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).
+Where would you use a manifest, and which stacks would you generate in Starlark? Share your experience in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).
