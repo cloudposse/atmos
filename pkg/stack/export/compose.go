@@ -9,6 +9,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
 )
@@ -28,7 +29,13 @@ func Compose(name string, parents map[string]map[string]any, resolve func(string
 		if err := validateParent(path, parent); err != nil {
 			return manifest.Document{}, err
 		}
-		resolved, err := resolve(path, parent)
+		// The custom component path adds template fields in place. Keep the
+		// authored parent separate for validation and ownership checks.
+		input, err := merge.DeepCopyMap(parent)
+		if err != nil {
+			return manifest.Document{}, err
+		}
+		resolved, err := resolve(path, input)
 		if err != nil {
 			return manifest.Document{}, err
 		}
@@ -72,7 +79,7 @@ func (state composition) addInstance(path, kind, name string, instance, processe
 	if processed == nil {
 		return fmt.Errorf("%w: %s: unable to export %s", errUtils.ErrInvalidStackManifest, path, id)
 	}
-	value, err := materialize(instance, processed)
+	value, err := materialize(kind, instance, processed)
 	if err != nil {
 		return fmt.Errorf("%s: %s: %w", path, id, err)
 	}
@@ -93,7 +100,7 @@ func (state composition) addInstance(path, kind, name string, instance, processe
 
 // Emit the effective fields only. Reapplying inherits on reload would append
 // lists a second time. Never silently omit an unsupported authored section.
-func materialize(instance, processed map[string]any) (map[string]any, error) {
+func materialize(kind string, instance, processed map[string]any) (map[string]any, error) {
 	for _, key := range slices.Sorted(maps.Keys(instance)) {
 		switch key {
 		case "vars", "settings", cfg.MetadataSectionName, "dependencies", cfg.ComponentSectionName:
@@ -102,27 +109,29 @@ func materialize(instance, processed map[string]any) (map[string]any, error) {
 		}
 	}
 	value := map[string]any{}
-	for _, key := range []string{"vars", "settings", "dependencies", cfg.MetadataSectionName} {
+	for _, key := range []string{"vars", "settings", "dependencies"} {
 		section, _ := processed[key].(map[string]any)
 		if len(section) > 0 {
 			value[key] = section
 		}
 	}
-	metadata, _ := value[cfg.MetadataSectionName].(map[string]any)
+	if metadata := effectiveMetadata(kind, processed); len(metadata) > 0 {
+		value[cfg.MetadataSectionName] = metadata
+	}
+	return value, nil
+}
+
+func effectiveMetadata(kind string, processed map[string]any) map[string]any {
+	metadata, _ := processed[cfg.MetadataSectionName].(map[string]any)
 	metadata = maps.Clone(metadata)
 	delete(metadata, "inherits")
 	// Legacy component also inherits configuration. Keep only its physical
 	// implementation after materializing the inherited values.
-	if impl, ok := processed[cfg.ComponentSectionName].(string); ok && impl != "" {
+	if impl, ok := processed[cfg.ComponentSectionName].(string); ok && impl != "" && cfg.IsBuiltinStackKind(kind) {
 		if metadata == nil {
 			metadata = map[string]any{}
 		}
 		metadata[cfg.ComponentSectionName] = impl
 	}
-	if len(metadata) > 0 {
-		value[cfg.MetadataSectionName] = metadata
-	} else {
-		delete(value, cfg.MetadataSectionName)
-	}
-	return value, nil
+	return metadata
 }

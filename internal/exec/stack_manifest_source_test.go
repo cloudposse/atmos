@@ -336,7 +336,8 @@ components:
       vars: {items: [local]}
 `)
 	writeIncidentFile(t, dir, "stacks/sibling.atmos.star", `s=stack.new("prod")
-component.new("api",stack=s)`)
+component.new("api",stack=s)
+component.new("app",stack=s,kind="custom",component="physical")`)
 	for _, name := range []string{"api", "web", "other", "legacy-base"} {
 		writeIncidentFile(t, dir, "components/terraform/"+name+"/main.tf", "")
 	}
@@ -363,5 +364,7 @@ component.new("api",stack=s)`)
 		legacy := processed["components"].(map[string]any)["terraform"].(map[string]any)["legacy"].(map[string]any)
 		require.Equal(t, []any{"global", "base", "local"}, legacy["vars"].(map[string]any)["items"])
 		require.Equal(t, "legacy-base", legacy["component"])
+		app := processed["components"].(map[string]any)["custom"].(map[string]any)["app"].(map[string]any)
+		require.Equal(t, "physical", app["metadata"].(map[string]any)["component"])
 	}
 }

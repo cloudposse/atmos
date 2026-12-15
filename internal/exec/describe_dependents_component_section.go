@@ -83,3 +83,12 @@ func componentSectionSearchOrder() []string {
 	}
 	return types
 }
+
+// An affected instance already has a kind. Only untyped callers such as
+// describe dependents should fall back to the configured search order.
+func lookupDependentComponent(stacks map[string]any, stack, name, kind string) (map[string]any, string) {
+	if kind == "" {
+		return findComponentSectionInCachedStacksWithType(stacks, stack, name)
+	}
+	return findComponentSectionInCachedStacksByType(stacks, stack, name, kind), kind
+}

@@ -180,7 +180,7 @@ func ExecuteDescribeDependents(
 
 	// Get the provided component section.
 	// When stacks are cached, extract directly from the cache to avoid redundant stack resolution.
-	providedComponentSection, componentType := findComponentSectionInCachedStacksWithType(stacks, args.Stack, args.Component)
+	providedComponentSection, componentType := lookupDependentComponent(stacks, args.Stack, args.Component, args.componentType)
 	args.componentType = componentType
 	targetUnavailable := providedComponentSection == nil
 	if targetUnavailable {

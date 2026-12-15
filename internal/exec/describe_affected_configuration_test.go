@@ -445,7 +445,7 @@ func TestAffectedLegacyDependentsWithOutputBoundStage(t *testing.T) {
 	idx, err := buildDependencyIndexWithError(stacks)
 	require.NoError(t, err)
 	a := schema.Affected{Stack: "dev", Component: "vpc", ComponentType: "terraform"}
-	err = addDependentsToAffectedItem(&schema.AtmosConfiguration{}, &a, &dependentsOptions{stacks: stacks, depIdx: idx, directDependents: make(map[ComponentStack][]schema.Dependent)})
+	err = addDependentsToAffectedItem(&schema.AtmosConfiguration{}, &a, &dependentsOptions{stacks: stacks, depIdx: idx, directDependents: make(map[string][]schema.Dependent)})
 	require.NoError(t, err)
 	names := make([]string, 0, len(a.Dependents))
 	for _, dep := range a.Dependents {
@@ -489,7 +489,7 @@ func TestAffectedCachesDirectDependentsAcrossPaths(t *testing.T) {
 	stacks := map[string]any{"dev": map[string]any{"components": map[string]any{"terraform": components}}}
 	index, err := buildDependencyIndexWithError(stacks)
 	require.NoError(t, err)
-	opts := &dependentsOptions{stacks: stacks, depIdx: index, directDependents: make(map[ComponentStack][]schema.Dependent)}
+	opts := &dependentsOptions{stacks: stacks, depIdx: index, directDependents: make(map[string][]schema.Dependent)}
 	a := schema.Affected{Stack: "dev", Component: "root", ComponentType: "terraform"}
 	config := &schema.AtmosConfiguration{}
 	require.NoError(t, addDependentsToAffectedItem(config, &a, opts))
@@ -511,7 +511,7 @@ func TestAffectedCachesDirectDependentsAcrossPaths(t *testing.T) {
 	}
 	// A second lookup must use the unexpanded edges saved for this inventory.
 	delete(index, "shared")
-	direct, err := describeDependentsFor(config, "shared", "dev", opts)
+	direct, err := describeDependentsFor(config, "shared", "dev", "terraform", opts)
 	require.NoError(t, err)
 	require.Len(t, direct, 2)
 	for _, dep := range direct {
@@ -663,4 +663,29 @@ func TestSpaceliftAdminCandidateOrder(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestAffectedSameNameKinds(t *testing.T) {
+	t.Parallel()
+	instance := func(tier string, kind string) map[string]any {
+		v := map[string]any{"vars": map[string]any{}, "metadata": map[string]any{"labels": map[string]any{"tier": tier}}}
+		if kind != "" {
+			v["dependencies"] = map[string]any{"components": []any{map[string]any{"name": "web", "kind": kind}}}
+		}
+		return v
+	}
+	stacks := map[string]any{"prod": map[string]any{"components": map[string]any{
+		"terraform": map[string]any{"web": instance("infra", "")},
+		"helmfile":  map[string]any{"web": instance("app", "terraform"), "child": instance("app", "helmfile")},
+	}}}
+	opts := &dependentsOptions{stacks: stacks, depIdx: buildDependencyIndex(stacks), directDependents: make(map[string][]schema.Dependent), RecordMetadata: true}
+	a := schema.Affected{Component: "web", ComponentType: "terraform", Stack: "prod"}
+	require.NoError(t, addDependentsToAffectedItem(&schema.AtmosConfiguration{}, &a, opts))
+	require.Len(t, a.Dependents, 1)
+	require.Empty(t, pruneDependentsBySelectors(a.Dependents, AffectedFilter{Labels: map[string]string{"tier": "infra"}}))
+	apps := pruneDependentsBySelectors(a.Dependents, AffectedFilter{Labels: map[string]string{"tier": "app"}})
+	require.Len(t, apps, 1)
+	require.Equal(t, "helmfile", apps[0].ComponentType)
+	require.Len(t, apps[0].Dependents, 1)
+	require.Equal(t, "child", apps[0].Dependents[0].Component)
 }

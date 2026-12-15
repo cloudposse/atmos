@@ -30,8 +30,24 @@ func TestComposeUsesResolvedSectionsAndCanonicalOwners(t *testing.T) {
 
 func TestComposeRejectsMissingAndUnsupportedFields(t *testing.T) {
 	t.Parallel()
-	_, err := materialize(map[string]any{"hooks": map[string]any{}}, nil)
+	_, err := materialize("terraform", map[string]any{"hooks": map[string]any{}}, nil)
 	require.ErrorContains(t, err, "unsupported shared component field hooks")
 	state := composition{}
 	require.ErrorContains(t, state.addInstance("entry", "terraform", "web", nil, nil), "unable to export terraform/web")
+}
+
+func TestComposeCustomKindKeepsPhysicalMetadata(t *testing.T) {
+	t.Parallel()
+	authored := map[string]any{"metadata": map[string]any{"component": "physical"}}
+	parent := map[string]any{"components": map[string]any{"custom": map[string]any{"app": authored}}}
+	resolve := func(_ string, input map[string]any) (map[string]any, error) {
+		app := input["components"].(map[string]any)["custom"].(map[string]any)["app"].(map[string]any)
+		app["component"] = "app"
+		app["component_type"] = "custom"
+		return input, nil
+	}
+	doc, err := Compose("prod", map[string]map[string]any{"parent": parent}, resolve)
+	require.NoError(t, err)
+	require.NotContains(t, authored, "component_type")
+	require.Equal(t, parent["components"], doc.Config["components"])
 }

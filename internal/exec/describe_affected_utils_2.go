@@ -633,7 +633,7 @@ type dependentsOptions struct {
 	// stacks and depIdx are resolved once by addDependentsToAffectedWithFilter and shared by every step.
 	stacks           map[string]any
 	depIdx           dependencyIndex
-	directDependents map[ComponentStack][]schema.Dependent
+	directDependents map[string][]schema.Dependent
 }
 
 // addDependentsToAffectedWithFilter is addDependentsToAffected plus the `--tags` / `--labels` selectors.
@@ -677,7 +677,7 @@ func addDependentsToAffectedWithFilter(
 		return err
 	}
 
-	opts.directDependents = make(map[ComponentStack][]schema.Dependent)
+	opts.directDependents = make(map[string][]schema.Dependent)
 	for i := 0; i < len(*affected); i++ {
 		a := &(*affected)[i]
 
@@ -722,7 +722,7 @@ func addDependentsToAffectedItem(
 	a *schema.Affected,
 	opts *dependentsOptions,
 ) error {
-	deps, err := describeDependentsFor(atmosConfig, a.Component, a.Stack, opts)
+	deps, err := describeDependentsFor(atmosConfig, a.Component, a.Stack, a.ComponentType, opts)
 	if err != nil {
 		return err
 	}
@@ -745,16 +745,17 @@ func addDependentsToAffectedItem(
 func describeDependentsFor(
 	atmosConfig *schema.AtmosConfiguration,
 	component string,
-	stack string,
+	stack, kind string,
 	opts *dependentsOptions,
 ) ([]schema.Dependent, error) {
-	key := ComponentStack{Component: component, Stack: stack}
+	key := affectedKey(component, stack, kind)
 	if deps, ok := opts.directDependents[key]; ok {
 		return slices.Clone(deps), nil
 	}
 	deps, err := ExecuteDescribeDependents(
 		atmosConfig,
 		&DescribeDependentsArgs{
+			componentType:        kind,
 			Component:            component,
 			Stack:                stack,
 			IncludeSettings:      opts.IncludeSettings,
@@ -790,7 +791,7 @@ func addDependentsToDependents(
 			continue
 		}
 
-		deps, err := describeDependentsFor(atmosConfig, d.Component, d.Stack, opts)
+		deps, err := describeDependentsFor(atmosConfig, d.Component, d.Stack, d.ComponentType, opts)
 		if err != nil {
 			return err
 		}
@@ -821,7 +822,8 @@ func addDependentsToDependents(
 // A dependent that cannot be found, or has no metadata section, keeps a nil Metadata.
 func attachDependentMetadata(dependents []schema.Dependent, stacks map[string]any) {
 	for i := range dependents {
-		componentSection, _ := findComponentSectionInCachedStacksWithType(stacks, dependents[i].Stack, dependents[i].Component)
+		d := &dependents[i]
+		componentSection, _ := lookupDependentComponent(stacks, d.Stack, d.Component, d.ComponentType)
 		if metadataSection, ok := componentSection[sectionNameMetadata].(map[string]any); ok {
 			dependents[i].Metadata = metadataSection
 		}

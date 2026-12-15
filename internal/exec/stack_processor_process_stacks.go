@@ -1477,17 +1477,8 @@ func ProcessStackConfig(
 	// Custom components don't need the same processing as built-in types - they just
 	// pass through with global vars/settings merged. This enables custom commands to
 	// access component configuration via {{ .Component.* }} templates.
-	builtInTypes := map[string]bool{
-		cfg.TerraformComponentType:      true,
-		cfg.HelmfileComponentType:       true,
-		cfg.PackerComponentType:         true,
-		cfg.AnsibleComponentType:        true,
-		cfg.KubernetesComponentType:     true,
-		cfg.HelmComponentType:           true,
-		cfg.CloudFormationComponentType: true,
-	}
 	for componentType, components := range globalComponentsSection {
-		if builtInTypes[componentType] {
+		if cfg.IsBuiltinStackKind(componentType) {
 			continue // Already processed above.
 		}
 		// Skip if filter is set and doesn't match this custom type.
