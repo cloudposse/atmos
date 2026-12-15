@@ -5,7 +5,7 @@ authors: [osterman]
 tags: [feature]
 ---
 
-Atmos stacks started with YAML manifests. Now you can also write manifests in native Atmos HCL and use `atmos stack convert` to move existing stacks between the two formats. When a stack depends on inputs you only know at runtime, you can define it in Starlark. For example, a CI job can pass a pull request number to a script that builds the preview stack in memory and plans it in the same run.
+Atmos stacks started in YAML. With [native Atmos HCL](/stacks#native-hcl-manifests) now supported too, you can use [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) to move an existing manifest in either direction without translating it by hand.
 
 <!--truncate-->
 
