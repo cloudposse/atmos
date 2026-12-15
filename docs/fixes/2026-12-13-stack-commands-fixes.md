@@ -44,8 +44,10 @@ the wrong place or format, or accept configuration that every other command reje
 - `list components --query` (`cmd/list/components.go`, `pkg/list/filter/yq_select.go`): registers `--query`/`-q`
   (`ATMOS_LIST_QUERY`) and applies it as a per-component `select(...)` filter. The list form
   `[.[] | select(...)]` is normalized to the per-row form. A query that extracts values instead of selecting
-  components fails with `ErrListQueryNotFilter` and hints; the check runs on each row's result, so it is skipped
-  when no rows are left. A syntax error wraps `ErrYqEvaluation`. Docs examples now use real row fields.
+  components fails with `ErrListQueryNotFilter` and hints: a row is kept for `true` or an object, dropped for
+  `false` or null, and any other result (a string, number or list) is that error. An object-valued extraction
+  such as `.vars` therefore keeps the row. The check runs on each row's result, so it is skipped when no rows
+  are left. A syntax error wraps `ErrYqEvaluation`. Docs examples now use real row fields.
 - `describe component --provenance --format json` (`internal/exec/describe_component_provenance_format.go`):
   rejected with `ErrProvenanceFormatUnsupported` (exit code 2) before any work; docs no longer describe a
   JSON provenance format.
@@ -54,7 +56,7 @@ the wrong place or format, or accept configuration that every other command reje
 - `validate stacks` dependency entries (`internal/exec/validate_stacks_references.go`): every non-abstract
   component's `dependencies.components` is parsed the same way the dependency graph parses it, and parse
   failures (such as differing `name` and `component`) are reported. The `name`/`component` comparison is
-  deferred when either value is still a template.
+  deferred when either value is still a template or a YAML function (for example `!env`).
 - `validate stacks` store references (`internal/exec/validate_stacks_references.go`): `!store`/`!store.get`
   naming a store missing from `stores` in `atmos.yaml` is reported (also when a `| default` is given, since
   describe fails on an undefined store regardless). Templated store names are skipped.

@@ -63,6 +63,12 @@ func TestValidateStacks_DependencyEntries(t *testing.T) {
 		require.NoError(t, validateStacksProject(t, "", manifest))
 	})
 
+	t.Run("literal name with a YAML function component is deferred", func(t *testing.T) {
+		t.Setenv("DEP_TARGET", "vpc")
+		manifest := header + "      dependencies:\n        components:\n          - name: vpc\n            component: !env DEP_TARGET\n"
+		require.NoError(t, validateStacksProject(t, "", manifest))
+	})
+
 	t.Run("literal name differing from a literal component is still rejected", func(t *testing.T) {
 		manifest := header + "      dependencies:\n        components:\n          - name: other\n            component: vpc\n"
 		require.Error(t, validateStacksProject(t, "", manifest))
@@ -165,6 +171,29 @@ func TestStoreNameFromFunction(t *testing.T) {
 			function, store := storeNameFromFunction(tt.value, true)
 			assert.Equal(t, tt.wantFunction, function)
 			assert.Equal(t, tt.wantStore, store)
+		})
+	}
+}
+
+func TestReferenceChecker_Unresolved(t *testing.T) {
+	encoded := yamlsource.Source{Tag: "!env", Argument: "DEP_TARGET"}.Encode()
+
+	tests := []struct {
+		name         string
+		plainStrings bool
+		value        string
+		want         bool
+	}{
+		{name: "literal", value: "vpc", want: false},
+		{name: "template", value: "{{ .vars.target }}", want: true},
+		{name: "encoded YAML function", value: encoded, want: true},
+		{name: "plain function string when dispatched", plainStrings: true, value: "!env DEP_TARGET", want: true},
+		{name: "plain function string when not dispatched", value: "!env DEP_TARGET", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &referenceChecker{leftDelim: "{{", plainStrings: tt.plainStrings}
+			assert.Equal(t, tt.want, c.unresolved(tt.value))
 		})
 	}
 }

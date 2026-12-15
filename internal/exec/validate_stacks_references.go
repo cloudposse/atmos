@@ -205,9 +205,9 @@ func walkStringValues(value any, visit func(string)) {
 }
 
 // deferUnresolvedNames drops a dependency entry's `name` when it or the entry's `component`
-// still holds a template expression, so the name and component aliases are compared only once
-// both are rendered. Literal names that differ from a literal `component` remain conflicts.
-// The input section is not modified.
+// is still unresolved (a template expression or a YAML function), so the name and component
+// aliases are compared only once both are resolved. Literal names that differ from a literal
+// `component` remain conflicts. The input section is not modified.
 func (c *referenceChecker) deferUnresolvedNames(depsSection map[string]any) map[string]any {
 	entries, ok := depsSection["components"].([]any)
 	if !ok {
@@ -223,8 +223,7 @@ func (c *referenceChecker) deferUnresolvedNames(depsSection map[string]any) map[
 		}
 		name, isString := entryMap["name"].(string)
 		component, _ := entryMap["component"].(string)
-		unresolved := strings.Contains(name, c.leftDelim) || strings.Contains(component, c.leftDelim)
-		if !isString || component == "" || !unresolved {
+		if !isString || component == "" || (!c.unresolved(name) && !c.unresolved(component)) {
 			continue
 		}
 		withoutName := maps.Clone(entryMap)
@@ -238,4 +237,16 @@ func (c *referenceChecker) deferUnresolvedNames(depsSection map[string]any) map[
 	result := maps.Clone(depsSection)
 	result["components"] = cloned
 	return result
+}
+
+// unresolved reports whether value is resolved only later: it holds a template expression or
+// a YAML function (an explicit tag, or a plain function string in editions that dispatch them).
+func (c *referenceChecker) unresolved(value string) bool {
+	if strings.Contains(value, c.leftDelim) {
+		return true
+	}
+	if _, ok := yamlsource.Decode(value); ok {
+		return true
+	}
+	return c.plainStrings && strings.HasPrefix(strings.TrimSpace(value), "!")
 }

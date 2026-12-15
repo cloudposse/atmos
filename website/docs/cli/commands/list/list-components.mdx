@@ -156,10 +156,13 @@ of a query is normalized for convenience:
 Each component exposes fields such as `component`, `type`, `component_type`, `stack_count`, `enabled`,
 `locked`, `tags`, `labels`, and `metadata`.
 
-**Note:** Scalar extraction queries like `.component` or `.[].component` are not supported and
-return an error. The check runs on the query result for each component, so it is skipped when no
-components are left to run the query against (for example, when other filters remove them all). Use `--columns` to choose the fields that are shown, `atmos describe component --query`
-for field extraction, or use `select(...)` to filter components.
+**Note:** A component is kept when the query returns `true` or an object (what `select(...)` returns
+for a match) and dropped when it returns `false` or nothing. Any other result, such as the string from
+`.component` or the list from `.[].component`, returns an error. Because any object keeps the component,
+a query such as `.vars` keeps every component that has `vars` rather than failing. The check runs on the
+query result for each component, so it is skipped when no components are left to run the query against
+(for example, when other filters remove them all). Use `--columns` to choose the fields that are shown,
+`atmos describe component --query` for field extraction, or use `select(...)` to filter components.
 :::
 
 ## Flags
