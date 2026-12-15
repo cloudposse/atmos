@@ -5,17 +5,15 @@ authors: [osterman]
 tags: [feature]
 ---
 
-Some stacks are easier to describe as data. Others are easier to write as code, especially when several environments share logic. That is why Atmos supports [native HCL manifests](/stacks#native-hcl-manifests) and lets you [define stacks in Starlark](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack).
+Some stacks are easier to describe as data. Others are easier to write as code, especially when several environments share logic. That is why Atmos supports [native HCL manifests](/stacks#native-hcl-manifests) and lets you [define stacks in Starlark](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack). If you already use YAML, [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) can give you a starting point in HCL. It converts one manifest at a time. It doesn’t follow imports or render `.yaml.tmpl` files. If templates generate parts of your stack, you may need to rewrite that logic by hand.
 
 <!--truncate-->
 
 import EmbedFile from '@site/src/components/EmbedFile'
 
-## The Problem
+## Convert an existing YAML stack to HCL
 
-If your stacks are already in YAML and HCL is a better fit for one of them, how do you get there without rewriting it by hand?
-
-Use [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) to write an HCL copy outside your stacks directory.
+Expand YAML aliases and merge keys first. Write the HCL file outside your stacks directory so you can review it before switching.
 
 ```shell
 atmos stack convert stacks/deploy/prod.yaml --to hcl --output prod-preview.atmos.hcl
@@ -42,13 +40,13 @@ stack {
 }
 ```
 
-Convert the HCL file back to YAML on stdout to compare it with the original.
+Convert the HCL back to YAML to compare the source with the original. This round trip doesn’t compare resolved settings.
 
 ```shell
 atmos stack convert prod-preview.atmos.hcl --to yaml
 ```
 
-The converter preserves import paths, though comments and formatting can change. When you adopt the HCL version, update your imports and discovery patterns so Atmos selects one manifest for the stack.
+Before switching, use separate checkouts. Configure imports and discovery so one checkout selects only the original YAML for this stack and the other selects only the converted HCL. Run [`atmos describe component <component> -s prod`](/cli/commands/describe/component#usage) in both with the same component and inputs. Compare the resolved settings.
 
 ## Define a computed stack in Starlark
 
