@@ -57,7 +57,7 @@ may still be active. Works with all cloud providers (AWS, Azure, GCP, etc.).`,
 
 	Example:            authLogoutUsageMarkdown,
 	Args:               cobra.MaximumNArgs(1),
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	ValidArgsFunction:  IdentityArgCompletion,
 	RunE:               executeAuthLogoutCommand,
 }

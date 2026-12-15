@@ -32,7 +32,7 @@ var profileShowCmd = &cobra.Command{
 	Long:               profileShowLongMarkdown,
 	Example:            profileShowUsageMarkdown,
 	Args:               cobra.ExactArgs(1),
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	ValidArgsFunction:  profileNameCompletion,
 	RunE:               executeProfileShowCommand,
 }

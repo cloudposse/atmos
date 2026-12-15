@@ -44,7 +44,7 @@ var authExecCmd = &cobra.Command{
   # Run aws CLI with a specific identity
   atmos auth exec --identity prod -- aws s3 ls`,
 	Args:               cobra.MinimumNArgs(0), // We validate after "--" separator.
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE:               executeAuthExecCommand,
 }
 

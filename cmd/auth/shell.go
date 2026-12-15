@@ -42,7 +42,7 @@ In this shell, you can execute commands that require cloud credentials without n
 
 Use "--" to separate Atmos flags from shell arguments that should be passed through.`,
 	Example:            authShellUsageMarkdown,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	ValidArgsFunction:  cobra.NoFileCompletions,
 	RunE:               executeAuthShellCommand,
 }
