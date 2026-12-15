@@ -205,7 +205,7 @@ func renderTemplate(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rend
 	result, err := render.New().Render(ctx, &render.Request{
 		Name:       in.name,
 		Text:       protectedSource,
-		Data:       literalsource.Restore(in.data),
+		Data:       templateData(in.data, true),
 		Funcs:      templateAtmosFuncs(tmplConfig, ctx, sources, in.manifestLoadFile),
 		LeftDelim:  effectiveDelims.Left,
 		RightDelim: effectiveDelims.Right,
@@ -664,7 +664,7 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 	rendered, err := engine.Render(scope.ctx, &render.Request{
 		Name:       pass.name,
 		Text:       protectedText,
-		Data:       literalsource.Restore(pass.data),
+		Data:       templateData(pass.data, gomplateEnabled),
 		Funcs:      FuncMap(pass.atmosConfig, pass.configAndStacksInfo, context.TODO(), scope.sources),
 		LeftDelim:  leftDelimiter,
 		RightDelim: rightDelimiter,

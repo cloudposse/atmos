@@ -22,7 +22,7 @@ var backendCmd = &cobra.Command{
 	Short:              "Generate backend configuration for a Terraform component",
 	Long:               `This command generates the backend configuration for a Terraform component using the specified stack`,
 	Args:               cobra.MaximumNArgs(1),
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var component string
 		if len(args) > 0 {

@@ -2692,7 +2692,7 @@
               "type": "null"
             }
           ],
-          "description": "Realm provides credential isolation between different repositories or customer environments.\nDifferent repositories with the same identity names will have isolated credentials.\nIf not set, defaults to a SHA256 hash of the CLI config path (first 8 characters).\nCan also be set via ATMOS_AUTH_REALM environment variable (highest precedence)."
+          "description": "Realm provides credential isolation between different repositories or customer environments.\nDifferent repositories with the same identity names will have isolated credentials.\nIf not set, pkg/config fills it with a realm derived from the CLI config path: the first 8 bytes\nof its SHA-256 as 16 lowercase hex characters (\"default\" when there is no config path), and\nrecords that in RealmSource.\nCan also be set via ATMOS_AUTH_REALM environment variable (highest precedence)."
         },
         "logs": {
           "anyOf": [

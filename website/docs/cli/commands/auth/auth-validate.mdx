@@ -57,6 +57,18 @@ types are checked. `--component` narrows the selection to that name across compo
 requires `--stack`. Abstract components are excluded. An empty selection fails; a failing identity
 or provider reports its stack, component, and component type.
 
+Validation checks, among other things, that:
+
+- Every provider and identity has a supported `kind` and the settings that kind requires.
+- Every identity that authenticates through a provider or another identity has a `via`. Only standalone
+  kinds (`aws/user`, `aws/ambient`, `aws/credential-process`, `ambient`, `oci/user` and the emulator kinds)
+  can omit it.
+- Identities that use an `aws/saml` provider directly are of kind `aws/assume-role`, because the SAML
+  provider picks the role from the assertion using that identity's `principal.assume_role`.
+- Identity chains reference existing identities and providers and contain no cycles.
+- Every integration in `auth.integrations` has a supported `kind` and the `spec` fields that kind requires
+  (for example `spec.cluster.name` and `spec.cluster.resource_group` for `azure/aks`).
+
 This is a static configuration check. It does not authenticate, run Terraform, or evaluate
 stack templates or YAML functions, including locals and native includes. Local imports and
 inheritance are merged with template rendering disabled. Remote imports are rejected without fetching. Dynamic auth values such as `principal.assume_role: '{{ .vars.role_arn }}'`

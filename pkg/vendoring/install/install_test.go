@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -127,23 +128,12 @@ func TestFilterPending_StrictListsEveryDriftedPackage(t *testing.T) {
 	assert.Contains(t, err.Error(), "b (")
 }
 
-// TestFilterPending_DryRunAndRefreshLockBypassEnforcement proves DryRun and RefreshLock still
-// short-circuit FilterPending to "return every package unfiltered" for every enforcement level,
-// including strict -- neither ever blocks or filters, matching this function's documented contract
-// that enforcement is irrelevant to a dry run or an explicit refresh.
-func TestFilterPending_DryRunAndRefreshLockBypassEnforcement(t *testing.T) {
+// TestFilterPending_RefreshLockBypassesEnforcement proves RefreshLock short-circuits FilterPending
+// to "return every package unfiltered" for every enforcement level, including strict: an explicit
+// refresh re-fetches everything, so drift never blocks it.
+func TestFilterPending_RefreshLockBypassesEnforcement(t *testing.T) {
 	for _, enforcement := range []string{LockEnforcementSilent, LockEnforcementWarn, LockEnforcementStrict} {
-		t.Run("dry-run/"+enforcement, func(t *testing.T) {
-			atmosConfig, pkg, target := newMaterializedAtmosPackage(t, "vpc")
-			require.NoError(t, os.WriteFile(filepath.Join(target, "main.tf"), []byte("modified"), 0o644))
-
-			pending, err := FilterPending(atmosConfig, []VendorPackage{pkg}, InstallOptions{DryRun: true, LockEnforcement: enforcement})
-
-			require.NoError(t, err)
-			require.Len(t, pending, 1)
-		})
-
-		t.Run("refresh-lock/"+enforcement, func(t *testing.T) {
+		t.Run(enforcement, func(t *testing.T) {
 			atmosConfig, pkg, target := newMaterializedAtmosPackage(t, "vpc")
 			require.NoError(t, os.WriteFile(filepath.Join(target, "main.tf"), []byte("modified"), 0o644))
 
@@ -151,6 +141,65 @@ func TestFilterPending_DryRunAndRefreshLockBypassEnforcement(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Len(t, pending, 1)
+			assert.Equal(t, "vpc", pending[0].Name)
 		})
 	}
+}
+
+// TestFilterPending_DryRunAppliesStrictEnforcement proves a dry run fails on drift under strict
+// enforcement exactly like a real run, while warn and silent stay quiet (a dry run fetches nothing,
+// so there is nothing for them to report). A dry run that is not blocked returns every package,
+// including unchanged ones, so it previews all of them.
+func TestFilterPending_DryRunAppliesStrictEnforcement(t *testing.T) {
+	t.Run("strict fails on drift", func(t *testing.T) {
+		atmosConfig, pkg, target := newMaterializedAtmosPackage(t, "vpc")
+		require.NoError(t, os.WriteFile(filepath.Join(target, "main.tf"), []byte("modified"), 0o644))
+
+		pending, err := FilterPending(atmosConfig, []VendorPackage{pkg}, InstallOptions{DryRun: true, LockEnforcement: LockEnforcementStrict})
+
+		require.Error(t, err)
+		require.ErrorIs(t, err, ErrLockDriftBlocked)
+		assert.Contains(t, err.Error(), "vpc")
+		assert.Nil(t, pending)
+	})
+
+	t.Run("strict without drift returns every package", func(t *testing.T) {
+		atmosConfig, pkg, _ := newMaterializedAtmosPackage(t, "vpc")
+
+		pending, err := FilterPending(atmosConfig, []VendorPackage{pkg}, InstallOptions{DryRun: true, LockEnforcement: LockEnforcementStrict})
+
+		require.NoError(t, err)
+		require.Len(t, pending, 1)
+		assert.Equal(t, "vpc", pending[0].Name)
+	})
+
+	for _, enforcement := range []string{LockEnforcementWarn, LockEnforcementSilent, ""} {
+		t.Run("drift under "+enforcement+" is not reported", func(t *testing.T) {
+			atmosConfig, pkg, target := newMaterializedAtmosPackage(t, "vpc")
+			require.NoError(t, os.WriteFile(filepath.Join(target, "main.tf"), []byte("modified"), 0o644))
+			var warnings []string
+
+			pending, err := filterPending(atmosConfig, []VendorPackage{pkg}, InstallOptions{DryRun: true, LockEnforcement: enforcement}, func(message string) {
+				warnings = append(warnings, message)
+			})
+
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			assert.Equal(t, "vpc", pending[0].Name)
+			assert.Empty(t, warnings)
+		})
+	}
+}
+
+func TestInstallBatchDryRunStrictBlocksOnDrift(t *testing.T) {
+	atmosConfig, pkg, target := newMaterializedAtmosPackage(t, "vpc")
+	require.NoError(t, os.WriteFile(filepath.Join(target, "main.tf"), []byte("modified"), 0o644))
+
+	report, err := InstallBatch(context.Background(), atmosConfig, []VendorPackage{pkg}, InstallOptions{DryRun: true, LockEnforcement: LockEnforcementStrict}, nil)
+
+	require.ErrorIs(t, err, ErrLockDriftBlocked)
+	assert.Nil(t, report)
+	contents, readErr := os.ReadFile(filepath.Join(target, "main.tf"))
+	require.NoError(t, readErr)
+	assert.Equal(t, "modified", string(contents), "a blocked dry run must not touch the target")
 }

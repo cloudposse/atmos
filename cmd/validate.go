@@ -13,7 +13,7 @@ var validateCmd = &cobra.Command{
 	Long: `Validate the current project. Without a subcommand, Atmos validates the
 configuration schema, stack manifests, EditorConfig rules, and GitHub Actions workflows.
 Use a subcommand to run one validation target, including component JSON Schema or OPA policies.`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runValidateAll(cmd)

@@ -18,7 +18,7 @@ func NewDefaultGlobCompiler() globCompiler {
 func (c *defaultGlobCompiler) Compile(pattern string) (compiledGlob, error) {
 	expandedPatterns := c.expandBraces(pattern)
 
-	var compiledGlobs []glob.Glob
+	var compiledGlobs []*glob.Pattern
 	for _, p := range expandedPatterns {
 		g, err := glob.Compile(p)
 		if err != nil {
@@ -52,7 +52,7 @@ func (c *defaultGlobCompiler) expandBraces(pattern string) []string {
 
 // defaultGlob now holds multiple compiled globs.
 type defaultGlob struct {
-	globs []glob.Glob
+	globs []*glob.Pattern
 }
 
 // Match checks if any compiled glob matches the input string.

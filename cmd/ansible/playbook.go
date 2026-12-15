@@ -26,7 +26,7 @@ Example usage:
 To see all available options, refer to https://docs.ansible.com/ansible/latest/cli/ansible-playbook.html
 `,
 	// FParseErrWhitelist allows unknown flags to pass through to ansible-playbook.
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	RunE:               runPlaybook,
 }
 

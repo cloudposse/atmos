@@ -60,8 +60,19 @@ func restoreSeams(t *testing.T) {
 	})
 }
 
+// okInitConfig is a config loader seam whose auth config has the azure/aks
+// integrations dev/aks and prod/aks and the azure/acr integration dev/acr.
 func okInitConfig(schema.ConfigAndStacksInfo, bool) (schema.AtmosConfiguration, error) {
-	return schema.AtmosConfiguration{}, nil
+	return aksTestConfig(), nil
+}
+
+// aksTestConfig returns the auth config okInitConfig serves.
+func aksTestConfig() schema.AtmosConfiguration {
+	return schema.AtmosConfiguration{Auth: schema.AuthConfig{Integrations: map[string]schema.Integration{
+		"dev/aks":  {Kind: "azure/aks", Via: &schema.IntegrationVia{Identity: "dev"}},
+		"prod/aks": {Kind: "azure/aks", Via: &schema.IntegrationVia{Identity: "prod"}},
+		"dev/acr":  {Kind: "azure/acr", Via: &schema.IntegrationVia{Identity: "dev"}},
+	}}}
 }
 
 var errBoom = errors.New("boom")
@@ -87,7 +98,7 @@ func TestExecuteAKSUpdateKubeconfigViaIntegration(t *testing.T) {
 			restoreSeams(t)
 
 			initCliConfig = func(schema.ConfigAndStacksInfo, bool) (schema.AtmosConfiguration, error) {
-				return schema.AtmosConfiguration{}, tt.initErr
+				return aksTestConfig(), tt.initErr
 			}
 			fake := &fakeAuthManager{execErr: tt.execErr}
 			newAuthManager = func(*schema.AuthConfig, types.CredentialStore, types.Validator, *schema.ConfigAndStacksInfo, string) (types.AuthManager, error) {
