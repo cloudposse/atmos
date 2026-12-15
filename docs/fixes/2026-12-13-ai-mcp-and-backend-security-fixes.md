@@ -47,7 +47,7 @@ All of these now behave as documented.
   `pkg/ai/tools/atmos/setup.go`). Tools that reach the network (vendor, version, and AWS Security Hub finding
   tools), start authentication (`atmos_auth_whoami`), or evaluate YAML functions across all stacks
   (`atmos_describe_dependents`) are also left out, as are tools that evaluate YAML functions (`get_template_context`, `describe_affected`,
-  `atmos_secret_list`) or can fetch remote JSON schemas (`atmos_validate_file`, `atmos_validate_schema`, and `atmos_validate_stacks` when `schemas.atmos.manifest` is a URL). `atmos_validate_component` is left out because it evaluates stack YAML functions such as `!exec` with no skip list. The retained stack readers (`atmos_describe_component`, `atmos_list_stacks`, `atmos_list_components`, `atmos_list_values`) load the local stack files and the import cache without evaluating templates or YAML functions, and on a cold cache can fetch remote stack imports that the repository's own stack configuration declares. Finding text cannot choose what they fetch. This is documented rather than blocked.
+  `atmos_secret_list`) or can fetch remote JSON schemas (`atmos_validate_file`, `atmos_validate_schema`, and `atmos_validate_stacks` when `schemas.atmos.manifest` is a URL). `atmos_validate_component` is left out because it evaluates stack YAML functions such as `!exec` with no skip list. The retained stack readers (`atmos_describe_component`, `atmos_list_stacks`, `atmos_list_components`, `atmos_list_values`) load the local stack files and the import cache without evaluating templates or YAML functions in stack values. Loading still renders Go templates in import paths when `templates.settings.enabled` is true, as every stack load does. On a cold cache they can fetch remote stack imports that the repository's own stack configuration declares. Finding text cannot choose what they fetch. This is documented rather than blocked.
 - Context and consent (`pkg/ai/context.go`, `cmd/ai/ask.go`, `pkg/ai/analyze/`, `pkg/config/load.go`):
   - Stack context and `--ai` analysis prompts are masked (Gitleaks patterns plus the existing redaction).
     Fixed a redaction replacement that dropped the key name. Unquoted multi-word values, HCL heredoc bodies, and
@@ -55,10 +55,15 @@ All of these now behave as documented.
     (`db_password_value`), block scalar headers with a trailing comment, and CRLF line endings.
     The whole collection under a secret key is masked (YAML lists and mappings, multiline or inline JSON
     arrays and objects), and JSON `null`, number, and boolean secret values no longer swallow the sibling
-    fields on the same line.
-  - Context is sent only when `ai.send_context` is true. With `ai.prompt_on_send`, the user is asked first, and
-    without a TTY nothing is sent and a warning is shown. With `ai.prompt_on_send` false, context is sent
-    without a TTY check. The keyword heuristic is removed.
+    fields on the same line. Brackets inside double- or single-quoted items (with `\"` and `''` escapes)
+    do not end the masked collection early. The JSON boundary applies only to JSON members (a double-quoted
+    key followed by `:`), so a YAML plain scalar such as `123}tail` is masked whole. Text inside a quoted
+    value that looks like a collection key (for example a password containing `token: [`) is not treated
+    as a key, so the whole value stays masked.
+  - `atmos ai ask` sends stack context only when `ai.send_context` is true. With `ai.prompt_on_send`, the user
+    is asked first, and without a TTY nothing is sent and a warning is shown. With `ai.prompt_on_send` false,
+    context is sent without a TTY check. The keyword heuristic is removed. `atmos ai exec --context` is an
+    explicit request for stack context: it includes the masked context without checking either setting.
   - `ATMOS_AI_SEND_CONTEXT` is bound (boolean values only).
 - Codex CLI provider (`pkg/ai/agent/codexcli/client.go`): the sandbox bypass is used only with `full_auto`;
   otherwise MCP tools run with Codex's own approval policy and an info hint explains how to opt in.

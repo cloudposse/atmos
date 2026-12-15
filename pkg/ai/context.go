@@ -256,11 +256,13 @@ var secretRedactions = []secretRedaction{
 	},
 	// Private Key Header, for a block whose END line is missing.
 	{regexp.MustCompile(`-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----`), "-----BEGIN *** PRIVATE KEY-----"},
-	// JSON null, number, and boolean values. They stop at the JSON value boundary (a comma that
-	// ends the member, or a closing bracket) so sibling fields on the same line are kept. A value
-	// with more text after it, such as the YAML scalar "123, extra words", is left to the pattern below.
+	// JSON null, number, and boolean members. Only a double-quoted key followed by a colon counts as
+	// a JSON member. The value stops at the JSON value boundary (a comma that ends the member, or a
+	// closing bracket followed by another boundary or the end of the line) so sibling fields on the
+	// same line are kept. A value with more text after it, such as the YAML scalars "123, extra words"
+	// and "123}tail", is left to the pattern below.
 	{
-		regexp.MustCompile(`(?im)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)[ \t]*[:=][ \t]*(?:null|true|false|-?[0-9][0-9.eE+-]*)([ \t]*(?:,[ \t]*(?:\r?$|")|[}\]]))`),
+		regexp.MustCompile(`(?im)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*")[ \t]*:[ \t]*(?:null|true|false|-?[0-9][0-9.eE+-]*)([ \t]*(?:,[ \t]*(?:\r?$|")|[}\]][ \t]*(?:[,}\]]|\r?$)))`),
 		`${1}: "***MASKED***"${2}`,
 	},
 	// Generic "password", "secret", "token" in YAML/JSON (key: value). The closing quote of a quoted
@@ -296,7 +298,8 @@ var secretCollectionKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|
 
 // secretBracketKey matches a key that holds a secret and opens a JSON or flow collection ([ or {).
 // The match includes any quotes around the key and ends right after the opening bracket.
-var secretBracketKey = regexp.MustCompile(`(?i)["']?[A-Za-z0-9_.-]*(?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?[ \t]*[:=][ \t\r\n]*[\[{]`)
+// Group 1 is the key.
+var secretBracketKey = regexp.MustCompile(`(?i)(["']?[A-Za-z0-9_.-]*(?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)[ \t]*[:=][ \t\r\n]*[\[{]`)
 
 // maskedValue is the replacement for a secret value.
 const maskedValue = `"***MASKED***"`
@@ -308,11 +311,10 @@ func redactBracketedCollections(text string) string {
 	var out strings.Builder
 	pos := 0
 	for {
-		loc := secretBracketKey.FindStringIndex(text[pos:])
-		if loc == nil {
+		start, open, ok := nextSecretCollection(text, pos)
+		if !ok {
 			break
 		}
-		start, open := pos+loc[0], pos+loc[1]-1
 		key := strings.TrimRight(text[start:open], " \t\r\n:=")
 		out.WriteString(text[pos:start])
 		out.WriteString(key + ": " + maskedValue)
@@ -322,17 +324,72 @@ func redactBracketedCollections(text string) string {
 	return out.String()
 }
 
+// nextSecretCollection finds the next secret key at or after pos whose value is a bracketed
+// collection. It returns the start of the key and the index of the opening bracket. Text inside a
+// quoted scalar, such as a password that contains "token: [", is not a key and is skipped, so the
+// scalar patterns can mask the whole value.
+func nextSecretCollection(text string, pos int) (start, open int, ok bool) {
+	for {
+		loc := secretBracketKey.FindStringSubmatchIndex(text[pos:])
+		if loc == nil {
+			return 0, 0, false
+		}
+		keyEnd := pos + loc[3]
+		start, open = pos+loc[0], pos+loc[1]-1
+		quoteOpen, quoteClose, inside := quotedScalarAround(text, start)
+		if !inside {
+			return start, open, true
+		}
+		// The match is the end of a quoted key that contains a space, such as "db password".
+		if quoteClose == keyEnd-1 {
+			return quoteOpen, open, true
+		}
+		pos = quoteClose + 1
+	}
+}
+
+// quotedScalarAround reports whether text[pos] lies inside a quoted scalar that opens earlier on
+// the same line, and returns the indexes of its opening and closing quotes. A quote that is not
+// closed on its line is ignored, so a stray apostrophe cannot hide the rest of the text.
+func quotedScalarAround(text string, pos int) (open, closing int, ok bool) {
+	for i := strings.LastIndexByte(text[:pos], '\n') + 1; i < pos; i++ {
+		if !opensQuotedScalar(text, i) {
+			continue
+		}
+		end := closingQuote(text, i)
+		if end == len(text) || strings.IndexByte(text[i:end], '\n') >= 0 {
+			return 0, 0, false
+		}
+		if end >= pos {
+			return i, end, true
+		}
+		i = end
+	}
+	return 0, 0, false
+}
+
+// opensQuotedScalar reports whether text[i] is a quote that starts a quoted scalar: a double or
+// single quote at the start of the text or after whitespace or one of [ { , :. A quote inside a
+// word, such as the apostrophe in "it's", is part of a plain scalar.
+func opensQuotedScalar(text string, i int) bool {
+	if text[i] != '"' && text[i] != '\'' {
+		return false
+	}
+	return i == 0 || strings.IndexByte(" \t\r\n[{,:", text[i-1]) >= 0
+}
+
 // matchingBracketEnd returns the index just past the bracket that closes the one at text[open].
-// Brackets inside double-quoted strings are ignored. It returns len(text) when nothing closes it.
+// Brackets inside double- or single-quoted scalars are ignored. It returns len(text) when nothing
+// closes it.
 func matchingBracketEnd(text string, open int) int {
 	depth := 0
 	for i := open; i < len(text); i++ {
-		switch text[i] {
-		case '"':
+		switch {
+		case opensQuotedScalar(text, i):
 			i = closingQuote(text, i)
-		case '[', '{':
+		case text[i] == '[' || text[i] == '{':
 			depth++
-		case ']', '}':
+		case text[i] == ']' || text[i] == '}':
 			depth--
 			if depth == 0 {
 				return i + 1
@@ -342,14 +399,19 @@ func matchingBracketEnd(text string, open int) int {
 	return len(text)
 }
 
-// closingQuote returns the index of the double quote that closes the string opened at text[open],
-// skipping backslash escapes. It returns len(text) when the string is not closed.
+// closingQuote returns the index of the quote that closes the scalar opened at text[open]. In a
+// double-quoted scalar a backslash escapes the next character. In a single-quoted scalar two
+// single quotes (”) stand for one quote. It returns len(text) when the scalar is not closed.
 func closingQuote(text string, open int) int {
+	quote := text[open]
 	for i := open + 1; i < len(text); i++ {
-		switch text[i] {
-		case '\\':
+		switch {
+		case quote == '"' && text[i] == '\\':
 			i++
-		case '"':
+		case text[i] != quote:
+		case quote == '\'' && i+1 < len(text) && text[i+1] == '\'':
+			i++
+		default:
 			return i
 		}
 	}
