@@ -3,6 +3,7 @@ package component
 import (
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -372,13 +373,13 @@ func findComponentMatchesWithDelims(
 // its 'component' field or, when that is not a match, its 'metadata.component' field.
 func aliasesFolder(componentConfig map[string]any, componentName string) bool {
 	// Check 'component' field for alias.
-	if comp, ok := componentConfig[ComponentKey].(string); ok && comp == componentName {
+	if comp, ok := componentConfig[ComponentKey].(string); ok && sameFolderName(comp, componentName) {
 		return true
 	}
 
 	// Check 'metadata.component' field for alias.
 	if metadata, ok := componentConfig["metadata"].(map[string]any); ok {
-		if metaComp, ok := metadata[ComponentKey].(string); ok && metaComp == componentName {
+		if metaComp, ok := metadata[ComponentKey].(string); ok && sameFolderName(metaComp, componentName) {
 			return true
 		}
 	}
@@ -453,6 +454,13 @@ func sameFolder(a, b, leftDelim string) bool {
 		return true
 	}
 	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// sameFolderName reports whether two component folder declarations name the same folder once cleaned the way
+// named execution cleans a component path: a leading "./", a trailing slash and either separator style do not
+// make two declarations differ.
+func sameFolderName(a, b string) bool {
+	return path.Clean(filepath.ToSlash(a)) == path.Clean(filepath.ToSlash(b))
 }
 
 // handleComponentMatches processes the match results and returns appropriate errors or the resolved component.

@@ -18,8 +18,9 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
   `backend.tf.json`, and it always deleted `.terraform.lock.hcl` even with `--skip-lock-file`.
 - `terraform clean` only logged a file or folder it failed to delete and still exited 0, so callers saw
   success while an artifact (for example a planfile) stayed on disk.
-- `terraform clean --everything` was parsed and passed along but never read: local state
-  (`terraform.tfstate.d`) is already part of the default deletion, after the confirmation prompt.
+- `terraform clean --everything` was parsed and passed along but never read: local state is already
+  part of the default deletion, after the confirmation prompt (the stack's workspace state for a
+  component and stack, or the whole `terraform.tfstate.d` directory when no component is given).
 - `terraform generate varfile` never passed the inherited `--dry-run` flag to varfile generation, so a dry
   run still wrote the file. Its component argument also skipped the shared path resolver, so `.` inside
   a component folder resolved to the folder name instead of the Atmos component in the stack that uses

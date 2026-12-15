@@ -1210,6 +1210,32 @@ func TestFindComponentMatches_TemplatedFolderKeepsDirectKeyMatch(t *testing.T) {
 	}
 }
 
+// TestFindComponentMatches_AliasFolderSpellings verifies that an alias matches a folder written with a
+// leading "./" or a trailing slash, the way named execution cleans those paths, for both `component` and
+// `metadata.component`, and that a genuinely different folder is still rejected.
+func TestFindComponentMatches_AliasFolderSpellings(t *testing.T) {
+	tests := []struct {
+		name   string
+		config map[string]any
+		folder string
+		want   []string
+	}{
+		{"metadata.component with ./", map[string]any{"metadata": map[string]any{"component": "./vpc"}}, "vpc", []string{"vpc-dev"}},
+		{"metadata.component with trailing slash", map[string]any{"metadata": map[string]any{"component": "vpc/"}}, "vpc", []string{"vpc-dev"}},
+		{"component with ./", map[string]any{"component": "./vpc"}, "vpc", []string{"vpc-dev"}},
+		{"nested folder with ./ and trailing slash", map[string]any{"metadata": map[string]any{"component": "./infra/vpc/"}}, "infra/vpc", []string{"vpc-dev"}},
+		{"different folder is rejected", map[string]any{"metadata": map[string]any{"component": "./other"}}, "vpc", nil},
+		{"parent folder is rejected", map[string]any{"metadata": map[string]any{"component": "../vpc"}}, "vpc", nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findComponentMatches(map[string]any{"vpc-dev": tt.config}, tt.folder)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 // TestFindComponentMatchesWithDelims_CustomDelimiters verifies that the unrendered-template check
 // honors the configured template delimiters, including a component-level override, and that a
 // plain differing folder is still rejected.

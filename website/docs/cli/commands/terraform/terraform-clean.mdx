@@ -104,7 +104,7 @@ atmos terraform clean --cache --force
 
     <dt>`--everything` <em>(deprecated)</em></dt>
     <dd>
-        Deprecated. This flag has no effect and is kept only so existing scripts keep working. The `clean` command already deletes local Terraform state (the `terraform.tfstate.d` directory) by default, after the confirmation prompt (or immediately with `--force`). Use `--dry-run` to see exactly which files will be deleted.
+        Deprecated. This flag has no effect and is kept only so existing scripts keep working. The `clean` command already deletes local Terraform state by default, after the confirmation prompt (or immediately with `--force`): for a component and stack, the state of that stack's workspaces under `terraform.tfstate.d`; when no component is given, the whole `terraform.tfstate.d` directory of every component. Use `--dry-run` to see exactly which files will be deleted.
     </dd>
 
     <dt>`--force` <em>(alias `-f`)</em> <em>(optional)</em></dt>

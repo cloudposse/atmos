@@ -103,8 +103,9 @@ func init() {
 	// Create parser with clean-specific flags using functional options.
 	cleanParser = flags.NewStandardParser(
 		// --everything is kept so existing scripts keep working, but it changes nothing: clean already
-		// deletes the local state directory (terraform.tfstate.d) by default, after confirmation.
-		flags.WithBoolFlag("everything", "", false, "Deprecated: has no effect. Local Terraform state (`terraform.tfstate.d`) is already deleted by default"),
+		// deletes local state by default, after confirmation. With a component and stack that is the
+		// stack's workspace state under terraform.tfstate.d; with no component, the whole directory.
+		flags.WithBoolFlag("everything", "", false, "Deprecated: has no effect. Local Terraform state is already deleted by default (the stack's workspace state, or all of `terraform.tfstate.d` when no component is given)"),
 		flags.WithBoolFlag("force", "f", false, "Forcefully delete Terraform state files and directories without interaction"),
 		flags.WithBoolFlag("skip-lock-file", "", false, "Skip deleting the `.terraform.lock.hcl` file"),
 		flags.WithBoolFlag("cache", "", false, "Clean Terraform plugin cache directory"),
