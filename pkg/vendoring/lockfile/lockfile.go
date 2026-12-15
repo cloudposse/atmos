@@ -870,6 +870,9 @@ func cleanSelectedUnlocked(config *schema.AtmosConfiguration, components []strin
 		return nil, err
 	}
 	report := &CleanReport{}
+	if err := RequireSelectedArtifacts(lock, components); err != nil {
+		return nil, err
+	}
 	selected, remainingOwners, err := selectCleanArtifacts(config, lock, components)
 	if err != nil {
 		return nil, err
