@@ -35,12 +35,26 @@ test('accepts successful shards across partial reruns and ignores unrelated jobs
 
 test('waits for eventually consistent conclusions, with a bounded timeout', async () => {
   const pending = [job(1), job(2, { status: 'in_progress', conclusion: null })];
-  const eventual = fixture([pending, [job(1), job(2)]]);
+  const completedWithoutConclusion = [job(1), job(2, { conclusion: null })];
+  const eventual = fixture([pending, completedWithoutConclusion, [job(1), job(2)]]);
   await checkShards(eventual.api, options, polling);
-  assert.deepEqual(eventual.waits, [15]);
-  const stuck = fixture([pending]);
+  assert.deepEqual(eventual.waits, [15, 15]);
+  const stuck = fixture([completedWithoutConclusion]);
   await assert.rejects(checkShards(stuck.api, options, polling), /never settled/);
   assert.deepEqual(stuck.waits, [15, 15]);
+});
+
+test('reports every failed shard without including successful shards', async () => {
+  const jobs = ['success', 'failure', 'cancelled'].map((conclusion, index) => ({
+    name: `Acceptance Tests (macos, shard ${index + 1}/3)`,
+    status: 'completed',
+    conclusion,
+  }));
+  const { api, waits } = fixture([jobs]);
+  await assert.rejects(checkShards(api, { ...options, count: 3 }, polling), {
+    message: 'Acceptance shards did not succeed: Acceptance Tests (macos, shard 2/3): failure, Acceptance Tests (macos, shard 3/3): cancelled',
+  });
+  assert.deepEqual(waits, []);
 });
 
 test('waits for missing shards and fails closed if they never appear', async () => {

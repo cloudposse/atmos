@@ -34,7 +34,6 @@ Mage CI job owns their coverage and race instrumentation. Run their full tests w
 | `acceptance:run` | `<modeValue> <targetValue>` | Run one acceptance-test shard selected by `ATMOS_TEST_SHARD` and `ATMOS_TEST_SHARD_COUNT`. |
 | `acceptance:verify` | `<targetValue> <shardCount> [-binaryDir=<string>]` | Verify that the acceptance workflow matrix and package assignments are complete and unique. The binary directory defaults to `build`. |
 | `build:binary` | `<target> <version>` | Build Atmos for `default`, `linux`, `windows`, `macos`, or `macos-intel` and stamp the version and Git commit. Empty values default to `default` and `test`. |
-| `ci:checkshardresults` | `<repo> <runID> <runAttempt> <check>` | Wait for all acceptance shards behind a required check and fail unless all succeed. |
 | `ci:classifyinfrafailures` | `<repo> <runID> <runAttempt>` | Classify unsuccessful GitHub Actions jobs as infrastructure failures or real failures. |
 | `ci:reruninfrafailures` | `<repo> <runID> <event> <headSHA> <prNumbers>` | Rerun failed or cancelled jobs after verifying that a pull request run is still current. |
 | `ci:vulncheck` | `<output>` | Scan every package with the installed `govulncheck` and write a SARIF report to `output`. Exact duplicate stacks, which GitHub code scanning rejects, are removed; a failed scan or malformed output fails the target and leaves an existing report untouched. |
@@ -62,7 +61,7 @@ GitHub Actions variables continue to work normally.
 | `ATMOS_TEST_SHARD`, `ATMOS_TEST_SHARD_COUNT` | `acceptance:run` | Select the one-based acceptance shard and total shard count. `TEST_SHARD_COUNT` is the count fallback. |
 | `TEST`, `TESTARGS` | `coverage:collect`, `test:race` | Override the package list and additional `go test` arguments. |
 | `COVERAGE_DIR`, `COVERAGE_DATA_OUT`, `COVERAGE_OUT`, `COVERAGE_SHARDS_DIR`, `GO_TEST_TIMEOUT` | `coverage:*` | Override coverage input, intermediate, output, and timeout paths. |
-| `TEST_SHARD_COUNT` | `coverage:mergeshards`, `ci:checkshardresults` | Set the expected acceptance-shard count. |
+| `TEST_SHARD_COUNT` | `coverage:mergeshards` | Set the expected acceptance-shard count. |
 | `ATMOS_BUILD_NO_CACHE` | `build:binary` | Set to `true` to force package recompilation without deleting the shared Go cache. |
 | `ATMOS_BUILD_OUTPUT` | `build:binary` | Write the binary to this path instead of `build/atmos`. A relative path resolves against the repository root. |
 | `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY` | `ci:*`, `test:racematrix` | Write structured workflow outputs and summaries. |

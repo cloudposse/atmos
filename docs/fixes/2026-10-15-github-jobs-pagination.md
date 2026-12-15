@@ -25,8 +25,11 @@ The earlier macOS shard timeout occurred during Go setup, before tests. Its targ
 - `GOTOOLCHAIN=go1.26.9 go test -race ./internal/ci/rerun ./internal/ci/acceptance` passed.
 - `GOTOOLCHAIN=go1.26.9 go test -tags mage ./magefiles/ci` passed, including rerun classification and result checks.
 - `GOTOOLCHAIN=go1.26.9 go build ./...` passed.
-- The patched `ci:checkShardResults` Mage target passed against the live Linux, macOS, and Windows results for the affected run and attempt.
+- The then-current acceptance result verifier passed against the live Linux, macOS, and Windows results for the affected run and attempt.
 - All applicable pre-commit checks passed.
+
+The current acceptance aggregates use the JavaScript `check-shards` action. The shared Go
+job reader remains in use for rerun classification.
 
 ## Follow-ups
 
