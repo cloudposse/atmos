@@ -239,7 +239,7 @@ func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (execCtx *authE
 
 	execCtx.envList = envList
 	if execCtx.credentialDir != "" {
-		execCtx.envList = envpkg.UpdateEnvVar(envList, auth.AuthExecAWSFilesBasePathEnv, execCtx.credentialDir)
+		execCtx.envList = envpkg.UpdateEnvVar(envList, auth.AuthExecCredentialFilesBasePathEnv, execCtx.credentialDir)
 	}
 	return execCtx, nil
 }

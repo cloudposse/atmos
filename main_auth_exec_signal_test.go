@@ -27,7 +27,7 @@ const (
 	authExecSignalDirEnv    = "_ATMOS_AUTH_EXEC_SIGNAL_DIR"
 	authExecSignalExitEnv   = "_ATMOS_AUTH_EXEC_SIGNAL_EXIT"
 	authExecSignalIgnoreEnv = "_ATMOS_AUTH_EXEC_SIGNAL_IGNORE"
-	authExecSignalScopeEnv  = "_ATMOS_AUTH_EXEC_AWS_FILES_BASE_PATH"
+	authExecSignalScopeEnv  = "_ATMOS_AUTH_EXEC_CREDENTIAL_FILES_BASE_PATH"
 	authExecSignalWait      = 20 * time.Second
 )
 

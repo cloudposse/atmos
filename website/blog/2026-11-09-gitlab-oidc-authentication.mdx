@@ -19,6 +19,8 @@ The new `gitlab/oidc` provider reads the job's ID token from an environment vari
 
 An [`aws/assume-role` identity](/cli/configuration/auth/identities#assume-role) exchanges the token for temporary AWS credentials through `AssumeRoleWithWebIdentity`. Existing [identity chains](/cli/configuration/auth/identities#identity-chaining) can then assume additional roles, including roles in other AWS accounts.
 
+The provider returns a cloud-neutral OIDC token, but the current integration supports AWS identities only. GitLab-to-Azure and GitLab-to-GCP federation are not supported yet, and temporary file cleanup currently covers AWS credential and config files.
+
 Configuration validation does not require a live job token. Authentication fails with a clear error if the configured environment variable is missing or empty.
 
 Atmos does not cache the GitLab token or derived AWS credentials in the keyring or the process-level credential cache. Each authentication through an `aws/assume-role` identity reads the current job token and exchanges it with AWS STS through the identity chain. AWS credentials are written to Atmos-managed credential files for external tools.

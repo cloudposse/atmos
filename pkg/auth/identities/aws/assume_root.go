@@ -84,8 +84,8 @@ func (i *assumeRootIdentity) SetRealm(realm string) {
 	i.realm = realm
 }
 
-// SetAWSFilesBasePath configures invocation-owned AWS file storage.
-func (i *assumeRootIdentity) SetAWSFilesBasePath(basePath string) {
+// SetCredentialFilesBasePath configures invocation-owned AWS file storage.
+func (i *assumeRootIdentity) SetCredentialFilesBasePath(basePath string) {
 	i.fileBasePath = basePath
 }
 

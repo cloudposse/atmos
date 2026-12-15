@@ -33,7 +33,7 @@ func TestAWSIdentityInvocationFiles(t *testing.T) {
 			require.NoError(t, err)
 			id.SetRealm("test-realm")
 			base := t.TempDir()
-			id.(interface{ SetAWSFilesBasePath(string) }).SetAWSFilesBasePath(base)
+			id.(types.CredentialFilesIdentity).SetCredentialFilesBasePath(base)
 			ctx := context.Background()
 			authContext := &schema.AuthContext{}
 			creds := &types.AWSCredentials{

@@ -82,7 +82,7 @@ func TestAuthLoginGitLabCredentialCleanup(t *testing.T) {
 			}
 			if tc.inherited {
 				parentDirectory := t.TempDir()
-				t.Setenv(auth.AuthExecAWSFilesBasePathEnv, parentDirectory)
+				t.Setenv(auth.AuthExecCredentialFilesBasePathEnv, parentDirectory)
 				sentinel := filepath.Join(parentDirectory, "parent-invocation")
 				require.NoError(t, os.WriteFile(sentinel, []byte("preserve"), 0o600))
 				t.Cleanup(func() { assert.FileExists(t, sentinel) })

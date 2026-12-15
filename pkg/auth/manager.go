@@ -108,8 +108,8 @@ type manager struct {
 	// authentication fail.
 	integrationFailures   []error
 	integrationFailuresMu sync.Mutex
-	// awsFilesBasePath is inherited by nested Atmos commands during GitLab auth exec.
-	awsFilesBasePath string
+	// credentialFilesBasePath is inherited by nested Atmos commands during auth exec.
+	credentialFilesBasePath string
 }
 
 // resolveIdentityName performs case-insensitive identity name lookup.
@@ -180,20 +180,20 @@ func NewAuthManager(
 
 	// Use a local binding so invocation state never leaks into global configuration.
 	inheritedFileConfig := viper.New()
-	if err := inheritedFileConfig.BindEnv(AuthExecAWSFilesBasePathEnv); err != nil {
+	if err := inheritedFileConfig.BindEnv(AuthExecCredentialFilesBasePathEnv); err != nil {
 		return nil, fmt.Errorf("%w: %w", errUtils.ErrInvalidAuthConfig, err)
 	}
 
 	m := &manager{
-		config:           config,
-		providers:        make(map[string]types.Provider),
-		identities:       make(map[string]types.Identity),
-		credentialStore:  credentialStore,
-		validator:        validator,
-		stackInfo:        stackInfo,
-		cliConfigPath:    cliConfigPath,
-		realm:            realmInfo,
-		awsFilesBasePath: inheritedFileConfig.GetString(AuthExecAWSFilesBasePathEnv),
+		config:                  config,
+		providers:               make(map[string]types.Provider),
+		identities:              make(map[string]types.Identity),
+		credentialStore:         credentialStore,
+		validator:               validator,
+		stackInfo:               stackInfo,
+		cliConfigPath:           cliConfigPath,
+		realm:                   realmInfo,
+		credentialFilesBasePath: inheritedFileConfig.GetString(AuthExecCredentialFilesBasePathEnv),
 	}
 
 	// Initialize providers.
@@ -239,7 +239,7 @@ func NewAuthManager(
 		}
 	}
 
-	m.configureScopedAWSFiles()
+	m.configureScopedCredentialFiles()
 	return m, nil
 }
 
@@ -399,7 +399,7 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 	// if authentication fails.
 	// Invocation-owned files do not replace shared storage, so leave legacy profiles intact.
 	if m.operationScope == nil {
-		if !m.usesScopedAWSFiles(identityName) {
+		if !m.usesScopedCredentialFiles(identityName) {
 			m.deleteLegacyCredentialFiles()
 		}
 		for _, step := range m.chain {

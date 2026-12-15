@@ -2,57 +2,57 @@ package auth
 
 import "github.com/cloudposse/atmos/pkg/auth/types"
 
-// AuthExecAWSFilesBasePathEnv is an internal marker passed to child processes so
-// nested Atmos helpers share their GitLab auth exec invocation's AWS file storage.
-const AuthExecAWSFilesBasePathEnv = "_ATMOS_AUTH_EXEC_AWS_FILES_BASE_PATH"
+// AuthExecCredentialFilesBasePathEnv is an internal marker passed to child processes so
+// nested Atmos helpers share their auth exec invocation's credential file storage.
+const AuthExecCredentialFilesBasePathEnv = "_ATMOS_AUTH_EXEC_CREDENTIAL_FILES_BASE_PATH"
 
 // ManagerOption configures an authentication manager for a single invocation.
 type ManagerOption func(*manager)
 
-// WithAWSFilesBasePath scopes GitLab-backed AWS files to an invocation-owned directory.
+// WithCredentialFilesBasePath scopes credential files of capable identities with ambient
+// providers to an invocation-owned directory. Each identity owns its file format and layout.
 // The caller owns cleanup. Explicit options override the scope inherited from the environment.
-func WithAWSFilesBasePath(basePath string) ManagerOption {
+func WithCredentialFilesBasePath(basePath string) ManagerOption {
 	return func(m *manager) {
-		m.awsFilesBasePath = basePath
+		m.credentialFilesBasePath = basePath
 	}
 }
 
-// awsFilesBasePathReceiver keeps runtime file configuration out of the general identity interface.
-type awsFilesBasePathReceiver interface {
-	SetAWSFilesBasePath(string)
-}
-
-// usesScopedAWSFiles reports whether an identity belongs to a GitLab chain with invocation-owned AWS storage.
-func (m *manager) usesScopedAWSFiles(identityName string) bool {
-	if m.awsFilesBasePath == "" {
+// usesScopedCredentialFiles reports whether an identity supports invocation-owned files
+// and its root provider resolves credentials from the environment.
+func (m *manager) usesScopedCredentialFiles(identityName string) bool {
+	if m.credentialFilesBasePath == "" {
+		return false
+	}
+	if _, ok := m.identities[identityName].(types.CredentialFilesIdentity); !ok {
 		return false
 	}
 	provider := m.providers[m.resolveProviderForIdentity(identityName)]
-	return provider != nil && provider.Kind() == types.ProviderKindGitLabOIDC
+	return types.ProviderIsAmbient(provider)
 }
 
-// applyManagerOptions configures a newly constructed manager and propagates its final file scope to AWS
-// identities.
+// applyManagerOptions configures a newly constructed manager and propagates its final file scope to
+// identities that support invocation-owned storage.
 func applyManagerOptions(authManager types.AuthManager, options ...ManagerOption) types.AuthManager {
 	// These options are only applied to managers constructed by NewAuthManager.
 	m := authManager.(*manager)
 	for _, option := range options {
 		option(m)
 	}
-	m.configureScopedAWSFiles()
+	m.configureScopedCredentialFiles()
 	return m
 }
 
-// configureScopedAWSFiles applies invocation-owned paths to GitLab identities and preserves shared storage
-// for other providers.
-func (m *manager) configureScopedAWSFiles() {
+// configureScopedCredentialFiles delegates invocation-owned storage to capable identities
+// with ambient providers, preserving shared storage otherwise.
+func (m *manager) configureScopedCredentialFiles() {
 	for name, identity := range m.identities {
-		if receiver, ok := identity.(awsFilesBasePathReceiver); ok {
+		if receiver, ok := identity.(types.CredentialFilesIdentity); ok {
 			basePath := ""
-			if m.usesScopedAWSFiles(name) {
-				basePath = m.awsFilesBasePath
+			if m.usesScopedCredentialFiles(name) {
+				basePath = m.credentialFilesBasePath
 			}
-			receiver.SetAWSFilesBasePath(basePath)
+			receiver.SetCredentialFilesBasePath(basePath)
 		}
 	}
 }

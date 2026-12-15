@@ -331,8 +331,8 @@ func (i *assumeRoleIdentity) toAWSCredentialsFromWebIdentity(result *sts.AssumeR
 	}, nil
 }
 
-// SetAWSFilesBasePath configures invocation-owned AWS file storage.
-func (i *assumeRoleIdentity) SetAWSFilesBasePath(basePath string) {
+// SetCredentialFilesBasePath configures invocation-owned AWS file storage.
+func (i *assumeRoleIdentity) SetCredentialFilesBasePath(basePath string) {
 	i.fileBasePath = basePath
 }
 

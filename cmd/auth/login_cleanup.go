@@ -58,7 +58,7 @@ func (m *loginAuthManager) Authenticate(ctx context.Context, identityName string
 	}()
 
 	scoped, err := auth.NewDefaultManagerWithOptions(&m.config.Auth, m.config.CliConfigPath,
-		auth.WithAWSFilesBasePath(directory))
+		auth.WithCredentialFilesBasePath(directory))
 	if err != nil {
 		return nil, err
 	}

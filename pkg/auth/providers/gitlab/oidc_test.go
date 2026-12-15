@@ -100,7 +100,7 @@ func TestOIDCProvider_Authenticate(t *testing.T) {
 			if tc.want == "" {
 				require.ErrorIs(t, err, errUtils.ErrAuthenticationFailed)
 				assert.Equal(t, []string{fmt.Sprintf("GitLab OIDC token environment variable %q is missing or empty", envVar)}, errUtils.AllDetails(err))
-				assert.Equal(t, []string{fmt.Sprintf("Configure id_tokens.%s.aud in .gitlab-ci.yml to match the AWS IAM OIDC provider audience", envVar)}, errUtils.AllHints(err))
+				assert.Equal(t, []string{fmt.Sprintf("Configure id_tokens.%s in .gitlab-ci.yml with the audience your identity expects", envVar)}, errUtils.AllHints(err))
 				assert.Nil(t, creds)
 				return
 			}

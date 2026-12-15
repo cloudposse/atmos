@@ -208,6 +208,12 @@ auth:
 Use this provider with an [`aws/assume-role` identity](/cli/configuration/auth/identities).
 For job token and AWS trust configuration, follow [GitLab's AWS OIDC guide](https://docs.gitlab.com/ci/cloud_services/aws/).
 
+:::note Supported cloud identities
+The provider reads a cloud-neutral OIDC token. Currently, only AWS identities exchange that
+token for cloud credentials; GitLab-to-Azure and GitLab-to-GCP federation are not supported.
+The temporary file cleanup described below currently covers AWS credential and config files.
+:::
+
 :::info Credential persistence
 Atmos never caches the token or derived AWS credentials in the keyring or the process-level
 credential cache. Each authentication through an `aws/assume-role` identity reads the current

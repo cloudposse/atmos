@@ -52,7 +52,7 @@ func prepareGitLabAuthExec(execCtx *authExecContext, config *schema.AtmosConfigu
 		return fmt.Errorf("failed to create GitLab OIDC credential directory: %w", err)
 	}
 	execCtx.authManager, err = auth.NewDefaultManagerWithOptions(&config.Auth, config.CliConfigPath,
-		auth.WithAWSFilesBasePath(execCtx.credentialDir))
+		auth.WithCredentialFilesBasePath(execCtx.credentialDir))
 	return err
 }
 

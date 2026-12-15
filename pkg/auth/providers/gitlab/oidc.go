@@ -78,7 +78,7 @@ func (p *oidcProvider) Authenticate(_ context.Context) (types.ICredentials, erro
 	if token == "" {
 		return nil, errUtils.Build(errUtils.ErrAuthenticationFailed).
 			WithExplanationf("GitLab OIDC token environment variable %q is missing or empty", envVar).
-			WithHintf("Configure id_tokens.%s.aud in .gitlab-ci.yml to match the AWS IAM OIDC provider audience", envVar).
+			WithHintf("Configure id_tokens.%s in .gitlab-ci.yml with the audience your identity expects", envVar).
 			Err()
 	}
 	return &types.OIDCCredentials{Token: token, Provider: "gitlab"}, nil
