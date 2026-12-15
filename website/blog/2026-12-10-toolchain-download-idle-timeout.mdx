@@ -4,29 +4,21 @@ title: "Large tool downloads can finish on slow connections"
 authors: [osterman]
 tags: [enhancement, dx]
 ---
-Installing a large binary could mean downloading the same bytes several times. If a toolchain
-release download took more than 30 seconds, Atmos discarded the partial file and started over,
-even on a steady connection. In Atmos 1.236.0, the download can take as long as it needs while
-data keeps arriving.
+
+We thought we’d fixed slow downloads when we changed how Atmos downloads development builds. Tagged releases still had a 30-second deadline, so Atmos could discard a partial download and start over even while data kept arriving. In Atmos 1.236.0, release downloads use an [idle timeout](/cli/configuration/toolchain#download-idle-timeout) too. A steady transfer can take as long as it needs.
 
 <!--truncate-->
 
-## The Problem
+## How long Atmos waits
 
-We thought we had fixed this when we switched Atmos development builds to an idle timeout.
-That change covered downloads selected by pull request, branch, or commit. Installing a tagged
-release took a different path that still capped the entire transfer at 30 seconds.
-
-## The Fix
-
-Release downloads now use an idle timeout too. Each time Atmos receives data, the timer starts
-again. By default, a release download can go **30 seconds** without receiving data before Atmos
-closes the request and retries. Development builds keep their **five-minute** idle timeout.
+Each time Atmos receives data, the timer starts again. By default, Atmos retries a release
+download after **30 seconds** without data. Development builds selected by pull request,
+branch or commit default to **five minutes**. An explicit timeout replaces both defaults.
 
 ## How to Use It
 
 The default works for slow, steady transfers. If your connection also pauses for long stretches,
-you can allow a longer gap in `atmos.yaml`.
+set the idle timeout in `atmos.yaml`. This example sets it to 45 seconds for both releases and development builds.
 
 ```yaml
 toolchain:

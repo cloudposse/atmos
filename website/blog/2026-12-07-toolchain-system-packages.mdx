@@ -5,7 +5,7 @@ authors: [osterman]
 tags: [feature]
 ---
 
-When we introduced the Atmos toolchain, we chose to install tools in a directory managed by Atmos. That gave each project control over which version it ran. But sometimes all your build needs is a library that Homebrew or apt already manages. You can now list that dependency alongside your pinned tools in `.tool-versions`. Atmos asks the local package manager to install it if it’s missing.
+We designed the Atmos toolchain to install pinned tools in a directory it manages. That left out dependencies like library headers, whose package names and installation commands vary by operating system. We added [system packages](/cli/commands/toolchain/packages) so you can declare both kinds of dependencies in one `.tool-versions` file and let Atmos install only what’s missing.
 
 <!--truncate-->
 

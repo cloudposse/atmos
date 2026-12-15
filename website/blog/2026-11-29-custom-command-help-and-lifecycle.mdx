@@ -1,16 +1,21 @@
 ---
 slug: custom-command-help-and-lifecycle
-title: "Help your team discover and use your custom Atmos commands"
+title: "Introduce and retire custom Atmos commands without breaking scripts"
 authors: [osterman]
 tags: [feature, dx]
 ---
-When you give your team a custom Atmos command, you can put the instructions right where people look for them. A teammate can open `--help`, copy a working example, and see whether a command is still experimental. When you replace a command, you can point people to its successor while their existing scripts keep running.
+
+As more team workflows move into [custom Atmos commands](/cli/configuration/commands/command), those commands become a shared interface for people and CI. We extended the lifecycle controls we use for built-in commands so you can [mark a command experimental](/cli/configuration/commands/command#experimental-commands) or [deprecate it](/cli/configuration/commands/command#deprecated-commands) and point people to its replacement while existing scripts keep running.
 
 <!--truncate-->
 
-## Give each command a useful help page
+## The Problem
 
-Use the one-line summary to help someone choose a command from `atmos --help`. Once they’ve chosen it, the command’s own help page can explain when to use it and show an invocation they can adapt. As the command evolves, you can use the same experimental and deprecation notices your team sees on built-in Atmos commands.
+A new command may still change, while an older one may need to stay available for months. Built-in Atmos commands already signaled those stages. Custom commands had just one description for both the command listing and the help page. Removing an old command broke every script that still called it.
+
+## The Fix
+
+Mark a command experimental while its interface is taking shape. When you retire it, use the deprecation message to explain how to migrate. You can put [instructions and examples](/cli/configuration/commands/command#help-text-and-examples) in the replacement’s help page and keep its listing short.
 
 - [`long_description`](/cli/configuration/commands/command#help-text-and-examples) is the body of
   `atmos <command> --help`, so `description` can stay a one-line summary.
@@ -82,7 +87,13 @@ commands:
 ```
 
 Now `atmos --help` lists `deploy [EXPERIMENTAL]` with its one-line summary, and `atmos deploy --help` shows the
-longer description and both examples. Running the old command still works and tells people where to go:
+longer description and both examples.
+
+Examples in `--help` also help coding agents use your team’s commands. An agent can run
+`atmos deploy --help` and see `atmos deploy vpc -s plat-ue2-dev`. That example shows the agent
+where to put the component name and which flag selects the stack.
+
+Running the old command still works and tells people where to go:
 
 ```shell
 $ atmos apply-component vpc -s plat-ue2-dev

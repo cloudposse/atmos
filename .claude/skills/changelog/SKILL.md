@@ -1,6 +1,6 @@
 ---
 name: changelog
-description: "Blog post authoring for Atmos: MDX template, frontmatter, website/blog/tags.yml and authors.yml rules, problem-first framing, backtick-opening ban, optional cast embeds, and no-Go-internals leakage. Invoke when writing, editing, or reviewing a website/blog/*.mdx changelog post."
+description: "Blog post authoring for Atmos: MDX template, frontmatter, website/blog/tags.yml and authors.yml rules, evidence-based motivation, reader benefit, flexible headings, first-use links, backtick-opening ban, optional cast embeds, and no-Go-internals leakage. Invoke when writing, editing, or reviewing a website/blog/*.mdx changelog post."
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
   version: "1.0.0"
@@ -34,21 +34,19 @@ title: "Clear Title"
 authors: [username]
 tags: [feature]
 ---
-Open on the PAIN the reader already feels — the broken/tedious/confusing thing they live with
-today — then name the change as the relief.
+Explain why we made the change, what readers can do now and why it matters.
+Link the first useful mention to usage instructions.
+
 <!--truncate-->
-## The Problem
-...
-## The Fix
-...
-## How to Use It
-...
-## Get Involved
+
+## A heading that describes the task
+
+Show how to use the change and explain relevant limits. Add examples or other sections as needed.
 ```
 
 - `.mdx`, YAML frontmatter, `<!--truncate-->` immediately after the intro paragraph(s) — that's what shows in
   the blog feed.
-- Never open the body with `## What Changed` — lead with the problem (see Rule 1).
+- Choose headings that fit the change. The template illustrates one possible structure.
 
 ## Tags — read `website/blog/tags.yml`, never invent one
 
@@ -63,48 +61,27 @@ a generic `atmos` author appears on only a small minority of posts and is a patt
 **If the contributor isn't in `authors.yml` yet, add them in the same PR** before referencing their username
 in frontmatter.
 
-## Rule 1 — Problem-first framing (not feature-first)
+## Rule 1 — Explain why we made the change
 
-The intro (the text above `<!--truncate-->`) must open on the reader's pain, not on what Atmos now does.
-Don't make the post self-referential ("Atmos doesn't support X, so we added it") — describe the general
-problem or technique first, the way someone outside the project would recognize it, then bring in the fix.
+Before writing, check maintainer feedback, the originating PR, linked issues and commits. Verify
+behavior and scope against the implementation, tests or examples. If the reason is unclear, ask.
+A useful side effect alone doesn't establish what motivated the work.
 
-- **Violation** — `2026-07-02-atmos-builds-atmos.mdx` opens: "Atmos now builds itself through a first-class
-  Atmos command:" — self-referential and feature-first.
-- **Violation** — `2026-06-28-list-dependencies.mdx` opens: "The new `atmos list dependencies` command
-  renders..." — feature-first (and also a Rule 2 violation, see below).
-- **Correct** — `2026-06-29-ci-log-groups.mdx` opens: "A workflow fails in CI. You open the run and you're
-  staring at two thousand lines of undifferentiated output..." — pain first, product named later.
-- **Correct** — `2026-07-09-vendor-diff-and-update.mdx` opens: "Bumping a vendored component to a newer
-  version has always meant guessing."
-- **Correct pattern for a hypothetical vendoring feature**, illustrating the same principle: don't write
-  "Atmos doesn't support vendoring, so we added it." Instead: "Projects depend on lots of external artifacts.
-  Vendoring is a common technique to bring those into the repo so changes to dependencies aren't opaque. It's
-  also supportive of immutable infrastructure." — name the general problem/technique, then the fix.
+Above `<!--truncate-->`, lead with the real reason we acted. Explain what readers can now do
+and why that matters to them. A compatibility gap, a regression or a deliberate design choice
+can be the whole reason. Avoid invented personas, scenarios and generic claims about reader pain.
+Put concrete use cases after the motivation and keep the scope accurate.
 
-Structure the body `## The Problem` / `## The Fix` / `## How to Use It` / `## Get Involved`.
+For example, “Teams were tired of maintaining a second project inventory” invents a motivation.
+The maintainer explained that the generator had fallen behind newer Atlantis releases. Write:
 
-### Rule 1a — Open on the real reason, at the scope it actually applies to
+> We updated the Atmos generator because it no longer worked with newer Atlantis releases.
+> Run [`atmos atlantis generate repo-config`](/cli/commands/atlantis/generate-repo-config)
+> to generate projects from your stacks. The default workflow calls Atmos to apply the exact
+> plan reviewed in Atlantis.
 
-Find the actual motivating reason for the change (PR description, linked issue, commit messages) before
-writing the intro, and open on *that* — not a plausible-sounding scenario constructed to fit it, and not
-narrowed to the one path you happened to notice it through when the real gap is broader. Both are the same
-mistake: substituting a specific, contrived framing for the real, general one.
-
-- **Correct** — `2026-07-13-atmos-stack-schema-command.mdx`: "Editors, CI pipelines, and offline
-  environments that want to validate stack manifests locally have had one option: fetch the JSON Schema
-  from `atmos.tools`... and hope it matches." A real, checkable limitation, not an anecdote.
-- **Violation (invented)** — `2026-08-06-toolchain-lockfile-default.mdx` opened with a fabricated "a
-  teammate's laptop and CI don't quite match" vignette, when the real reason (stated correctly two
-  paragraphs later) was simpler: the fix already existed but was undocumented, so nobody enabled it.
-- **Violation (over-narrowed)** — `2026-08-05-taskfile-convergence.mdx` opens "If you've ever tried to move
-  a `Taskfile.yml` over to Atmos, you've hit the gap..." — framing a general task-runner deficiency (no
-  dependency ordering, no incremental builds — table-stakes features nearly every task runner has) as if it
-  only matters to people migrating from one specific competitor. The real problem, stated correctly under
-  `## The Problem`, is category-general: Atmos was missing it as a task runner, full stop.
-
-If you can't find the real reason, ask rather than invent one — and state it at the scope it actually
-applies to.
+Use the body for instructions, examples and limitations. Choose descriptive headings as needed.
+A short fix may need only a paragraph. No particular heading or sequence is required.
 
 ## Rule 2 — Never open prose with a backtick
 
@@ -173,13 +150,12 @@ For retired functionality, link applicable migration or deprecation guidance wit
 
 ## Pre-publish checklist
 
-- [ ] Intro opens on the problem, not the feature, and doesn't open with a backtick
-- [ ] The opening problem is the real, specific reason this change happened (checked against the PR
-      description/issue/commits) — not a generic scenario invented to justify it
-- [ ] Body follows Problem → Fix → How to Use It → Get Involved (no `## What Changed` opener)
+- [ ] The intro explains the verified motivation, what readers can do and why it matters
+- [ ] Examples follow the rationale, with no invented backstory or unsupported scope
+- [ ] Headings suit the content and prose opens with words, not backticks
 - [ ] Tag(s) exist in `website/blog/tags.yml`
 - [ ] Author exists in `website/blog/authors.yml` (added in this PR if new)
-- [ ] Feature terms link to verified usage documentation, including relevant section anchors
+- [ ] First useful mentions retain accurate usage links. Check routes and anchors in the rendered site
 - [ ] No Go package paths / internal file layout mentioned
 - [ ] Cast embedded if a relevant recording exists (optional otherwise)
 - [ ] `cd website && npm run build` succeeds

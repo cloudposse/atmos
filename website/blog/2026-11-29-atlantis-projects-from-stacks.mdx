@@ -7,7 +7,7 @@ cast: "/casts/examples/demo-atlantis/repo-config.cast"
 castTitle: "Atlantis calls Atmos to plan and apply"
 ---
 
-Atmos has had an Atlantis config generator for years. We revisited it because a working Atmos repo already tells you which components run in each stack and how to plan and apply them. You can now run `atmos atlantis generate repo-config` to turn those stack definitions into Atlantis projects, complete with the commands Atlantis runs when someone opens a pull request and approves a plan.
+We updated the Atmos config generator because it had fallen behind newer releases of Atlantis. Run [`atmos atlantis generate repo-config`](/cli/commands/atlantis/generate-repo-config) to generate Atlantis projects from the deployments in your stacks. The default workflow now calls Atmos to plan each deployment and apply the exact plan you reviewed in Atlantis.
 
 <!--truncate-->
 
@@ -17,13 +17,11 @@ import CastEmbed from '@site/src/components/CastEmbed'
 
 [View the full example](/examples/demo-atlantis)
 
-## The problem
+## How Atlantis selects the deployment
 
-The old generator could write the project list, but you still had to supply templates for how Atlantis should run Terraform. That left you maintaining a second description of something Atmos already knew. Even the Terraform workspace name can be ambiguous when the same component uses the `default` workspace in two different stacks.
+The old generator required workflow templates. The built-in workflow now passes both the component and the stack to Atmos. That distinction matters when two stacks use the same Terraform workspace name, such as `default`. Atmos selects the variables, backend and workspace just as it would for a local plan.
 
-## The fix
-
-Each generated project now calls Atmos with the component and stack name. Atmos selects the variables, backend, and workspace just as it would for a local plan. Atlantis shows the plan on the pull request and, after approval, passes that saved plan back to Atmos to apply. The built-in workflow works without a template, and you can keep using your existing templates for custom workflows.
+If your project template selects a custom workflow, Atlantis still runs the commands in that workflow. It can call Terraform directly.
 
 ## How to use it
 

@@ -5,7 +5,7 @@ authors: [osterman]
 tags: [feature, experimental]
 ---
 
-Getting started with Atmos should be easier if you already use Terraform. If you’re moving off HCP Terraform, your Terraform Stacks files already describe your modules and how you deploy them. The experimental Stack Adapter lets Atmos read those declarations, so you can keep the supported parts of your configuration and run the underlying modules with Terraform or OpenTofu.
+We built the [experimental Stack Adapter](/components/terraform/hcl-stacks) to make it easier to move from HCP Terraform to Atmos without rewriting your Terraform Stacks configuration first. You can inspect supported components and deployments in their existing HCL files and evaluate Terraform or OpenTofu before you migrate any state.
 
 <!--truncate-->
 
@@ -15,7 +15,7 @@ Moving to OpenTofu raises two separate questions. Can you keep the Stack definit
 
 ## The Fix
 
-The adapter reads local `*.tfcomponent.hcl` files for component definitions and `*.tfdeploy.hcl` files for deployment inputs. Atmos can show you that inventory while HCP Terraform continues to manage the infrastructure. This gives you a way to evaluate Atmos and OpenTofu before changing who runs your deployments. [Stack Adapter guide](/components/terraform/hcl-stacks)
+The adapter reads local `*.tfcomponent.hcl` files for component definitions and `*.tfdeploy.hcl` files for deployment inputs. Atmos can show you that inventory while HCP Terraform continues to manage the infrastructure. This gives you a way to evaluate Atmos and OpenTofu before changing who runs your deployments.
 
 ### How state differs
 
@@ -27,7 +27,7 @@ Importing the HCL leaves the HCP state untouched. Before handing an existing dep
 
 ## How to Use It
 
-Start with discovery. Enable the adapter for the directories containing your Terraform Stacks files, then run `atmos list instances` to see which components and deployments Atmos recognizes. Use `atmos describe component <component> -s <stack>` to inspect the resolved inputs. You can also [import a deployment by name](/components/terraform/hcl-stacks#discover-deployments-or-import-them-by-name).
+Start with discovery. Enable the adapter for the directories containing your Terraform Stacks files, then run [`atmos list instances`](/cli/commands/list/list-instances#usage) to see which components and deployments Atmos recognizes. Use [`atmos describe component <component> -s <stack>`](/cli/commands/describe/component#usage) to inspect the resolved inputs. You can also [import a deployment by name](/components/terraform/hcl-stacks#discover-deployments-or-import-them-by-name).
 
 Check your configuration against the [supported HCL features](/components/terraform/hcl-stacks#limits-and-provider-actions). The adapter supports local module sources and direct references between components. Remote component sources, dynamic component expansion, and HCP services such as deployment orchestration and identity stores remain outside its scope. When you’re ready for Atmos to run the modules, select Terraform or OpenTofu, configure each component’s backend, and opt the stack into [`managed_stacks`](/components/terraform/hcl-stacks#state-ownership-and-dependencies).
 
