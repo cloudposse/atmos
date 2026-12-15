@@ -513,3 +513,41 @@ func TestApplyDeferredMerges_DiscardsChildrenOfAReplacedParent(t *testing.T) {
 func mergeDeferredMapsForTest(values []*DeferredValue) (interface{}, error) {
 	return mergeDeferredMaps(values, ListMergeStrategyReplace)
 }
+
+// TestApplyDeferredMerges_FunctionParentDiscardsLowerDeferredChild verifies that a function that replaces a parent
+// wins over a lower layer's deferred child, as a literal does, so write-back without a processor succeeds and
+// nothing under the parent is evaluated, while a function child above a surviving map is kept.
+func TestApplyDeferredMerges_FunctionParentDiscardsLowerDeferredChild(t *testing.T) {
+	const lookup = "!aws.cloudformation.output network VpcId"
+	const parent = "!template 'parent'"
+	cfg := replacementConfig(ListMergeStrategyReplace)
+
+	t.Run("function parent above a function child", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"x": map[string]any{"child": lookup}},
+			{"x": parent},
+		})
+		require.NoError(t, err)
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+		assert.Equal(t, parent, result["x"])
+
+		evaluated := []string{}
+		processor := &mockYAMLProcessor{processFunc: func(value string) (any, error) {
+			evaluated = append(evaluated, value)
+			return "resolved", nil
+		}}
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+		assert.Equal(t, []string{parent}, evaluated, "only the parent's function is evaluated")
+		assert.Equal(t, "resolved", result["x"])
+	})
+
+	t.Run("function child above a surviving map is kept", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"x": map[string]any{"a": 1}},
+			{"x": map[string]any{"child": lookup}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+		assert.Equal(t, map[string]any{"a": 1, "child": lookup}, result["x"])
+	})
+}

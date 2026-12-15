@@ -578,15 +578,14 @@ func fillExplicitNulls(dctx *DeferredMergeContext, rawInputs []map[string]any) {
 }
 
 // dropReplacedDescendants removes the contributions below a parent that a higher layer replaced with a
-// concrete value that is not a map, such as a scalar, a list, or null. Ordinary merging discards everything
+// value that is not a map, such as a scalar, a list, null, or a function. Ordinary merging discards everything
 // below such a parent, so it must not be written back or evaluated. A contribution that a higher layer
 // makes under a map that survives is kept.
 func dropReplacedDescendants(dctx *DeferredMergeContext, rawInputs []map[string]any) {
-	strict := dctx.explicitTags
 	for pathKey, values := range dctx.deferredValues {
 		kept := values[:0:0]
 		for _, dv := range values {
-			if !parentReplaced(rawInputs, dv.Path, dv.Precedence, strict) {
+			if !parentReplaced(rawInputs, dv.Path, dv.Precedence) {
 				kept = append(kept, dv)
 			}
 		}
@@ -601,19 +600,15 @@ func dropReplacedDescendants(dctx *DeferredMergeContext, rawInputs []map[string]
 	}
 }
 
-// parentReplaced reports whether a layer above precedence holds a concrete non-map value at an ancestor of path.
-// Under the edition with explicit YAML tags, a quoted function-like string is concrete.
-func parentReplaced(rawInputs []map[string]any, path []string, precedence int, strict bool) bool {
+// parentReplaced reports whether a layer above precedence holds a value that is not a map at an ancestor of
+// path. Whatever replaces the parent, a scalar, null, list or function, the higher layer wins, as it does in
+// ordinary merging, so nothing below it survives.
+func parentReplaced(rawInputs []map[string]any, path []string, precedence int) bool {
 	for layer := precedence + 1; layer < len(rawInputs); layer++ {
 		for end := 1; end < len(path); end++ {
-			value, ok := GetValueAtPath(rawInputs[layer], path[:end])
-			if !ok || isMap(value) {
-				continue
+			if value, ok := GetValueAtPath(rawInputs[layer], path[:end]); ok && !isMap(value) {
+				return true
 			}
-			if text, isText := value.(string); isText && isDeferredFunction(text, strict) {
-				continue
-			}
-			return true
 		}
 	}
 	return false

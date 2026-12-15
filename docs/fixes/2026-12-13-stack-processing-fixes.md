@@ -131,10 +131,12 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
     restarts after a type change works on a copy of its input.
   - An explicit `null` in a higher layer replaces a function in a lower layer, as it does in ordinary merging,
     and that function is not evaluated. `pkg/merge/merge_yaml_functions.go`.
-  - A higher layer that replaces a parent value with a scalar, `null`, or a list discards the deferred
+  - A higher layer that replaces a parent value with a scalar, `null`, a list, or a function discards the deferred
     functions that lower layers declared beneath it, for every function evaluated after merging, so the
     result matches ordinary merging and nothing under the replaced parent is evaluated. Descendants whose
-    parent map survives are kept. `pkg/merge/merge_yaml_functions.go`.
+    parent map survives are kept. Describing a component with unevaluated functions therefore no longer fails with
+    a path navigation error when a function replaces a parent that a lower layer's function sits under.
+    `pkg/merge/merge_yaml_functions.go`.
   - Containers that merge after a replacing scalar are copied before they are inserted, so a later merge never
     writes into a caller's nested value, and a function that an earlier pass already resolved is not run again
     because a lower layer holds an explicit `null`. `pkg/merge/merge_yaml_functions.go`.

@@ -385,42 +385,39 @@ func TestMergeComponentConfigurations_SettingsIntegrationsGithubMergeError(t *te
 
 // TestMergeComponentConfigurations_DeferredWriteBackNavigationError verifies that when a
 // higher-precedence layer overrides a deferred function's PARENT path with another function (not a map),
-// the Stage-2 write-back (ApplyDeferredMerges with a nil processor) fails loudly with
-// ErrCannotNavigatePath instead of silently discarding the deferred function's placement — this
-// is a distinct failure mode from the raw-merge collision cases above: the raw structural merge
-// succeeds (the parent function's nil placeholder wins), but writing the still-unresolved
-// function string back into the merged result cannot navigate through the now-function parent. A concrete scalar parent discards the deferred child instead.
+// the higher layer wins as it does for a literal: the lower layer's deferred child is dropped, so the
+// Stage-2 write-back (ApplyDeferredMerges with a nil processor) succeeds and leaves the parent's function.
 func TestMergeComponentConfigurations_DeferredWriteBackNavigationError(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name    string
+		section string
 		mutate  func(opts *ComponentProcessorOptions, res *ComponentProcessorResult)
-		wantErr error
 	}{
 		{
-			name: "vars",
+			name:    "vars",
+			section: "vars",
 			mutate: func(opts *ComponentProcessorOptions, res *ComponentProcessorResult) {
 				opts.GlobalVars = map[string]any{"nested": map[string]any{"leaf": taggedFunctionForTest("!env FOO")}}
 				res.ComponentOverridesVars = map[string]any{"nested": taggedFunctionForTest("!env PARENT")}
 			},
-			wantErr: errUtils.ErrCannotNavigatePath,
 		},
 		{
-			name: "settings",
+			name:    "settings",
+			section: "settings",
 			mutate: func(opts *ComponentProcessorOptions, res *ComponentProcessorResult) {
 				opts.GlobalSettings = map[string]any{"nested": map[string]any{"leaf": taggedFunctionForTest("!env FOO")}}
 				res.ComponentOverridesSettings = map[string]any{"nested": taggedFunctionForTest("!env PARENT")}
 			},
-			wantErr: errUtils.ErrCannotNavigatePath,
 		},
 		{
-			name: "env",
+			name:    "env",
+			section: "env",
 			mutate: func(opts *ComponentProcessorOptions, res *ComponentProcessorResult) {
 				opts.GlobalEnv = map[string]any{"nested": map[string]any{"leaf": taggedFunctionForTest("!env FOO")}}
 				res.ComponentOverridesEnv = map[string]any{"nested": taggedFunctionForTest("!env PARENT")}
 			},
-			wantErr: errUtils.ErrCannotNavigatePath,
 		},
 	}
 
@@ -433,10 +430,9 @@ func TestMergeComponentConfigurations_DeferredWriteBackNavigationError(t *testin
 
 			comp, deferredContexts, err := mergeComponentConfigurations(atmosCfg, opts, res)
 
-			require.Error(t, err)
-			assert.ErrorIs(t, err, tt.wantErr)
-			assert.Nil(t, comp)
-			assert.Nil(t, deferredContexts)
+			require.NoError(t, err)
+			require.NotNil(t, deferredContexts)
+			assertParentFunctionReplacesDeferredChild(t, comp[tt.section])
 		})
 	}
 }

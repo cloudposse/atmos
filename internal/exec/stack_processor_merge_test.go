@@ -3,6 +3,7 @@ package exec
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -2198,9 +2199,9 @@ func TestMergeComponentConfigurations_AuthDeferredWriteBackError(t *testing.T) {
 		"nested": taggedFunctionForTest("!template 'deferred-parent'"),
 	}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["auth"])
 }
 
 // TestMergeComponentConfigurations_ProvidersDeferredWriteBackError mirrors
@@ -2220,9 +2221,9 @@ func TestMergeComponentConfigurations_ProvidersDeferredWriteBackError(t *testing
 	res := minimalComponentResult()
 	res.ComponentOverridesProviders = map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["providers"])
 }
 
 // TestMergeComponentConfigurations_RequiredProvidersDeferredWriteBackError mirrors
@@ -2242,9 +2243,9 @@ func TestMergeComponentConfigurations_RequiredProvidersDeferredWriteBackError(t 
 	res := minimalComponentResult()
 	res.ComponentOverridesRequiredProviders = map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["required_providers"])
 }
 
 // TestMergeComponentConfigurations_HooksDeferredWriteBackError mirrors
@@ -2264,9 +2265,9 @@ func TestMergeComponentConfigurations_HooksDeferredWriteBackError(t *testing.T) 
 	res := minimalComponentResult()
 	res.ComponentOverridesHooks = map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["hooks"])
 }
 
 // TestMergeComponentConfigurations_GenerateDeferredWriteBackError mirrors
@@ -2286,9 +2287,9 @@ func TestMergeComponentConfigurations_GenerateDeferredWriteBackError(t *testing.
 	res := minimalComponentResult()
 	res.ComponentOverridesGenerate = map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["generate"])
 }
 
 // TestMergeComponentConfigurations_TestDeferredWriteBackError mirrors
@@ -2309,9 +2310,9 @@ func TestMergeComponentConfigurations_TestDeferredWriteBackError(t *testing.T) {
 	}
 	res.ComponentTest = map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["test"])
 }
 
 // TestProcessAuthConfig_DeferredWriteBackError verifies that processAuthConfig's own nil-processor
@@ -2326,10 +2327,21 @@ func TestProcessAuthConfig_DeferredWriteBackError(t *testing.T) {
 	}
 	authConfig := map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := processAuthConfig(atmosCfg, globalAuthConfig, []map[string]any{authConfig})
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrInvalidAuthConfig)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	merged, _, err := processAuthConfig(atmosCfg, globalAuthConfig, []map[string]any{authConfig})
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, merged)
+}
+
+// assertParentFunctionReplacesDeferredChild checks a merged section in which a higher layer replaced the parent
+// of a lower layer's deferred function with a function: the higher layer wins, so the lower child is dropped
+// and only the parent's function is written back.
+func assertParentFunctionReplacesDeferredChild(t *testing.T, section any) {
+	t.Helper()
+	sectionMap, ok := section.(map[string]any)
+	require.True(t, ok)
+	nested, ok := sectionMap["nested"].(string)
+	require.True(t, ok, "the parent is the higher layer's function, not a map holding the lower child")
+	assert.Contains(t, strings.ToLower(nested), "parent")
 }
 
 // TestMergeComponentConfigurations_RemoteStateBackendError verifies that

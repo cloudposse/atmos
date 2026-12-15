@@ -2300,14 +2300,10 @@ func TestProcessStackConfig_HooksWrongScopeNotInherited(t *testing.T) {
 	}
 }
 
-// TestProcessStackConfig_ComponentMergeErrorPropagates verifies that a per-component merge
-// failure inside mergeComponentConfigurations (here: a deferred vars value at a nested path whose
-// parent segment is then overridden by a higher-precedence function, so the nil-processor
-// ApplyDeferredMerges write-back can no longer navigate to it — see
-// TestMergeComponentConfigurations_AuthDeferredWriteBackError for the same technique applied
-// directly) propagates all the way out through processComponentsInParallel and ProcessStackConfig,
-// for every component type that runs its own parallel processing pass.
-func TestProcessStackConfig_ComponentMergeErrorPropagates(t *testing.T) {
+// TestProcessStackConfig_FunctionParentReplacesDeferredChildForEveryType verifies that a deferred vars value at
+// a nested path whose parent segment is then overridden by a higher-precedence function is dropped, as it is for a
+// literal, so processing succeeds for every component type that runs its own parallel processing pass.
+func TestProcessStackConfig_FunctionParentReplacesDeferredChildForEveryType(t *testing.T) {
 	atmosConfig := &schema.AtmosConfiguration{}
 
 	deferredVars := map[string]any{
@@ -2358,8 +2354,7 @@ func TestProcessStackConfig_ComponentMergeErrorPropagates(t *testing.T) {
 				map[string]map[string]any{},
 				false,
 			)
-			require.Error(t, err)
-			assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+			require.NoError(t, err)
 		})
 	}
 }
