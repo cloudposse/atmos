@@ -17,6 +17,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	runnerstep "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -161,6 +162,9 @@ func (s stepIdentity) environment(runCtx context.Context, ctx *ExecContext, req 
 // call receives runCtx, so a step deadline ends an authorization that is still waiting.
 func (s stepIdentity) prepare(runCtx context.Context, manager stepIdentityAuth, baseEnv []string) ([]string, error) {
 	if _, err := manager.GetCachedCredentials(runCtx, s.name); err != nil {
+		if isHookIdentityPolicyFailure(err) {
+			return nil, err
+		}
 		if !s.explicit {
 			log.Debug("Component identity has no valid cached credentials, running hook step without it", logKeyIdentity, s.name, "error", err)
 			return nil, nil
@@ -170,11 +174,15 @@ func (s stepIdentity) prepare(runCtx context.Context, manager stepIdentityAuth, 
 		}
 	}
 	env, err := manager.PrepareShellEnvironment(runCtx, s.name, baseEnv)
-	if err != nil && !s.explicit {
+	if err != nil && !s.explicit && !isHookIdentityPolicyFailure(err) {
 		log.Debug("Cannot prepare the component identity environment, running hook step without it", logKeyIdentity, s.name, "error", err)
 		return nil, nil
 	}
 	return env, err
+}
+
+func isHookIdentityPolicyFailure(err error) bool {
+	return guard.IsCredentialPolicyFailure(err) || errors.Is(err, errUtils.ErrPolicyDenied)
 }
 
 // authenticateStepIdentity performs a full authentication, keeping a user cancellation clean.

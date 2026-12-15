@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"path/filepath"
@@ -377,6 +378,40 @@ func TestHookEnginesCheckFinalEnvironmentWithPreparedIdentity(t *testing.T) {
 			require.ErrorIs(t, err, denied)
 			assert.Equal(t, []string{tt.identity}, fake.prepareCalls)
 			assert.Equal(t, 1, checks)
+		})
+	}
+}
+
+func TestStepIdentityDoesNotSuppressPolicyDenials(t *testing.T) {
+	t.Cleanup(guard.SaveHooks())
+	guard.SetEvaluator(func(context.Context, string, json.RawMessage) error {
+		return errUtils.ErrPolicyDenied
+	})
+	denial := guard.Credentials(t.Context(), &guard.CredentialsInput{Delivery: guard.CredentialEnvironmentDelivery})
+	require.ErrorIs(t, denial, errUtils.ErrPolicyDenied)
+	require.True(t, guard.IsCredentialPolicyFailure(denial))
+
+	for _, tt := range []struct {
+		name       string
+		explicit   bool
+		cachedErr  error
+		prepareErr error
+	}{
+		{name: "explicit cached denial", explicit: true, cachedErr: denial},
+		{name: "inherited cached denial", cachedErr: denial},
+		{name: "inherited environment denial", prepareErr: denial},
+		{name: "inherited auth policy denial", prepareErr: errUtils.ErrPolicyDenied},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &stepAuthScript{cachedErr: tt.cachedErr, prepareErr: tt.prepareErr}
+			identity := stepIdentity{name: "hook", explicit: tt.explicit}
+			env, err := identity.prepare(t.Context(), fake.mock(t), nil)
+			require.ErrorIs(t, err, errUtils.ErrPolicyDenied)
+			assert.Nil(t, env)
+			assert.Empty(t, fake.authCalls)
+			if tt.cachedErr != nil {
+				assert.Empty(t, fake.prepareCalls)
+			}
 		})
 	}
 }
