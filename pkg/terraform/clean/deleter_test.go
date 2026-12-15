@@ -152,7 +152,7 @@ func TestDeleteFolders_DeletesMultipleFolders(t *testing.T) {
 	}
 
 	// Delete folders.
-	deleteFolders(folders, "test", atmosConfig)
+	require.NoError(t, deleteFolders(folders, "test", atmosConfig))
 
 	// Verify files are deleted.
 	assert.NoFileExists(t, file1)
@@ -191,7 +191,7 @@ func TestDeleteFolders_DeletesDirectories(t *testing.T) {
 	}
 
 	// Delete folders.
-	deleteFolders(folders, "test", atmosConfig)
+	require.NoError(t, deleteFolders(folders, "test", atmosConfig))
 
 	// Verify .terraform directory is deleted.
 	assert.NoDirExists(t, terraformDir)
@@ -225,7 +225,7 @@ func TestDeleteFolders_HandlesNonEmptyFolders(t *testing.T) {
 		BasePath: tempDir,
 	}
 
-	deleteFolders(folders, "test", atmosConfig)
+	require.NoError(t, deleteFolders(folders, "test", atmosConfig))
 
 	// File to delete should be gone.
 	assert.NoFileExists(t, toDelete)
@@ -262,7 +262,7 @@ func TestExecuteCleanDeletion_DeletesFoldersAndTFDataDir(t *testing.T) {
 	}
 
 	// Execute with no TF_DATA_DIR folders.
-	executeCleanDeletion(folders, []Directory{}, "component", atmosConfig)
+	require.NoError(t, executeCleanDeletion(folders, []Directory{}, "component", atmosConfig))
 
 	// Verify file is deleted.
 	assert.NoFileExists(t, lockFile)
@@ -276,7 +276,7 @@ func TestHandleTFDataDir_NoEnvVar(t *testing.T) {
 	t.Setenv(EnvTFDataDir, "")
 
 	// Should do nothing and not panic.
-	handleTFDataDir(tempDir, "test")
+	require.NoError(t, handleTFDataDir(tempDir, "test"))
 }
 
 func TestHandleTFDataDir_InvalidDir(t *testing.T) {
@@ -286,7 +286,7 @@ func TestHandleTFDataDir_InvalidDir(t *testing.T) {
 	t.Setenv(EnvTFDataDir, "/")
 
 	// Should fail validation and not delete anything.
-	handleTFDataDir(tempDir, "test")
+	require.NoError(t, handleTFDataDir(tempDir, "test"))
 }
 
 func TestHandleTFDataDir_NonExistentDir(t *testing.T) {
@@ -296,7 +296,7 @@ func TestHandleTFDataDir_NonExistentDir(t *testing.T) {
 	t.Setenv(EnvTFDataDir, ".custom-terraform")
 
 	// Should not panic when directory doesn't exist.
-	handleTFDataDir(tempDir, "test")
+	require.NoError(t, handleTFDataDir(tempDir, "test"))
 }
 
 func TestHandleTFDataDir_DeletesExistingDir(t *testing.T) {
@@ -314,7 +314,7 @@ func TestHandleTFDataDir_DeletesExistingDir(t *testing.T) {
 	t.Setenv(EnvTFDataDir, tfDataDirName)
 
 	// Should delete the directory.
-	handleTFDataDir(tempDir, "test")
+	require.NoError(t, handleTFDataDir(tempDir, "test"))
 
 	// Verify directory is deleted.
 	assert.NoDirExists(t, tfDataDirPath)
@@ -353,7 +353,7 @@ func TestDeleteFolders_WithMixedFiles(t *testing.T) {
 		BasePath: tempDir,
 	}
 
-	deleteFolders(folders, "component", atmosConfig)
+	require.NoError(t, deleteFolders(folders, "component", atmosConfig))
 
 	// Both file and directory should be deleted.
 	assert.NoFileExists(t, lockFile)
@@ -401,7 +401,7 @@ func TestExecuteCleanDeletion_WithTFDataDirFolders(t *testing.T) {
 		BasePath: tempDir,
 	}
 
-	executeCleanDeletion(folders, tfDataDirFolders, "component", atmosConfig)
+	require.NoError(t, executeCleanDeletion(folders, tfDataDirFolders, "component", atmosConfig))
 
 	// Regular file should be deleted.
 	assert.NoFileExists(t, lockFile)
@@ -437,7 +437,7 @@ func TestDeleteFolders_HandlesRelativePathError(t *testing.T) {
 	}
 
 	// Should not panic and should still attempt deletion.
-	deleteFolders(folders, "test", atmosConfig)
+	require.NoError(t, deleteFolders(folders, "test", atmosConfig))
 
 	// File should be deleted regardless of relative path error.
 	assert.NoFileExists(t, testFile)
@@ -470,7 +470,7 @@ func TestExecuteCleanDeletion_MultipleTFDataDirFolders(t *testing.T) {
 		BasePath: tempDir,
 	}
 
-	executeCleanDeletion([]Directory{}, tfDataDirFolders, "test", atmosConfig)
+	require.NoError(t, executeCleanDeletion([]Directory{}, tfDataDirFolders, "test", atmosConfig))
 
 	// Both TF_DATA_DIR folders should be deleted.
 	assert.NoDirExists(t, tfDataDir1)

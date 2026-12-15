@@ -271,8 +271,7 @@ func (s *Service) HandleSubCommand(info *schema.ConfigAndStacksInfo, componentPa
 		}
 	}
 
-	executeCleanDeletion(folders, tfDataDirFolders, relativePath, atmosConfig)
-	return nil
+	return executeCleanDeletion(folders, tfDataDirFolders, relativePath, atmosConfig)
 }
 
 // buildCleanPath determines the path to clean based on component info.

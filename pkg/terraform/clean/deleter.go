@@ -1,7 +1,9 @@
 package clean
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -37,11 +39,16 @@ func DeletePath(fullPath string, objectName string) error {
 	return nil
 }
 
-// deleteFolders handles the deletion of the specified folders and files.
+// deletePath deletes one path; tests replace it to simulate a deletion failure.
+var deletePath = DeletePath
+
+// deleteFolders handles the deletion of the specified folders and files. It returns the
+// deletions that failed, joined, so the clean command does not report success while a
+// collected file is left behind.
 //
 //nolint:gocognit,revive // complexity is inherent in iterating directories/files with error handling and reporting
-func deleteFolders(folders []Directory, relativePath string, atmosConfig *schema.AtmosConfiguration) {
-	var errors []error
+func deleteFolders(folders []Directory, relativePath string, atmosConfig *schema.AtmosConfiguration) error {
+	var errs []error
 	for _, folder := range folders {
 		for _, file := range folder.Files {
 			fileRel, err := getRelativePath(atmosConfig.BasePath, file.FullPath)
@@ -49,20 +56,13 @@ func deleteFolders(folders []Directory, relativePath string, atmosConfig *schema
 				log.Debug("Failed to get relative path", "path", file.FullPath, "error", err)
 				fileRel = filepath.Join(relativePath, file.Name)
 			}
+			objectName := fileRel
 			if file.IsDir {
-				if err := DeletePath(file.FullPath, fileRel+"/"); err != nil {
-					errors = append(errors, fmt.Errorf("failed to delete %s: %w", fileRel, err))
-				}
-			} else {
-				if err := DeletePath(file.FullPath, fileRel); err != nil {
-					errors = append(errors, fmt.Errorf("failed to delete %s: %w", fileRel, err))
-				}
+				objectName = fileRel + "/"
 			}
-		}
-	}
-	if len(errors) > 0 {
-		for _, err := range errors {
-			log.Debug(err)
+			if err := deleteCollectedPath(file.FullPath, objectName); err != nil {
+				errs = append(errs, fmt.Errorf("%w %s: %w", ErrDeletePath, filepath.ToSlash(fileRel), err))
+			}
 		}
 	}
 	// Check if the folder is empty by using the os.ReadDir function.
@@ -74,31 +74,53 @@ func deleteFolders(folders []Directory, relativePath string, atmosConfig *schema
 			}
 		}
 	}
+	return errors.Join(errs...)
 }
 
-// handleTFDataDir handles the deletion of the TF_DATA_DIR if specified.
-func handleTFDataDir(componentPath string, relativePath string) {
+// deleteCollectedPath deletes one collected path. A path that is already gone counts as
+// deleted: it was removed with a parent folder earlier in the same clean (for example, a stack
+// folder under terraform.tfstate.d). A symbolic link is never deleted: it is skipped with a
+// warning. Any other failure is returned.
+func deleteCollectedPath(fullPath, objectName string) error {
+	if _, err := os.Lstat(fullPath); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	err := deletePath(fullPath, objectName)
+	if errors.Is(err, errUtils.ErrRefuseDeleteSymbolicLink) {
+		ui.Warningf("Skipped %s: refusing to delete a symbolic link", filepath.ToSlash(objectName))
+		return nil
+	}
+	return err
+}
+
+// handleTFDataDir handles the deletion of the TF_DATA_DIR if specified, and returns a
+// deletion failure.
+func handleTFDataDir(componentPath string, relativePath string) error {
 	tfDataDir := os.Getenv(EnvTFDataDir) //nolint:forbidigo // TF_DATA_DIR is a Terraform runtime env var, not an Atmos config option.
 	if tfDataDir == "" {
-		return
+		return nil
 	}
 	if err := IsValidDataDir(tfDataDir); err != nil {
 		log.Debug("Error validating TF_DATA_DIR", "error", err)
-		return
+		return nil
 	}
 	if _, err := os.Stat(filepath.Join(componentPath, tfDataDir)); os.IsNotExist(err) {
 		log.Debug("TF_DATA_DIR does not exist", EnvTFDataDir, tfDataDir, "error", err)
-		return
+		return nil
 	}
-	if err := DeletePath(filepath.Join(componentPath, tfDataDir), filepath.Join(relativePath, tfDataDir)); err != nil {
-		log.Debug("Error deleting TF_DATA_DIR", EnvTFDataDir, tfDataDir, "error", err)
+	objectName := filepath.Join(relativePath, tfDataDir)
+	if err := deleteCollectedPath(filepath.Join(componentPath, tfDataDir), objectName); err != nil {
+		return fmt.Errorf("%w %s: %w", ErrDeletePath, filepath.ToSlash(objectName), err)
 	}
+	return nil
 }
 
-// executeCleanDeletion performs the actual deletion of folders.
-func executeCleanDeletion(folders []Directory, tfDataDirFolders []Directory, relativePath string, atmosConfig *schema.AtmosConfiguration) {
-	deleteFolders(folders, relativePath, atmosConfig)
+// executeCleanDeletion performs the actual deletion of folders and returns every deletion
+// that failed, joined.
+func executeCleanDeletion(folders []Directory, tfDataDirFolders []Directory, relativePath string, atmosConfig *schema.AtmosConfiguration) error {
+	errs := []error{deleteFolders(folders, relativePath, atmosConfig)}
 	for _, tfDataDirFolder := range tfDataDirFolders {
-		handleTFDataDir(tfDataDirFolder.FullPath, relativePath)
+		errs = append(errs, handleTFDataDir(tfDataDirFolder.FullPath, relativePath))
 	}
+	return errors.Join(errs...)
 }

@@ -16,6 +16,8 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
 
 - `terraform clean` with no component built its own file list: it never included planfiles or
   `backend.tf.json`, and it always deleted `.terraform.lock.hcl` even with `--skip-lock-file`.
+- `terraform clean` only logged a file or folder it failed to delete and still exited 0, so callers saw
+  success while an artifact (for example a planfile) stayed on disk.
 - `terraform clean --everything` was parsed and passed along but never read: local state
   (`terraform.tfstate.d`) is already part of the default deletion, after the confirmation prompt.
 - `terraform generate varfile` never passed the inherited `--dry-run` flag to varfile generation, so a dry
@@ -40,6 +42,11 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
 - `pkg/terraform/clean/clean.go`: the all-components file list now includes `*.planfile`, includes
   `backend.tf.json` when `components.terraform.auto_generate_backend_file` is enabled, and keeps
   `.terraform.lock.hcl` when `--skip-lock-file` is set.
+- `pkg/terraform/clean/deleter.go`, `pkg/terraform/clean/clean.go`: deletion failures are joined and returned
+  (wrapped in `ErrDeletePath`), so the command exits with an error when a collected path is left behind. A
+  path that is already gone (removed with a parent folder earlier in the same clean, such as a stack folder
+  under `terraform.tfstate.d`) counts as deleted, and a symbolic link is still never deleted: it is skipped
+  with a warning instead of failing the clean.
 - `cmd/terraform/clean.go`, `pkg/terraform/clean/clean.go`, `website/docs/cli/commands/terraform/terraform-clean.mdx`:
   `--everything` is documented as deprecated with no effect (behavior unchanged; the flag is still accepted).
   The `--everything` example is removed from the command's usage examples and the `--help` screengrab cast is
@@ -72,6 +79,9 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
   all-components cases), `TestExecuteGenerateVarfile_DryRun`, `TestVarfileCmd_ResolvesCurrentDirectoryToStackComponent`,
   `TestVarfileCmd_DryRunDoesNotWriteVarfile`, `TestDescribeStacksWorkspaceMatchesProcessStacks`,
   `TestTfmigrateListRowMatchesPlanHistory`, `TestManifestSchema_OverridesProvision`, `TestManifestSchema_OverridesFlags`.
+- `pkg/terraform/clean/deleter_errors_test.go`: a simulated deletion failure is returned (from a collected
+  file and from `TF_DATA_DIR`) while other files are still deleted; an already-removed path and a symbolic link
+  do not fail the clean; a successful clean returns nil. The existing deleter tests now assert no error.
 - Negative-path tests: plain component names are not path-resolved, a path outside the component folders
   fails without writing, non-derived components keep the stack-name workspace, explicit
   `metadata.terraform_workspace` still wins, invalid `overrides.provision`/`overrides.flags` values are rejected.
