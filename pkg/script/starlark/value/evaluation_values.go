@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"strconv"
-	"strings"
 
 	"go.starlark.net/starlark"
 
@@ -48,54 +46,15 @@ func configurationValue(raw any, sink *ItemErrors) (starlark.Value, error) {
 	}
 }
 
-const (
-	decimalBase          = 10
-	floatBits            = 64
-	floatSignificandBits = 53
-)
-
-// preservedNumber converts only the value read by the script. Keep the original
-// token in the configuration for JSON and HCL generation.
 func preservedNumber(number scalar.Number) (starlark.Value, error) {
-	text := string(number)
-	if _, err := number.MarshalJSON(); err != nil || text == "" {
-		return nil, fmt.Errorf("%w: invalid preserved number", errUtils.ErrStarlark)
+	value, err := number.ArithmeticValue()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrStarlark, err)
 	}
-	if !strings.ContainsAny(text, ".eE") {
-		integer, _ := new(big.Int).SetString(text, decimalBase)
+	if integer, ok := value.(*big.Int); ok {
 		return starlark.MakeBigInt(integer), nil
 	}
-
-	return preservedDecimal(text)
-}
-
-func preservedDecimal(text string) (starlark.Value, error) {
-	// Check the float range before expanding an exponent into a rational.
-	f, err := strconv.ParseFloat(text, floatBits)
-	if err != nil {
-		return nil, fmt.Errorf("%w: preserved number exceeds the Starlark float range", errUtils.ErrStarlark)
-	}
-	if f == 0 {
-		significand, _, _ := strings.Cut(strings.ToLower(text), "e")
-		if strings.Trim(significand, "-0.") == "" {
-			return starlark.Float(f), nil
-		}
-		return nil, fmt.Errorf("%w: preserved number would lose precision in Starlark", errUtils.ErrStarlark)
-	}
-	exact, ok := new(big.Rat).SetString(text)
-	if ok {
-		// HCL may emit a large integer in scientific notation.
-		if exact.IsInt() && exact.Num().BitLen() > floatSignificandBits {
-			return starlark.MakeBigInt(exact.Num()), nil
-		}
-		// Compare decimal values, allowing insignificant trailing zeros and
-		// exponent spelling just as the producer allows ordinary float64 values.
-		roundTrip, _ := new(big.Rat).SetString(strconv.FormatFloat(f, 'g', -1, floatBits))
-		if exact.Cmp(roundTrip) == 0 {
-			return starlark.Float(f), nil
-		}
-	}
-	return nil, fmt.Errorf("%w: preserved number would lose precision in Starlark", errUtils.ErrStarlark)
+	return starlark.Float(value.(float64)), nil
 }
 
 func configurationInputCollection(raw any, sink *ItemErrors) (starlark.Value, error) {

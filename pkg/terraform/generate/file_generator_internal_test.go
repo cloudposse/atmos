@@ -1205,3 +1205,11 @@ func TestSerializePreservedNumbersToHCL(t *testing.T) {
 		require.Equal(t, "x = "+text+"\n", string(data))
 	}
 }
+
+func TestRejectInfiniteHCLNumber(t *testing.T) {
+	for _, token := range []scalar.Number{"1e1000000000", "-1e1000000000"} {
+		data, err := serializeToHCL(map[string]any{"x": token})
+		require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
+		require.Empty(t, data)
+	}
+}

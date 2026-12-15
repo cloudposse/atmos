@@ -2,6 +2,8 @@ package value
 
 import (
 	"context"
+	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -43,4 +45,14 @@ func TestPreservedConfigurationNumbers(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestPreservedDecimalFractionPadding(t *testing.T) {
+	// The padded fraction would exceed big.Rat's adjusted exponent limit.
+	token := "5." + strings.Repeat("0", 999677) + "e-324"
+	input := StaticMap{"vars": map[string]any{"x": scalar.Number(token)}}
+	got, err := evaluateTestValue(context.Background(), testEvaluation{Source: "return ctx.vars['x']", Context: input})
+	require.NoError(t, err)
+	require.Equal(t, math.SmallestNonzeroFloat64, got)
+	require.Equal(t, scalar.Number(token), input["vars"].(map[string]any)["x"])
 }

@@ -616,10 +616,7 @@ func toCtyValue(value any) (cty.Value, error) {
 	case uint64:
 		return cty.NumberUIntVal(v), nil
 	case scalar.Number:
-		if !json.Valid([]byte(v)) {
-			return cty.NilVal, fmt.Errorf("%w: invalid number %q", errUtils.ErrInvalidConfig, v)
-		}
-		return cty.ParseNumberVal(string(v))
+		return preservedCtyNumber(v)
 	case float64:
 		return cty.NumberFloatVal(v), nil
 	case []any:
@@ -665,4 +662,18 @@ func mapToCtyObject(v map[string]any) (cty.Value, error) {
 		vals[key] = val
 	}
 	return cty.ObjectVal(vals), nil
+}
+
+func preservedCtyNumber(n scalar.Number) (cty.Value, error) {
+	if _, err := n.MarshalJSON(); err != nil {
+		return cty.NilVal, fmt.Errorf("%w: %w", errUtils.ErrInvalidConfig, err)
+	}
+	value, err := cty.ParseNumberVal(string(n))
+	if err != nil {
+		return cty.NilVal, fmt.Errorf("%w: %w", errUtils.ErrInvalidConfig, err)
+	}
+	if value.AsBigFloat().IsInf() {
+		return cty.NilVal, fmt.Errorf("%w: number exceeds the HCL range", errUtils.ErrInvalidConfig)
+	}
+	return value, nil
 }
