@@ -107,7 +107,7 @@ vendor:
 
     Retry is useful for handling transient network errors, rate limiting, and other temporary failures when downloading from remote repositories.
 
-    There is no default retry policy: when no `retry` block is set, no retries are performed. The one exception is a Git vendor fetch that uses GitHub credentials brokered by Atmos, which retries with a bounded built-in policy to tolerate a freshly issued token that GitHub briefly rejects. Atmos does not fill in
+    There is no default retry policy: when no `retry` block is set, no retries are performed. The one exception: when Atmos has brokered credentials in the current process (for example, a freshly issued GitHub token), a Git vendor fetch from a remote source retries with a bounded built-in policy, whatever the source host, to tolerate a token that is briefly rejected. Atmos does not fill in
     defaults for fields you omit (see [source-level `retry`](/vendor/config/sources#attributes) for how omitted fields behave),
     so set `max_attempts` explicitly. The values shown below are examples, not defaults.
 

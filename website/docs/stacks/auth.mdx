@@ -526,7 +526,8 @@ Releases that predate realms stored credentials without a realm directory:
 ```
 
 Realms isolate these credential files, but not the AWS IAM Identity Center (SSO) session token. That token is
-cached under `~/.cache/atmos/aws-sso/sessions/` by default (under `atmos/aws-sso/sessions/` in the directory that
+cached under `~/.cache/atmos/aws-sso/sessions/` by default on Linux and macOS, and under
+`%LOCALAPPDATA%\cache\atmos\aws-sso\sessions\` on Windows (under `atmos/aws-sso/sessions/` in the directory that
 `ATMOS_XDG_CACHE_HOME` or `XDG_CACHE_HOME` names, when set), keyed by the SSO start URL and region rather than by realm. Two
 realms that use the same portal and region can therefore reuse one cached SSO token without a new device login.
 
