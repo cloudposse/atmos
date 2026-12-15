@@ -31,11 +31,11 @@ Atmos leaves out dependents in stacks that don't match the pattern.
 - The [`atmos describe affected`](/cli/commands/describe/affected) command now detects changes to local Terraform modules outside the components base path.
 - `atmos list instances` [`--format=matrix`](/cli/commands/list/list-instances#flags) leaves out abstract and disabled components, the same as the `describe affected` matrix.
 - An unknown [`ci.comments.behavior`](/cli/configuration/ci/comments) value is reported when the configuration loads, instead of only when a comment is posted.
-- Starting with [edition `2026-12-14`](/cli/configuration/edition), `--upload-status` treats a component with a [`settings.pro`](/cli/configuration/settings/pro#configuration) block as enabled unless it sets `enabled: false`, matching how the instance inventory already treats it. Projects pinned to an earlier edition keep requiring `enabled: true`.
+- Starting with [edition `2026-12-14`](/cli/configuration/edition), [`--upload-status`](/pro#drift-detection) treats a component with a [`settings.pro`](/cli/configuration/settings/pro#configuration) block as enabled unless it sets `enabled: false`, matching how the instance inventory already treats it. Projects pinned to an earlier edition keep requiring `enabled: true`.
 
 ## Report destructive changes in GitHub Actions
 
-Use the plan step’s output to print a message when the plan destroys resources.
+Use the plan step’s output to print a message when the plan destroys resources. Atmos writes plan outputs only when [`ci.enabled`](/cli/configuration/ci#configuration-reference) is set to `true` in `atmos.yaml` (it is not turned on automatically in a CI run) and [`ci.output.enabled`](/cli/configuration/ci/output#configuration) is unset or `true`. If you set a `ci.output.variables` list, include `has_destructions` in it.
 
 ```yaml
 - name: Plan
