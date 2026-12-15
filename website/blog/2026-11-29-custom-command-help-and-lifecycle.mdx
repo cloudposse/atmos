@@ -5,59 +5,75 @@ authors: [osterman]
 tags: [feature, dx]
 ---
 
-As you move more of your team’s workflows into [custom Atmos commands](/cli/configuration/commands/command), you’re building a CLI of your own. We wanted people to learn those commands the same way they learn the ones we ship. You can now put [examples in `--help`](/cli/configuration/commands/command#help-text-and-examples), [mark a new command experimental](/cli/configuration/commands/command#experimental-commands), and tell people what to use when you [deprecate an old one](/cli/configuration/commands/command#deprecated-commands).
+As you move more of your team’s workflows into [custom Atmos commands](/cli/configuration/commands/command), you’re building a CLI of your own. We wanted people to learn those commands the same way they learn the ones we ship. You can now add [help text and examples](/cli/configuration/commands/command#help-text-and-examples), [mark a command experimental](/cli/configuration/commands/command#experimental-commands), or [display a deprecation notice](/cli/configuration/commands/command#deprecated-commands).
 
 <!--truncate-->
 
-## Show people how to try a command
+## What shows up in help
 
-Here’s part of the output from `atmos preview --help` for a custom command that previews Terraform changes.
-
-```text
-USAGE
-
-    $ atmos preview <component> [flags]
-
-ARGUMENTS
-
-  component  (required)
-
-EXAMPLES
-
-    atmos preview vpc -s dev
-```
-
-An AI coding agent can run the same help command to discover how your repository works. The example shows that `vpc` goes in the component argument and `-s dev` selects the stack.
-
-Here’s the definition in `atmos.yaml`. It runs [`atmos terraform plan`](/cli/commands/terraform/plan) without applying changes.
+Add this command to `atmos.yaml`.
 
 ```yaml
 commands:
-  - name: preview
-    description: Preview changes to a Terraform component
+  - name: hello
+    description: Print a greeting
+    long_description: |
+      Print "Hello!" to standard output.
     examples:
-      - atmos preview vpc -s dev
-    arguments:
-      - name: component
-        required: true
-    flags:
-      - name: stack
-        shorthand: s
-        required: true
+      - atmos hello
     steps:
-      - atmos terraform plan {{ .Arguments.component }} -s {{ .Flags.stack }}
+      - echo "Hello!"
 ```
 
-## From experimental to deprecated
-
-While you’re trying out `preview`, add `experimental: true` alongside `description`. Help shows an `[EXPERIMENTAL]` badge, and [`settings.experimental`](/cli/configuration/settings/experimental) controls whether the command can run. Remove the marker when the interface is stable.
-
-If your team later decides to use the built-in command directly, add `deprecated: use atmos terraform plan instead` to the `preview` definition. Atmos hides `preview` from command listings and completion. Running `atmos preview vpc -s dev` prints this warning:
+The `description` appears next to the command in `atmos --help`.
 
 ```text
-⚠ Command "preview" is deprecated, use atmos terraform plan instead
+hello                  Print a greeting
 ```
 
-The warning doesn’t forward anything. The old command still runs its steps because you’ve kept it defined. Before removing it, update callers to run `atmos terraform plan vpc -s dev` directly.
+Run `atmos hello --help` to see the `long_description` and `examples`.
 
-You can also [deprecate individual flags](/cli/configuration/commands/flags#internal-and-deprecated-flags) or [add help and examples to standalone scripts](/functions/automation/cli.command).
+```text
+Print "Hello!" to standard output.
+
+USAGE
+
+    $ atmos hello [flags]
+
+EXAMPLES
+
+    atmos hello
+```
+
+An AI coding agent can run `--help` on your custom commands, too. It can read the examples you wrote for your repository instead of guessing how to call a command.
+
+## Experimental and deprecated commands
+
+To show an experimental badge, add this line alongside `description` in the command definition.
+
+```yaml
+experimental: true
+```
+
+Here’s how `atmos --help` lists the command.
+
+```text
+hello [EXPERIMENTAL]   Print a greeting
+```
+
+You can [configure how Atmos handles experimental commands](/cli/configuration/settings/experimental).
+
+To show a deprecation notice, add this line to the original `hello` definition. It works independently of `experimental`.
+
+```yaml
+deprecated: this command will be removed.
+```
+
+Atmos hides `hello` from listings and completion. Running `atmos hello` still executes the steps in the definition.
+
+```text
+⚠ Command "hello" is deprecated, this command will be removed.
+Hello!
+```
+
+The notice doesn’t redirect the command. If you remove the definition, Atmos can no longer run it.
