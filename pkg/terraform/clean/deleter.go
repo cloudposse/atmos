@@ -82,7 +82,9 @@ func deleteFolders(folders []Directory, relativePath string, atmosConfig *schema
 // folder under terraform.tfstate.d). A symbolic link is never deleted: it is skipped with a
 // warning. Any other failure is returned.
 func deleteCollectedPath(fullPath, objectName string) error {
-	if _, err := os.Lstat(fullPath); errors.Is(err, fs.ErrNotExist) {
+	// The path was collected under the component folder; TF_DATA_DIR is checked by IsValidDataDir.
+	_, statErr := os.Lstat(fullPath) //nolint:gosec // Existence check on a path this command collected.
+	if errors.Is(statErr, fs.ErrNotExist) {
 		return nil
 	}
 	err := deletePath(fullPath, objectName)
