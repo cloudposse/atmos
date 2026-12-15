@@ -256,9 +256,17 @@ var secretRedactions = []secretRedaction{
 	},
 	// Private Key Header, for a block whose END line is missing.
 	{regexp.MustCompile(`-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----`), "-----BEGIN *** PRIVATE KEY-----"},
-	// Generic "password", "secret", "token" in YAML/JSON (key: value).
+	// JSON null, number, and boolean values. They stop at the JSON value boundary (a comma that
+	// ends the member, or a closing bracket) so sibling fields on the same line are kept. A value
+	// with more text after it, such as the YAML scalar "123, extra words", is left to the pattern below.
 	{
-		regexp.MustCompile(`(?i)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*)["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s][^\n]*|["'][^\n]*)`),
+		regexp.MustCompile(`(?im)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)[ \t]*[:=][ \t]*(?:null|true|false|-?[0-9][0-9.eE+-]*)([ \t]*(?:,[ \t]*(?:\r?$|")|[}\]]))`),
+		`${1}: "***MASKED***"${2}`,
+	},
+	// Generic "password", "secret", "token" in YAML/JSON (key: value). The closing quote of a quoted
+	// key stays part of the key, so the replacement keeps JSON keys well formed.
+	{
+		regexp.MustCompile(`(?i)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s][^\n]*|["'][^\n]*)`),
 		`${1}: "***MASKED***"`,
 	},
 }
@@ -267,7 +275,7 @@ var secretRedactions = []secretRedaction{
 func RedactSecrets(text string) string {
 	defer perf.Track(nil, "ai.RedactSecrets")()
 
-	redacted := redactBlockScalars(text)
+	redacted := redactBlockScalars(redactBracketedCollections(text))
 	for _, r := range secretRedactions {
 		redacted = r.pattern.ReplaceAllString(redacted, r.replacement)
 	}
@@ -282,35 +290,127 @@ var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password
 // Group 1 is the key's indentation, group 2 the key name, and group 3 the heredoc delimiter.
 var secretHeredocKey = regexp.MustCompile(`(?i)^([ \t]*)("?[^\s=:#"]*(?:password|secret|token|api_key|access_key|secret_key)[^\s=:#"]*"?)[ \t]*[=:][ \t]*<<-?([A-Za-z_][A-Za-z0-9_]*)[ \t\r]*$`)
 
+// secretCollectionKey matches a YAML key that holds a secret and has no value on its own line,
+// so a block mapping or sequence may follow. Group 1 is the key's indentation and group 2 the key name.
+var secretCollectionKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]*(?:#.*)?[ \t\r]*$`)
+
+// secretBracketKey matches a key that holds a secret and opens a JSON or flow collection ([ or {).
+// The match includes any quotes around the key and ends right after the opening bracket.
+var secretBracketKey = regexp.MustCompile(`(?i)["']?[A-Za-z0-9_.-]*(?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?[ \t]*[:=][ \t\r\n]*[\[{]`)
+
+// maskedValue is the replacement for a secret value.
+const maskedValue = `"***MASKED***"`
+
+// redactBracketedCollections replaces a JSON or flow collection ([...] or {...}) that is the value
+// of a secret key, through its matching closing bracket, even when it spans several lines. An
+// unterminated collection is masked to the end of the text.
+func redactBracketedCollections(text string) string {
+	var out strings.Builder
+	pos := 0
+	for {
+		loc := secretBracketKey.FindStringIndex(text[pos:])
+		if loc == nil {
+			break
+		}
+		start, open := pos+loc[0], pos+loc[1]-1
+		key := strings.TrimRight(text[start:open], " \t\r\n:=")
+		out.WriteString(text[pos:start])
+		out.WriteString(key + ": " + maskedValue)
+		pos = matchingBracketEnd(text, open)
+	}
+	out.WriteString(text[pos:])
+	return out.String()
+}
+
+// matchingBracketEnd returns the index just past the bracket that closes the one at text[open].
+// Brackets inside double-quoted strings are ignored. It returns len(text) when nothing closes it.
+func matchingBracketEnd(text string, open int) int {
+	depth := 0
+	inString := false
+	for i := open; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case inString && c == '\\':
+			i++
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '[' || c == '{':
+			depth++
+		case c == ']' || c == '}':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(text)
+}
+
 // redactBlockScalars replaces the body of a multiline value that belongs to a secret field:
-// a YAML block scalar (every following line that is blank or indented deeper than the key)
-// or an HCL heredoc (every line up to the closing delimiter).
+// a YAML block scalar, a YAML block mapping or sequence, or an HCL heredoc.
 func redactBlockScalars(text string) string {
 	lines := strings.Split(text, lineSeparator)
 	out := make([]string, 0, len(lines))
 	for i := 0; i < len(lines); i++ {
-		if match := secretBlockScalarKey.FindStringSubmatch(lines[i]); match != nil {
-			indent, key := match[1], match[2]
-			out = append(out, indent+key+`: "***MASKED***"`)
-			for i+1 < len(lines) && (strings.TrimSpace(lines[i+1]) == "" || strings.HasPrefix(lines[i+1], indent+" ") || strings.HasPrefix(lines[i+1], indent+"\t")) {
-				i++
-			}
+		replacement, last, ok := maskMultilineValue(lines, i)
+		if !ok {
+			out = append(out, lines[i])
 			continue
 		}
-		if match := secretHeredocKey.FindStringSubmatch(lines[i]); match != nil {
-			out = append(out, match[1]+match[2]+`: "***MASKED***"`)
-			// Skip the body through the closing delimiter. An unterminated heredoc is masked to the end.
-			for i+1 < len(lines) {
-				i++
-				if strings.TrimSpace(lines[i]) == match[3] {
-					break
-				}
-			}
-			continue
-		}
-		out = append(out, lines[i])
+		out = append(out, replacement)
+		i = last
 	}
 	return strings.Join(out, lineSeparator)
+}
+
+// maskMultilineValue reports whether lines[i] opens a multiline secret value. When it does, it
+// returns the single replacement line and the index of the last line the value occupies.
+func maskMultilineValue(lines []string, i int) (replacement string, last int, ok bool) {
+	if match := secretBlockScalarKey.FindStringSubmatch(lines[i]); match != nil {
+		return match[1] + match[2] + ": " + maskedValue, lastBodyLine(lines, i, match[1], false), true
+	}
+	if match := secretCollectionKey.FindStringSubmatch(lines[i]); match != nil {
+		// A key with no body is an empty value, which the scalar patterns handle.
+		if last = lastBodyLine(lines, i, match[1], true); last > i {
+			return match[1] + match[2] + ": " + maskedValue, last, true
+		}
+		return "", 0, false
+	}
+	if match := secretHeredocKey.FindStringSubmatch(lines[i]); match != nil {
+		return match[1] + match[2] + ": " + maskedValue, heredocEnd(lines, i, match[3]), true
+	}
+	return "", 0, false
+}
+
+// lastBodyLine returns the index of the last line that belongs to the value opened at lines[i]:
+// every following line that is blank or indented deeper than the key. With sequences set, a
+// list item at the key's own indentation also belongs to the value, as YAML allows.
+func lastBodyLine(lines []string, i int, indent string, sequences bool) int {
+	for i+1 < len(lines) && continuesBody(lines[i+1], indent, sequences) {
+		i++
+	}
+	return i
+}
+
+// continuesBody reports whether line is part of a value whose key has the given indentation.
+func continuesBody(line, indent string, sequences bool) bool {
+	if strings.TrimSpace(line) == "" || strings.HasPrefix(line, indent+" ") || strings.HasPrefix(line, indent+"\t") {
+		return true
+	}
+	return sequences && (strings.HasPrefix(line, indent+"- ") || strings.TrimRight(line, "\r") == indent+"-")
+}
+
+// heredocEnd returns the index of the line that closes the heredoc opened at lines[i] with the
+// given delimiter. An unterminated heredoc runs to the last line.
+func heredocEnd(lines []string, i int, delimiter string) int {
+	for i+1 < len(lines) {
+		i++
+		if strings.TrimSpace(lines[i]) == delimiter {
+			break
+		}
+	}
+	return i
 }
 
 // redactContext removes secrets from context before it is sent to an AI provider. The I/O

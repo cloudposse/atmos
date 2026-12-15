@@ -47,14 +47,18 @@ All of these now behave as documented.
   `pkg/ai/tools/atmos/setup.go`). Tools that reach the network (vendor, version, and AWS Security Hub finding
   tools), start authentication (`atmos_auth_whoami`), or evaluate YAML functions across all stacks
   (`atmos_describe_dependents`) are also left out, as are tools that evaluate YAML functions (`get_template_context`, `describe_affected`,
-  `atmos_secret_list`) or can fetch remote JSON schemas (`atmos_validate_file`, `atmos_validate_schema`).
+  `atmos_secret_list`) or can fetch remote JSON schemas (`atmos_validate_file`, `atmos_validate_schema`, and `atmos_validate_stacks` when `schemas.atmos.manifest` is a URL). `atmos_validate_component` is left out because it evaluates stack YAML functions such as `!exec` with no skip list. The retained stack readers (`atmos_describe_component`, `atmos_list_stacks`, `atmos_list_components`, `atmos_list_values`) can still fetch remote stack imports on a cold cache.
 - Context and consent (`pkg/ai/context.go`, `cmd/ai/ask.go`, `pkg/ai/analyze/`, `pkg/config/load.go`):
   - Stack context and `--ai` analysis prompts are masked (Gitleaks patterns plus the existing redaction).
     Fixed a redaction replacement that dropped the key name. Unquoted multi-word values, HCL heredoc bodies, and
     private keys without an algorithm prefix are masked too, as are suffixed secret keys
     (`db_password_value`), block scalar headers with a trailing comment, and CRLF line endings.
-  - Context is sent only when `ai.send_context` is true; with `ai.prompt_on_send` the user is asked first, and
-    without a TTY nothing is sent and a warning is shown. The keyword heuristic is removed.
+    The whole collection under a secret key is masked (YAML lists and mappings, multiline or inline JSON
+    arrays and objects), and JSON `null`, number, and boolean secret values no longer swallow the sibling
+    fields on the same line.
+  - Context is sent only when `ai.send_context` is true. With `ai.prompt_on_send`, the user is asked first, and
+    without a TTY nothing is sent and a warning is shown. With `ai.prompt_on_send` false, context is sent
+    without a TTY check. The keyword heuristic is removed.
   - `ATMOS_AI_SEND_CONTEXT` is bound (boolean values only).
 - Codex CLI provider (`pkg/ai/agent/codexcli/client.go`): the sandbox bypass is used only with `full_auto`;
   otherwise MCP tools run with Codex's own approval policy and an info hint explains how to opt in.
