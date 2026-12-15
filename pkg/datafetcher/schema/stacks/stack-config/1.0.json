@@ -1642,6 +1642,38 @@
         }
       ]
     },
+    "terraform_provision": {
+      "title": "terraform_provision",
+      "description": "Provision section for Terraform components: the shared provision settings plus state backend provisioning settings",
+      "allOf": [
+        {
+          "$ref": "#/definitions/provision"
+        },
+        {
+          "properties": {
+            "backend": {
+              "description": "Terraform state backend provisioning settings",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^!include"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "bucket_namespace": {
+                      "type": "string",
+                      "description": "S3 only. Sent to the S3 CreateBucket call as BucketNamespace when Atmos creates the state bucket. Valid values are defined by Amazon S3 (global or account-regional); other values are rejected before any AWS call. Not written to the generated Terraform backend configuration. Rejected when backend_type is set to a different backend type."
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
     "provision": {
       "title": "provision",
       "description": "Provisioning configuration such as workdir or delivery targets",
@@ -2429,7 +2461,7 @@
               "$ref": "#/definitions/component_auth"
             },
             "provision": {
-              "$ref": "#/definitions/provision"
+              "$ref": "#/definitions/terraform_provision"
             },
             "flags": {
               "$ref": "#/definitions/terraform_flags"

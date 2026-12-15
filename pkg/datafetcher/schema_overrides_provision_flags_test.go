@@ -20,7 +20,7 @@ func overridesManifest(overrides map[string]any) map[string]any {
 
 // TestManifestSchema_OverridesProvision verifies that every schema copy accepts
 // `overrides.provision`, which stack processing merges into components, and still rejects a
-// provision value of the wrong type.
+// provision value, or a Terraform state `backend` provision value, of the wrong type.
 func TestManifestSchema_OverridesProvision(t *testing.T) {
 	schemas := map[string][]byte{
 		"embedded":     loadEmbeddedSchemaBytes(t),
@@ -49,6 +49,20 @@ func TestManifestSchema_OverridesProvision(t *testing.T) {
 
 		t.Run(schemaName+"/rejects a non-object provision", func(t *testing.T) {
 			assertSchemaInvalid(t, schemaData, overridesManifest(map[string]any{"provision": 5}))
+		})
+
+		t.Run(schemaName+"/accepts a backend object", func(t *testing.T) {
+			assertSchemaValid(t, schemaData, overridesManifest(map[string]any{
+				"provision": map[string]any{
+					"backend": map[string]any{"enabled": true},
+				},
+			}))
+		})
+
+		t.Run(schemaName+"/rejects a non-object backend", func(t *testing.T) {
+			assertSchemaInvalid(t, schemaData, overridesManifest(map[string]any{
+				"provision": map[string]any{"backend": 5},
+			}))
 		})
 	}
 }
