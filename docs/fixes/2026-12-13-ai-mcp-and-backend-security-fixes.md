@@ -46,11 +46,13 @@ All of these now behave as documented.
 - `atmos aws security analyze --ai` registers only read-only tools (`cmd/aws/security/ai_tools.go`,
   `pkg/ai/tools/atmos/setup.go`). Tools that reach the network (vendor, version, and AWS Security Hub finding
   tools), start authentication (`atmos_auth_whoami`), or evaluate YAML functions across all stacks
-  (`atmos_describe_dependents`) are also left out.
+  (`atmos_describe_dependents`) are also left out, as are tools that evaluate YAML functions (`get_template_context`, `describe_affected`,
+  `atmos_secret_list`) or can fetch remote JSON schemas (`atmos_validate_file`, `atmos_validate_schema`).
 - Context and consent (`pkg/ai/context.go`, `cmd/ai/ask.go`, `pkg/ai/analyze/`, `pkg/config/load.go`):
   - Stack context and `--ai` analysis prompts are masked (Gitleaks patterns plus the existing redaction).
     Fixed a redaction replacement that dropped the key name. Unquoted multi-word values, HCL heredoc bodies, and
-    private keys without an algorithm prefix are masked too.
+    private keys without an algorithm prefix are masked too, as are suffixed secret keys
+    (`db_password_value`), block scalar headers with a trailing comment, and CRLF line endings.
   - Context is sent only when `ai.send_context` is true; with `ai.prompt_on_send` the user is asked first, and
     without a TTY nothing is sent and a warning is shown. The keyword heuristic is removed.
   - `ATMOS_AI_SEND_CONTEXT` is bound (boolean values only).

@@ -162,6 +162,36 @@ func TestRedactSecrets(t *testing.T) {
 			notContains: []string{"horse", "battery", "staple"},
 		},
 		{
+			name:        "suffixed secret key scalar",
+			input:       "db_password_value: unregistered-sentinel\nregion: us-east-2",
+			contains:    []string{`db_password_value: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"unregistered-sentinel"},
+		},
+		{
+			name:        "suffixed secret key block scalar",
+			input:       "db_password_value: |\n  unregistered-sentinel\nregion: us-east-2",
+			contains:    []string{`db_password_value: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"unregistered-sentinel"},
+		},
+		{
+			name:        "block scalar header with trailing comment",
+			input:       "db:\n  password: | # application credential\n    sentinel-block-body\n  host: db.example.com",
+			contains:    []string{`password: "***MASKED***"`, "  host: db.example.com"},
+			notContains: []string{"sentinel-block-body"},
+		},
+		{
+			name:        "CRLF block scalar",
+			input:       "password: |\r\n  sentinel-block-body\r\nregion: us-east-2\r\n",
+			contains:    []string{`password: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel-block-body"},
+		},
+		{
+			name:        "CRLF heredoc",
+			input:       "password = <<EOT\r\nsentinel-heredoc-body\r\nEOT\r\nregion = \"us-east-2\"\r\n",
+			contains:    []string{`password: "***MASKED***"`, `region = "us-east-2"`},
+			notContains: []string{"sentinel-heredoc-body"},
+		},
+		{
 			name:        "indented heredoc password",
 			input:       "password = <<-EOT\n  sentinel-heredoc-body\n  second-line\nEOT\nregion = \"us-east-2\"",
 			contains:    []string{`password: "***MASKED***"`, `region = "us-east-2"`},

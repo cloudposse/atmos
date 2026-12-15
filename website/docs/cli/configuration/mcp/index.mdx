@@ -75,7 +75,7 @@ for the full reference.
 The MCP server never prompts (stdio carries the protocol, and the MCP client confirms each call), so it
 applies the permission settings without asking anyone:
 
-- With `ai.tools.mode` unset and neither of the deprecated `require_confirmation` or `yolo_mode` settings present, tools run as with `mode: allow`. A deprecated setting still selects its own behavior (`require_confirmation: true` selects confirmation mode, `yolo_mode: true` bypasses blocked tools); set `mode: allow` explicitly to select allow behavior.
+- With `ai.tools.mode` unset and neither of the deprecated `require_confirmation` or `yolo_mode` settings present, tools run as with `mode: allow`, including non-restricted write tools. Client confirmation is not guaranteed, so use `ai.tools.blocked` and `ai.tools.restricted` to limit what the server can do. A deprecated setting still selects its own behavior (`require_confirmation: true` selects confirmation mode, `yolo_mode: true` bypasses blocked tools); if both are true, `yolo_mode` wins. Set `mode: allow` explicitly to select allow behavior.
 - `ai.tools.blocked` is always enforced.
 - Restricted tools are refused unless they are also in `ai.tools.allowed`.
 - With `mode: require_confirmation`, tools that need approval are refused unless they are in `ai.tools.allowed`.

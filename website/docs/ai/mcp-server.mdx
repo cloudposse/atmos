@@ -143,7 +143,7 @@ confirm each call. So the server applies `ai.tools` like this:
 
 <dl>
   <dt>`ai.tools.mode` not set</dt>
-  <dd>Behaves as `allow`: tools run without a server-side prompt, because the client already confirms calls. This default applies only when the deprecated `require_confirmation` and `yolo_mode` settings are also absent: when either is set, it still selects its own behavior (`require_confirmation: true` selects confirmation mode, `yolo_mode: true` bypasses blocked tools). Set `mode: allow` explicitly to select allow behavior.</dd>
+  <dd>Behaves as `allow`: tools run without a server-side prompt, including non-restricted write tools. Whether anyone confirms a call depends on your MCP client, and some clients call tools without asking, so do not rely on client confirmation. To limit what the server can do, list tools in `ai.tools.blocked` (always refused) or `ai.tools.restricted` (refused unless also in `ai.tools.allowed`), or set `mode: require_confirmation`. This default applies only when the deprecated `require_confirmation` and `yolo_mode` settings are also absent: `require_confirmation: true` selects confirmation mode and `yolo_mode: true` bypasses blocked tools. If both are true, `yolo_mode` wins and blocked tools run. Set `mode: allow` explicitly to select allow behavior.</dd>
 
   <dt>`ai.tools.blocked`</dt>
   <dd>Always enforced. A blocked tool comes back to the client as an error result.</dd>

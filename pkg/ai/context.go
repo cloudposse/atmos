@@ -258,7 +258,7 @@ var secretRedactions = []secretRedaction{
 	{regexp.MustCompile(`-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----`), "-----BEGIN *** PRIVATE KEY-----"},
 	// Generic "password", "secret", "token" in YAML/JSON (key: value).
 	{
-		regexp.MustCompile(`(?i)(password|secret|token|api_key|access_key|secret_key)["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s][^\n]*|["'][^\n]*)`),
+		regexp.MustCompile(`(?i)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*)["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s][^\n]*|["'][^\n]*)`),
 		`${1}: "***MASKED***"`,
 	},
 }
@@ -276,11 +276,11 @@ func RedactSecrets(text string) string {
 
 // secretBlockScalarKey matches a YAML key that holds a secret and opens a block scalar (| or >).
 // Group 1 is the key's indentation and group 2 is the key name.
-var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]*[|>][-+0-9]*[ \t]*$`)
+var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]*[|>][-+0-9]*(?:[ \t]+#.*)?[ \t\r]*$`)
 
 // secretHeredocKey matches an HCL key that holds a secret and opens a heredoc (<<EOT or <<-EOT).
 // Group 1 is the key's indentation, group 2 the key name, and group 3 the heredoc delimiter.
-var secretHeredocKey = regexp.MustCompile(`(?i)^([ \t]*)("?[^\s=:#"]*(?:password|secret|token|api_key|access_key|secret_key)[^\s=:#"]*"?)[ \t]*[=:][ \t]*<<-?([A-Za-z_][A-Za-z0-9_]*)[ \t]*$`)
+var secretHeredocKey = regexp.MustCompile(`(?i)^([ \t]*)("?[^\s=:#"]*(?:password|secret|token|api_key|access_key|secret_key)[^\s=:#"]*"?)[ \t]*[=:][ \t]*<<-?([A-Za-z_][A-Za-z0-9_]*)[ \t\r]*$`)
 
 // redactBlockScalars replaces the body of a multiline value that belongs to a secret field:
 // a YAML block scalar (every following line that is blank or indented deeper than the key)

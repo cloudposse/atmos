@@ -45,7 +45,7 @@ func isToolAllowed(atmosConfig *schema.AtmosConfiguration, toolName string) bool
 // unattendedExcludedToolNames lists tools that need no approval but still have effects an
 // unattended caller must not offer: they reach the network (cloning or querying remote sources,
 // AWS Security Hub), start authentication that can run a credential process and write
-// credential files, or evaluate YAML functions such as !exec across every stack.
+// credential files, evaluate YAML functions such as !exec across stacks, or fetch remote JSON schemas.
 var unattendedExcludedToolNames = map[string]bool{
 	"atmos_vendor_check_updates": true,
 	"atmos_version_track_status": true,
@@ -56,6 +56,11 @@ var unattendedExcludedToolNames = map[string]bool{
 	"atmos_compliance_report":    true,
 	"atmos_auth_whoami":          true,
 	"atmos_describe_dependents":  true,
+	"get_template_context":       true,
+	"describe_affected":          true,
+	"atmos_secret_list":          true,
+	"atmos_validate_file":        true,
+	"atmos_validate_schema":      true,
 }
 
 // RegisterReadOnlyTools registers only the Atmos tools that never need approval: tools
