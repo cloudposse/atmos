@@ -11,8 +11,8 @@ Child processes from Atmos Starlark: `exec.run`, background process handles, `ex
   that grace. When stdin is a terminal (`stdin_file` naming a TTY), Atmos creates no process
   group and gives no grace: the deadline kills only the direct child, so its descendants can keep
   running and, if they hold the captured output open, keep the call past the deadline. On
-  Windows, a grandchild that keeps the captured output open can also hold the call past the
-  deadline.
+  Windows, the deadline also kills only the direct child, with no grace, and a grandchild that
+  keeps the captured output open can hold the call past the deadline.
   `retry={"max_attempts": 3,
   "initial_delay": "1s", "conditions": [regex, ...]}` retries ordinary nonzero exits (`conditions`
   match the failed attempt's output) when `check=True`; with `check=False` a nonzero exit returns at
@@ -40,7 +40,8 @@ Child processes from Atmos Starlark: `exec.run`, background process handles, `ex
   time (the timeout does not stop it); without `ready`, `wait_ready()` returns at once and confirms nothing
   (use `ready=` to gate on startup, or `wait()` to surface launch errors); `wait()` returns the usual result and applies `check=` (skipped only when `cancel()`
   stopped it while running; stdout/stderr are the last 1 MiB); `cancel()` is idempotent and stops only the process
-  group Atmos started, leaving pre-existing listeners alone. Attributes: `name`, `argv`, `running`, `ready`. A
+  group Atmos started (on Windows, only the direct process, so a descendant that keeps its output open can
+  hold `wait()` after `cancel()`), leaving pre-existing listeners alone. Attributes: `name`, `argv`, `running`, `ready`. A
   still-running process is cancelled through the defer stack when the script or task ends (also on `fail()` and
   Ctrl-C). On normal return or `fail()`, later-registered defers run first; Ctrl-C and task cancellation stop the
   process directly, possibly before a later defer runs, so such defers must tolerate it being gone. Invalid: `ready` without `background`; `background` with `timeout=`
@@ -51,7 +52,10 @@ Child processes from Atmos Starlark: `exec.run`, background process handles, `ex
   stage's stdout (even with `output="stream"`) unless `stdout_file` is set, and always keeps every stage's stderr. Result:
   `stdout` (last stage), `stderr` (all stages), `exit_code` (last nonzero stage, like `pipefail`), `exit_codes`
   (every stage), and `data`. `check=True` fails naming the failed stages (0-based). `timeout` or cancellation kills
-  and reaps every stage. No `retry` or `expect`: a pipeline that writes a file is not safe to repeat.
+  every stage and waits for all of them. The `exec.run` exceptions apply per stage: when `stdin_file` names a terminal,
+  the first stage gets no process group and no grace, and on Windows no stage does, so the deadline kills only those
+  stages' direct processes, and a descendant that keeps the captured output open can hold the call past the deadline.
+  No `retry` or `expect`: a pipeline that writes a file is not safe to repeat.
 - `exec.which(name, path=None)`: absolute path of the executable `exec.run` would start for `name`, or `None`. `path=` searches the given PATH-style list (platform separator; PATHEXT still applies on Windows) instead of the script PATH.
   Searches the same `PATH` as `exec.run` (including `dependencies.tools` directories); a name with a
   path separator resolves relative to the script directory. The two match only when the `exec.which`
