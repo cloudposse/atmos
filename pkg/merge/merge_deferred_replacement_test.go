@@ -174,3 +174,71 @@ func TestApplyDeferredMerges_LaterLayersWinAfterATypeChange(t *testing.T) {
 		assert.Equal(t, []any{map[string]any{"a": 1, "b": 2}, "extra"}, merged)
 	})
 }
+
+// TestApplyDeferredMerges_SurvivingContainersMergeAfterAScalarCutoff verifies that the containers above a
+// replacing scalar still merge with each other, as ordinary merging does.
+func TestApplyDeferredMerges_SurvivingContainersMergeAfterAScalarCutoff(t *testing.T) {
+	const lookup = "!aws.cloudformation.output network VpcId"
+
+	t.Run("maps", func(t *testing.T) {
+		cfg := replacementConfig(ListMergeStrategyReplace)
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"x": lookup},
+			{"x": "reset"},
+			{"x": map[string]any{"a": 1}},
+			{"x": map[string]any{"b": 2}},
+		})
+		require.NoError(t, err)
+		calls := 0
+		processor := &mockYAMLProcessor{processFunc: func(string) (any, error) {
+			calls++
+			return nil, errUnusedLookup
+		}}
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+
+		assert.Equal(t, map[string]any{"a": 1, "b": 2}, result["x"])
+		assert.Zero(t, calls)
+	})
+
+	t.Run("lists merged by index", func(t *testing.T) {
+		values := []*DeferredValue{
+			{Value: "reset"},
+			{Value: []any{map[string]any{"a": 1}}},
+			{Value: []any{map[string]any{"b": 2}}},
+		}
+		merged, err := MergeDeferredValues(values, replacementConfig(ListMergeStrategyMerge))
+		require.NoError(t, err)
+		assert.Equal(t, []any{map[string]any{"a": 1, "b": 2}}, merged)
+	})
+}
+
+// TestRestartedMergesDoNotAliasTheirInputs verifies that merging over a value that restarted a merge after a
+// type change never writes into that value's nested containers.
+func TestRestartedMergesDoNotAliasTheirInputs(t *testing.T) {
+	t.Run("maps", func(t *testing.T) {
+		third := map[string]any{"n": map[string]any{"a": 1}}
+		merged, err := mergeDeferredMaps([]*DeferredValue{
+			{Value: map[string]any{"seed": 1}},
+			{Value: "!aws.cloudformation.output network VpcId"},
+			{Value: third},
+			{Value: map[string]any{"n": map[string]any{"b": 2}}},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"n": map[string]any{"a": 1, "b": 2}}, merged)
+		assert.Equal(t, map[string]any{"n": map[string]any{"a": 1}}, third)
+	})
+
+	t.Run("lists", func(t *testing.T) {
+		third := []any{map[string]any{"n": map[string]any{"a": 1}}}
+		merged, err := mergeSlicesMergeStrategy([]*DeferredValue{
+			{Value: []any{"seed"}},
+			{Value: "!aws.cloudformation.output network VpcId"},
+			{Value: third},
+			{Value: []any{map[string]any{"n": map[string]any{"b": 2}}}},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []any{map[string]any{"n": map[string]any{"a": 1, "b": 2}}}, merged)
+		assert.Equal(t, []any{map[string]any{"n": map[string]any{"a": 1}}}, third)
+	})
+}

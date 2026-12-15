@@ -3,6 +3,7 @@ package exec
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -1522,7 +1523,9 @@ func ProcessStackConfig(
 			if inheritErr != nil {
 				return nil, nil, inheritErr
 			}
-			componentMap = resolvedMap
+			// Work on a copy: without inheritance the resolved map is the stored declaration, which other
+			// components may still inherit from.
+			componentMap = maps.Clone(resolvedMap)
 			// Merge global vars into component vars.
 			componentVars := map[string]any{}
 			for k, v := range globalVarsSection {

@@ -198,3 +198,76 @@ func TestApplyOverridesToCustomComponent_EdgeCases(t *testing.T) {
 		require.Error(t, applyOverridesToCustomComponent(&schema.AtmosConfiguration{Edition: "bad"}, map[string]any{}))
 	})
 }
+
+// TestApplyOverridesToCustomComponent_HonorsTheComponentListMergeStrategy verifies that the component's own
+// `settings.list_merge_strategy`, and then its overrides', decide how lists in the overrides merge, with the
+// global strategy as the fallback.
+func TestApplyOverridesToCustomComponent_HonorsTheComponentListMergeStrategy(t *testing.T) {
+	build := func(settings, overrideSettings map[string]any) map[string]any {
+		overrides := map[string]any{"vars": map[string]any{"items": []any{"b"}}}
+		if overrideSettings != nil {
+			overrides["settings"] = overrideSettings
+		}
+		return map[string]any{
+			"vars":      map[string]any{"items": []any{"a"}},
+			"settings":  settings,
+			"overrides": overrides,
+		}
+	}
+	replace := &schema.AtmosConfiguration{Settings: schema.AtmosSettings{ListMergeStrategy: "replace"}}
+
+	tests := []struct {
+		name      string
+		component map[string]any
+		want      []any
+	}{
+		{"global strategy is the fallback", build(map[string]any{}, nil), []any{"b"}},
+		{"component settings append", build(map[string]any{"list_merge_strategy": "append"}, nil), []any{"a", "b"}},
+		{
+			"override settings win over component settings",
+			build(map[string]any{"list_merge_strategy": "append"}, map[string]any{"list_merge_strategy": "replace"}),
+			[]any{"b"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, applyOverridesToCustomComponent(replace, tt.component))
+			assert.Equal(t, tt.want, tt.component["vars"].(map[string]any)["items"])
+		})
+	}
+}
+
+// TestCustomComponentOverridesDoNotDependOnProcessingOrder verifies that a base component's overrides are
+// not written into the stored base while another component inherits from it, so the result is the same
+// whichever of the two is processed first.
+func TestCustomComponentOverridesDoNotDependOnProcessingOrder(t *testing.T) {
+	config := &schema.AtmosConfiguration{Settings: schema.AtmosSettings{ListMergeStrategy: "append"}}
+	for range 40 {
+		stack := map[string]any{"components": map[string]any{"container": map[string]any{
+			"base": map[string]any{
+				"vars":     map[string]any{"items": []any{"base"}},
+				"settings": map[string]any{"items": []any{"base"}},
+				"env":      map[string]any{"ITEMS": []any{"base"}},
+				"overrides": map[string]any{
+					"vars":     map[string]any{"items": []any{"override"}},
+					"settings": map[string]any{"items": []any{"override"}},
+					"env":      map[string]any{"ITEMS": []any{"override"}},
+				},
+			},
+			"app": map[string]any{"metadata": map[string]any{"inherits": []any{"base"}}},
+		}}}
+
+		result, _, err := ProcessStackConfig(config, "/s", "/t", "/h", "/p", "/a", "dev.yaml", stack, false, false, "",
+			map[string]map[string][]string{}, map[string]map[string]any{}, false)
+		require.NoError(t, err)
+
+		app := result["components"].(map[string]any)["container"].(map[string]any)["app"].(map[string]any)
+		want := []any{"base", "override"}
+		assert.Equal(t, want, app["vars"].(map[string]any)["items"])
+		assert.Equal(t, want, app["settings"].(map[string]any)["items"])
+		assert.Equal(t, want, app["env"].(map[string]any)["ITEMS"])
+		if t.Failed() {
+			return
+		}
+	}
+}

@@ -112,13 +112,20 @@ func applyOverridesToCustomComponent(atmosConfig *schema.AtmosConfiguration, com
 	if !ok {
 		return nil
 	}
+	// The component's list merge strategy, then its overrides', decide how lists merge; the global one is the fallback.
+	componentSettings, _ := component[cfg.SettingsSectionName].(map[string]any)
+	overrideSettings, _ := overrides[cfg.SettingsSectionName].(map[string]any)
+	if atmosConfig == nil {
+		atmosConfig = &schema.AtmosConfiguration{}
+	}
+	mergeConfig := effectiveAtmosConfig(atmosConfig, componentSettings, overrideSettings)
 	for _, section := range customComponentOverridable {
 		override, ok := overrides[section].(map[string]any)
 		if !ok || len(override) == 0 {
 			continue
 		}
 		base, _ := component[section].(map[string]any)
-		merged, err := m.Merge(atmosConfig, []map[string]any{base, override})
+		merged, err := m.Merge(mergeConfig, []map[string]any{base, override})
 		if err != nil {
 			return err
 		}

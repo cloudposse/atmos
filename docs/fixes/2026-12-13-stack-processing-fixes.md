@@ -121,6 +121,14 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
     and a function replaced completely by a higher-precedence scalar is not evaluated. Both apply to every
     function evaluated after merging (for example `!terraform.output` and `!terraform.state`), not only to
     the newly added CloudFormation functions. `pkg/merge/merge_yaml_functions.go`.
+  - Overrides of custom component types honor the component's own `settings.list_merge_strategy`, and are
+    applied to a copy so a base component's stored declaration is not changed while another component
+    inherits from it. Scoped locals also render for `index .locals "name"` and `$.locals.name` accesses.
+  - Fragments that unset `commands` clear the commands of earlier `--config` files, an `edition: !env` pin is
+    checked against the function policy before the variable is read, and a fragment moves a path anchor only
+    when its value is the effective one.
+  - After a replacing scalar, the containers above it still merge with each other, and a merge that
+    restarts after a type change works on a copy of its input.
 
 ## Validation
 

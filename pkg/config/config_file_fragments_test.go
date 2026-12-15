@@ -171,7 +171,8 @@ func TestConfigFileEditionPin_EnvTag(t *testing.T) {
 
 	t.Run("other forms of the entry are not resolved", func(t *testing.T) {
 		for _, content := range []string{"edition: 2026-12-14\n", "edition: !exec echo 2026-12-14\n", "other: 1\n", "- not a map\n", "key: [unclosed\n"} {
-			_, ok := editionFromEnvTag([]byte(content))
+			_, ok, err := editionFromEnvTag([]byte(content))
+			assert.NoError(t, err)
 			assert.False(t, ok, content)
 		}
 	})
@@ -206,4 +207,74 @@ func TestMergeFiles_FragmentPathSettingsAnchorToTheirFile(t *testing.T) {
 	assert.Equal(t, three, dirs.basePath)
 	assert.Equal(t, one, dirs.profilesBasePath, "a file without profiles settings leaves the earlier anchor")
 	assert.Equal(t, "./project-c", v.GetString("base_path"), "the file's own base_path wins over its fragment")
+}
+
+// TestMergeFiles_FragmentCommandsUnsetClearsEarlierCommands verifies that a fragment which unsets the commands
+// clears the commands of the earlier --config files, while an ordinary empty list keeps them.
+func TestMergeFiles_FragmentCommandsUnsetClearsEarlierCommands(t *testing.T) {
+	tests := []struct {
+		name         string
+		fragment     string
+		wantCommands int
+	}{
+		{name: "unset clears the earlier commands", fragment: "commands: !unset\n", wantCommands: 0},
+		{name: "an empty list keeps the earlier commands", fragment: "commands: []\n", wantCommands: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := isolateCandidateEnv(t)
+			t.Setenv("TEST_EXCLUDE_ATMOS_D", "")
+			t.Setenv("ATMOS_EDITION", "")
+			first := writeFragmentProject(t, filepath.Join(root, "a"),
+				"base_path: \".\"\ncommands:\n  - name: a\n    description: first\n    steps: [\"echo a\"]\n", "stacks:\n  base_path: s\n")
+			second := writeFragmentProject(t, filepath.Join(root, "b"), "base_path: \".\"\n", tt.fragment)
+
+			v := viper.New()
+			v.SetConfigType("yaml")
+			_, err := mergeFiles(v, []string{first, second})
+			require.NoError(t, err)
+
+			commands, _ := v.Get("commands").([]any)
+			assert.Len(t, commands, tt.wantCommands)
+		})
+	}
+}
+
+// TestEditionFromEnvTag_RespectsFunctionPolicy verifies that reading the edition through !env is subject to
+// the same function policy as any other !env value, and that a denial is returned, not swallowed.
+func TestEditionFromEnvTag_RespectsFunctionPolicy(t *testing.T) {
+	policyDir := t.TempDir()
+	t.Setenv("ATMOS_POLICY_DIR", policyDir)
+	manifest := "apiVersion: atmos/v1\nkind: Policy\nmetadata: {name: deny-env}\nspec:\n  policies:\n    guard:\n      on: function\n      action: deny\n      rule: \"input.name == 'env'\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(policyDir, "policy.yaml"), []byte(manifest), 0o600))
+	t.Setenv("PROJECT_EDITION", "secret-value")
+
+	_, _, err := editionFromEnvTag([]byte("edition: !env PROJECT_EDITION\n"))
+
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "secret-value")
+}
+
+// TestMergeFiles_FragmentPathAnchorsFollowTheEffectiveValue verifies that a fragment's path declaration moves
+// the anchor only when its value is the effective one: an earlier file's YAML-function value is a Viper
+// override that an ordinary fragment value does not replace, so its anchor must stay.
+func TestMergeFiles_FragmentPathAnchorsFollowTheEffectiveValue(t *testing.T) {
+	root := isolateCandidateEnv(t)
+	t.Setenv("TEST_EXCLUDE_ATMOS_D", "")
+	t.Setenv("ATMOS_EDITION", "")
+	t.Setenv("PROJECT_A_BASE", "./project-a")
+	t.Setenv("PROFILES_A_BASE", "profiles-a")
+	one := filepath.Join(root, "a")
+	two := filepath.Join(root, "b")
+	first := writeFragmentProject(t, one, "base_path: !env PROJECT_A_BASE\nprofiles:\n  base_path: !env PROFILES_A_BASE\n", "stacks:\n  base_path: stacks-a\n")
+	second := writeFragmentProject(t, two, "stacks:\n  base_path: stacks-b\n", "base_path: ./project-b\nprofiles:\n  base_path: profiles-b\n")
+
+	v := viper.New()
+	v.SetConfigType("yaml")
+	dirs, err := mergeFiles(v, []string{first, second})
+	require.NoError(t, err)
+
+	assert.Equal(t, "./project-a", v.GetString("base_path"))
+	assert.Equal(t, one, dirs.basePath, "the anchor stays with the file whose value is effective")
+	assert.Equal(t, one, dirs.profilesBasePath)
 }

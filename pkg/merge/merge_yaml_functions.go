@@ -2,7 +2,6 @@ package merge
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -246,6 +245,27 @@ func mergeSliceItems(dst, src interface{}) (interface{}, error) {
 	return src, nil
 }
 
+// copyContainer returns a copy of a map or list with every nested map and list copied too, and any other
+// value, including the opaque leaves a processor wraps concrete strings in, as is. Merging over a value that
+// restarted a merge after a type change then never writes into the containers nested in the caller's input.
+func copyContainer(value interface{}) interface{} {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		copied := make(map[string]interface{}, len(typed))
+		for k, v := range typed {
+			copied[k] = copyContainer(v)
+		}
+		return copied
+	case []interface{}:
+		copied := make([]interface{}, len(typed))
+		for i, v := range typed {
+			copied[i] = copyContainer(v)
+		}
+		return copied
+	}
+	return value
+}
+
 // mergeSlicesMergeStrategy deep-merges slice items by index position. A value that is not a slice
 // replaces everything merged before it, and later slices merge over it only if it is a slice itself, so the
 // highest-precedence value decides the result.
@@ -257,9 +277,7 @@ func mergeSlicesMergeStrategy(values []*DeferredValue) (interface{}, error) {
 	}
 
 	// Make a copy to avoid modifying the original.
-	result := make([]interface{}, len(firstSlice))
-	copy(result, firstSlice)
-	var current interface{} = result
+	var current interface{} = copyContainer(firstSlice)
 
 	// Merge each subsequent value.
 	for i := 1; i < len(values); i++ {
@@ -272,7 +290,7 @@ func mergeSlicesMergeStrategy(values []*DeferredValue) (interface{}, error) {
 		target, isSlice := current.([]interface{})
 		if !isSlice {
 			// A slice after a replacement value starts a new merge from a copy of itself.
-			current = append([]interface{}{}, sourceSlice...)
+			current = copyContainer(sourceSlice)
 			continue
 		}
 
@@ -323,11 +341,7 @@ func mergeDeferredMaps(values []*DeferredValue) (interface{}, error) {
 	}
 
 	// Make a copy to avoid modifying the original.
-	mergedMap := make(map[string]interface{})
-	for k, v := range resultMap {
-		mergedMap[k] = v
-	}
-	var current interface{} = mergedMap
+	var current interface{} = copyContainer(resultMap)
 
 	for i := 1; i < len(values); i++ {
 		valueMap, ok := values[i].Value.(map[string]interface{})
@@ -339,7 +353,7 @@ func mergeDeferredMaps(values []*DeferredValue) (interface{}, error) {
 		target, isMap := current.(map[string]interface{})
 		if !isMap {
 			// A map after a replacement value starts a new merge from a copy of itself.
-			current = maps.Clone(valueMap)
+			current = copyContainer(valueMap)
 			continue
 		}
 
@@ -353,6 +367,19 @@ func mergeDeferredMaps(values []*DeferredValue) (interface{}, error) {
 	return current, nil
 }
 
+// mergeAboveLastScalar returns the last value when no container follows the last non-container value.
+// Otherwise it merges the containers that follow it, which the scalar cannot replace.
+func mergeAboveLastScalar(values []*DeferredValue, atmosConfig *schema.AtmosConfiguration) (interface{}, error) {
+	last := len(values) - 1
+	for last > 0 && (isMap(values[last].Value) || isSlice(values[last].Value)) {
+		last--
+	}
+	if last == len(values)-1 {
+		return values[last].Value, nil
+	}
+	return MergeDeferredValues(values[last+1:], atmosConfig)
+}
+
 // MergeDeferredValues merges all values for a single field path.
 func MergeDeferredValues(values []*DeferredValue, atmosConfig *schema.AtmosConfiguration) (interface{}, error) {
 	defer perf.Track(atmosConfig, "merge.MergeDeferredValues")()
@@ -363,9 +390,9 @@ func MergeDeferredValues(values []*DeferredValue, atmosConfig *schema.AtmosConfi
 
 	result := values[0].Value
 
-	// For simple types: override with highest precedence.
+	// For simple types: the highest-precedence one wins. Containers above it still merge with each other.
 	if !isMap(result) && !isSlice(result) {
-		return values[len(values)-1].Value, nil
+		return mergeAboveLastScalar(values, atmosConfig)
 	}
 
 	// For slices: respect list_merge_strategy.

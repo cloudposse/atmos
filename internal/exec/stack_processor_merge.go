@@ -836,7 +836,7 @@ func mergeComponentAnySection(atmosConfig *schema.AtmosConfiguration, key string
 func processAuthConfig(atmosConfig *schema.AtmosConfiguration, globalAuthConfig map[string]any, layers []map[string]any) (map[string]any, *m.DeferredMergeContext, error) {
 	// Use the pre-converted global auth config to avoid race conditions.
 	// The globalAuthConfig parameter is pre-converted from atmosConfig.Auth before parallel processing starts.
-	inputs := make([]map[string]any, 0, len(layers)+1)
+	inputs := make([]map[string]any, 0, len(layers))
 	inputs = append(inputs, globalAuthConfig)
 	for _, layer := range layers {
 		inputs = append(inputs, auth.AlignIdentitySpellings(globalAuthConfig, layer))

@@ -1819,6 +1819,11 @@ func loadAtmosDFromGitRoot(dirPath string, dst *viper.Viper) error {
 // directory fails to parse. Stat/permission errors on the directories
 // themselves remain non-fatal and are only logged.
 func loadAtmosDFromDirectory(dirPath string, dst *viper.Viper) error {
+	return loadAtmosDFromDirectoryWithMerge(dirPath, dst, mergeConfigFile)
+}
+
+// loadAtmosDFromDirectoryWithMerge is loadAtmosDFromDirectory with the function that merges each file.
+func loadAtmosDFromDirectoryWithMerge(dirPath string, dst *viper.Viper, mergeFile configFileMergeFunc) error {
 	var atmosDErr, dotAtmosDErr error
 
 	// Search for `atmos.d/` configurations.
@@ -1826,7 +1831,7 @@ func loadAtmosDFromDirectory(dirPath string, dst *viper.Viper) error {
 	if stat, err := os.Stat(atmosDPath); err == nil && stat.IsDir() {
 		log.Debug("Found atmos.d directory, loading configurations", "path", atmosDPath)
 		searchPattern := filepath.Join(atmosDPath, "**", "*")
-		atmosDErr = loadAtmosConfigsFromDirectory(searchPattern, dst, "atmos.d")
+		atmosDErr = loadAtmosConfigsFromDirectoryWithMerge(searchPattern, dst, "atmos.d", mergeFile)
 	} else if err != nil && !os.IsNotExist(err) {
 		log.Debug("Failed to stat atmos.d directory", "path", atmosDPath, "error", err)
 	} else {
@@ -1838,7 +1843,7 @@ func loadAtmosDFromDirectory(dirPath string, dst *viper.Viper) error {
 	if stat, err := os.Stat(dotAtmosDPath); err == nil && stat.IsDir() {
 		log.Debug("Found .atmos.d directory, loading configurations", "path", dotAtmosDPath)
 		searchPattern := filepath.Join(dotAtmosDPath, "**", "*")
-		dotAtmosDErr = loadAtmosConfigsFromDirectory(searchPattern, dst, ".atmos.d")
+		dotAtmosDErr = loadAtmosConfigsFromDirectoryWithMerge(searchPattern, dst, ".atmos.d", mergeFile)
 	} else if err != nil && !os.IsNotExist(err) {
 		log.Debug("Failed to stat .atmos.d directory", "path", dotAtmosDPath, "error", err)
 	} else {

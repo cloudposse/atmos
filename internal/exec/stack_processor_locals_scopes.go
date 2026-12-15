@@ -4,6 +4,7 @@ import (
 	stderrors "errors"
 	"maps"
 	"reflect"
+	"regexp"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -301,6 +302,9 @@ func renderLocalsString(atmosConfig *schema.AtmosConfiguration, in *manifestLoca
 	return rendered
 }
 
+// localsAccessPattern matches every access to the `locals` field of a template's data.
+var localsAccessPattern = regexp.MustCompile(`\.` + cfg.LocalsSectionName + `\b`)
+
 // templateNeedsScopedLocals reports whether a template that is not a plain reference must be rendered
 // with the scoped locals now. A template that only references locals always is. A template that also
 // references other fields is left for the file-wide render unless it references a local whose scoped
@@ -318,17 +322,24 @@ func templateNeedsScopedLocals(value string, in *manifestLocalsInput, context ma
 	if err != nil || len(refs) == 0 {
 		return false
 	}
-	onlyLocals, differs := true, false
+	onlyLocals, differs, direct := true, false, 0
 	for _, ref := range refs {
 		if !isLocalsRef(ref.Path) {
 			onlyLocals = false
 			continue
 		}
+		direct++
 		scoped, scopedFound := atmostmpl.LookupFieldPath(context, ref.Path)
 		fileWide, fileWideFound := atmostmpl.LookupFieldPath(in.context, ref.Path)
 		if scopedFound != fileWideFound || !reflect.DeepEqual(scoped, fileWide) {
 			differs = true
 		}
+	}
+	// Access that is not a `.locals.<name>` path, such as `index .locals "name"` or `$.locals.name`, cannot
+	// be compared per local, so any scoped local that differs counts.
+	if len(localsAccessPattern.FindAllStringIndex(value, -1)) > direct {
+		onlyLocals = false
+		differs = differs || !reflect.DeepEqual(context[cfg.LocalsSectionName], in.context[cfg.LocalsSectionName])
 	}
 	return onlyLocals || differs
 }
