@@ -147,6 +147,36 @@ func TestRedactSecrets(t *testing.T) {
 			notContains: []string{"MIIEvgIBADANBgkqhkiG9w0BAQEF"},
 		},
 		{
+			name:        "complete private key block without algorithm prefix",
+			input:       "key: |\n  -----BEGIN PRIVATE KEY-----\n  MIIEvgIBADANBgkqhkiG9w0BAQEF\n  -----END PRIVATE KEY-----\nregion: us-east-2",
+			contains:    []string{"-----BEGIN *** PRIVATE KEY-----", "-----END *** PRIVATE KEY-----", "region: us-east-2"},
+			notContains: []string{"MIIEvgIBADANBgkqhkiG9w0BAQEF"},
+		},
+		{
+			name:        "unquoted password with spaces",
+			input:       "password: correct horse battery staple\nregion: us-east-2",
+			contains:    []string{`password: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"horse", "battery", "staple"},
+		},
+		{
+			name:        "indented heredoc password",
+			input:       "password = <<-EOT\n  sentinel-heredoc-body\n  second-line\nEOT\nregion = \"us-east-2\"",
+			contains:    []string{`password: "***MASKED***"`, `region = "us-east-2"`},
+			notContains: []string{"sentinel-heredoc-body", "second-line", "EOT"},
+		},
+		{
+			name:        "flush heredoc secret keeps following lines",
+			input:       "resource \"x\" \"y\" {\n  db_secret = <<EOT\nsentinel-heredoc-body\nEOT\n  name = \"keep\"\n}",
+			contains:    []string{`db_secret: "***MASKED***"`, `name = "keep"`, "}"},
+			notContains: []string{"sentinel-heredoc-body"},
+		},
+		{
+			name:        "unterminated heredoc is masked to the end",
+			input:       "token = <<EOT\nsentinel-heredoc-body",
+			contains:    []string{`token: "***MASKED***"`},
+			notContains: []string{"sentinel-heredoc-body"},
+		},
+		{
 			name:        "quoted password with spaces",
 			input:       `password: "correct horse battery staple"` + "\nregion: us-east-2",
 			contains:    []string{`password: "***MASKED***"`, "region: us-east-2"},

@@ -42,17 +42,25 @@ func isToolAllowed(atmosConfig *schema.AtmosConfiguration, toolName string) bool
 	return false
 }
 
-// networkToolNames lists tools that need no approval but still reach the network, for example
-// by cloning or querying remote sources. The network-free registry leaves them out.
-var networkToolNames = map[string]bool{
+// unattendedExcludedToolNames lists tools that need no approval but still have effects an
+// unattended caller must not offer: they reach the network (cloning or querying remote sources,
+// AWS Security Hub), start authentication that can run a credential process and write
+// credential files, or evaluate YAML functions such as !exec across every stack.
+var unattendedExcludedToolNames = map[string]bool{
 	"atmos_vendor_check_updates": true,
-	"atmos_vendor_diff":          true,
 	"atmos_version_track_status": true,
+	"atmos_vendor_diff":          true,
+	"atmos_list_findings":        true,
+	"atmos_describe_finding":     true,
+	"atmos_analyze_finding":      true,
+	"atmos_compliance_report":    true,
+	"atmos_auth_whoami":          true,
+	"atmos_describe_dependents":  true,
 }
 
 // RegisterReadOnlyTools registers only the Atmos tools that never need approval: tools
 // that read, describe, list, or validate. Tools that write files, change configuration,
-// run commands, or reach the network are left out, so a caller that cannot ask a person
+// run commands, reach the network, or authenticate are left out, so a caller that cannot ask a person
 // (for example unattended AI analysis) never offers them to the model. As with
 // RegisterTools, a non-empty ai.tools.allowed list further limits the set.
 func RegisterReadOnlyTools(registry *tools.Registry, atmosConfig *schema.AtmosConfiguration) error {
@@ -61,7 +69,7 @@ func RegisterReadOnlyTools(registry *tools.Registry, atmosConfig *schema.AtmosCo
 	candidates := append(coreToolList(atmosConfig), writeAndExecutionToolList(atmosConfig)...)
 	readOnly := make([]tools.Tool, 0, len(candidates))
 	for _, t := range candidates {
-		if !t.RequiresPermission() && !t.IsRestricted() && !networkToolNames[t.Name()] {
+		if !t.RequiresPermission() && !t.IsRestricted() && !unattendedExcludedToolNames[t.Name()] {
 			readOnly = append(readOnly, t)
 		}
 	}

@@ -44,10 +44,13 @@ All of these now behave as documented.
     unrestricted behavior. An invalid mode makes `atmos mcp start` fail.
   - Denials are returned as MCP error results with hint lines.
 - `atmos aws security analyze --ai` registers only read-only tools (`cmd/aws/security/ai_tools.go`,
-  `pkg/ai/tools/atmos/setup.go`).
+  `pkg/ai/tools/atmos/setup.go`). Tools that reach the network (vendor, version, and AWS Security Hub finding
+  tools), start authentication (`atmos_auth_whoami`), or evaluate YAML functions across all stacks
+  (`atmos_describe_dependents`) are also left out.
 - Context and consent (`pkg/ai/context.go`, `cmd/ai/ask.go`, `pkg/ai/analyze/`, `pkg/config/load.go`):
   - Stack context and `--ai` analysis prompts are masked (Gitleaks patterns plus the existing redaction).
-    Fixed a redaction replacement that dropped the key name.
+    Fixed a redaction replacement that dropped the key name. Unquoted multi-word values, HCL heredoc bodies, and
+    private keys without an algorithm prefix are masked too.
   - Context is sent only when `ai.send_context` is true; with `ai.prompt_on_send` the user is asked first, and
     without a TTY nothing is sent and a warning is shown. The keyword heuristic is removed.
   - `ATMOS_AI_SEND_CONTEXT` is bound (boolean values only).

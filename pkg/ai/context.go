@@ -251,14 +251,14 @@ var secretRedactions = []secretRedaction{
 	{regexp.MustCompile(`\b(ghp|gho|ghu|ghs|ghr|github_pat)_[a-zA-Z0-9_]{36,}\b`), "${1}_****************"},
 	// Complete private key block, from the BEGIN line through the END line.
 	{
-		regexp.MustCompile(`(?s)-----BEGIN [A-Z ]+ PRIVATE KEY-----.*?-----END [A-Z ]+ PRIVATE KEY-----`),
+		regexp.MustCompile(`(?s)-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----.*?-----END (?:[A-Z ]+ )?PRIVATE KEY-----`),
 		"-----BEGIN *** PRIVATE KEY-----\n***MASKED***\n-----END *** PRIVATE KEY-----",
 	},
 	// Private Key Header, for a block whose END line is missing.
-	{regexp.MustCompile(`-----BEGIN [A-Z ]+ PRIVATE KEY-----`), "-----BEGIN *** PRIVATE KEY-----"},
+	{regexp.MustCompile(`-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----`), "-----BEGIN *** PRIVATE KEY-----"},
 	// Generic "password", "secret", "token" in YAML/JSON (key: value).
 	{
-		regexp.MustCompile(`(?i)(password|secret|token|api_key|access_key|secret_key)["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s]+|["'][^\n]*)`),
+		regexp.MustCompile(`(?i)(password|secret|token|api_key|access_key|secret_key)["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s][^\n]*|["'][^\n]*)`),
 		`${1}: "***MASKED***"`,
 	},
 }
@@ -278,22 +278,37 @@ func RedactSecrets(text string) string {
 // Group 1 is the key's indentation and group 2 is the key name.
 var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]*[|>][-+0-9]*[ \t]*$`)
 
-// redactBlockScalars replaces the body of a multiline YAML scalar that belongs to a secret
-// field. The body is every following line that is blank or indented deeper than the key.
+// secretHeredocKey matches an HCL key that holds a secret and opens a heredoc (<<EOT or <<-EOT).
+// Group 1 is the key's indentation, group 2 the key name, and group 3 the heredoc delimiter.
+var secretHeredocKey = regexp.MustCompile(`(?i)^([ \t]*)("?[^\s=:#"]*(?:password|secret|token|api_key|access_key|secret_key)[^\s=:#"]*"?)[ \t]*[=:][ \t]*<<-?([A-Za-z_][A-Za-z0-9_]*)[ \t]*$`)
+
+// redactBlockScalars replaces the body of a multiline value that belongs to a secret field:
+// a YAML block scalar (every following line that is blank or indented deeper than the key)
+// or an HCL heredoc (every line up to the closing delimiter).
 func redactBlockScalars(text string) string {
 	lines := strings.Split(text, lineSeparator)
 	out := make([]string, 0, len(lines))
 	for i := 0; i < len(lines); i++ {
-		match := secretBlockScalarKey.FindStringSubmatch(lines[i])
-		if match == nil {
-			out = append(out, lines[i])
+		if match := secretBlockScalarKey.FindStringSubmatch(lines[i]); match != nil {
+			indent, key := match[1], match[2]
+			out = append(out, indent+key+`: "***MASKED***"`)
+			for i+1 < len(lines) && (strings.TrimSpace(lines[i+1]) == "" || strings.HasPrefix(lines[i+1], indent+" ") || strings.HasPrefix(lines[i+1], indent+"\t")) {
+				i++
+			}
 			continue
 		}
-		indent, key := match[1], match[2]
-		out = append(out, indent+key+`: "***MASKED***"`)
-		for i+1 < len(lines) && (strings.TrimSpace(lines[i+1]) == "" || strings.HasPrefix(lines[i+1], indent+" ") || strings.HasPrefix(lines[i+1], indent+"\t")) {
-			i++
+		if match := secretHeredocKey.FindStringSubmatch(lines[i]); match != nil {
+			out = append(out, match[1]+match[2]+`: "***MASKED***"`)
+			// Skip the body through the closing delimiter. An unterminated heredoc is masked to the end.
+			for i+1 < len(lines) {
+				i++
+				if strings.TrimSpace(lines[i]) == match[3] {
+					break
+				}
+			}
+			continue
 		}
+		out = append(out, lines[i])
 	}
 	return strings.Join(out, lineSeparator)
 }
