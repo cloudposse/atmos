@@ -5,32 +5,33 @@ authors: [osterman]
 tags: [feature]
 ---
 
-Atmos stacks started in YAML. With [native Atmos HCL](/stacks#native-hcl-manifests) now supported too, you can use [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) to move an existing manifest in either direction without translating it by hand. For stacks that depend on runtime inputs, you can also [define a computed stack in Starlark](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack) and plan it without writing a temporary manifest.
+Atmos stacks started in YAML. Some stacks are easy to describe as data, but the logic shared by several environments can be hard to express clearly in YAML. That’s why Atmos also supports [native HCL manifests](/stacks#native-hcl-manifests) and lets you [define stacks in Starlark](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack).
 
 <!--truncate-->
 
-## The Problem
+## Convert an existing YAML stack to HCL
 
-Changing a file extension is easy. Translating an entire stack means carrying over its component settings, imports, and functions. An environment lookup such as [`!env AWS_REGION`](/functions/yaml/env#usage) needs to remain a lookup when you change formats.
+If your stacks are already in YAML and HCL is a better fit for one of them, how do you get there without rewriting it by hand?
 
-## The Fix
-
-The converter translates one manifest at a time. It keeps import paths and turns the YAML lookup into `atmos::env("AWS_REGION")` in HCL, so the stack still reads the environment when Atmos evaluates it. Comments and formatting can change.
-
-## How to Use It
-
-To try HCL with an existing production stack, write the converted file outside your stacks directory. Then convert it back to YAML on stdout to compare with the original.
+Use [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) to write an HCL copy outside your stacks directory.
 
 ```shell
 atmos stack convert stacks/deploy/prod.yaml --to hcl --output prod-preview.atmos.hcl
+```
+
+Suppose `prod.yaml` reads the region with [`!env AWS_REGION`](/functions/yaml/env#usage). The converted file contains `atmos::env("AWS_REGION")`, so Atmos still reads the region when it evaluates the stack. The converter preserves import paths, though comments and formatting can change.
+
+You can also convert the HCL file back to YAML on stdout and compare it with the original.
+
+```shell
 atmos stack convert prod-preview.atmos.hcl --to yaml
 ```
 
 When you adopt the HCL version, update your imports and discovery patterns so Atmos selects one manifest for the stack. Follow the [stack conversion guide](/cli/commands/stack/stack-convert#examples) for the migration steps.
 
-### Define a computed stack in Starlark
+## Define a computed stack in Starlark
 
-A standalone Starlark script can create a stack during a CI run. For example, if the pull request number is `"42"`, calling `stack.new("pr-" + number)` gives the script an empty stack named `pr-42`. When the declaration includes components, the script can act on them with methods such as `plan()` and `deploy()`.
+When a stack depends on inputs you only know at runtime, you can write a standalone Starlark script that creates and plans the stack in memory. For example, if the pull request number is `"42"`, calling `stack.new("pr-" + number)` gives the script an empty stack named `pr-42`. When the declaration includes components, the script can act on them with methods such as `plan()` and `deploy()`.
 
 The computed stack exists for that invocation. See the [computed stack guide](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack) for a runnable example. Keep a version-controlled manifest for stacks you want to compare across revisions with [`atmos describe affected`](/cli/commands/describe/affected#usage).
 
