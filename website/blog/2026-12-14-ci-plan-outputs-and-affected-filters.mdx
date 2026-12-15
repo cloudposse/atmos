@@ -5,46 +5,46 @@ authors: [aknysh]
 tags: [enhancement, bugfix]
 ---
 
-A CI workflow that runs a Terraform plan usually needs to make a decision next: post a comment only when something changes, require an approval when resources are destroyed, or hand the saved planfile to the apply job. Native CI documented plan outputs for exactly this, but some of them were never written, so a step that read them got empty values. Those outputs are now set on every plan, and `atmos list affected` can be narrowed to a [stack pattern](/cli/commands/list/affected#examples) to match how pipelines are split.
+GitHub Actions steps that read the documented [Terraform plan outputs](/cli/configuration/ci/output#plan-variables) got empty values, so a condition on `has_destructions` could miss a destructive change. A failed upload could also leave the apply job without a planfile even though the plan step passed.
+
+Atmos now reports additions and destructions, writes the plan summary when available, and fails the plan if the upload fails. With [planfile storage](/ci/planfile-storage#configuration) enabled, Atmos also writes `artifact_key` when it can determine the storage key.
 
 <!--truncate-->
 
-## The Problem
+## How plan outputs work
 
-- The [plan output variables](/cli/configuration/ci/output#plan-variables) `has_additions`, `has_destructions`, `plan_summary` and `artifact_key` were listed in the docs but not written, so a GitHub Actions condition on `has_destructions` never fired.
-- A failed planfile upload only logged a warning, and the plan step still passed. The apply job then failed later, because there was no planfile to download.
-- `atmos list affected --stack` accepted only an exact stack name. A pipeline that handles every production stack had to call it once per stack.
-- `atmos describe affected` did not notice changes to a local Terraform module stored outside the components base path.
+A replacement counts as both an addition and a destruction, so it sets both `has_additions` and `has_destructions` to `true`. The `plan_summary` output contains Terraform's summary line. Upload failures fail the plan for a single component or the corresponding component in a graph run.
 
-## The Fix
+## Filter affected components by stack
 
-- Plan runs write `has_additions` and `has_destructions` (a replacement counts toward both), `plan_summary` (Terraform's summary line), and `artifact_key` when planfile storage is configured.
-- A failed planfile upload now fails the plan, for a single component and for each component in a graph run.
-- `atmos list affected --stack` accepts a glob such as `*-prod`. Dependents in stacks that don't match the pattern are left out.
+Previously, [`atmos list affected --stack`](/cli/commands/list/affected#examples) required an exact stack name. You can now list the affected components in all production stacks in one call.
+
+```shell
+atmos list affected --stack '*-prod'
+```
+
+Atmos leaves out dependents in stacks that don't match the pattern.
+
+## Other CI changes
+
 - `atmos list affected` [`--columns`](/cli/commands/list/affected#flags) accepts plain field names (`component`) as well as `Name=field`, the same way `list components` does.
-- Changes to local modules outside the components base path mark the component as affected.
+- The [`atmos describe affected`](/cli/commands/describe/affected) command now detects changes to local Terraform modules outside the components base path.
 - `atmos list instances` [`--format=matrix`](/cli/commands/list/list-instances#flags) leaves out abstract and disabled components, the same as the `describe affected` matrix.
 - An unknown [`ci.comments.behavior`](/cli/configuration/ci/comments) value is reported when the configuration loads, instead of only when a comment is posted.
-- New projects: `--upload-status` treats a component with a [`settings.pro`](/cli/configuration/settings/pro#configuration) block as enabled unless it sets `enabled: false`, matching how the instance inventory already treats it. Projects pinned to an earlier edition keep requiring `enabled: true`.
+- Starting with [edition `2026-12-14`](/cli/configuration/edition), `--upload-status` treats a component with a [`settings.pro`](/cli/configuration/settings/pro#configuration) block as enabled unless it sets `enabled: false`, matching how the instance inventory already treats it. Projects pinned to an earlier edition keep requiring `enabled: true`.
 
-## How to Use It
+## Report destructive changes in GitHub Actions
 
-Branch on the plan outputs in a GitHub Actions workflow:
+Use the plan step’s output to print a message when the plan destroys resources.
 
 ```yaml
 - name: Plan
   id: plan
   run: atmos terraform plan vpc -s plat-ue2-prod
 
-- name: Require approval for destroys
+- name: Report destructive changes
   if: steps.plan.outputs.has_destructions == 'true'
   run: echo "This plan destroys resources"
-```
-
-List the affected components in all production stacks:
-
-```shell
-atmos list affected --stack '*-prod'
 ```
 
 ## Get Involved
