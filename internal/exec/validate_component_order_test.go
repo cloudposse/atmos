@@ -70,6 +70,31 @@ func TestProcessValidateComponentStacks(t *testing.T) {
 		assert.Equal(t, []string{cfg.TerraformComponentType}, tried, "other types must not be tried after a real failure")
 	})
 
+	t.Run("an identity error under one type does not block another type", func(t *testing.T) {
+		var tried []string
+		info, err := processValidateComponentStacks(nil, &schema.ConfigAndStacksInfo{ComponentFromArg: "echo-server"}, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+			tried = append(tried, info.ComponentType)
+			if info.ComponentType == cfg.HelmfileComponentType {
+				return info, nil
+			}
+			return schema.ConfigAndStacksInfo{}, fmt.Errorf("%w: stage from a script", errUtils.ErrStarlarkStackIdentity)
+		})
+		require.NoError(t, err)
+		assert.Equal(t, cfg.HelmfileComponentType, info.ComponentType)
+		assert.Equal(t, "echo-server", info.ComponentFromArg, "each type starts from the caller's info, not a failed attempt's result")
+		assert.Equal(t, []string{cfg.TerraformComponentType, cfg.HelmfileComponentType}, tried)
+	})
+
+	t.Run("an identity error is returned when no type finds the component", func(t *testing.T) {
+		_, err := processValidateComponentStacks(nil, &schema.ConfigAndStacksInfo{}, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+			if info.ComponentType == cfg.TerraformComponentType {
+				return info, fmt.Errorf("%w: stage from a script", errUtils.ErrStarlarkStackIdentity)
+			}
+			return info, notFound(info.ComponentType)
+		})
+		require.ErrorIs(t, err, errUtils.ErrStarlarkStackIdentity, "the identity error explains the miss better than not found")
+	})
+
 	t.Run("not found under every type returns the last not-found error", func(t *testing.T) {
 		var tried []string
 		_, err := processValidateComponentStacks(nil, &schema.ConfigAndStacksInfo{}, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {

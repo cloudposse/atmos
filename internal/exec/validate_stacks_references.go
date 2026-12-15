@@ -204,10 +204,10 @@ func walkStringValues(value any, visit func(string)) {
 	}
 }
 
-// deferUnresolvedNames drops a dependency entry's `name` when it still holds a template
-// expression and the entry also names a `component`, so the name and component aliases are
-// compared only once both are rendered. Literal names that differ from `component` remain
-// conflicts. The input section is not modified.
+// deferUnresolvedNames drops a dependency entry's `name` when it or the entry's `component`
+// still holds a template expression, so the name and component aliases are compared only once
+// both are rendered. Literal names that differ from a literal `component` remain conflicts.
+// The input section is not modified.
 func (c *referenceChecker) deferUnresolvedNames(depsSection map[string]any) map[string]any {
 	entries, ok := depsSection["components"].([]any)
 	if !ok {
@@ -223,7 +223,8 @@ func (c *referenceChecker) deferUnresolvedNames(depsSection map[string]any) map[
 		}
 		name, isString := entryMap["name"].(string)
 		component, _ := entryMap["component"].(string)
-		if !isString || component == "" || !strings.Contains(name, c.leftDelim) {
+		unresolved := strings.Contains(name, c.leftDelim) || strings.Contains(component, c.leftDelim)
+		if !isString || component == "" || !unresolved {
 			continue
 		}
 		withoutName := maps.Clone(entryMap)

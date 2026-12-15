@@ -1280,6 +1280,19 @@ func TestExplicitComponentType(t *testing.T) {
 		v.Set("type", "real")
 		assert.Equal(t, "real", explicitComponentType(cmd, v))
 	})
+
+	t.Run("empty environment variable is not explicit", func(t *testing.T) {
+		t.Setenv("ATMOS_COMPONENT_TYPE", "")
+		cmd, v := newTypeTestCommand(t)
+		assert.Empty(t, explicitComponentType(cmd, v), "an empty value falls back to the default, so it must not hide abstract components")
+	})
+
+	t.Run("flag stays explicit with an empty environment variable", func(t *testing.T) {
+		t.Setenv("ATMOS_COMPONENT_TYPE", "")
+		cmd, v := newTypeTestCommand(t)
+		require.NoError(t, cmd.Flags().Set("type", "real"))
+		assert.Equal(t, "real", explicitComponentType(cmd, v))
+	})
 }
 
 func newTypeTestCommand(t *testing.T) (*cobra.Command, *viper.Viper) {

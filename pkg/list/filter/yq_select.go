@@ -50,7 +50,7 @@ func ValidateSelectQuery(expr string) error {
 		return fmt.Errorf("%w: yq query expression cannot be empty", errUtils.ErrInvalidConfig)
 	}
 	if err := atmosyq.ValidateExpression(normalized); err != nil {
-		return fmt.Errorf("%w: query expression %q is invalid: %w", errUtils.ErrInvalidConfig, normalized, err)
+		return fmt.Errorf("%w: invalid query: %w", errUtils.ErrInvalidConfig, err)
 	}
 	return nil
 }

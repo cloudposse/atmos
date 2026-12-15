@@ -232,7 +232,8 @@ func explicitComponentType(cmd *cobra.Command, v *viper.Viper) string {
 	if cmd.Flags().Changed("type") {
 		return v.GetString("type")
 	}
-	if _, set := os.LookupEnv("ATMOS_COMPONENT_TYPE"); set {
+	// An empty value counts as unset: viper ignores it and falls back to the default.
+	if value, set := os.LookupEnv("ATMOS_COMPONENT_TYPE"); set && value != "" {
 		return v.GetString("type")
 	}
 	return ""

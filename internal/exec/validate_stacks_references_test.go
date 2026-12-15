@@ -57,7 +57,13 @@ func TestValidateStacks_DependencyEntries(t *testing.T) {
 		require.NoError(t, validateStacksProject(t, "", manifest))
 	})
 
-	t.Run("literal name differing from a templated component is still rejected", func(t *testing.T) {
+	t.Run("literal name with a templated component is deferred", func(t *testing.T) {
+		manifest := "vars:\n  stage: dev\ncomponents:\n  terraform:\n    vpc:\n      vars:\n        name: vpc\n    app:\n      vars:\n        target: vpc\n" +
+			"      dependencies:\n        components:\n          - name: vpc\n            component: '{{ .vars.target }}'\n"
+		require.NoError(t, validateStacksProject(t, "", manifest))
+	})
+
+	t.Run("literal name differing from a literal component is still rejected", func(t *testing.T) {
 		manifest := header + "      dependencies:\n        components:\n          - name: other\n            component: vpc\n"
 		require.Error(t, validateStacksProject(t, "", manifest))
 	})

@@ -64,7 +64,8 @@ func TestExecuteDescribeComponentCmd_ProvenanceJSONRejected(t *testing.T) {
 func TestFilterComputedFields_KeepsNativeHelmReleaseFields(t *testing.T) {
 	section := map[string]any{
 		"chart":            "local/demo",
-		"release":          "demo",
+		"name":             "prod-release",
+		"release":          map[string]any{"timeout": "5m"},
 		"version":          "0.1.0",
 		"repository":       "https://charts.example.com",
 		"namespace":        "demo",
@@ -77,7 +78,7 @@ func TestFilterComputedFields_KeepsNativeHelmReleaseFields(t *testing.T) {
 
 	filtered := FilterComputedFields(section)
 
-	for _, key := range []string{"chart", "release", "version", "repository", "namespace", "create_namespace", "kube_version", "api_versions"} {
+	for _, key := range []string{"chart", "name", "release", "version", "repository", "namespace", "create_namespace", "kube_version", "api_versions"} {
 		assert.Equal(t, section[key], filtered[key], key)
 	}
 	assert.NotContains(t, filtered, "atmos_component")

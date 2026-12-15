@@ -113,6 +113,7 @@ func TestValidateSelectQuery(t *testing.T) {
 	require.NoError(t, ValidateSelectQuery("[.[] | select(.enabled)]"))
 	require.ErrorIs(t, ValidateSelectQuery(""), errUtils.ErrInvalidConfig)
 	require.ErrorIs(t, ValidateSelectQuery("select("), errUtils.ErrInvalidConfig)
+	require.ErrorIs(t, ValidateSelectQuery("select("), errUtils.ErrYqEvaluation)
 
 	_, err := NewYQSelectFilter("select(", nil)
 	require.ErrorIs(t, err, errUtils.ErrInvalidConfig)

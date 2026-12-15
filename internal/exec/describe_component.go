@@ -742,8 +742,9 @@ func FilterComputedFields(componentSection map[string]any) map[string]any {
 		cfg.ValuesSectionName:       true,
 		cfg.ValuesFilesSectionName:  true,
 		cfg.RepositoriesSectionName: true,
-		// Native Helm release settings (the release name, chart version and repository,
-		// and the target namespace) are stack-defined too.
+		// Native Helm release settings (the release name, the release policy, the chart
+		// version and repository, and the target namespace) are stack-defined too.
+		cfg.NameSectionName:                true,
 		cfg.HelmReleaseSectionName:         true,
 		cfg.VersionSectionName:             true,
 		cfg.HelmRepositorySectionName:      true,

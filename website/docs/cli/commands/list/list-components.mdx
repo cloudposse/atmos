@@ -157,7 +157,8 @@ Each component exposes fields such as `component`, `type`, `component_type`, `st
 `locked`, `tags`, `labels`, and `metadata`.
 
 **Note:** Scalar extraction queries like `.component` or `.[].component` are not supported and
-return an error. Use `--columns` to choose the fields that are shown, `atmos describe component --query`
+return an error. The check runs on the query result for each component, so it is skipped when no
+components are left to run the query against (for example, when other filters remove them all). Use `--columns` to choose the fields that are shown, `atmos describe component --query`
 for field extraction, or use `select(...)` to filter components.
 :::
 

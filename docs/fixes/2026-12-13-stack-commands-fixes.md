@@ -25,7 +25,7 @@ the wrong place or format, or accept configuration that every other command reje
   another, which YAML reads back as one folded string (`network queue`).
 - A string given where a list or an `!include` file reference is expected (for example `kubernetes.paths`)
   only reported "file references must use the !include YAML tag", hiding the expected type.
-- `describe component` (default `describe.component.filter: schema`) hid the native Helm `release`, `version`,
+- `describe component` (default `describe.component.filter: schema`) hid the native Helm `name`, `release`, `version`,
   `repository`, `namespace`, `create_namespace`, `kube_version` and `api_versions` sections.
 - `validate component` retried under helmfile and packer after any error, so a real failure (for example a
   policy denial) was reported as "component not found"; `settings.validation` entries ran in map order, so the
@@ -40,11 +40,12 @@ the wrong place or format, or accept configuration that every other command reje
 
 - `list components --abstract` (`cmd/list/components.go`): `--abstract` now widens the default `--type real`
   to `all`, as documented ("equivalent to `--type all`"); an explicit `--type abstract` still narrows to
-  abstract components.
+  abstract components. An empty `ATMOS_COMPONENT_TYPE` counts as unset.
 - `list components --query` (`cmd/list/components.go`, `pkg/list/filter/yq_select.go`): registers `--query`/`-q`
   (`ATMOS_LIST_QUERY`) and applies it as a per-component `select(...)` filter. The list form
   `[.[] | select(...)]` is normalized to the per-row form. A query that extracts values instead of selecting
-  components fails with `ErrListQueryNotFilter` and hints. Docs examples now use real row fields.
+  components fails with `ErrListQueryNotFilter` and hints; the check runs on each row's result, so it is skipped
+  when no rows are left. A syntax error wraps `ErrYqEvaluation`. Docs examples now use real row fields.
 - `describe component --provenance --format json` (`internal/exec/describe_component_provenance_format.go`):
   rejected with `ErrProvenanceFormatUnsupported` (exit code 2) before any work; docs no longer describe a
   JSON provenance format.
@@ -52,7 +53,8 @@ the wrong place or format, or accept configuration that every other command reje
   longer fails when the component defines its own; "stack has no locals" is reported only when neither has any.
 - `validate stacks` dependency entries (`internal/exec/validate_stacks_references.go`): every non-abstract
   component's `dependencies.components` is parsed the same way the dependency graph parses it, and parse
-  failures (such as differing `name` and `component`) are reported.
+  failures (such as differing `name` and `component`) are reported. The `name`/`component` comparison is
+  deferred when either value is still a template.
 - `validate stacks` store references (`internal/exec/validate_stacks_references.go`): `!store`/`!store.get`
   naming a store missing from `stores` in `atmos.yaml` is reported (also when a `| default` is given, since
   describe fails on an undefined store regardless). Templated store names are skipped.
@@ -70,10 +72,12 @@ the wrong place or format, or accept configuration that every other command reje
   type mismatch and the `!include` guidance are reported as one finding, for example
   `expected array, but got string; file references must use the !include YAML tag`.
 - `describe component` native Helm fields (`internal/exec/describe_component.go`, `pkg/config/const.go`): the
-  schema filter keeps `release`, `version`, `repository`, `namespace`, `create_namespace`, `kube_version` and
+  schema filter keeps `name` (the release name), `release`, `version`, `repository`, `namespace`, `create_namespace`, `kube_version` and
   `api_versions`.
 - `validate component` type lookup (`internal/exec/validate_component.go`): only "component not found for this
-  type" (`ErrInvalidComponent`) moves on to the next type; any other error is returned at once.
+  type" (`ErrInvalidComponent`) moves on to the next type, and so does a stack identity error
+  (`ErrStarlarkStackIdentity`), which can come from a manifest defining the component under another type; it is
+  returned only when no type finds the component. Any other error is returned at once.
 - `validate component` order (`internal/exec/validate_component.go`): `settings.validation` entries run in name
   order.
 - `validate editorconfig --dry-run` (`cmd/validate_editorconfig.go`): the file list is written to stdout with

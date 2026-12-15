@@ -170,10 +170,12 @@ func ExecuteValidateComponent(
 var validateComponentTypes = []string{cfg.TerraformComponentType, cfg.HelmfileComponentType, cfg.PackerComponentType}
 
 // processValidateComponentStacks processes the component under each type in
-// validateComponentTypes until one defines it. Only "component not found for this type"
-// (ErrInvalidComponent) moves on to the next type; any other error, such as a policy denial or
-// an invalid stack manifest, is returned at once so it is not hidden behind a misleading
-// "component not found" error from a later type.
+// validateComponentTypes until one defines it. "Component not found for this type"
+// (ErrInvalidComponent) moves on to the next type. So does a stack identity error
+// (ErrStarlarkStackIdentity): it can come from a manifest that only defines the component under
+// another type, so it is returned only when no type finds the component. Any other error, such
+// as a policy denial or an invalid stack manifest, is returned at once so it is not hidden
+// behind a misleading "component not found" error from a later type.
 func processValidateComponentStacks(
 	atmosConfig *schema.AtmosConfiguration,
 	info *schema.ConfigAndStacksInfo,
@@ -181,16 +183,27 @@ func processValidateComponentStacks(
 ) (schema.ConfigAndStacksInfo, error) {
 	defer perf.Track(atmosConfig, "exec.processValidateComponentStacks")()
 
-	var err error
-	current := *info
+	var result schema.ConfigAndStacksInfo
+	var err, identityErr error
 	for _, componentType := range validateComponentTypes {
+		current := *info
 		current.ComponentType = componentType
-		current, err = process(current)
-		if err == nil || !errors.Is(err, errUtils.ErrInvalidComponent) {
-			return current, err
+		result, err = process(current)
+		switch {
+		case err == nil:
+			return result, nil
+		case errors.Is(err, errUtils.ErrStarlarkStackIdentity):
+			if identityErr == nil {
+				identityErr = err
+			}
+		case !errors.Is(err, errUtils.ErrInvalidComponent):
+			return result, err
 		}
 	}
-	return current, err
+	if identityErr != nil {
+		return result, identityErr
+	}
+	return result, err
 }
 
 // ValidateComponent validates the component config using JsonSchema or OPA schema documents.
