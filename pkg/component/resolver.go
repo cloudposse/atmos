@@ -396,26 +396,48 @@ func targetsFolder(componentConfig map[string]any, folder string, projectLeftDel
 	return true
 }
 
-// componentLeftDelim returns the left template delimiter that applies to a component: its own
-// settings.templates.settings.delimiters when set, otherwise the project's pair, otherwise "{{".
+// componentLeftDelim returns the left template delimiter that applies to a component, the way the
+// template renderer selects it: a component's own settings.templates.settings.delimiters wins when
+// present (an explicitly empty list selects the default "{{"), otherwise the project's pair applies.
 func componentLeftDelim(componentConfig map[string]any, projectLeftDelim string) string {
-	if settings, ok := componentConfig["settings"].(map[string]any); ok {
-		if templates, ok := settings["templates"].(map[string]any); ok {
-			if templateSettings, ok := templates["settings"].(map[string]any); ok {
-				if configured, ok := templateSettings["delimiters"].([]any); ok && len(configured) == 2 {
-					left, leftOK := configured[0].(string)
-					right, rightOK := configured[1].(string)
-					if leftOK && rightOK && left != "" && right != "" {
-						return left
-					}
-				}
-			}
-		}
+	if configured, present := componentDelimiters(componentConfig); present {
+		left, _ := tags.TemplateDelims(configured)
+		return left
 	}
 	if projectLeftDelim != "" {
 		return projectLeftDelim
 	}
 	return tags.DefaultLeftDelim
+}
+
+// componentDelimiters returns the component's settings.templates.settings.delimiters list and
+// whether the key is present at all, so an explicitly empty list can be told apart from no override.
+func componentDelimiters(componentConfig map[string]any) ([]string, bool) {
+	settings, ok := componentConfig["settings"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	templates, ok := settings["templates"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	templateSettings, ok := templates["settings"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	switch configured := templateSettings["delimiters"].(type) {
+	case []string:
+		return configured, true
+	case []any:
+		delims := make([]string, 0, len(configured))
+		for _, item := range configured {
+			text, _ := item.(string)
+			delims = append(delims, text)
+		}
+		return delims, true
+	default:
+		return nil, false
+	}
 }
 
 // sameFolder reports whether two declared component folders name the same directory. Forms such as

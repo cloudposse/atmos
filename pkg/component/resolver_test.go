@@ -1242,6 +1242,17 @@ func TestFindComponentMatchesWithDelims_CustomDelimiters(t *testing.T) {
 			want:   []string{"vpc"},
 		},
 		{
+			name: "explicit empty component delimiters reset to the default pair",
+			left: "[[",
+			config: map[string]any{
+				"settings": map[string]any{
+					"templates": map[string]any{"settings": map[string]any{"delimiters": []any{}}},
+				},
+				"metadata": map[string]any{"component": "{{ .vars.folder }}"},
+			},
+			want: []string{"vpc"},
+		},
+		{
 			name:   "default braces are a plain folder under custom delimiters",
 			left:   "[[",
 			config: map[string]any{"component": "{{ .vars.folder }}"},

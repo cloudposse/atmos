@@ -62,7 +62,8 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
 - `pkg/component/resolver.go`: a component key that equals the folder name no longer matches when its
   `component` or `metadata.component` points to a different folder (`./vpc` and `vpc/` count as `vpc`).
   A declared folder that is still an unrendered template is kept as a match; it is recognized by the
-  component's own `settings.templates.settings.delimiters`, else the project's `templates.settings.delimiters`.
+  component's own `settings.templates.settings.delimiters` (an explicitly empty list selects `{{ }}`), else the
+  project's `templates.settings.delimiters`.
 - `internal/exec/describe_stacks_workspace.go`, `internal/exec/describe_stacks_component_processor.go`:
   `describe stacks` sets the component identity on the workspace context, so derived components report
   the workspace plan and apply select (including `terraform_workspace_pattern` component tokens).
@@ -89,7 +90,7 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
   do not fail the clean; a successful clean returns nil. The existing deleter tests now assert no error.
 - `TestFindComponentMatches_TemplatedFolderKeepsDirectKeyMatch` and
   `TestFindComponentMatchesWithDelims_CustomDelimiters`: templated folders match with the default, project and
-  component-level delimiters; `{{ }}` under a custom pair and a plain differing folder are rejected.
+  component-level delimiters, including an explicitly empty component list that resets to `{{ }}`; `{{ }}` under a custom pair and a plain differing folder are rejected.
 - Negative-path tests: plain component names are not path-resolved, a path outside the component folders
   fails without writing, non-derived components keep the stack-name workspace, explicit
   `metadata.terraform_workspace` still wins, invalid `overrides.provision`/`overrides.flags` values are rejected.
