@@ -5,30 +5,50 @@ authors: [osterman]
 tags: [feature]
 ---
 
-Atmos stacks started in YAML. With [native Atmos HCL](/stacks#native-hcl-manifests) now supported too, you can use [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) to move an existing manifest in either direction without translating it by hand.
+Some stacks are easier to describe as data. Others are easier to write as code, especially when several environments share logic. That is why Atmos supports [native HCL manifests](/stacks#native-hcl-manifests) and lets you [define stacks in Starlark](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack).
 
 <!--truncate-->
 
 ## The Problem
 
-Changing a file extension is easy. Translating an entire stack means carrying over its component settings, imports, and functions. An environment lookup such as [`!env AWS_REGION`](/functions/yaml/env#usage) needs to remain a lookup when you change formats.
+If your stacks are already in YAML and HCL is a better fit for one of them, how do you get there without rewriting it by hand?
 
-## The Fix
-
-The converter translates one manifest at a time. It keeps import paths and turns the YAML lookup into `atmos::env("AWS_REGION")` in HCL, so the stack still reads the environment when Atmos evaluates it. Comments and formatting can change.
-
-## How to Use It
-
-To try HCL with an existing production stack, write the converted file outside your stacks directory. Then convert it back to YAML on stdout to compare with the original.
+Use [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) to write an HCL copy outside your stacks directory.
 
 ```shell
 atmos stack convert stacks/deploy/prod.yaml --to hcl --output prod-preview.atmos.hcl
+```
+
+## How the conversion preserves a lookup
+
+Suppose your YAML manifest reads the region with [`!env AWS_REGION`](/functions/yaml/env#usage).
+
+```yaml title="stacks/deploy/prod.yaml"
+name: prod
+vars:
+  region: !env AWS_REGION
+```
+
+The converted manifest still looks up the region when Atmos evaluates the stack. You can run the conversion with `AWS_REGION` unset.
+
+```hcl title="prod-preview.atmos.hcl"
+stack {
+  name = "prod"
+  vars = {
+    "region" = atmos::env("AWS_REGION")
+  }
+}
+```
+
+Convert the HCL file back to YAML on stdout to compare it with the original.
+
+```shell
 atmos stack convert prod-preview.atmos.hcl --to yaml
 ```
 
-When you adopt the HCL version, update your imports and discovery patterns so Atmos selects one manifest for the stack. Follow the [stack conversion guide](/cli/commands/stack/stack-convert#examples) for the migration steps.
+The converter preserves import paths, though comments and formatting can change. When you adopt the HCL version, update your imports and discovery patterns so Atmos selects one manifest for the stack.
 
-### Define a computed stack in Starlark
+## Define a computed stack in Starlark
 
 In the [storefront example](https://github.com/cloudposse/atmos/tree/main/examples/starlark-stacks), one catalog call declares the application.
 
