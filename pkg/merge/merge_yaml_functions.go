@@ -502,6 +502,7 @@ func MergeWithDeferred(
 	// function string — its own DeferredValue entry (recorded above, at the deeper path) is what
 	// resolves it later.
 	fillMissingLayerValues(dctx, processedInputs)
+	fillExplicitNulls(dctx, inputs)
 
 	// Perform normal merge (no type conflicts now that YAML functions are deferred).
 	result, err := Merge(atmosConfig, processedInputs)
@@ -538,6 +539,34 @@ func fillMissingLayerValues(dctx *DeferredMergeContext, processedInputs []map[st
 					Value:      v,
 					Precedence: i,
 					IsFunction: false,
+				})
+			}
+		}
+	}
+}
+
+// fillExplicitNulls adds a null contribution, at that layer's own precedence, for every layer of the raw
+// inputs that writes null at a deferred path. A nil in the processed inputs cannot tell such a null from the
+// placeholder of a function, so the raw inputs decide. The null replaces the layers below it, as it does in
+// ordinary merging, so their functions are never evaluated.
+func fillExplicitNulls(dctx *DeferredMergeContext, rawInputs []map[string]any) {
+	for pathKey, values := range dctx.deferredValues {
+		if len(values) == 0 {
+			continue
+		}
+		path := values[0].Path
+		covered := make(map[int]bool, len(values))
+		for _, dv := range values {
+			covered[dv.Precedence] = true
+		}
+		for i, input := range rawInputs {
+			if covered[i] {
+				continue
+			}
+			if v, ok := GetValueAtPath(input, path); ok && v == nil {
+				dctx.deferredValues[pathKey] = append(dctx.deferredValues[pathKey], &DeferredValue{
+					Path:       slices.Clone(path),
+					Precedence: i,
 				})
 			}
 		}
@@ -595,9 +624,10 @@ func withoutReplacedContributions(values []*DeferredValue) []*DeferredValue {
 	return values[last:]
 }
 
-// isConcreteScalar reports whether v is a value that is neither empty nor a map or a list.
+// isConcreteScalar reports whether v is a value that is neither a map nor a list. A nil among the
+// non-function contributions is an explicit null, which replaces the layers below it.
 func isConcreteScalar(v interface{}) bool {
-	return v != nil && !isMap(v) && !isSlice(v)
+	return !isMap(v) && !isSlice(v)
 }
 
 // processDeferredField processes a single deferred field and applies it to the result.

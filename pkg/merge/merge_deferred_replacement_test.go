@@ -242,3 +242,49 @@ func TestRestartedMergesDoNotAliasTheirInputs(t *testing.T) {
 		assert.Equal(t, []any{map[string]any{"n": map[string]any{"a": 1}}}, third)
 	})
 }
+
+// TestApplyDeferredMerges_ExplicitNullReplacesAFunction verifies that a higher layer's explicit null wins over a
+// lower layer's function, as ordinary merging does, and that the function is never evaluated, while a function
+// above the null still wins.
+func TestApplyDeferredMerges_ExplicitNullReplacesAFunction(t *testing.T) {
+	const lookup = "!aws.cloudformation.output network VpcId"
+	cfg := replacementConfig(ListMergeStrategyReplace)
+
+	tests := []struct {
+		name   string
+		inputs []map[string]any
+		want   any
+	}{
+		{"null above the function", []map[string]any{{"x": lookup}, {"x": nil}}, nil},
+		{"function above the null", []map[string]any{{"x": nil}, {"x": lookup}}, "resolved"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, dctx, err := MergeWithDeferred(cfg, tt.inputs)
+			require.NoError(t, err)
+			var evaluated []string
+			processor := &mockYAMLProcessor{processFunc: func(value string) (any, error) {
+				evaluated = append(evaluated, value)
+				return "resolved", nil
+			}}
+
+			require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+
+			assert.Contains(t, result, "x")
+			assert.Equal(t, tt.want, result["x"])
+			if tt.want == nil {
+				assert.Empty(t, evaluated, "the replaced function is not evaluated")
+			}
+		})
+	}
+
+	t.Run("write-back without a processor keeps the null", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{{"x": lookup}, {"x": nil}})
+		require.NoError(t, err)
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+
+		assert.Contains(t, result, "x")
+		assert.Nil(t, result["x"])
+	})
+}

@@ -129,6 +129,8 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
     when its value is the effective one.
   - After a replacing scalar, the containers above it still merge with each other, and a merge that
     restarts after a type change works on a copy of its input.
+  - An explicit `null` in a higher layer replaces a function in a lower layer, as it does in ordinary merging,
+    and that function is not evaluated. `pkg/merge/merge_yaml_functions.go`.
 
 ## Validation
 
