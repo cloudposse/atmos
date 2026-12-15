@@ -27,6 +27,8 @@ type commandEntry struct {
 	takesValue map[string]bool
 	boolFlags  map[string]bool
 	children   map[string]*commandEntry
+	// group is true for a command that only groups subcommands and does not run on its own.
+	group bool
 }
 
 // CompatibilityLookup supplies the registry's compatibility flags for a command path.
@@ -42,8 +44,24 @@ func NewCommandCatalog(root *cobra.Command, lookup CompatibilityLookup) *Command
 		root: entry,
 		globalFlags: GlobalFlagsRegistry().ValuePreprocessor(func(name string) bool {
 			return entry.children[name] != nil
-		}),
+		}, preprocess.WithCommandValueMatcher(func(candidate, next string) bool {
+			return commandNameIsFlagValue(entry, candidate, next)
+		})),
 	}
+}
+
+// commandNameIsFlagValue mirrors the root CLI rule: candidate is a flag value, not a command,
+// when next names another root command that candidate (a command group without its own run
+// function) does not contain. For example, in "--profile ci terraform plan" the profile is "ci".
+func commandNameIsFlagValue(root *commandEntry, candidate, next string) bool {
+	if root.children[next] == nil {
+		return false
+	}
+	group := root.children[candidate]
+	if group == nil || !group.group {
+		return false
+	}
+	return group.children[next] == nil
 }
 
 func snapshotCommand(command *cobra.Command, path []string, lookup CompatibilityLookup) *commandEntry {
@@ -53,6 +71,7 @@ func snapshotCommand(command *cobra.Command, path []string, lookup Compatibility
 		takesValue: make(map[string]bool),
 		boolFlags:  make(map[string]bool),
 		children:   make(map[string]*commandEntry),
+		group:      !command.Runnable() && command.HasSubCommands(),
 	}
 	if len(path) > 0 && lookup != nil {
 		for name, flag := range lookup(path) {

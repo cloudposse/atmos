@@ -61,7 +61,7 @@ Examples:
   # Generate token using a specific identity
   atmos aws eks token --cluster-name my-cluster --region us-east-2 --identity dev-admin`,
 
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 	RunE:               executeTokenCommand,
 	// Suppress usage on errors since kubectl invokes this automatically.

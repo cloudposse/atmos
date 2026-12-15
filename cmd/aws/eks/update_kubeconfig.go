@@ -34,7 +34,7 @@ then ` + "`" + `atmos` + "`" + ` executes the command without requiring the ` + 
 
 See https://docs.aws.amazon.com/cli/latest/reference/eks/update-kubeconfig.html for more information.`,
 
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		defer perf.Track(nil, "eks.updateKubeconfig.RunE")()
 
@@ -49,14 +49,16 @@ See https://docs.aws.amazon.com/cli/latest/reference/eks/update-kubeconfig.html 
 		// ECR logins on the Go SDK paths; the legacy path passes it to the AWS CLI.
 		dryRun, _ := flags.GetBool("dry-run")
 
+		// Read --kubeconfig from Viper so its KUBECONFIG/ATMOS_KUBECONFIG env bindings take
+		// effect on both Go SDK paths. The AWS CLI path reads the flag itself (see below).
+		kubeconfig := v.GetString("eks.kubeconfig")
+		alias, _ := flags.GetString("alias")
+
 		// If --integration is specified, use Go SDK path via auth manager.
-		// Forward --kubeconfig/--alias (and the KUBECONFIG/ATMOS_KUBECONFIG env vars bound to
-		// --kubeconfig) as per-invocation overrides so the integration path honors them the same
-		// way the direct path does. Read --kubeconfig from Viper so its env bindings take effect.
+		// Forward --kubeconfig/--alias as per-invocation overrides so the integration path
+		// honors them the same way the direct path does.
 		integration, _ := flags.GetString("integration")
 		if integration != "" {
-			kubeconfig := v.GetString("eks.kubeconfig")
-			alias, _ := flags.GetString("alias")
 			if dryRun {
 				return executeEKSUpdateKubeconfigViaIntegrationDryRun(integration, kubeconfig, alias)
 			}
@@ -72,14 +74,14 @@ See https://docs.aws.amazon.com/cli/latest/reference/eks/update-kubeconfig.html 
 		identity, _ := flags.GetString("identity")
 		if name != "" && stack == "" && profile == "" && roleArn == "" && identity != "" {
 			region, _ := flags.GetString("region")
-			kubeconfig, _ := flags.GetString("kubeconfig")
-			alias, _ := flags.GetString("alias")
 			return runEKSUpdateKubeconfigDirect(&eksDirectRequest{
 				clusterName: name, region: region, kubeconfigPath: kubeconfig, alias: alias, identityName: identity, dryRun: dryRun,
 			})
 		}
 
-		// Legacy path: delegate to internal/exec for AWS CLI-based update.
+		// Legacy path: delegate to internal/exec for AWS CLI-based update. Only an explicit
+		// --kubeconfig is passed to the AWS CLI here: without it, the CLI writes to the first
+		// KUBECONFIG entry itself, and component mode uses components.helmfile.kubeconfig_path.
 		return e.ExecuteAwsEksUpdateKubeconfigCommand(cmd, args)
 	},
 }

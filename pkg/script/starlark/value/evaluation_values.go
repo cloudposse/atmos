@@ -3,10 +3,12 @@ package value
 import (
 	"fmt"
 	"math"
+	"math/big"
 
 	"go.starlark.net/starlark"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/yaml/scalar"
 )
 
 // ItemErrors records the first failure hit while enumerating a mapping through Items, which
@@ -35,11 +37,24 @@ func configurationValue(raw any, sink *ItemErrors) (starlark.Value, error) {
 		return starlark.MakeInt64(value), nil
 	case uint64:
 		return starlark.MakeUint64(value), nil
+	case scalar.Number:
+		return preservedNumber(value)
 	case float64:
 		return starlark.Float(value), nil
 	default:
 		return configurationInputCollection(raw, sink)
 	}
+}
+
+func preservedNumber(number scalar.Number) (starlark.Value, error) {
+	value, err := number.ArithmeticValue()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrStarlark, err)
+	}
+	if integer, ok := value.(*big.Int); ok {
+		return starlark.MakeBigInt(integer), nil
+	}
+	return starlark.Float(value.(float64)), nil
 }
 
 func configurationInputCollection(raw any, sink *ItemErrors) (starlark.Value, error) {
@@ -89,6 +104,7 @@ func configurationNumber(value starlark.Value) (any, error) {
 		if n, ok := number.Uint64(); ok {
 			return n, nil
 		}
+		return nil, fmt.Errorf("%w: integer result exceeds the int64 and uint64 ranges", errUtils.ErrStarlark)
 	case starlark.Float:
 		if !math.IsInf(float64(number), 0) && !math.IsNaN(float64(number)) {
 			return float64(number), nil

@@ -33,7 +33,7 @@ var describeDependentsCmd = &cobra.Command{
 	Example: "atmos describe dependents vpc\n" +
 		"atmos describe dependents vpc --stack plat-ue2-dev\n" +
 		"atmos describe dependents nginx --stack plat-ue2-dev --type helmfile",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.ExactArgs(1),
 	ValidArgsFunction:  ComponentsArgCompletion,
 	RunE: getRunnableDescribeDependentsCmd(
