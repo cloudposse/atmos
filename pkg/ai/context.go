@@ -326,22 +326,31 @@ func redactBracketedCollections(text string) string {
 // Brackets inside double-quoted strings are ignored. It returns len(text) when nothing closes it.
 func matchingBracketEnd(text string, open int) int {
 	depth := 0
-	inString := false
 	for i := open; i < len(text); i++ {
-		c := text[i]
-		switch {
-		case inString && c == '\\':
-			i++
-		case c == '"':
-			inString = !inString
-		case inString:
-		case c == '[' || c == '{':
+		switch text[i] {
+		case '"':
+			i = closingQuote(text, i)
+		case '[', '{':
 			depth++
-		case c == ']' || c == '}':
+		case ']', '}':
 			depth--
 			if depth == 0 {
 				return i + 1
 			}
+		}
+	}
+	return len(text)
+}
+
+// closingQuote returns the index of the double quote that closes the string opened at text[open],
+// skipping backslash escapes. It returns len(text) when the string is not closed.
+func closingQuote(text string, open int) int {
+	for i := open + 1; i < len(text); i++ {
+		switch text[i] {
+		case '\\':
+			i++
+		case '"':
+			return i
 		}
 	}
 	return len(text)
