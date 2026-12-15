@@ -118,9 +118,9 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   - The import cycle check compares real paths, so a manifest reached through a directory symlink is detected.
     `internal/exec/stack_processor_utils.go`.
   - A value that changes the type at a deferred path no longer hides the layers above it, for maps and lists,
-    and a function replaced completely by a higher-precedence scalar is not evaluated.
-    `pkg/merge/merge_yaml_functions.go`.
-
+    and a function replaced completely by a higher-precedence scalar is not evaluated. Both apply to every
+    function evaluated after merging (for example `!terraform.output` and `!terraform.state`), not only to
+    the newly added CloudFormation functions. `pkg/merge/merge_yaml_functions.go`.
 
 ## Validation
 
