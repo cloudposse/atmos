@@ -125,57 +125,14 @@ when the saved plan came from `plan -destroy`. Govern the plan itself with
 
 ## Govern credential handoffs
 
-The `credentials` event combines the canonical invoking command with the credentials Atmos
-prepares. Early `command`, `component.command`, and `auth` rules still run at their original
-gates. Use them to deny a command, component, or identity chain before authentication.
-
-- `input.command_path` is the canonical CLI path, such as `['terraform', 'plan']`,
-  `['auth', 'exec']`, or `['plugin', 'run']`. A CLI alias uses its target path. A
-  workflow's shell step retains the workflow path. A separate Atmos process evaluates
-  its own command, and an in-process component lookup retains the invoking command.
-  A handoff before command resolution or outside the CLI has an empty path.
-- `input.delivery == 'identity'` checks the result of Atmos Auth before handing it
-  to an SDK caller, populating a component auth context, or exporting directly
-  retrieved credentials. This covers both fresh and cached results, including CLI
-  token helpers, configured plugin registry identities, and isolated store identities.
-  This gate follows credential acquisition. The early `auth` gate covers the chain,
-  including the intermediate provider and identity operations used to obtain the result.
-  Terraform can prepare
-  several identities, including required identities for provider aliases.
-- `input.delivery == 'environment'` checks the environment Atmos supplies through
-  its auth manager, including Terraform, Helmfile, Packer, workflow steps, custom
-  commands, and the auth environment and shell commands. Cast sessions and recorded
-  commands are checked immediately before launching their process. An explicit unmanaged
-  handoff carries no identity. An installed plugin command runs without an
-  Atmos identity handoff and receives an unmanaged environment check. A read-only
-  command that performs no credential preparation only uses its existing admission
-  gates. A command can encounter more than one handoff.
-- `input.identity` is the resolved Atmos identity when available. `input.component`
-  and `input.stack` are supplied when the auth manager has that context.
-  `input.aws.account_id` and `input.aws.permission_set` are available together when
-  Atmos can verify the IAM Identity Center target for the actual session. Use
-  `has(input.aws)` to fail closed when a policy requires that target.
-- A native plugin can return an optional `verified_target` with the credential
-  envelope. Use `input.target.source` for the host-assigned plugin extension kind
-  and `input.target.kind` and `input.target.id` for the verified non-secret identifiers.
-  This evidence applies to the live identity handoff. It is absent for older plugins,
-  persisted credentials, and child environments whose target the host cannot verify.
-  Use `has(input.target)` when the target is required.
-
-The event carries no credentials, child arguments, or environment values. An older cached
-session, a replaced session, or an AWS profile that can redirect credential selection may
-leave the AWS target absent. This also applies to relative AWS profile paths and
-script environment overrides that can replace the credential selection. The AWS target is also absent for a containerized
-step when Atmos can only inspect the host credential files. Atmos checks the identity or environment it prepares. A tool
-can independently choose credentials through its own provider configuration, credential
-process, ambient SDK chain, role assumption, or profile flag. Use IAM controls to constrain
-what those credentials can access.
+Use the `credentials` policy event to run an AWS CLI command through `atmos auth exec` only when Atmos verifies the approved AWS account and IAM Identity Center permission set. Keep early `command`, `component.command`, and `auth` rules for restrictions that apply before credential delivery.
 
 ## Restrict `auth exec` to an AWS account and permission set
 
-Put this manifest in the governing `policy.d/` directory. Replace the example account ID and
-permission set with the approved values. The same rule applies whether `--identity`, `ATMOS_IDENTITY`,
-or the configured default selects the identity.
+This example allows the `Operator` permission set in AWS account `111122223333`. It keeps `auth shell` and `auth env` blocked at the command gate.
+
+1. Save this manifest as `policy.d/restricted-auth-exec.yaml` in the repository that governs the command.
+2. Replace the example account ID and permission set in the rule and denial reason.
 
 ```yaml title="policy.d/restricted-auth-exec.yaml"
 apiVersion: atmos/v1
@@ -200,18 +157,44 @@ spec:
           input.aws.permission_set == 'Operator')
 ```
 
-Run `atmos policy check` to validate the manifest. Test the approved identity with
-`atmos auth exec --identity <identity> -- aws sts get-caller-identity`. The rule denies an
-invocation whose session targets another account or permission set, as well as
-`atmos auth exec --identity=false`. If a cached session predates the target metadata,
-run `atmos auth login --identity <identity>` to obtain a new session.
+3. Run `atmos policy check` from that repository.
+4. Run the command with an approved Atmos identity. Replace `operator` with the name in your configuration.
 
-The command path scopes this rule to `auth exec`. To protect a Terraform operation, match
-its path, such as `['terraform', 'apply']`, and decide which deliveries require the target.
-To add an exception to a blanket command denial, move the `auth exec` portion of that
-denial to the credential gate and keep the other restrictions at the early command gate.
-Apply any caller condition to both rules if the restriction covers only certain callers.
+   ```bash
+   atmos auth exec --identity operator -- aws sts get-caller-identity
+   ```
 
+If the policy allows the handoff, AWS CLI starts. Its response identifies the caller. Check that the `Account` value matches the approved account.
+
+If the account or permission set differs, Atmos shows the denial reason and exits before AWS CLI starts. Atmos also blocks the command when it cannot verify the target. This includes `atmos auth exec --identity=false`, which supplies no Atmos identity. The credential rule also applies when `ATMOS_IDENTITY` or the configured default selects the identity. See [credential policy input](#credential-policy-input) for the fields available to the rule.
+
+### Refresh a cached session
+
+An older session can have valid credentials without the target metadata this rule requires. Signing in alone can reuse that session.
+
+1. Run `atmos auth logout --identity operator --keychain` for the affected identity in the same repository. Confirm removal of its cached credentials. This removes the saved credentials and the local AWS profile for that identity. If logout reports a removal warning, resolve it before you retry.
+2. Run `atmos auth login --identity operator` to obtain fresh credentials. Complete any sign-in prompt.
+3. Run the AWS CLI command again.
+
+If the denial continues, check the configured account and permission set. Check for environment overrides that change AWS profile selection. Refreshing a session cannot fix a mismatch or make an unverifiable target verifiable.
+
+### Credential policy input
+
+See [policy inputs](/policies/inputs) for the general input model. The `credentials` event adds these fields.
+
+| Field | Meaning |
+| --- | --- |
+| `input.command_path` | Canonical CLI path, such as `['auth', 'exec']`. Aliases use their target path. A workflow step uses the workflow path. A separate Atmos process evaluates its own command. Before command resolution or outside the CLI, the path is empty. |
+| `input.delivery` | `identity` for a resolved credential result, including cached results, SDK callers, and credential exports. `environment` for an environment prepared for a command. One invocation can make several handoffs. |
+| `input.identity`, `input.component`, `input.stack` | Identity and component context when available. An unmanaged environment has no Atmos identity. |
+| `input.aws` | Verified IAM Identity Center account ID and permission set. Check `has(input.aws)` before reading them. |
+| `input.target` | Optional verified native plugin target on a live identity handoff. Read `source` for the host-assigned extension kind and `kind` and `id` for the provider’s non-secret identifiers. Check `has(input.target)` when the rule requires this evidence. Older plugins and persisted credentials can omit it. |
+
+The event carries no credentials, child arguments, or environment values. Atmos omits AWS evidence when it cannot verify which session the prepared environment selects. Examples include relative AWS profile paths, script overrides that change selectors, and container launches where Atmos can inspect only host credential files. An installed plugin command can receive an unmanaged environment check without an identity handoff.
+
+Atmos checks the handoff it prepares. AWS tools can select different credentials through their own settings. Use IAM controls to limit what credentials can access.
+
+To govern Terraform, match a command path such as `['terraform', 'apply']` and select the delivery types to check. To replace a blanket `auth exec` denial with an account rule, remove only `auth exec` from the early denial. Keep the early restrictions on `auth shell` and `auth env`.
 
 ## Attach to instances
 
