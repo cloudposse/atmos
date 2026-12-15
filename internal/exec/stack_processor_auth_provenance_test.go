@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -41,6 +42,11 @@ func globalAuthAsMap(t *testing.T, atmosConfig *schema.AtmosConfiguration) map[s
 	return converted
 }
 
+// componentFetcher returns a component config fetcher that answers with the given section or error.
+func componentFetcher(component map[string]any, failure error) componentConfigFetcher {
+	return func(*ExecuteDescribeComponentParams) (map[string]any, error) { return component, failure }
+}
+
 // storedAuth returns the auth section the stack processor stores for a component with the given stack layer.
 func storedAuth(t *testing.T, atmosConfig *schema.AtmosConfiguration, layer map[string]any) (map[string]any, *m.DeferredMergeContext) {
 	t.Helper()
@@ -66,7 +72,7 @@ func TestStoredAuthIsNotMergedWithTheGlobalLayerTwice(t *testing.T) {
 	assert.Contains(t, identities, "dev")
 
 	component := map[string]any{cfg.AuthSectionName: stored}
-	fetcher := func(*ExecuteDescribeComponentParams) (map[string]any, error) { return component, nil }
+	fetcher := componentFetcher(component, nil)
 
 	t.Run("terraform path", func(t *testing.T) {
 		info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", ComponentType: cfg.TerraformComponentType}
@@ -75,6 +81,13 @@ func TestStoredAuthIsNotMergedWithTheGlobalLayerTwice(t *testing.T) {
 		assert.Equal(t, []string{"global", "stack"}, merged.Identities["admin"].Tags)
 		assert.Equal(t, []string{"global"}, merged.Identities["dev"].Tags)
 		assert.Equal(t, []string{"global", "stack"}, merged.Providers["sso"].Tags)
+	})
+
+	t.Run("a failed component lookup falls back to the global configuration", func(t *testing.T) {
+		info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", ComponentType: cfg.TerraformComponentType}
+		merged, err := getMergedAuthConfigWithFetcher(atmosConfig, info, componentFetcher(nil, errors.New("lookup failed")))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"global"}, merged.Identities["admin"].Tags)
 	})
 
 	t.Run("other component types", func(t *testing.T) {
@@ -110,9 +123,7 @@ func TestStoredAuthRealmSource(t *testing.T) {
 			stored, _ := storedAuth(t, atmosConfig, tc.layer)
 			assert.Equal(t, tc.wantStored, stored["realm"])
 
-			fetcher := func(*ExecuteDescribeComponentParams) (map[string]any, error) {
-				return map[string]any{cfg.AuthSectionName: stored}, nil
-			}
+			fetcher := componentFetcher(map[string]any{cfg.AuthSectionName: stored}, nil)
 			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", ComponentType: cfg.TerraformComponentType}
 			merged, err := getMergedAuthConfigWithFetcher(atmosConfig, info, fetcher)
 			require.NoError(t, err)
@@ -158,4 +169,74 @@ func TestResolvedDefaultIdentityClearsTheGlobalDefault(t *testing.T) {
 			assert.Equal(t, tc.wantAdmin, identities["admin"].(map[string]any)["default"])
 		})
 	}
+}
+
+// TestResolvedDefaultIdentityKeepsAStackDeclaredGlobalDefault verifies that only a default inherited from
+// atmos.yaml is cleared: a component that itself marks the identity of atmos.yaml as a default keeps that
+// marker, so two defaults declared at the same level stay visible as a conflict instead of being hidden.
+func TestResolvedDefaultIdentityKeepsAStackDeclaredGlobalDefault(t *testing.T) {
+	tests := []struct {
+		name      string
+		layer     map[string]any
+		resolved  any
+		wantAdmin any
+	}{
+		{
+			name: "both marked statically",
+			layer: map[string]any{"identities": map[string]any{
+				"admin": map[string]any{"default": true},
+				"dev":   map[string]any{"default": true},
+			}},
+			resolved:  true,
+			wantAdmin: true,
+		},
+		{
+			name: "global default re-declared, other resolves to true",
+			layer: map[string]any{"identities": map[string]any{
+				"admin": map[string]any{"default": true},
+				"dev":   map[string]any{"default": "!template 'resolved before stage three'"},
+			}},
+			resolved:  true,
+			wantAdmin: true,
+		},
+		{
+			name: "inherited global default is superseded",
+			layer: map[string]any{"identities": map[string]any{
+				"dev": map[string]any{"default": "!template 'resolved before stage three'"},
+			}},
+			resolved:  true,
+			wantAdmin: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			atmosConfig := templatingEnabledConfig()
+			atmosConfig.Auth = provenanceAtmosConfig("", "").Auth
+			stored, ctx, err := processAuthConfig(atmosConfig, globalAuthAsMap(t, atmosConfig), []map[string]any{tc.layer})
+			require.NoError(t, err)
+			identities := stored["identities"].(map[string]any)
+			if _, isFunction := identities["dev"].(map[string]any)["default"].(string); isFunction {
+				identities["dev"].(map[string]any)["default"] = tc.resolved
+			}
+
+			info := &schema.ConfigAndStacksInfo{
+				ComponentSection:      map[string]any{cfg.AuthSectionName: stored},
+				DeferredMergeContexts: ComponentDeferredContexts{cfg.AuthSectionName: ctx},
+			}
+			require.NoError(t, resolveDeferredYamlFunctions(atmosConfig, info, &schema.Settings{}, map[string]any{}, nil, nil))
+
+			assert.Equal(t, true, identities["dev"].(map[string]any)["default"])
+			assert.Equal(t, tc.wantAdmin, identities["admin"].(map[string]any)["default"])
+		})
+	}
+
+	t.Run("no auth contribution is a no-op", func(t *testing.T) {
+		section := map[string]any{cfg.AuthSectionName: map[string]any{"identities": map[string]any{
+			"admin": map[string]any{"default": true}, "dev": map[string]any{"default": true},
+		}}}
+		clearInheritedDefaultsSupersededByStack(nil, section)
+		clearInheritedDefaultsSupersededByStack(m.NewDeferredMergeContext(), section)
+		identities := section[cfg.AuthSectionName].(map[string]any)["identities"].(map[string]any)
+		assert.Equal(t, true, identities["admin"].(map[string]any)["default"])
+	})
 }

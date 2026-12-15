@@ -1,50 +1,37 @@
 package exec
 
 import (
-	"strings"
-
 	cfg "github.com/cloudposse/atmos/pkg/config"
-	"github.com/cloudposse/atmos/pkg/schema"
+	m "github.com/cloudposse/atmos/pkg/merge"
 )
 
-// clearGlobalDefaultsSupersededByStack applies "more specific wins" to default identities once every YAML
+// clearInheritedDefaultsSupersededByStack applies "more specific wins" to default identities once every YAML
 // function in a component's `auth` section is evaluated. The merge of the layers settles a literal
 // `default: true` that a stack layer sets, but a `default` that is a function is only known after evaluation.
-// When an identity that is not a default of atmos.yaml has resolved to `default: true`, the stack has chosen
-// the default, so the defaults that atmos.yaml declares are cleared and a single default remains.
-func clearGlobalDefaultsSupersededByStack(atmosConfig *schema.AtmosConfiguration, componentSection map[string]any) {
-	if atmosConfig == nil {
+// When an identity whose default is not inherited from atmos.yaml has resolved to `default: true`, the stack has
+// chosen the default, so the inherited defaults are cleared and a single default remains. A marker that a stack
+// layer declares itself is never cleared, so two defaults declared at the same level stay visible as a conflict.
+// The inherited markers are recorded by processAuthConfig; without them there is nothing to clear.
+func clearInheritedDefaultsSupersededByStack(authCtx *m.DeferredMergeContext, componentSection map[string]any) {
+	if authCtx == nil || len(authCtx.InheritedMarkers) == 0 {
 		return
 	}
 	authSection, _ := componentSection[cfg.AuthSectionName].(map[string]any)
 	identities, _ := authSection["identities"].(map[string]any)
-	if !stackChoseDefault(atmosConfig, identities) {
+	if !stackChoseDefault(authCtx.InheritedMarkers, identities) {
 		return
 	}
-	for name, identity := range identities {
-		entry, ok := identity.(map[string]any)
-		if ok && entry["default"] == true && isGlobalDefaultIdentity(atmosConfig, name) {
+	for name := range authCtx.InheritedMarkers {
+		if entry, ok := identities[name].(map[string]any); ok && entry["default"] == true {
 			entry["default"] = false
 		}
 	}
 }
 
-// stackChoseDefault reports whether an identity that atmos.yaml does not mark as a default is the default.
-func stackChoseDefault(atmosConfig *schema.AtmosConfiguration, identities map[string]any) bool {
+// stackChoseDefault reports whether an identity whose default is not inherited is the default.
+func stackChoseDefault(inherited map[string]bool, identities map[string]any) bool {
 	for name, identity := range identities {
-		entry, ok := identity.(map[string]any)
-		if ok && entry["default"] == true && !isGlobalDefaultIdentity(atmosConfig, name) {
-			return true
-		}
-	}
-	return false
-}
-
-// isGlobalDefaultIdentity reports whether atmos.yaml marks the identity as a default. Identity names are
-// case-insensitive.
-func isGlobalDefaultIdentity(atmosConfig *schema.AtmosConfiguration, name string) bool {
-	for globalName, identity := range atmosConfig.Auth.Identities {
-		if identity.Default && strings.EqualFold(globalName, name) {
+		if entry, ok := identity.(map[string]any); ok && entry["default"] == true && !inherited[name] {
 			return true
 		}
 	}

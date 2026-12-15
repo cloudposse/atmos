@@ -570,3 +570,32 @@ func TestExtractFieldRefs_ElseIfChain(t *testing.T) {
 	// Should find exactly a, b, c, d.
 	assert.Len(t, refs, 4, "else-if chain should have exactly 4 references")
 }
+
+func TestHasIndirectFieldAccess(t *testing.T) {
+	tests := []struct {
+		name     string
+		template string
+		want     bool
+	}{
+		{"no template", "plain", false},
+		{"direct field reference only", "{{ .locals.name }}-{{ .vars.stage }}", false},
+		{"repeated direct reference", "{{ .locals.name }}{{ .locals.name }}", false},
+		{"index over the section", `{{ index .locals "name" }}`, true},
+		{"root variable access", "{{ $.locals.name }}", true},
+		{"named variable access", "{{ $scope := . }}{{ $scope.locals.name }}", true},
+		{"variable name with index", `{{ $n := "name" }}{{ index .locals $n }}`, true},
+		{"quoted text that looks like an access", `{{ printf "x.locals.name-%s" .vars.stage }}`, false},
+		{"a different section by variable", "{{ $.vars.stage }}", false},
+		{"inside a conditional", `{{ if .vars.on }}{{ index .locals "name" }}{{ end }}`, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := HasIndirectFieldAccess(tc.template, "locals")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	_, err := HasIndirectFieldAccess("{{ .locals.name }", "locals")
+	assert.Error(t, err)
+}

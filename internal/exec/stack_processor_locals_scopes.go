@@ -4,7 +4,6 @@ import (
 	stderrors "errors"
 	"maps"
 	"reflect"
-	"regexp"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -302,13 +301,6 @@ func renderLocalsString(atmosConfig *schema.AtmosConfiguration, in *manifestLoca
 	return rendered
 }
 
-// localsAccessPattern matches every access to the `locals` field of a template's data.
-var localsAccessPattern = regexp.MustCompile(`\.` + cfg.LocalsSectionName + `\b`)
-
-// directLocalsAccessPattern matches an access of the form `.locals.<name>`, which the field scan records,
-// and leaves out `$.locals.<name>` and `$scope.locals.<name>`, which it does not.
-var directLocalsAccessPattern = regexp.MustCompile(`(?:^|[^$\w])\.` + cfg.LocalsSectionName + `\.\w`)
-
 // templateNeedsScopedLocals reports whether a template that is not a plain reference must be rendered
 // with the scoped locals now. A template that only references locals always is. A template that also
 // references other fields is left for the file-wide render unless it references a local whose scoped
@@ -328,10 +320,9 @@ func templateNeedsScopedLocals(value string, in *manifestLocalsInput, context ma
 	}
 	onlyLocals, differs := classifyLocalsRefs(refs, in, context)
 	// Access that is not a `.locals.<name>` path, such as `index .locals "name"` or `$.locals.name`, cannot
-	// be compared per local, so any scoped local that differs counts. Repeating a direct reference is not
-	// such an access, so the accesses are compared with the direct ones as written, not with distinct paths.
-	all := len(localsAccessPattern.FindAllStringIndex(value, -1))
-	if all > len(directLocalsAccessPattern.FindAllStringIndex(value, -1)) {
+	// be compared per local, so any scoped local that differs counts. Only real accesses in the parsed
+	// template count, not text inside a string.
+	if indirect, _ := atmostmpl.HasIndirectFieldAccess(value, cfg.LocalsSectionName); indirect {
 		onlyLocals = false
 		differs = differs || !reflect.DeepEqual(context[cfg.LocalsSectionName], in.context[cfg.LocalsSectionName])
 	}

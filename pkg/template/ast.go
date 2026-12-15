@@ -66,6 +66,42 @@ func ExtractFieldRefs(templateStr string) ([]FieldRef, error) {
 	return refs, nil
 }
 
+// HasIndirectFieldAccess reports whether a template reaches the field `name` of its data in a way that
+// ExtractFieldRefs does not record as a path under it: the whole field (`index .locals "x"`, `range .locals`) or
+// a variable that holds the data (`$.locals.x`, `$scope.locals.x`). Text inside a string is not an access. A string
+// that is not a template has none, and one that does not parse is an error.
+func HasIndirectFieldAccess(templateStr, name string) (bool, error) {
+	defer perf.Track(nil, "template.HasIndirectFieldAccess")()
+
+	if !strings.Contains(templateStr, templateOpenDelim) {
+		return false, nil
+	}
+	tmpl, err := template.New("").Parse(templateStr)
+	if err != nil {
+		return false, err
+	}
+	if tmpl.Tree == nil || tmpl.Tree.Root == nil {
+		return false, nil
+	}
+	found := false
+	walkAST(tmpl.Tree.Root, func(node parse.Node) {
+		found = found || isIndirectAccess(node, name)
+	})
+	return found, nil
+}
+
+// isIndirectAccess reports whether a node is the whole field `name` or a variable that holds the data and
+// descends into `name`.
+func isIndirectAccess(node parse.Node, name string) bool {
+	switch n := node.(type) {
+	case *parse.FieldNode:
+		return len(n.Ident) == 1 && n.Ident[0] == name
+	case *parse.VariableNode:
+		return len(n.Ident) > 1 && n.Ident[1] == name
+	}
+	return false
+}
+
 // ExtractFieldRefsByPrefix extracts field references that start with a specific prefix.
 // For example, ExtractFieldRefsByPrefix(tmpl, "locals") returns all .locals.X references.
 // Returns the second-level identifiers (e.g., "foo" for .locals.foo).

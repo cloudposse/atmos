@@ -288,6 +288,12 @@ func TestRenderLocalsString(t *testing.T) {
 			},
 			want: "{{ .locals.name }}-{{ .locals.name }}-{{ .vars.stage }}",
 		},
+		{
+			name:  "quoted text that looks like a locals access stays",
+			value: `{{ printf "x.locals.name-%s" .vars.stage }}`,
+			in:    in,
+			want:  `{{ printf "x.locals.name-%s" .vars.stage }}`,
+		},
 		{name: "variable access to locals renders", value: "{{ $scope := . }}{{ $scope.locals.name }}-{{ .vars.stage }}", in: in, want: "acme-dev"},
 		{name: "index over locals with a variable name renders", value: `{{ $n := "name" }}{{ index .locals $n }}-{{ .vars.stage }}`, in: in, want: "acme-dev"},
 		{name: "index over unchanged locals stays", value: `{{ index .locals "name" }}-{{ .vars.stage }}`, in: sameIn, want: `{{ index .locals "name" }}-{{ .vars.stage }}`},

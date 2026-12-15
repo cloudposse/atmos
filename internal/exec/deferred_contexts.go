@@ -103,7 +103,7 @@ func resolveDeferredYamlFunctions(
 		return err
 	}
 	if deferred.IsSectionRequired(evalSections, cfg.AuthSectionName) {
-		clearGlobalDefaultsSupersededByStack(atmosConfig, configAndStacksInfo.ComponentSection)
+		clearInheritedDefaultsSupersededByStack(compDctx[cfg.AuthSectionName], configAndStacksInfo.ComponentSection)
 	}
 
 	return nil

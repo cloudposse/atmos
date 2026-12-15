@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/auth"
 	cfnmanifest "github.com/cloudposse/atmos/pkg/component/aws/cloudformation/manifest"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	m "github.com/cloudposse/atmos/pkg/merge"
@@ -821,39 +820,4 @@ func mergeComponentAnySection(atmosConfig *schema.AtmosConfiguration, key string
 		return nil, err
 	}
 	return merged[key], nil
-}
-
-// processAuthConfig merges the `auth` section of atmos.yaml with the auth layers of a component, from the
-// least to the most specific.
-//
-// A layer that marks a default identity supersedes the defaults of the less specific layers, and the
-// identities of every stack layer are aligned to the spelling the atmos.yaml section uses, as identity
-// names are case-insensitive: a component identity `ADMIN` then overrides the global `admin` instead of
-// being merged next to it.
-//
-// Returns the merge's *merge.DeferredMergeContext alongside the merged map, so deferred YAML functions
-// embedded in `auth:` blocks can be resolved with every layer's contribution.
-func processAuthConfig(atmosConfig *schema.AtmosConfiguration, globalAuthConfig map[string]any, layers []map[string]any) (map[string]any, *m.DeferredMergeContext, error) {
-	// Use the pre-converted global auth config to avoid race conditions.
-	// The globalAuthConfig parameter is pre-converted from atmosConfig.Auth before parallel processing starts,
-	// without a realm Atmos derived for the project (see auth.GlobalAuthSectionForComponents).
-	inputs := make([]map[string]any, 0, len(layers))
-	inputs = append(inputs, globalAuthConfig)
-	for _, layer := range layers {
-		inputs = append(inputs, auth.AlignIdentitySpellings(globalAuthConfig, layer))
-	}
-	mergedAuthConfig, mergeCtx, err := m.MergeWithDeferred(atmosConfig, auth.ClearSupersededAuthDefaults(inputs))
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: merge auth config: %w", errUtils.ErrInvalidAuthConfig, err)
-	}
-
-	// Write back unresolved function strings for callers that skip Stage 3; mergeCtx is also
-	// returned to the caller so Stage 3 can resolve and deep-merge properly. See vars' comment in
-	// mergeComponentConfigurations for why the nil-processor call and the returned context can
-	// safely coexist.
-	if err := m.ApplyDeferredMerges(mergeCtx, mergedAuthConfig, atmosConfig, nil); err != nil {
-		return nil, nil, fmt.Errorf("%w: apply deferred merges for auth config: %w", errUtils.ErrInvalidAuthConfig, err)
-	}
-
-	return mergedAuthConfig, mergeCtx, nil
 }
