@@ -90,6 +90,12 @@ func mergeFragmentsBelow(configDir string, v *viper.Viper) (fragmentPathDeclarat
 	if err != nil {
 		return fragmentPathDeclarations{}, err
 	}
+	// An earlier YAML-function value is a Viper override that the merge below does not replace, even when the
+	// fragment declares the same literal, so it is found before the merge.
+	declarations := fragmentPathDeclarations{
+		basePath:         fragments.IsSet("base_path") && !overrideShadows(v, "base_path"),
+		profilesBasePath: fragments.IsSet("profiles.base_path") && !overrideShadows(v, "profiles.base_path"),
+	}
 	if err := v.MergeConfig(bytes.NewReader(yamlBytes)); err != nil {
 		return fragmentPathDeclarations{}, errors.Join(errUtils.ErrMerge, err)
 	}
@@ -103,17 +109,23 @@ func mergeFragmentsBelow(configDir string, v *viper.Viper) (fragmentPathDeclarat
 	} else if commands != nil {
 		v.Set(commandsKey, mergeCommandArrays(v.Get(commandsKey), commands))
 	}
-	// A declaration counts only when its value is the effective one: a value that an earlier file set
-	// through a YAML function is a Viper override that the ordinary merge above does not replace.
-	return fragmentPathDeclarations{
-		basePath:         fragmentValueIsEffective(v, fragments, "base_path"),
-		profilesBasePath: fragmentValueIsEffective(v, fragments, "profiles.base_path"),
-	}, nil
+	return declarations, nil
 }
 
-// fragmentValueIsEffective reports whether the fragments set key and v now holds the value they set.
-func fragmentValueIsEffective(v, fragments *viper.Viper, key string) bool {
-	return fragments.IsSet(key) && v.GetString(key) == fragments.GetString(key)
+// overrideShadows reports whether v holds a value for key that a value merged from a file cannot replace,
+// which is how Viper stores the result of a YAML function. It writes a placeholder into the merged layer and
+// checks whether it is visible; the placeholder is replaced by the merge that follows.
+func overrideShadows(v *viper.Viper, key string) bool {
+	const placeholder = "\x00atmos-fragment-probe"
+	probe := any(placeholder)
+	parts := strings.Split(key, ".")
+	for i := len(parts) - 1; i >= 0; i-- {
+		probe = map[string]any{parts[i]: probe}
+	}
+	if err := v.MergeConfigMap(probe.(map[string]any)); err != nil {
+		return false
+	}
+	return v.GetString(key) != placeholder
 }
 
 // configFileEditionPin returns the edition pin that applies to a --config file before it merges:
@@ -140,28 +152,34 @@ func configFileEditionPin(content []byte, v *viper.Viper) (string, error) {
 // other functions run once, when the file merges. It reports false for any other form of the entry, and
 // returns a function policy denial, which must not be hidden by falling back to the tag's argument.
 func editionFromEnvTag(content []byte) (string, bool, error) {
-	var root goyaml.Node
-	if err := goyaml.Unmarshal(content, &root); err != nil || len(root.Content) == 0 || root.Content[0].Kind != goyaml.MappingNode {
+	node := topLevelEditionNode(content)
+	if node == nil || node.Tag != u.AtmosYamlFuncEnv {
 		return "", false, nil
+	}
+	// The same gate as any other scalar function of atmos.yaml, before the variable is read.
+	if err := admission.FunctionValue(context.Background(), node.Tag, node.Tag+" "+node.Value); err != nil {
+		return "", false, err
+	}
+	resolved, err := u.ProcessTagEnv(fmt.Sprintf(tagValueFormat, node.Tag, node.Value), nil)
+	if err != nil {
+		return "", false, fmt.Errorf(errorFormat, ErrExecuteYamlFunctions, u.AtmosYamlFuncEnv, node.Value, err)
+	}
+	return strings.TrimSpace(resolved), true, nil
+}
+
+// topLevelEditionNode returns the value node of the top-level `edition` key, or nil when the content is not a
+// YAML mapping or has no such key. Content that is not valid YAML has no edition node here: the file's own
+// merge reports the parse error.
+func topLevelEditionNode(content []byte) *goyaml.Node {
+	var root goyaml.Node
+	if goyaml.Unmarshal(content, &root) != nil || len(root.Content) == 0 || root.Content[0].Kind != goyaml.MappingNode {
+		return nil
 	}
 	mapping := root.Content[0]
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
-		if mapping.Content[i].Value != editionKey {
-			continue
+		if mapping.Content[i].Value == editionKey {
+			return mapping.Content[i+1]
 		}
-		node := mapping.Content[i+1]
-		if node.Tag != u.AtmosYamlFuncEnv {
-			return "", false, nil
-		}
-		// The same gate as any other scalar function of atmos.yaml, before the variable is read.
-		if err := admission.FunctionValue(context.Background(), node.Tag, node.Tag+" "+node.Value); err != nil {
-			return "", false, err
-		}
-		resolved, err := u.ProcessTagEnv(fmt.Sprintf(tagValueFormat, node.Tag, node.Value), nil)
-		if err != nil {
-			return "", false, nil
-		}
-		return strings.TrimSpace(resolved), true, nil
 	}
-	return "", false, nil
+	return nil
 }

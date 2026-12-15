@@ -131,6 +131,22 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
     restarts after a type change works on a copy of its input.
   - An explicit `null` in a higher layer replaces a function in a lower layer, as it does in ordinary merging,
     and that function is not evaluated. `pkg/merge/merge_yaml_functions.go`.
+  - A higher layer that replaces a parent value with a scalar, `null`, or a list discards the deferred
+    functions that lower layers declared beneath it, for every function evaluated after merging, so the
+    result matches ordinary merging and nothing under the replaced parent is evaluated. Descendants whose
+    parent map survives are kept. `pkg/merge/merge_yaml_functions.go`.
+  - Containers that merge after a replacing scalar are copied before they are inserted, so a later merge never
+    writes into a caller's nested value, and a function that an earlier pass already resolved is not run again
+    because a lower layer holds an explicit `null`. `pkg/merge/merge_yaml_functions.go`.
+  - A template that repeats one direct `.locals.name` reference is no longer rendered early because an unrelated
+    local differs, so `.vars` it also references still sees the component's values.
+    `internal/exec/stack_processor_locals_scopes.go`.
+  - A fragment that declares the same `base_path` or `profiles.base_path` literal as an earlier file's YAML
+    function value no longer moves the path anchor, because the earlier value stays effective.
+    `pkg/config/config_file_fragments.go`.
+  - The root-level `overrides` reach an inheriting custom component once, not once per base: they are recorded
+    apart from the component's own overrides and applied after inheritance, while a base's own overrides are
+    still inherited. `internal/exec/stack_processor_global_overrides.go`.
 
 ## Validation
 

@@ -278,3 +278,46 @@ func TestMergeFiles_FragmentPathAnchorsFollowTheEffectiveValue(t *testing.T) {
 	assert.Equal(t, one, dirs.basePath, "the anchor stays with the file whose value is effective")
 	assert.Equal(t, one, dirs.profilesBasePath)
 }
+
+// TestMergeFiles_FragmentPathAnchorsKeepAnEarlierOverrideWithTheSameValue verifies that a fragment which declares
+// the same literal as an earlier file's YAML-function value does not take the anchor, because the earlier
+// override is still the effective value, and that a fragment still takes it when no override is in the way.
+func TestMergeFiles_FragmentPathAnchorsKeepAnEarlierOverrideWithTheSameValue(t *testing.T) {
+	root := isolateCandidateEnv(t)
+	t.Setenv("TEST_EXCLUDE_ATMOS_D", "")
+	t.Setenv("ATMOS_EDITION", "")
+	t.Setenv("PROJECT_A_BASE", "./shared")
+	t.Setenv("PROFILES_A_BASE", "profiles-shared")
+	one := filepath.Join(root, "a")
+	two := filepath.Join(root, "b")
+	first := writeFragmentProject(t, one, "base_path: !env PROJECT_A_BASE\nprofiles:\n  base_path: !env PROFILES_A_BASE\n", "stacks:\n  base_path: s\n")
+	second := writeFragmentProject(t, two, "stacks:\n  base_path: s\n", "base_path: ./shared\nprofiles:\n  base_path: profiles-shared\n")
+
+	v := viper.New()
+	v.SetConfigType("yaml")
+	dirs, err := mergeFiles(v, []string{first, second})
+	require.NoError(t, err)
+
+	assert.Equal(t, "./shared", v.GetString("base_path"))
+	assert.Equal(t, one, dirs.basePath, "the surviving override keeps its anchor")
+	assert.Equal(t, one, dirs.profilesBasePath)
+
+	// Negative path: without an earlier override, the same literal in a fragment moves the anchor.
+	plain := writeFragmentProject(t, filepath.Join(root, "c"), "base_path: ./shared\nprofiles:\n  base_path: profiles-shared\n", "stacks:\n  base_path: s\n")
+	v = viper.New()
+	v.SetConfigType("yaml")
+	dirs, err = mergeFiles(v, []string{plain, second})
+	require.NoError(t, err)
+	assert.Equal(t, two, dirs.basePath, "a fragment supplies the effective value when nothing overrides it")
+	assert.Equal(t, two, dirs.profilesBasePath)
+}
+
+// TestEditionFromEnvTag_MalformedFunctionIsAnError verifies that a malformed `!env` pin is reported instead of
+// being ignored.
+func TestEditionFromEnvTag_MalformedFunctionIsAnError(t *testing.T) {
+	_, ok, err := editionFromEnvTag([]byte("edition: !env\n"))
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrExecuteYamlFunctions)
+	assert.False(t, ok)
+}

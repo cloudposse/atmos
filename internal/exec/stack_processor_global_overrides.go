@@ -15,6 +15,24 @@ import (
 // components, the two types whose type-level `overrides` sections it is merged with.
 const globalOverridesAllTypesBehavior = "stacks.global_overrides_all_component_types"
 
+// builtInComponentTypes lists the component types that the stack processor handles itself. Every other type
+// is a custom component type.
+var builtInComponentTypes = map[string]bool{
+	cfg.TerraformComponentType:      true,
+	cfg.HelmfileComponentType:       true,
+	cfg.PackerComponentType:         true,
+	cfg.AnsibleComponentType:        true,
+	cfg.KubernetesComponentType:     true,
+	cfg.HelmComponentType:           true,
+	cfg.CloudFormationComponentType: true,
+}
+
+// rootOverridesKey is the internal component key that holds the root-level `overrides` injected into a
+// custom-type component. They are kept apart from the component's own `overrides`, which inheritance carries
+// from base components, so the root-level overrides are applied once after inheritance instead of once per
+// base. The key is consumed, and removed, when the component's overrides are applied.
+const rootOverridesKey = "__root_overrides"
+
 // overridesChain carries the root-level `overrides` through the import chain, split into the overrides
 // of the manifest and its importers (inline) and the overrides received from earlier imports (imports),
 // like the Terraform and Helmfile override chains.
@@ -70,15 +88,19 @@ func mergeGlobalOverridesIntoType(atmosConfig *schema.AtmosConfiguration, typeCo
 		if !ok {
 			continue
 		}
-		if err := mergeGlobalOverridesIntoComponent(atmosConfig, component, globalOverrides); err != nil {
+		if err := mergeGlobalOverridesIntoComponent(atmosConfig, component, globalOverrides, componentType); err != nil {
 			return fmt.Errorf("%w for component %q (%s) in the stack manifest '%s'", err, name, componentType, relativeFilePath)
 		}
 	}
 	return nil
 }
 
-// mergeGlobalOverridesIntoComponent deep-merges the root-level overrides over a component's own overrides.
-func mergeGlobalOverridesIntoComponent(atmosConfig *schema.AtmosConfiguration, component, globalOverrides map[string]any) error {
+// mergeGlobalOverridesIntoComponent deep-merges the root-level overrides over a component's own overrides. For
+// a custom component type they are recorded apart from the component's own overrides instead, because a
+// component that inherits from a base would otherwise receive them from every base as well.
+func mergeGlobalOverridesIntoComponent(
+	atmosConfig *schema.AtmosConfiguration, component, globalOverrides map[string]any, componentType string,
+) error {
 	componentOverrides := map[string]any{}
 	if existing, exists := component[cfg.OverridesSectionName]; exists && existing != nil {
 		existingMap, ok := existing.(map[string]any)
@@ -87,7 +109,41 @@ func mergeGlobalOverridesIntoComponent(atmosConfig *schema.AtmosConfiguration, c
 		}
 		componentOverrides = existingMap
 	}
+	if !builtInComponentTypes[componentType] {
+		recorded, _ := component[rootOverridesKey].(map[string]any)
+		merged, err := m.Merge(atmosConfig, []map[string]any{recorded, globalOverrides})
+		if err != nil {
+			return err
+		}
+		component[rootOverridesKey] = merged
+		return nil
+	}
 	merged, err := m.Merge(atmosConfig, []map[string]any{componentOverrides, globalOverrides})
+	if err != nil {
+		return err
+	}
+	component[cfg.OverridesSectionName] = merged
+	return nil
+}
+
+// foldRootOverridesIntoComponent merges the recorded root-level overrides over a custom component's own
+// overrides, which already include the ones inherited from its bases, and removes the internal record.
+func foldRootOverridesIntoComponent(atmosConfig *schema.AtmosConfiguration, component map[string]any) error {
+	recorded, exists := component[rootOverridesKey]
+	if !exists {
+		return nil
+	}
+	delete(component, rootOverridesKey)
+	root, ok := recorded.(map[string]any)
+	if !ok || len(root) == 0 {
+		return nil
+	}
+	own, _ := component[cfg.OverridesSectionName].(map[string]any)
+	if atmosConfig == nil {
+		atmosConfig = &schema.AtmosConfiguration{}
+	}
+	settings, _ := component[cfg.SettingsSectionName].(map[string]any)
+	merged, err := m.Merge(effectiveAtmosConfig(atmosConfig, settings), []map[string]any{own, root})
 	if err != nil {
 		return err
 	}
@@ -104,6 +160,9 @@ var customComponentOverridable = []string{cfg.VarsSectionName, cfg.SettingsSecti
 // effective values the component exposes honor the overrides, as they do for Terraform components. It is a
 // no-op when the active edition predates the behavior, so earlier editions keep their results.
 func applyOverridesToCustomComponent(atmosConfig *schema.AtmosConfiguration, component map[string]any) error {
+	if err := foldRootOverridesIntoComponent(atmosConfig, component); err != nil {
+		return err
+	}
 	enabled, err := globalOverridesAllTypesEnabled(atmosConfig)
 	if err != nil || !enabled {
 		return err

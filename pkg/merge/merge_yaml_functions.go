@@ -277,11 +277,12 @@ func mergeSlicesMergeStrategy(values []*DeferredValue) (interface{}, error) {
 	}
 
 	// Make a copy to avoid modifying the original.
-	var current interface{} = copyContainer(firstSlice)
+	current := copyContainer(firstSlice)
 
 	// Merge each subsequent value.
 	for i := 1; i < len(values); i++ {
-		sourceSlice, ok := values[i].Value.([]interface{})
+		sourceValue := values[i].Value
+		sourceSlice, ok := sourceValue.([]interface{})
 		if !ok {
 			// Type changed - the source value replaces what was merged so far.
 			current = values[i].Value
@@ -293,6 +294,8 @@ func mergeSlicesMergeStrategy(values []*DeferredValue) (interface{}, error) {
 			current = copyContainer(sourceSlice)
 			continue
 		}
+		// Items taken from the source are inserted by reference, so merge over a copy of it.
+		sourceSlice = copyContainer(sourceSlice).([]interface{})
 
 		// Merge items up to length of source slice.
 		for idx := 0; idx < len(sourceSlice) && idx < len(target); idx++ {
@@ -341,7 +344,7 @@ func mergeDeferredMaps(values []*DeferredValue) (interface{}, error) {
 	}
 
 	// Make a copy to avoid modifying the original.
-	var current interface{} = copyContainer(resultMap)
+	current := copyContainer(resultMap)
 
 	for i := 1; i < len(values); i++ {
 		valueMap, ok := values[i].Value.(map[string]interface{})
@@ -358,7 +361,8 @@ func mergeDeferredMaps(values []*DeferredValue) (interface{}, error) {
 		}
 
 		// NOTE: Uses mergo (not native merge) — see comment in mergeSliceItems above.
-		if err := mergo.Merge(&target, valueMap, mergo.WithOverride); err != nil {
+		// Nested containers taken from the source are inserted by reference, so merge over a copy of it.
+		if err := mergo.Merge(&target, copyContainer(valueMap), mergo.WithOverride); err != nil {
 			return nil, fmt.Errorf("%w: merge deferred maps: %w", errUtils.ErrMerge, err)
 		}
 		current = target
@@ -503,6 +507,7 @@ func MergeWithDeferred(
 	// resolves it later.
 	fillMissingLayerValues(dctx, processedInputs)
 	fillExplicitNulls(dctx, inputs)
+	dropReplacedDescendants(dctx, inputs)
 
 	// Perform normal merge (no type conflicts now that YAML functions are deferred).
 	result, err := Merge(atmosConfig, processedInputs)
@@ -571,6 +576,46 @@ func fillExplicitNulls(dctx *DeferredMergeContext, rawInputs []map[string]any) {
 			}
 		}
 	}
+}
+
+// dropReplacedDescendants removes the contributions below a parent that a higher layer replaced with a
+// concrete value that is not a map, such as a scalar, a list, or null. Ordinary merging discards everything
+// below such a parent, so it must not be written back or evaluated. A contribution that a higher layer
+// makes under a map that survives is kept.
+func dropReplacedDescendants(dctx *DeferredMergeContext, rawInputs []map[string]any) {
+	for pathKey, values := range dctx.deferredValues {
+		kept := values[:0:0]
+		for _, dv := range values {
+			if !parentReplaced(rawInputs, dv.Path, dv.Precedence) {
+				kept = append(kept, dv)
+			}
+		}
+		if len(kept) == len(values) {
+			continue
+		}
+		if len(kept) == 0 {
+			delete(dctx.deferredValues, pathKey)
+			continue
+		}
+		dctx.deferredValues[pathKey] = kept
+	}
+}
+
+// parentReplaced reports whether a layer above precedence holds a concrete non-map value at an ancestor of path.
+func parentReplaced(rawInputs []map[string]any, path []string, precedence int) bool {
+	for layer := precedence + 1; layer < len(rawInputs); layer++ {
+		for end := 1; end < len(path); end++ {
+			value, ok := GetValueAtPath(rawInputs[layer], path[:end])
+			if !ok || isMap(value) {
+				continue
+			}
+			if text, isText := value.(string); isText && isAtmosYAMLFunction(text) {
+				continue
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // processYAMLFunctions processes YAML functions in deferred values using the provided processor.
@@ -749,8 +794,8 @@ func ApplyDeferredMerges(dctx *DeferredMergeContext, result map[string]interface
 		//   - isResolvedNonFunctionValue guards a real-processor caller that has NOT had a prior
 		//     resolution pass (result still holds a nil placeholder or the raw function string):
 		//     that caller must still resolve the function here rather than skip it.
-		if processor != nil && len(deferredValues) == 1 {
-			if existing, ok := GetValueAtPath(result, deferredValues[0].Path); ok && isResolvedNonFunctionValue(existing, dctx.explicitTags) {
+		if sole := soleEffectiveFunction(deferredValues); processor != nil && sole != nil {
+			if existing, ok := GetValueAtPath(result, sole.Path); ok && isResolvedNonFunctionValue(existing, dctx.explicitTags) {
 				continue
 			}
 		}
@@ -761,6 +806,30 @@ func ApplyDeferredMerges(dctx *DeferredMergeContext, result map[string]interface
 	}
 
 	return nil
+}
+
+// soleEffectiveFunction returns the only contribution that decides a path's value, or nil when several do.
+// A single contribution is that, and so is a function above explicit nulls that merely sit below it, because
+// the function replaces them. A null above the function, or any other concrete value, keeps the full merge.
+func soleEffectiveFunction(values []*DeferredValue) *DeferredValue {
+	if len(values) == 1 {
+		return values[0]
+	}
+	var top *DeferredValue
+	for _, dv := range values {
+		if top == nil || dv.Precedence > top.Precedence {
+			top = dv
+		}
+	}
+	if top == nil || !top.IsFunction {
+		return nil
+	}
+	for _, dv := range values {
+		if dv != top && (dv.IsFunction || dv.Value != nil) {
+			return nil
+		}
+	}
+	return top
 }
 
 // isResolvedNonFunctionValue reports whether v is a concrete, already-resolved value — i.e. neither

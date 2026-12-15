@@ -271,3 +271,63 @@ func TestCustomComponentOverridesDoNotDependOnProcessingOrder(t *testing.T) {
 		}
 	}
 }
+
+// TestCustomComponentRootOverridesApplyOnceThroughInheritance verifies that the root-level overrides reach an
+// inheriting custom component once, whatever the list merge strategy: they are not carried by the base
+// component's own overrides, so inheritance does not add them a second time, while a base's own overrides are
+// still inherited.
+func TestCustomComponentRootOverridesApplyOnceThroughInheritance(t *testing.T) {
+	const manifest = `overrides:
+  vars: {items: [root]}
+components:
+  container:
+    base:
+      vars: {items: [base]}
+    app:
+      metadata: {inherits: [base]}
+`
+	const ownOverrides = `overrides:
+  vars: {items: [root]}
+components:
+  container:
+    base:
+      vars: {items: [base]}
+      overrides:
+        vars: {items: [own]}
+    app:
+      metadata: {inherits: [base]}
+`
+	tests := []struct {
+		name     string
+		manifest string
+		want     map[string][]any
+	}{
+		{"root once through a base", manifest, map[string][]any{"app": {"base", "root"}, "base": {"base", "root"}}},
+		{"a base's own overrides stay inheritable", ownOverrides, map[string][]any{"app": {"base", "own", "root"}, "base": {"base", "own", "root"}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "root.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(tc.manifest), 0o600))
+			config := &schema.AtmosConfiguration{
+				StacksBaseAbsolutePath: dir,
+				Settings:               schema.AtmosSettings{ListMergeStrategy: "append"},
+			}
+			loaded, err := ProcessYAMLConfigFileWithOptions(config, dir, path, StackLoadOptions{SkipTemplates: true})
+			require.NoError(t, err)
+
+			result, _, err := ProcessStackConfig(config, "/s", "/t", "/h", "/p", "/a", "dev.yaml", loaded.DeepMergedConfig, false, false, "",
+				map[string]map[string][]string{}, map[string]map[string]any{}, false)
+			require.NoError(t, err)
+
+			containers := result["components"].(map[string]any)["container"].(map[string]any)
+			for name, want := range tc.want {
+				component := containers[name].(map[string]any)
+				assert.Equal(t, want, component["vars"].(map[string]any)["items"], name)
+				_, leaked := component[rootOverridesKey]
+				assert.False(t, leaked, "the internal root overrides record is not part of the component")
+			}
+		})
+	}
+}

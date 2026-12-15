@@ -243,6 +243,88 @@ func TestRestartedMergesDoNotAliasTheirInputs(t *testing.T) {
 	})
 }
 
+// TestSurvivingContainersDoNotAliasLaterInputs verifies that containers merged after the first surviving one
+// are copied before they are inserted, so a later merge never writes into a caller-owned nested value.
+func TestSurvivingContainersDoNotAliasLaterInputs(t *testing.T) {
+	t.Run("maps", func(t *testing.T) {
+		third := map[string]any{"n": map[string]any{"a": 1}}
+		fourth := map[string]any{"n": map[string]any{"b": 2}}
+		merged, err := mergeDeferredMaps([]*DeferredValue{
+			{Value: map[string]any{}},
+			{Value: third},
+			{Value: fourth},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"n": map[string]any{"a": 1, "b": 2}}, merged)
+		assert.Equal(t, map[string]any{"n": map[string]any{"a": 1}}, third)
+		assert.Equal(t, map[string]any{"n": map[string]any{"b": 2}}, fourth)
+
+		// Mutating the result must not reach the inputs either.
+		merged.(map[string]any)["n"].(map[string]any)["a"] = 99
+		assert.Equal(t, map[string]any{"n": map[string]any{"a": 1}}, third)
+	})
+
+	t.Run("lists", func(t *testing.T) {
+		second := []any{map[string]any{"n": map[string]any{"a": 1}}}
+		third := []any{map[string]any{"n": map[string]any{"b": 2}}, map[string]any{"n": map[string]any{"c": 3}}}
+		merged, err := mergeSlicesMergeStrategy([]*DeferredValue{
+			{Value: []any{}},
+			{Value: second},
+			{Value: third},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []any{
+			map[string]any{"n": map[string]any{"a": 1, "b": 2}},
+			map[string]any{"n": map[string]any{"c": 3}},
+		}, merged)
+		assert.Equal(t, []any{map[string]any{"n": map[string]any{"a": 1}}}, second)
+		assert.Equal(t, []any{map[string]any{"n": map[string]any{"b": 2}}, map[string]any{"n": map[string]any{"c": 3}}}, third)
+
+		merged.([]any)[1].(map[string]any)["n"].(map[string]any)["c"] = 99
+		assert.Equal(t, map[string]any{"n": map[string]any{"c": 3}}, third[1])
+	})
+}
+
+// TestApplyDeferredMerges_ReusesResolvedFunctionAboveALowerNull verifies that a function that an earlier pass
+// already resolved is not executed again just because a lower layer holds an explicit null, and that a null
+// above the function still replaces it.
+func TestApplyDeferredMerges_ReusesResolvedFunctionAboveALowerNull(t *testing.T) {
+	const lookup = "!exec echo hi"
+	cfg := replacementConfig(ListMergeStrategyReplace)
+
+	t.Run("lower null reuses the resolved value", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{{"x": nil}, {"x": lookup}})
+		require.NoError(t, err)
+		result["x"] = "already resolved"
+		calls := 0
+		processor := &mockYAMLProcessor{processFunc: func(string) (any, error) {
+			calls++
+			return "again", nil
+		}}
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+
+		assert.Zero(t, calls)
+		assert.Equal(t, "already resolved", result["x"])
+	})
+
+	t.Run("null above the function still replaces it", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{{"x": lookup}, {"x": nil}})
+		require.NoError(t, err)
+		result["x"] = "already resolved"
+		calls := 0
+		processor := &mockYAMLProcessor{processFunc: func(string) (any, error) {
+			calls++
+			return "again", nil
+		}}
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+
+		assert.Zero(t, calls)
+		assert.Nil(t, result["x"])
+	})
+}
+
 // TestApplyDeferredMerges_ExplicitNullReplacesAFunction verifies that a higher layer's explicit null wins over a
 // lower layer's function, as ordinary merging does, and that the function is never evaluated, while a function
 // above the null still wins.
@@ -286,5 +368,58 @@ func TestApplyDeferredMerges_ExplicitNullReplacesAFunction(t *testing.T) {
 
 		assert.Contains(t, result, "x")
 		assert.Nil(t, result["x"])
+	})
+}
+
+// TestApplyDeferredMerges_DiscardsChildrenOfAReplacedParent verifies that a deferred child below a parent that
+// a higher layer replaces with a concrete value is dropped, for every post-merge function, so the result matches
+// ordinary merging and nothing below the replaced parent is evaluated.
+func TestApplyDeferredMerges_DiscardsChildrenOfAReplacedParent(t *testing.T) {
+	cfg := replacementConfig(ListMergeStrategyReplace)
+	functions := []string{"!aws.cloudformation.output network VpcId", "!template 'value'", "!terraform.output vpc id"}
+
+	for _, function := range functions {
+		for _, replacement := range []any{"static", nil, []any{"a"}, 7} {
+			result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+				{"x": map[string]any{"child": function}},
+				{"x": replacement},
+			})
+			require.NoError(t, err)
+			evaluated := 0
+			processor := &mockYAMLProcessor{processFunc: func(string) (any, error) {
+				evaluated++
+				return "resolved", nil
+			}}
+
+			require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+			require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+
+			assert.Equal(t, replacement, result["x"], "%s replaced by %v", function, replacement)
+			assert.Zero(t, evaluated)
+		}
+	}
+
+	t.Run("a child whose parent map survives is kept", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"x": map[string]any{"child": "!aws.cloudformation.output network VpcId"}},
+			{"x": map[string]any{"other": 1}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+		assert.Equal(t, map[string]any{"child": "!aws.cloudformation.output network VpcId", "other": 1}, result["x"])
+	})
+
+	t.Run("a child contributed above the replacement is kept", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"x": map[string]any{"child": "!template 'low'"}},
+			{"x": "static"},
+			{"x": map[string]any{"child": "!template 'high'"}},
+		})
+		require.NoError(t, err)
+		processor := &mockYAMLProcessor{processFunc: func(value string) (any, error) { return value, nil }}
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+
+		assert.Equal(t, map[string]any{"child": "!template 'high'"}, result["x"])
 	})
 }

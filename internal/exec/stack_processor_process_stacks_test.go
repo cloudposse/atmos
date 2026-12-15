@@ -2302,7 +2302,7 @@ func TestProcessStackConfig_HooksWrongScopeNotInherited(t *testing.T) {
 
 // TestProcessStackConfig_ComponentMergeErrorPropagates verifies that a per-component merge
 // failure inside mergeComponentConfigurations (here: a deferred vars value at a nested path whose
-// parent segment is then overridden by a higher-precedence scalar, so the nil-processor
+// parent segment is then overridden by a higher-precedence function, so the nil-processor
 // ApplyDeferredMerges write-back can no longer navigate to it — see
 // TestMergeComponentConfigurations_AuthDeferredWriteBackError for the same technique applied
 // directly) propagates all the way out through processComponentsInParallel and ProcessStackConfig,
@@ -2314,7 +2314,7 @@ func TestProcessStackConfig_ComponentMergeErrorPropagates(t *testing.T) {
 		"nested": map[string]any{"field": taggedFunctionForTest("!template 'deferred-value'")},
 	}
 	overrideVars := map[string]any{
-		cfg.VarsSectionName: map[string]any{"nested": "concrete-scalar"},
+		cfg.VarsSectionName: map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")},
 	}
 
 	tests := []struct {

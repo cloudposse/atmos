@@ -257,10 +257,11 @@ func TestRenderLocalsString(t *testing.T) {
 	custom := delimiters.Delimiters{Left: "[[", Right: "]]"}
 
 	tests := []struct {
-		name  string
-		value string
-		in    *manifestLocalsInput
-		want  any
+		name    string
+		value   string
+		in      *manifestLocalsInput
+		context map[string]any
+		want    any
 	}{
 		{name: "no template", value: "plain", in: in, want: "plain"},
 		{name: "plain locals reference keeps its type", value: "{{ .locals.list }}", in: in, want: []any{"a", "b"}},
@@ -271,6 +272,22 @@ func TestRenderLocalsString(t *testing.T) {
 		{name: "template function over a scoped local renders", value: `{{ printf "%s-%s" .locals.name .vars.stage }}`, in: in, want: "acme-dev"},
 		{name: "index over locals renders", value: `{{ index .locals "name" }}-{{ .vars.stage }}`, in: in, want: "acme-dev"},
 		{name: "root context access to locals renders", value: "{{ $.locals.name }}-{{ .vars.stage }}", in: in, want: "acme-dev"},
+		{
+			name:  "repeated reference to an unchanged local stays when another local differs",
+			value: "{{ .locals.name }}-{{ .locals.name }}-{{ .vars.stage }}",
+			in: &manifestLocalsInput{
+				relativeFilePath: "deploy/dev.yaml", filePath: "deploy/dev.yaml", delims: delimiters.Default(),
+				context: map[string]any{
+					"locals": map[string]any{"name": "same", "unused": "root"},
+					"vars":   map[string]any{"stage": "dev"},
+				},
+			},
+			context: map[string]any{
+				"locals": map[string]any{"name": "same", "unused": "section"},
+				"vars":   map[string]any{"stage": "dev"},
+			},
+			want: "{{ .locals.name }}-{{ .locals.name }}-{{ .vars.stage }}",
+		},
 		{name: "index over unchanged locals stays", value: `{{ index .locals "name" }}-{{ .vars.stage }}`, in: sameIn, want: `{{ index .locals "name" }}-{{ .vars.stage }}`},
 		{name: "mixed template with unchanged locals stays", value: "{{ .locals.name }}-{{ .vars.stage }}", in: sameIn, want: "{{ .locals.name }}-{{ .vars.stage }}"},
 		{name: "mixed template with a component field stays", value: "{{ .locals.name }}-{{ .atmos_component }}", in: in, want: "{{ .locals.name }}-{{ .atmos_component }}"},
@@ -298,7 +315,11 @@ func TestRenderLocalsString(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, renderLocalsString(&schema.AtmosConfiguration{}, tc.in, tc.value, context))
+			scoped := context
+			if tc.context != nil {
+				scoped = tc.context
+			}
+			assert.Equal(t, tc.want, renderLocalsString(&schema.AtmosConfiguration{}, tc.in, tc.value, scoped))
 		})
 	}
 }
