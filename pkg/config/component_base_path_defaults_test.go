@@ -134,3 +134,21 @@ func TestMergeDefaultConfigKeepsEditionGatedBasePathsUnset(t *testing.T) {
 	assert.Equal(t, "components/packer", v.GetString("components.packer.base_path"),
 		"base paths that are not edition-gated still come from the built-in defaults")
 }
+
+// TestLoadConfigPinnedWithoutAtmosYamlRunsHelmfile verifies that an earlier edition pin with
+// no atmos.yaml still resolves a Helmfile base_path that the Helmfile config check accepts,
+// while Helm and Kubernetes keep resolving at the project root.
+func TestLoadConfigPinnedWithoutAtmosYamlRunsHelmfile(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("ATMOS_EDITION", "2026-12-13")
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", filepath.Join(dir, "missing"))
+	t.Setenv("ATMOS_BASE_PATH", dir)
+
+	atmosConfig, err := LoadConfig(&schema.ConfigAndStacksInfo{})
+	require.NoError(t, err)
+
+	assert.Equal(t, "components/helmfile", atmosConfig.Components.Helmfile.BasePath)
+	assert.Empty(t, atmosConfig.Components.Helm.BasePath)
+	assert.Empty(t, atmosConfig.Components.Kubernetes.BasePath)
+}

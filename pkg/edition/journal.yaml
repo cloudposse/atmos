@@ -7,7 +7,7 @@
   kind: value
   old: ""
   new: components/helmfile
-  description: Helmfile components resolve under components/helmfile when atmos.yaml omits components.helmfile.base_path; earlier editions resolve them at the project root.
+  description: Helmfile components resolve under components/helmfile when atmos.yaml omits components.helmfile.base_path; earlier editions leave base_path empty when atmos.yaml exists, and Helmfile commands fail until it is set.
   ref: https://github.com/cloudposse/atmos/pull/3894
 - date: "2026-12-14"
   key: components.helm.base_path

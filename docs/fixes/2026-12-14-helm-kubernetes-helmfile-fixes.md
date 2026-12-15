@@ -35,7 +35,7 @@ Default changes are gated by the configuration edition.
 
 - **Component base path defaults.**
   - `pkg/config/load.go` and `pkg/config/default.go` now default `components.helmfile.base_path`, `components.helm.base_path`, and `components.kubernetes.base_path` to `components/helmfile`, `components/helm`, and `components/kubernetes`.
-  - The change is gated by `KindValue` entries dated `2026-12-14` in `pkg/edition/journal.yaml`. Earlier `edition:` pins keep the project root, and the defaults snapshot is regenerated.
+  - The change is gated by `KindValue` entries dated `2026-12-14` in `pkg/edition/journal.yaml`. Earlier `edition:` pins keep the project root for Helm and Kubernetes. For Helmfile they leave `base_path` empty when `atmos.yaml` exists, so Helmfile commands require an explicit `base_path`; with no `atmos.yaml` the built-in `components/helmfile` default is kept. The defaults snapshot is regenerated.
 - **Helmfile honors `provision.default`.**
   - `internal/exec/helmfile_checks.go` (`selectHelmfileTarget`) applies the stack's default provision target to `apply`, `sync`, and `deploy` when no `--target` is given.
   - This is behind the `components.helmfile.provision_default_target` `KindBehavior` entry dated `2026-12-14`. An explicit `--target` works for every subcommand.

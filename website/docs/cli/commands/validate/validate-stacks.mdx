@@ -49,7 +49,8 @@ This command validates Atmos stack manifests and checks the following:
 
 - Native Helm and Kubernetes components: the checks every Helm or Kubernetes command runs on a component before it
   starts. For Helm components this includes a configured `chart` and a valid `release` lifecycle policy (for example,
-  `release.wait.jobs: true` requires `release.wait.strategy` to be `watcher` or `legacy`). For Kubernetes components
+  `release.wait.jobs: true` requires the effective wait strategy to be `watcher` or `legacy`; a configured
+  `hookOnly` strategy is accepted when the install and upgrade recovery settings make Atmos use `watcher`). For Kubernetes components
   it includes a supported `provider` (`kubectl` or `kustomize`). Abstract components are skipped, and so is a
   component whose checked fields still contain Go templates or YAML functions, because those are only evaluated
   when a command runs.

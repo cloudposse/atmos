@@ -82,7 +82,7 @@ components:
 
   <dt>`base_path`</dt>
   <dd>
-    Directory containing Helmfile component directories. Supports absolute and relative paths. When `atmos.yaml` omits it, Atmos uses `components/helmfile`. Projects pinned to an [edition](/cli/configuration/edition) before `2026-12-14` keep resolving components at the project root when `base_path` is unset.
+    Directory containing Helmfile component directories. Supports absolute and relative paths. When `atmos.yaml` omits it, Atmos uses `components/helmfile`. Projects pinned to an [edition](/cli/configuration/edition) before `2026-12-14` leave `base_path` empty when `atmos.yaml` exists, and Helmfile commands fail until you set it (for example `base_path: components/helmfile`). Without an `atmos.yaml`, the default stays `components/helmfile` for every edition.
 
     **Environment variable:** `ATMOS_COMPONENTS_HELMFILE_BASE_PATH`
     **Command-line flag:** `--helmfile-dir`
