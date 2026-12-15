@@ -14,6 +14,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	runnerstep "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -36,10 +37,11 @@ var (
 // stepAuthScript scripts the generated stepIdentityAuth mock: it sets what each call returns and
 // records the identity and context of every call.
 type stepAuthScript struct {
-	cachedErr  error
-	authErr    error
-	prepareErr error
-	env        []string
+	cachedErr   error
+	authErr     error
+	prepareErr  error
+	env         []string
+	launchCheck func(context.Context, string, []string) error
 
 	cachedCalls  []string
 	authCalls    []string
@@ -84,6 +86,16 @@ func (s *stepAuthScript) mock(t *testing.T) *MockstepIdentityAuth {
 				return nil, s.prepareErr
 			}
 			return s.env, nil
+		},
+	).AnyTimes()
+	manager.EXPECT().withCredentialLaunch(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, identity string) context.Context {
+			if s.launchCheck == nil {
+				return ctx
+			}
+			return guard.WithCredentialLaunchCheck(ctx, func(ctx context.Context, env []string) error {
+				return s.launchCheck(ctx, identity, env)
+			})
 		},
 	).AnyTimes()
 	return manager
@@ -253,7 +265,7 @@ func TestApplyStepIdentity(t *testing.T) {
 			vars.Env = map[string]string{"BEFORE": "1", "SHARED": "orig"}
 			step := &schema.WorkflowStep{Name: "build", Identity: tt.stepIdentity}
 
-			restore, err := applyStepIdentity(context.Background(), ctx, vars, step)
+			_, restore, err := applyStepIdentity(context.Background(), ctx, vars, step)
 
 			assert.Equal(t, tt.wantBuilt, *built, "auth manager construction count")
 			if len(tt.wantErr) > 0 {
@@ -300,17 +312,19 @@ func TestApplyStepIdentityNilInputs(t *testing.T) {
 	built := installStepAuthMock(t, fake, nil)
 	step := &schema.WorkflowStep{Identity: "dev"}
 
-	for name, call := range map[string]func() (func(), error){
-		"nil ctx": func() (func(), error) {
+	for name, call := range map[string]func() (context.Context, func(), error){
+		"nil ctx": func() (context.Context, func(), error) {
 			return applyStepIdentity(context.Background(), nil, runnerstep.NewVariables(), step)
 		},
-		"nil step": func() (func(), error) {
+		"nil step": func() (context.Context, func(), error) {
 			return applyStepIdentity(context.Background(), &ExecContext{}, runnerstep.NewVariables(), nil)
 		},
-		"nil vars": func() (func(), error) { return applyStepIdentity(context.Background(), &ExecContext{}, nil, step) },
+		"nil vars": func() (context.Context, func(), error) {
+			return applyStepIdentity(context.Background(), &ExecContext{}, nil, step)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			restore, err := call()
+			_, restore, err := call()
 			require.NoError(t, err)
 			require.NotNil(t, restore)
 			restore()
@@ -319,13 +333,61 @@ func TestApplyStepIdentityNilInputs(t *testing.T) {
 	assert.Zero(t, *built)
 }
 
+func TestHookEnginesCheckFinalEnvironmentWithPreparedIdentity(t *testing.T) {
+	const inheritedIdentity = "component"
+	const explicitIdentity = "hook"
+	denied := errors.New("test launch denied")
+	tests := []struct {
+		name     string
+		ctx      *ExecContext
+		run      func(*ExecContext) (*Output, error)
+		identity string
+	}{
+		{
+			name: "single step with explicit identity",
+			ctx: stepExecContext(&Hook{Kind: stepKindName, Type: "shell", OnFailure: OnFailureFail, With: map[string]any{
+				"command": "echo unexpected", "identity": explicitIdentity, "env": map[string]string{"LAUNCH_OVERRIDE": "final"},
+			}}),
+			run: stepEngine{}.Run, identity: explicitIdentity,
+		},
+		{
+			name: "step list with inherited identity",
+			ctx: stepsExecContext(&Hook{Kind: stepsKindName, OnFailure: OnFailureFail, With: []any{
+				map[string]any{"type": "shell", "command": "echo unexpected", "env": map[string]string{"LAUNCH_OVERRIDE": "final"}},
+			}}),
+			run: stepsEngine{}.Run, identity: inheritedIdentity,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.ctx.Info.Identity = inheritedIdentity
+			checks := 0
+			fake := &stepAuthScript{
+				env: []string{"LAUNCH_BASE=prepared"},
+				launchCheck: func(_ context.Context, identity string, env []string) error {
+					checks++
+					assert.Equal(t, tt.identity, identity)
+					assert.Contains(t, env, "LAUNCH_BASE=prepared")
+					assert.Contains(t, env, "LAUNCH_OVERRIDE=final")
+					return denied
+				},
+			}
+			installStepAuthMock(t, fake, nil)
+			_, err := tt.run(tt.ctx)
+			require.ErrorIs(t, err, denied)
+			assert.Equal(t, []string{tt.identity}, fake.prepareCalls)
+			assert.Equal(t, 1, checks)
+		})
+	}
+}
+
 func TestApplyStepIdentityInvalidAuthSection(t *testing.T) {
 	fake := &stepAuthScript{}
 	built := installStepAuthMock(t, fake, nil)
 	ctx := newIdentityExecContext(map[string]any{"identities": "not-a-map"}, "")
 	vars := runnerstep.NewVariables()
 
-	_, err := applyStepIdentity(context.Background(), ctx, vars, &schema.WorkflowStep{Name: "build"})
+	_, _, err := applyStepIdentity(context.Background(), ctx, vars, &schema.WorkflowStep{Name: "build"})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrInvalidAuthConfig)
 	assert.Zero(t, *built)
@@ -449,7 +511,7 @@ func TestRunHookStepSkippedWithoutImagesNeverAuthenticates(t *testing.T) {
 	run, _, _ := newHookStepRun(t, &imageProbe{}, step)
 
 	executed := 0
-	result, err := runHookStep(run, func() (*runnerstep.StepResult, error) {
+	result, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) {
 		executed++
 		return runnerstep.NewStepResult("ok"), nil
 	})
@@ -468,7 +530,7 @@ func TestRunHookStepWithoutImagesAppliesIdentityAfterWhen(t *testing.T) {
 	run, vars, _ := newHookStepRun(t, &imageProbe{}, step)
 
 	var seen map[string]string
-	_, err := runHookStep(run, func() (*runnerstep.StepResult, error) {
+	_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) {
 		seen = map[string]string{"DOCKER_CONFIG": vars.Env["DOCKER_CONFIG"], "BEFORE": vars.Env["BEFORE"]}
 		return runnerstep.NewStepResult("ok"), nil
 	})
@@ -503,7 +565,7 @@ func TestRunHookStepWithImages(t *testing.T) {
 
 			executed := 0
 			var execEnv string
-			result, err := runHookStep(run, func() (*runnerstep.StepResult, error) {
+			result, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) {
 				executed++
 				execEnv = vars.Env["DOCKER_CONFIG"]
 				if tt.executeErr != nil {
@@ -548,7 +610,7 @@ func TestRunHookStepImagesIdentityFailureFailsStep(t *testing.T) {
 	run, vars, _ := newHookStepRun(t, prober, step)
 
 	executed := 0
-	_, err := runHookStep(run, func() (*runnerstep.StepResult, error) {
+	_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) {
 		executed++
 		return runnerstep.NewStepResult("ok"), nil
 	})

@@ -95,12 +95,6 @@ func RunShellSession(ctx context.Context, spec *ShellSessionSpec) error {
 		return err
 	}
 
-	if spec.Interactive {
-		// The foreground child owns Ctrl-C for the duration of the session.
-		release := signals.SuspendInterruptExit()
-		defer release()
-	}
-
 	env := spec.Env
 	if len(env) == 0 {
 		env = os.Environ()
@@ -112,6 +106,11 @@ func RunShellSession(ctx context.Context, spec *ShellSessionSpec) error {
 	cmd := NewShellCommand(executionCtx, spec.Command)
 	cmd.Dir = spec.Dir
 	start := func(checked []string) error {
+		if spec.Interactive {
+			// The child owns Ctrl-C only after credential admission.
+			release := signals.SuspendInterruptExit()
+			defer release()
+		}
 		cmd.Env = checked
 		if spec.TTY && pty.IsSupported() {
 			return sessionExitError(runSessionPTY(ctx, cmd, spec))
