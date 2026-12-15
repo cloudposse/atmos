@@ -76,7 +76,8 @@ func TestGetVendorInfos_DefaultManifestWithoutVendorBasePath(t *testing.T) {
 	infos, err := GetVendorInfos(atmosConfig)
 	require.NoError(t, err)
 
-	weather := findVendorInfo(t, infos, "weather", filepath.Join("components", "terraform", "WEATHER", "1-2-3"))
+	// Folder is rendered from the manifest target template, so it keeps forward slashes on every OS.
+	weather := findVendorInfo(t, infos, "weather", "components/terraform/WEATHER/1-2-3")
 	assert.Equal(t, extract.VendorTypeVendor, weather.Type)
 	assert.Equal(t, "vendor.yaml", weather.Manifest)
 	assert.Equal(t, []string{"demo"}, weather.Tags)

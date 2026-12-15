@@ -6,6 +6,9 @@ import (
 	"github.com/cloudposse/atmos/pkg/vendor"
 )
 
+// urlSchemeSeparator separates a URL scheme from the rest of the source URI.
+const urlSchemeSeparator = "://"
+
 // nonGitHostSuffixes are hosts that go-getter routes to object-store getters even without a scheme.
 var nonGitHostSuffixes = []string{"amazonaws.com", "googleapis.com"}
 
@@ -21,7 +24,7 @@ func usesGitRef(uri string) bool {
 		return strings.EqualFold(forced, "git")
 	}
 
-	if scheme, _, found := strings.Cut(uri, "://"); found {
+	if scheme, _, found := strings.Cut(uri, urlSchemeSeparator); found {
 		return schemeUsesGitRef(strings.ToLower(scheme), uri)
 	}
 
@@ -64,6 +67,14 @@ func isObjectStoreHost(uri string) bool {
 // `repo.tar-tools.git`).
 func isGitRepoPath(uri string) bool {
 	path, _, _ := strings.Cut(uri, "?")
-	path = strings.ToLower(path)
-	return strings.HasSuffix(path, ".git") || strings.Contains(path, ".git/")
+	// Drop the go-getter subdirectory (`repo.git//modules/vpc`) so only the repository path is checked.
+	// The scheme separator `://` is skipped before looking for the subdirectory marker.
+	rest := path
+	prefix := ""
+	if idx := strings.Index(path, urlSchemeSeparator); idx >= 0 {
+		prefix = path[:idx+len(urlSchemeSeparator)]
+		rest = path[idx+len(urlSchemeSeparator):]
+	}
+	repo, _, _ := strings.Cut(rest, "//")
+	return strings.HasSuffix(strings.ToLower(prefix+repo), ".git")
 }

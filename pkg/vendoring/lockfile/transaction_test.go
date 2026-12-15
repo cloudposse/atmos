@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -233,4 +234,127 @@ func TestWithSharedMutationWaitsForWriter(t *testing.T) {
 	called := false
 	require.NoError(t, WithSharedMutation(context.Background(), config, func() error { called = true; return nil }))
 	assert.True(t, called)
+}
+
+func TestWithSharedMutationRechecksWhenWriterAppears(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	calls := 0
+	require.NoError(t, WithSharedMutation(context.Background(), config, func() error {
+		calls++
+		if calls == 1 {
+			// A first writer creates the lock files while the unlocked read is running.
+			return WithMutation(context.Background(), config, func() error { return nil })
+		}
+		return nil
+	}))
+	assert.Equal(t, 2, calls)
+}
+
+func TestWithSharedMutationCoordinatesWithProjectLockOnly(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	projectLock, lockPath, err := mutationLockPaths(config)
+	require.NoError(t, err)
+	// Another configuration sharing the project holds the project lock; this receipt lock is absent.
+	require.NoError(t, os.MkdirAll(filepath.Dir(projectLock), 0o755))
+	require.NoError(t, os.WriteFile(projectLock, nil, 0o600))
+	require.NoFileExists(t, lockPath)
+
+	err = filelock.New(projectLock).WithExclusive(context.Background(), func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		readErr := WithSharedMutation(ctx, config, func() error {
+			t.Error("shared reader ran while a writer held the project lock")
+			return nil
+		})
+		require.ErrorIs(t, readErr, context.DeadlineExceeded)
+		return nil
+	})
+	require.NoError(t, err)
+
+	// Once the writer releases, the reader runs, and the absent receipt lock is still not created.
+	called := false
+	require.NoError(t, WithSharedMutation(context.Background(), config, func() error { called = true; return nil }))
+	assert.True(t, called)
+	assert.NoFileExists(t, lockPath)
+}
+
+func TestWithSharedMutationRechecksWhenOnlyProjectLockAppears(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	projectLock, lockPath, err := mutationLockPaths(config)
+	require.NoError(t, err)
+	calls := 0
+	require.NoError(t, WithSharedMutation(context.Background(), config, func() error {
+		calls++
+		if calls == 1 {
+			// A writer for a different lockfile creates only the shared project lock.
+			require.NoError(t, os.MkdirAll(filepath.Dir(projectLock), 0o755))
+			return os.WriteFile(projectLock, nil, 0o600)
+		}
+		return nil
+	}))
+	assert.Equal(t, 2, calls)
+	assert.NoFileExists(t, lockPath)
+}
+
+func TestWithSharedMutationRevalidatesMissingLockAfterSelection(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	projectLock, lockPath, err := mutationLockPaths(config)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(projectLock), 0o755))
+	require.NoError(t, os.WriteFile(lockPath, nil, 0o600))
+
+	// The project lock appears after the receipt-only selection but before acquisition.
+	selections := 0
+	original := afterLockSelection
+	afterLockSelection = func() {
+		selections++
+		if selections == 1 {
+			require.NoError(t, os.WriteFile(projectLock, nil, 0o600))
+		}
+	}
+	t.Cleanup(func() { afterLockSelection = original })
+
+	calls := 0
+	require.NoError(t, WithSharedMutation(context.Background(), config, func() error {
+		calls++
+		// Both locks must be held shared: an exclusive attempt on either cannot succeed.
+		for _, path := range []string{projectLock, lockPath} {
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			exclusiveErr := filelock.New(path).WithExclusive(ctx, func() error { return nil })
+			cancel()
+			require.ErrorIs(t, exclusiveErr, context.DeadlineExceeded, path)
+		}
+		return nil
+	}))
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, 2, selections)
+}
+
+func TestWithSharedMutationReturnsStatErrors(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	statErr := errors.New("stat denied")
+	original := statLock
+	statLock = func(string) (os.FileInfo, error) { return nil, statErr }
+	t.Cleanup(func() { statLock = original })
+
+	err := WithSharedMutation(context.Background(), config, func() error {
+		t.Fatal("fn must not run when a lock file cannot be inspected")
+		return nil
+	})
+	require.ErrorIs(t, err, ErrStatMutationLock)
+	require.ErrorIs(t, err, statErr)
+}
+
+func TestWithSharedMutationReturnsRecheckStatErrors(t *testing.T) {
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	statErr := errors.New("stat denied")
+	original := statLock
+	t.Cleanup(func() { statLock = original })
+
+	err := WithSharedMutation(context.Background(), config, func() error {
+		statLock = func(string) (os.FileInfo, error) { return nil, statErr }
+		return nil
+	})
+	require.ErrorIs(t, err, ErrStatMutationLock)
+	require.ErrorIs(t, err, statErr)
 }

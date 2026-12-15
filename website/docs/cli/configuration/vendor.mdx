@@ -103,7 +103,7 @@ vendor:
 
   <dt>`retry`</dt>
   <dd>
-    Global retry configuration for vendor operations. These settings apply to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) that `atmos vendor pull` downloads, from both `vendor.yaml` and `component.yaml` manifests. A source can declare its own `retry` block: each field it sets overrides the matching global field, and the fields it leaves out keep the global value. Local paths are copied, not downloaded, so they are never retried. Projects that pin an [edition](/cli/configuration/edition) earlier than `2026-12-14` apply these settings to Git sources only.
+    Global retry configuration for vendor operations. These settings apply to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) that `atmos vendor pull` downloads, from both `vendor.yaml` and `component.yaml` manifests. A source can declare its own `retry` block: each field it sets overrides the matching global field, and the fields it leaves out keep the global value. Local paths are copied, not downloaded, so they are never retried. Projects that pin an [edition](/cli/configuration/edition) earlier than `2026-12-14` apply these settings to Git sources only (including `git::` and `.git` URLs).
 
     Retry is useful for handling transient network errors, rate limiting, and other temporary failures when downloading from remote sources. Only transient failures are retried (network errors, timeouts, and `408`, `429` and `5xx` responses); `404`, `403`, rejected credentials and a cancelled command fail at once, and a partial download is removed before the next attempt. See [vendor source retries](/vendor/config/sources) for the full rules.
 
