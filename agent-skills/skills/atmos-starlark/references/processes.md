@@ -8,8 +8,11 @@ Child processes from Atmos Starlark: `exec.run`, background process handles, `ex
   decoded as JSON on first access; reading it on non-JSON stdout fails). `timeout="30s"` starts
   cancellation at the deadline. On Unix, Atmos sends SIGTERM to the child's process group and
   SIGKILL after a two-second grace, so a child that ignores SIGTERM can keep the call running for
-  that grace. Two more exceptions: when stdin is a terminal (`stdin_file` naming a TTY), or on
-  Windows, a grandchild that keeps the captured output open can hold the call past the deadline.
+  that grace. When stdin is a terminal (`stdin_file` naming a TTY), Atmos creates no process
+  group and gives no grace: the deadline kills only the direct child, so its descendants can keep
+  running and, if they hold the captured output open, keep the call past the deadline. On
+  Windows, a grandchild that keeps the captured output open can also hold the call past the
+  deadline.
   `retry={"max_attempts": 3,
   "initial_delay": "1s", "conditions": [regex, ...]}` retries ordinary nonzero exits (`conditions`
   match the failed attempt's output) when `check=True`; with `check=False` a nonzero exit returns at
