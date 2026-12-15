@@ -19,7 +19,9 @@ import CastEmbed from '@site/src/components/CastEmbed'
 
 ## How Atlantis selects the deployment
 
-The old generator required workflow templates. The built-in workflow now passes both the component and the stack to Atmos. That distinction matters when two stacks use the same Terraform workspace name, such as `default`. Atmos selects the variables, backend and workspace just as it would for a local plan.
+The old generator required a config template and a project template. It copied workflow templates only if you supplied them. You can now generate a working configuration without supplying any templates.
+
+The built-in workflow passes both the component and the stack to Atmos. That distinction matters when two stacks use the same Terraform workspace name, such as `default`. Atmos selects the variables, backend and workspace just as it would for a local plan.
 
 If your project template selects a custom workflow, Atlantis still runs the commands in that workflow. It can call Terraform directly.
 
