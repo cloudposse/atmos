@@ -71,6 +71,11 @@ var unattendedExcludedToolNames = map[string]bool{
 // run commands, reach the network, or authenticate are left out, so a caller that cannot ask a person
 // (for example unattended AI analysis) never offers them to the model. As with
 // RegisterTools, a non-empty ai.tools.allowed list further limits the set.
+//
+// The stack readers that stay (describe component, list stacks, list components, list values)
+// load the local stack files and the import cache without evaluating templates or YAML functions.
+// On a cold cache they can fetch remote stack imports that the repository's own stack
+// configuration declares; finding text cannot choose what they fetch.
 func RegisterReadOnlyTools(registry *tools.Registry, atmosConfig *schema.AtmosConfiguration) error {
 	defer perf.Track(atmosConfig, "atmos.RegisterReadOnlyTools")()
 
