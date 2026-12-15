@@ -6,36 +6,39 @@ tags: [enhancement]
 ---
 A vendor pull that downloads an archive over HTTPS, an object from S3, or an image from an OCI
 registry could fail the whole run on a single dropped connection or a `503` from a busy host,
-even when the source declared a [retry policy](/vendor/config/sources). That policy only
-reached Git sources. Every remote source now retries transient failures under the same policy.
+even when the source declared a [retry policy](/vendor/config/sources#retry). That policy only
+reached Git sources. Starting with [edition `2026-12-14`](/cli/configuration/edition), Atmos applies the
+configured retry policy to transient failures on every supported remote source. Earlier
+edition pins keep retries limited to Git.
 
 <!--truncate-->
 
 ## The Problem
 
-A `retry` block on a vendor source (or the global `vendor.retry` in `atmos.yaml`) promised to
+A `retry` block on a vendor source (or the global [`vendor.retry`](/cli/configuration/vendor) in `atmos.yaml`) promised to
 ride out flaky networks and rate limits. In practice, only Git clones honored it. HTTP and
 HTTPS downloads, S3 objects, Mercurial repositories, and OCI images ran exactly once, so a brief
 outage at an artifact host, a throttled bucket, or a registry returning `502` failed the pull,
 and CI had to be rerun by hand.
 
-The same gap affected component source provisioning: the default of three attempts for a
-`source` block applied to Git only.
+For [component source provisioning](/vendor/component-manifest/source), the default of three
+attempts for a `source` block applied to Git only.
 
 ## The Fix
 
-The retry policy now wraps every remote download: Git, HTTP and HTTPS, S3, Mercurial, and OCI.
+The policy covers Git, HTTP and HTTPS, S3, Mercurial, and OCI. A vendor source without a
+source-level or global retry policy still downloads only once.
 The `max_attempts`, backoff, and `max_elapsed_time` settings mean exactly what they mean for Git,
 with the same defaults.
 
-Only failures that a later attempt can clear are retried:
+For non-Git downloads, Atmos retries the following transient failures.
 
 - Network errors such as a reset or refused connection, or a DNS lookup that fails
 - Timeouts and transfers cut short
 - `408`, `429`, and `5xx` responses (other than `501`)
 
-Permanent failures still stop at once: `404` and other `4xx` responses, rejected credentials,
-untrusted certificates, and a cancelled command.
+Atmos stops immediately for all other `4xx` responses, including `404`. It also stops if the
+server rejects your credentials, the certificate is untrusted, or you cancel the command.
 
 Before each new attempt, Atmos removes whatever the failed attempt wrote to the download's
 private staging location, so a retry never resumes on top of a truncated file. Nothing outside
@@ -45,7 +48,7 @@ retried.
 ## How to Use It
 
 Declare a policy on a source in `vendor.yaml` or `component.yaml`, or globally in
-[`vendor.retry`](/cli/configuration/vendor):
+[`vendor.retry`](/cli/configuration/vendor).
 
 ```yaml
 spec:
@@ -64,10 +67,6 @@ spec:
 ```
 
 Set `max_attempts: 1` to download once with no retries.
-
-This changes behavior for existing configurations, because non-Git sources with a `retry`
-policy now retry. Projects that pin an [edition](/cli/configuration/edition) earlier than
-`2026-12-14` keep applying the policy to Git sources only.
 
 ## Get Involved
 
