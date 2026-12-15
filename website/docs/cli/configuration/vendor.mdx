@@ -103,7 +103,7 @@ vendor:
 
   <dt>`retry`</dt>
   <dd>
-    Global retry configuration for vendor operations. These settings apply to all vendor sources unless overridden at the source level.
+    Global retry configuration for vendor operations. These settings apply to every Git source (including `git::` and `.git` URLs) that `atmos vendor pull` downloads, from both `vendor.yaml` and `component.yaml` manifests. A source can declare its own `retry` block: each field it sets overrides the matching global field, and the fields it leaves out keep the global value.
 
     Retry is useful for handling transient network errors, rate limiting, and other temporary failures when downloading from remote repositories.
 
@@ -162,6 +162,7 @@ vendor:
       `--refresh-lock` was not explicitly passed, naming every drifted package and its reason. A package
       with no `vendor.lock.yaml` entry yet (a newly added source, or a project without a lock file) counts
       as drifted (`no lock entry`), so its first pull under `strict` also requires `--refresh-lock`.
+      This also applies to `--dry-run`, so a dry run predicts whether the real run would fail.
 
     **Default:** `warn`
 

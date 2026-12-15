@@ -133,7 +133,7 @@ spec:
   Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
 
   :::note
-  When no retry configuration is provided, no retries are performed. All retry fields are optional and Atmos does not fill in defaults for omitted fields: an omitted `max_attempts` means attempts are unlimited (bounded only by `max_elapsed_time`, when set), omitted delays are `0s`, an omitted `multiplier` is `2.0`, and omitted `max_delay`, `random_jitter`, and `max_elapsed_time` are not applied. Set `max_attempts` (and usually `max_elapsed_time`) explicitly. Retries apply to Git operations of the source.
+  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`. Fields set in the source's `retry` block override the matching global fields; fields it leaves out keep the global value. When neither provides a retry configuration, the download runs once with no retries. All retry fields are optional, and Atmos does not fill in defaults for fields that neither level sets: an omitted `max_attempts` means attempts are unlimited (bounded only by `max_elapsed_time`, when set, and the fetch timeout), omitted delays are `0s`, an omitted `multiplier` is `2.0`, and omitted `max_delay`, `random_jitter`, and `max_elapsed_time` are not applied. Set `max_attempts` (and usually `max_elapsed_time`) explicitly. Retries apply to Git operations of the source.
   :::
 
   ```yaml
