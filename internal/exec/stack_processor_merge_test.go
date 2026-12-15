@@ -2415,3 +2415,28 @@ func TestMergeComponentConfigurations_ReplacedParentDiscardsDeferredChildren(t *
 		assert.Equal(t, "concrete-scalar", merged["nested"])
 	})
 }
+
+// TestMergeComponentConfigurations_NonTerraformAuthKeepsInheritedFunction verifies that a YAML
+// function inherited from the atmos.yaml auth config stays deferred for Stage 3 when a Helmfile
+// component sets a sibling field at the same path, so the fields the function returns are not lost.
+func TestMergeComponentConfigurations_NonTerraformAuthKeepsInheritedFunction(t *testing.T) {
+	atmosCfg := &schema.AtmosConfiguration{}
+	opts := ComponentProcessorOptions{
+		ComponentType: cfg.HelmfileComponentType,
+		Component:     "app",
+		AtmosConfig:   atmosCfg,
+		AtmosGlobalAuthMap: map[string]any{
+			"identities": map[string]any{"dev": map[string]any{"principal": taggedFunctionForTest("!template 'inherited'")}},
+		},
+	}
+	res := minimalComponentResult()
+	res.ComponentAuth = map[string]any{
+		"identities": map[string]any{"dev": map[string]any{"principal": map[string]any{"session_name": "s"}}},
+	}
+
+	comp, deferredContexts, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	require.NotNil(t, comp)
+	require.NotNil(t, deferredContexts[cfg.AuthSectionName])
+	assert.True(t, deferredContexts[cfg.AuthSectionName].HasDeferredValues(), "inherited function must remain deferred")
+}

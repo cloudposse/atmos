@@ -21,6 +21,9 @@ var (
 	ErrCloseTempVendorLock          = errors.New("close temporary vendor lock")
 	ErrReplaceVendorLock            = errors.New("replace vendor lock")
 
+	// Mutation locks.
+	ErrStatMutationLock = errors.New("inspect vendor mutation lock")
+
 	// Inventory / Record.
 	ErrInventoryWalk = errors.New("inventory vendor tree")
 

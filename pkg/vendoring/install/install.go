@@ -90,10 +90,11 @@ func InstallContext(ctx context.Context, atmosConfig *schema.AtmosConfiguration,
 }
 
 // FilterPending drops every package an existing vendor.lock.yaml receipt already proves is
-// unchanged, leaving only the packages Install still needs to fetch. When opts.DryRun or
-// opts.RefreshLock is set, the materialization check is skipped entirely and every package is
-// returned as-is (matching the pre-unification "if !dryRun && !refreshLock { filter... }" guard
-// duplicated at all three call sites this replaces).
+// unchanged, leaving only the packages Install still needs to fetch. When opts.RefreshLock is set,
+// the materialization check is skipped entirely and every package is returned as-is. When
+// opts.DryRun is set, every package is returned so the dry run previews all of them; under
+// LockEnforcementStrict the check still runs first, so a dry run fails on drift exactly like the
+// real run would. The check only reads the lock and the target files.
 //
 // A matching receipt with every owned file absent is a normal pending installation, including
 // after clean. For every drifted package, opts.LockEnforcement governs what happens next:
@@ -112,13 +113,18 @@ func FilterPending(atmosConfig *schema.AtmosConfiguration, packages []VendorPack
 func filterPending(atmosConfig *schema.AtmosConfiguration, packages []VendorPackage, opts InstallOptions, warning func(string)) ([]VendorPackage, error) {
 	defer perf.Track(atmosConfig, "install.FilterPending")()
 
-	if opts.DryRun || opts.RefreshLock {
+	if opts.RefreshLock {
 		return packages, nil
 	}
 
 	enforcement := opts.LockEnforcement
 	if enforcement == "" {
 		enforcement = LockEnforcementWarn
+	}
+	// A dry run fetches nothing, so only strict enforcement (which refuses the whole run) changes
+	// its outcome.
+	if opts.DryRun && enforcement != LockEnforcementStrict {
+		return packages, nil
 	}
 
 	pending := make([]VendorPackage, 0, len(packages))
@@ -145,6 +151,9 @@ func filterPending(atmosConfig *schema.AtmosConfiguration, packages []VendorPack
 		return nil, fmt.Errorf("%w: %s", ErrLockDriftBlocked, strings.Join(drifted, "; "))
 	}
 
+	if opts.DryRun {
+		return packages, nil
+	}
 	return pending, nil
 }
 

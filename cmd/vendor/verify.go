@@ -103,6 +103,11 @@ Exits non-zero when any drift is found. This never checks for a newer upstream v
 		if err != nil {
 			return err
 		}
+		// A selector whose components were never vendored has nothing to verify: report it
+		// instead of passing as "no drift".
+		if err := lockfile.RequireSelectedArtifacts(lock, components); err != nil {
+			return err
+		}
 
 		drifts, err := lockfile.Verify(&atmosConfig, lock)
 		if err != nil {

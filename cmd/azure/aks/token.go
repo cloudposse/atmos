@@ -59,7 +59,7 @@ Examples:
   # Generate token using a specific identity
   atmos azure aks token --cluster-name my-cluster --resource-group my-rg --identity dev-admin`,
 
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 	RunE:               executeTokenCommand,
 	// Suppress usage on errors since kubectl invokes this automatically.

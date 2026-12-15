@@ -1,7 +1,6 @@
 package exec
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,10 +36,8 @@ func provenanceAtmosConfig(realmValue, realmSource string) *schema.AtmosConfigur
 // globalAuthAsMap converts the global auth configuration the way the stack processor does.
 func globalAuthAsMap(t *testing.T, atmosConfig *schema.AtmosConfiguration) map[string]any {
 	t.Helper()
-	encoded, err := json.Marshal(atmosConfig.Auth)
+	converted, err := auth.GlobalAuthSectionForComponents(&atmosConfig.Auth)
 	require.NoError(t, err)
-	var converted map[string]any
-	require.NoError(t, json.Unmarshal(encoded, &converted))
 	return converted
 }
 

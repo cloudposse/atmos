@@ -4,6 +4,8 @@ const path = 'packages/backend/package.json';
 const pkg = JSON.parse(readFileSync(path, 'utf8'));
 pkg.dependencies['@backstage/backend-plugin-api'] = '1.11.0';
 pkg.dependencies['@backstage/plugin-scaffolder-node'] = '0.13.8';
+// 0.3.21 calls httpRouter.addWebSocketHandler, which no stable backend-defaults implements yet.
+pkg.dependencies['@backstage/plugin-signals-backend'] = '0.3.20';
 writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`);
 
 const entry = 'packages/backend/src/index.ts';
