@@ -99,6 +99,25 @@ func resolveDeferredYamlFunctions(
 	concreteFilter := deferred.ConcreteStringFilter(atmosConfig.Templates.Settings.Delimiters, componentTemplateContext != nil)
 	processor = deferred.WithConcreteResolution(processor, concreteFilter)
 
+	if err := applyDeferredSections(compDctx, configAndStacksInfo, evalSections, mergeConfig, processor); err != nil {
+		return err
+	}
+	if deferred.IsSectionRequired(evalSections, cfg.AuthSectionName) {
+		clearGlobalDefaultsSupersededByStack(atmosConfig, configAndStacksInfo.ComponentSection)
+	}
+
+	return nil
+}
+
+// applyDeferredSections resolves the deferred YAML functions of every section in compDctx that the
+// evaluation scope requires and deep-merges the results into configAndStacksInfo.ComponentSection.
+func applyDeferredSections(
+	compDctx ComponentDeferredContexts,
+	configAndStacksInfo *schema.ConfigAndStacksInfo,
+	evalSections []string,
+	mergeConfig *schema.AtmosConfiguration,
+	processor m.YAMLFunctionProcessor,
+) error {
 	for sectionName, sectionDctx := range compDctx {
 		if sectionDctx == nil || !sectionDctx.HasDeferredValues() {
 			continue
@@ -119,9 +138,5 @@ func resolveDeferredYamlFunctions(
 			return fmt.Errorf("failed to resolve deferred YAML functions in %q: %w", sectionName, err)
 		}
 	}
-	if deferred.IsSectionRequired(evalSections, cfg.AuthSectionName) {
-		clearGlobalDefaultsSupersededByStack(atmosConfig, configAndStacksInfo.ComponentSection)
-	}
-
 	return nil
 }
