@@ -34,8 +34,7 @@ title: "Clear Title"
 authors: [username]
 tags: [feature]
 ---
-Explain why we made the change, what readers can do now and why it matters.
-Link the first useful mention to usage instructions.
+Explain why we made the change, what readers can do now and why it matters. Link the first useful mention to usage instructions.
 
 <!--truncate-->
 
@@ -46,6 +45,8 @@ Show how to use the change and explain relevant limits. Add examples or other se
 
 - `.mdx`, YAML frontmatter, `<!--truncate-->` immediately after the intro paragraph(s) — that's what shows in
   the blog feed.
+- Keep the opening paragraph on one source line. Unless you supply a frontmatter `description`,
+  the changelog timeline uses the first line for its summary. A hard wrap can cut it off mid-sentence.
 - Choose headings that fit the change. The template illustrates one possible structure.
 
 ## Tags — read `website/blog/tags.yml`, never invent one
@@ -151,6 +152,7 @@ For retired functionality, link applicable migration or deprecation guidance wit
 ## Pre-publish checklist
 
 - [ ] The intro explains the verified motivation, what readers can do and why it matters
+- [ ] The rendered `/changelog` timeline entry includes both the reason and the change
 - [ ] Examples follow the rationale, with no invented backstory or unsupported scope
 - [ ] Headings suit the content and prose opens with words, not backticks
 - [ ] Tag(s) exist in `website/blog/tags.yml`

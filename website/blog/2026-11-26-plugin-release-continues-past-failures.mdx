@@ -5,10 +5,7 @@ authors: [aknysh]
 tags: [enhancement]
 ---
 
-A signing failure in the `auth-secrets` plugin held up the unrelated Terragrunt 0.1.2 release for three days.
-We changed [`atmos plugin release --inventory`](/cli/commands/plugin/release#when-a-package-fails)
-so independent packages can still reach users when one fails. By default, Atmos continues through the
-inventory, lists the failed packages and exits with an error so CI still flags the failure.
+A signing failure in the `auth-secrets` plugin held up the unrelated Terragrunt 0.1.2 release for three days. We changed [`atmos plugin release --inventory`](/cli/commands/plugin/release#when-a-package-fails) so independent packages can still reach users when one fails. By default, Atmos continues through the inventory, lists the failed packages and exits with an error so CI still flags the failure.
 
 <!--truncate-->
 
