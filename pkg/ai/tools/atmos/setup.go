@@ -73,8 +73,9 @@ var unattendedExcludedToolNames = map[string]bool{
 // RegisterTools, a non-empty ai.tools.allowed list further limits the set.
 //
 // The stack readers that stay (describe component, list stacks, list components, list values)
-// load the local stack files and the import cache without evaluating templates or YAML functions.
-// On a cold cache they can fetch remote stack imports that the repository's own stack
+// load the local stack files and the import cache without evaluating templates or YAML functions
+// in stack values. Loading still renders Go templates in import paths when
+// templates.settings.enabled is true, as every stack load does. On a cold cache they can fetch remote stack imports that the repository's own stack
 // configuration declares; finding text cannot choose what they fetch.
 func RegisterReadOnlyTools(registry *tools.Registry, atmosConfig *schema.AtmosConfiguration) error {
 	defer perf.Track(atmosConfig, "atmos.RegisterReadOnlyTools")()
