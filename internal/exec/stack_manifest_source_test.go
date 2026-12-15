@@ -325,13 +325,19 @@ components:
       settings: {tier: inherited}
     web:
       metadata: {inherits: [base]}
+    legacy-base:
+      metadata: {type: abstract}
+      vars: {items: [base]}
+    legacy:
+      component: legacy-base
+      vars: {items: [local]}
     other:
       settings: {list_merge_strategy: replace}
       vars: {items: [local]}
 `)
 	writeIncidentFile(t, dir, "stacks/sibling.atmos.star", `s=stack.new("prod")
 component.new("api",stack=s)`)
-	for _, name := range []string{"api", "web", "other"} {
+	for _, name := range []string{"api", "web", "other", "legacy-base"} {
 		writeIncidentFile(t, dir, "components/terraform/"+name+"/main.tf", "")
 	}
 	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
@@ -352,5 +358,10 @@ component.new("api",stack=s)`)
 		require.Equal(t, "inherited", web["vars"].(map[string]any)["owner"])
 		require.Equal(t, "inherited", web["settings"].(map[string]any)["tier"])
 		require.Equal(t, []any{"local"}, group["other"].(map[string]any)["vars"].(map[string]any)["items"])
+		processed, _, err := ProcessStackConfig(&config, dir, config.TerraformDirAbsolutePath, config.HelmfileDirAbsolutePath, config.PackerDirAbsolutePath, config.AnsibleDirAbsolutePath, path, result.DeepMergedConfig, false, false, "", map[string]map[string][]string{}, nil, true)
+		require.NoError(t, err)
+		legacy := processed["components"].(map[string]any)["terraform"].(map[string]any)["legacy"].(map[string]any)
+		require.Equal(t, []any{"global", "base", "local"}, legacy["vars"].(map[string]any)["items"])
+		require.Equal(t, "legacy-base", legacy["component"])
 	}
 }

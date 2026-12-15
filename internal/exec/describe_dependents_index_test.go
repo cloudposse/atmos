@@ -794,3 +794,24 @@ func TestDependentNamesWithOutputBoundContextTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestSameNameCrossKindDependents(t *testing.T) {
+	t.Parallel()
+	component := func() map[string]any {
+		return map[string]any{"web": map[string]any{
+			"vars":         map[string]any{},
+			"dependencies": map[string]any{"components": []any{map[string]any{"name": "web", "kind": "terraform"}}},
+		}}
+	}
+	stacks := map[string]any{"prod": map[string]any{"components": map[string]any{"terraform": component(), "helmfile": component()}}}
+	args := &DescribeDependentsArgs{Stack: "prod", Component: "web", componentType: "terraform", DepIndex: buildDependencyIndex(stacks)}
+	scanned, err := findDependentsByScan(nil, args, stacks, &schema.Context{}, false)
+	require.NoError(t, err)
+	indexed, err := findDependentsFromIndexWithStacks(nil, args, &schema.Context{}, false, stacks)
+	require.NoError(t, err)
+	for _, deps := range [][]schema.Dependent{scanned, indexed} {
+		require.Len(t, deps, 1)
+		require.Equal(t, "helmfile", deps[0].ComponentType)
+		require.Equal(t, "web", deps[0].Component)
+	}
+}

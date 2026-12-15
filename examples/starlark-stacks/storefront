@@ -1,0 +1,14 @@
+#!/usr/bin/env atmos
+def main(args, flags):
+    operations = {"up": "deploy", "down": "destroy"}
+    verb = args["action"]
+    if verb not in operations:
+        fail("Choose up or down")
+    atmos.stack(operations[verb], flags={"stack": args["environment"], "all": True, "dry-run": flags["dry-run"]})
+
+cli.command(
+    description="Manage a storefront environment",
+    args=[cli.arg("action", description="up or down"), cli.arg("environment")],
+    flags=[cli.flag("dry-run", type="bool")],
+    run=main,
+)

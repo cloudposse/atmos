@@ -111,13 +111,18 @@ func materialize(instance, processed map[string]any) (map[string]any, error) {
 	metadata, _ := value[cfg.MetadataSectionName].(map[string]any)
 	metadata = maps.Clone(metadata)
 	delete(metadata, "inherits")
+	// Legacy component also inherits configuration. Keep only its physical
+	// implementation after materializing the inherited values.
+	if impl, ok := processed[cfg.ComponentSectionName].(string); ok && impl != "" {
+		if metadata == nil {
+			metadata = map[string]any{}
+		}
+		metadata[cfg.ComponentSectionName] = impl
+	}
 	if len(metadata) > 0 {
 		value[cfg.MetadataSectionName] = metadata
 	} else {
 		delete(value, cfg.MetadataSectionName)
-	}
-	if impl, ok := instance[cfg.ComponentSectionName]; ok {
-		value[cfg.ComponentSectionName] = impl
 	}
 	return value, nil
 }

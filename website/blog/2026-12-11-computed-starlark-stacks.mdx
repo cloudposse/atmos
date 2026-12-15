@@ -43,18 +43,22 @@ Include `deploy/**/*.atmos.star` in [`stacks.included_paths`](/cli/configuration
 - Terraform looks up private subnets. The EKS cluster component consumes `network.output("subnet_ids")` and passes `ami_id` through `worker_ami_id` to the launch template’s `image_id`. The managed node group uses that template and version.
 - Helmfile deploys the web chart with four replicas and annotates it with `cluster.output("cluster_name")`. Staging uses the catalog default of two replicas.
 
-### Run the deployment command
+### Deploy and destroy a stack
 
-This executable [Custom CLI App](/scripting/standalone-cli-apps) calls [`atmos stack deploy`](/cli/commands/stack/usage). Keep `--dry-run` to preview the commands.
+The executable [Custom CLI App](/scripting/standalone-cli-apps) calls the [stack lifecycle commands](/cli/commands/stack/usage). `./storefront up dev` runs `atmos stack deploy` and `./storefront down dev` runs `atmos stack destroy`. Keep `--dry-run` to preview either operation.
 
-```python title="bring-up"
+```python title="storefront"
 #!/usr/bin/env atmos
 def main(args, flags):
-    atmos.stack("deploy", flags={"stack": args["environment"], "all": True, "dry-run": flags["dry-run"]})
+    operations = {"up": "deploy", "down": "destroy"}
+    verb = args["action"]
+    if verb not in operations:
+        fail("Choose up or down")
+    atmos.stack(operations[verb], flags={"stack": args["environment"], "all": True, "dry-run": flags["dry-run"]})
 
 cli.command(
-    description="Bring up an application environment",
-    args=[cli.arg("environment")],
+    description="Manage a storefront environment",
+    args=[cli.arg("action", description="up or down"), cli.arg("environment")],
     flags=[cli.flag("dry-run", type="bool")],
     run=main,
 )
@@ -63,14 +67,16 @@ cli.command(
 From `examples/starlark-stacks`, run the following commands.
 
 ```shell
-./bring-up --help
-./bring-up dev --dry-run
-./bring-up storefront-prod --dry-run
+./storefront --help
+./storefront up dev --dry-run
+./storefront down dev --dry-run
+./storefront up storefront-prod --dry-run
+./storefront down storefront-prod --dry-run
 atmos describe component cluster -s storefront-prod --process-functions=false
 atmos stack export -s storefront-prod --format hcl
 ```
 
-The YAML `dev` stack previews only the network. For `storefront-prod`, Atmos skips Packer and schedules Terraform network, Terraform cluster, then Helmfile web. For a new cluster, verify node readiness and select the target kubeconfig context before running `atmos helmfile apply web -s storefront-prod`.
+The YAML `dev` stack previews only the network. For `storefront-prod`, Atmos skips Packer and schedules Terraform network, Terraform cluster, then Helmfile web. Destruction reverses that order, starting with web. For a new cluster, verify node readiness and select the target kubeconfig context before running `atmos helmfile apply web -s storefront-prod`.
 
 Both YAML and HCL exports preserve the deferred Terraform lookups. Change the catalog default to three replicas and commit it. [`atmos describe affected`](/cli/commands/describe/affected#usage) against the previous revision reports only the staging web service.
 

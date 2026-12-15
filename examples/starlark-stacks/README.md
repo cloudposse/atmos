@@ -22,20 +22,22 @@ Loading the catalog adds nothing to inventory. Calling `web_app` declares four
 components under the calling file. Staging uses its own CIDR and AMI and keeps
 the default of two replicas. Production requests four.
 
-## Preview deployment
+## Deploy and destroy a stack
 
-The executable [Custom CLI App](https://atmos.tools/scripting/standalone-cli-apps)
-`./bring-up <environment>` invokes `atmos stack deploy` for the named stack.
-Keep `--dry-run` for offline use. Omitting it requests a real deployment.
+The executable [Custom CLI App](https://atmos.tools/scripting/standalone-cli-apps) calls the [stack lifecycle commands](https://atmos.tools/cli/commands/stack/usage). `./storefront up dev` runs `atmos stack deploy` and `./storefront down dev` runs `atmos stack destroy`. Keep `--dry-run` to preview either operation.
 
 ```python
 #!/usr/bin/env atmos
 def main(args, flags):
-    atmos.stack("deploy", flags={"stack": args["environment"], "all": True, "dry-run": flags["dry-run"]})
+    operations = {"up": "deploy", "down": "destroy"}
+    verb = args["action"]
+    if verb not in operations:
+        fail("Choose up or down")
+    atmos.stack(operations[verb], flags={"stack": args["environment"], "all": True, "dry-run": flags["dry-run"]})
 
 cli.command(
-    description="Bring up an application environment",
-    args=[cli.arg("environment")],
+    description="Manage a storefront environment",
+    args=[cli.arg("action", description="up or down"), cli.arg("environment")],
     flags=[cli.flag("dry-run", type="bool")],
     run=main,
 )
@@ -44,9 +46,11 @@ cli.command(
 With the candidate `atmos` on PATH, run these commands in this directory.
 
 ```shell
-./bring-up --help
-./bring-up dev --dry-run
-./bring-up storefront-prod --dry-run
+./storefront --help
+./storefront up dev --dry-run
+./storefront down dev --dry-run
+./storefront up storefront-prod --dry-run
+./storefront down storefront-prod --dry-run
 atmos list instances --format json
 atmos validate stacks
 atmos describe component cluster -s storefront-prod --process-functions=false
@@ -58,7 +62,7 @@ atmos stack export -s storefront-prod --format hcl
 
 The YAML `dev` and HCL `test` stacks each contain only a network. For
 `storefront-prod`, the dry run skips Packer and schedules Terraform `network`,
-Terraform `cluster`, then Helmfile `web`. The cluster consumes
+Terraform `cluster`, then Helmfile `web`. Destruction reverses that order, starting with `web`. The cluster consumes
 `network.output("subnet_ids")`. The chart uses `cluster.output("cluster_name")`
 as an annotation. Both references survive export.
 
@@ -84,7 +88,7 @@ Changing the image version alone leaves the selected AMI unchanged.
 
 The IDs are examples. Real deployment requires AWS credentials, matching regional
 images, a VPC with private subnets tagged `Tier=private` in multiple zones, and
-`TF_VAR_cluster_role_arn` and `TF_VAR_node_role_arn`. For initial bring-up,
+`TF_VAR_cluster_role_arn` and `TF_VAR_node_role_arn`. For the first deployment,
 apply network and cluster separately, verify ready nodes and access to the private
 endpoint, and select the correct kubeconfig context before running
 `atmos helmfile apply web -s storefront-prod`. The dry run verifies ordering only.
