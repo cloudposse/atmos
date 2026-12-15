@@ -5,7 +5,7 @@ authors: [osterman]
 tags: [feature]
 ---
 
-We wanted you to be able to try HCL without translating your stacks by hand. Atmos started with YAML manifests and later added [native Atmos HCL](/stacks#native-hcl-manifests). Use [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) to move between YAML and HCL. For stacks that depend on runtime inputs, you can also [define a computed stack in Starlark](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack) and plan it without writing a temporary manifest.
+Atmos stacks started in YAML. With [native Atmos HCL](/stacks#native-hcl-manifests) now supported too, you can use [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) to move an existing manifest in either direction without translating it by hand. For stacks that depend on runtime inputs, you can also [define a computed stack in Starlark](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack) and plan it without writing a temporary manifest.
 
 <!--truncate-->
 
