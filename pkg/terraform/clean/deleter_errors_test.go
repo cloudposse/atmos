@@ -131,7 +131,8 @@ func TestExecuteCleanDeletion_SuccessReturnsNil(t *testing.T) {
 func TestDeletePath_InspectionFailureIsReturned(t *testing.T) {
 	// A NUL byte makes Lstat fail with an error other than "not exist" on every platform.
 	err := DeletePath("bad\x00path", "bad")
-	require.Error(t, err)
+	require.ErrorIs(t, err, errUtils.ErrCleanDeletePath)
+	require.ErrorIs(t, err, errUtils.ErrCleanInspectPath)
 	assert.NotErrorIs(t, err, os.ErrNotExist)
 }
 
@@ -151,5 +152,31 @@ func TestDeleteFolders_InspectionFailureIsReturnedAndLaterFilesAreDeleted(t *tes
 	err := deleteFolders(folders, "vpc", &schema.AtmosConfiguration{BasePath: tempDir})
 	require.ErrorIs(t, err, ErrDeletePath)
 	require.ErrorIs(t, err, errUtils.ErrCleanDeletePath)
+	require.ErrorIs(t, err, errUtils.ErrCleanInspectPath)
 	assert.NoFileExists(t, planfile, "files after the failed one are still deleted")
+}
+
+func TestDeleteCollectedPath_DisappearingDuringDeletionIsNotAFailure(t *testing.T) {
+	tempDir := t.TempDir()
+	planfile := writeFile(t, filepath.Join(tempDir, "dev.planfile"))
+
+	original := deletePath
+	t.Cleanup(func() { deletePath = original })
+	deletePath = func(fullPath, _ string) error {
+		// Simulate another process removing the file after the existence check.
+		require.NoError(t, os.Remove(fullPath))
+		_, err := os.Lstat(fullPath)
+		return err
+	}
+
+	require.NoError(t, deleteCollectedPath(planfile, "dev.planfile"))
+	assert.NoFileExists(t, planfile)
+}
+
+func TestDeleteCollectedPath_OtherDeletionFailureIsReturned(t *testing.T) {
+	tempDir := t.TempDir()
+	planfile := writeFile(t, filepath.Join(tempDir, "dev.planfile"))
+	failDeletes(t, planfile)
+
+	require.ErrorIs(t, deleteCollectedPath(planfile, "dev.planfile"), errSimulatedDelete)
 }
