@@ -5,38 +5,43 @@ authors: [aknysh]
 tags: [enhancement, bugfix]
 ---
 
-A Helm or Kubernetes component that is misconfigured should fail when you validate the stack, not halfway through a deploy. Setting up a new project also should not take extra settings that every project writes the same way. This release changes how [native Helm](/cli/configuration/components/helm#configuration-reference), [Kubernetes](/cli/configuration/components/kubernetes#configuration-reference), and [Helmfile](/cli/configuration/components/helmfile) components are configured, validated, and deleted.
+A mistake in a Helm release policy or Kubernetes component could go unnoticed until deployment. Run [`atmos validate stacks`](/cli/commands/validate/stacks#usage) to catch it earlier. For example, if you set [`release.wait.jobs: true`](/stacks/components/helm#release-lifecycle), Helm needs an effective wait strategy of `watcher` or `legacy`.
+
+Atmos checks concrete Helm and Kubernetes components after merging their settings. It skips abstract components and defers checks for components whose settings still need Go template or YAML function evaluation.
 
 <!--truncate-->
 
-## The Problem
+## Component directories and Helmfile targets
 
-- Without an explicit `base_path`, Helm, Kubernetes, and Helmfile components were looked up at the project root instead of under `components/<type>` like Terraform components.
-- [`atmos validate stacks`](/cli/commands/validate/stacks) did not check Helm release policies or Kubernetes component settings, so mistakes such as `release.wait.jobs` without a wait strategy only showed up at deploy time.
-- [`atmos kubernetes delete --all`](/cli/commands/kubernetes/delete) removed components in creation order, so dependents could outlive what they depend on.
-- [`atmos helmfile ... --dry-run`](/cli/commands/helmfile/usage) skipped validation policies and did not notice a missing component folder.
-- Stack schemas rejected documented keys (for example type-level `kubernetes.command` or `helm.create_namespace`, and `null` Helm `values`) while accepting Terraform-only keys under `helmfile.overrides`.
+Starting with [edition `2026-12-14`](/cli/configuration/edition), Atmos uses these directories when you omit `base_path` in `atmos.yaml`.
 
-## The Fix
+- [Helm](/cli/configuration/components/helm#configuration-reference) uses `components/helm`.
+- [Kubernetes](/cli/configuration/components/kubernetes#configuration-reference) uses `components/kubernetes`.
+- [Helmfile](/cli/configuration/components/helmfile) uses `components/helmfile`.
 
-- New projects: Helm, Kubernetes, and Helmfile `base_path` default to `components/helm`, `components/kubernetes`, and `components/helmfile`. [Helmfile](/cli/commands/helmfile/usage) `apply`, `sync`, and `deploy` use the component's `provision.default` target when `--target` is not set. Projects pinned to an earlier [edition](/cli/configuration/edition) keep the previous behavior.
-- [`atmos validate stacks`](/cli/commands/validate/stacks) runs the Helm and Kubernetes component checks on every merged component.
+In this edition, [Helmfile `apply`, `sync`, and `deploy`](/cli/commands/helmfile/usage#flags) also use the component's `provision.default` when you omit `--target`.
+
+With an earlier edition pin, Helm and Kubernetes still look in the project root when the path is omitted. Helmfile still requires a base path in `atmos.yaml` and uses the cluster unless you specify `--target`.
+
+## Other changes
+
+- Stack schemas now accept type-level `kubernetes.command` and `helm.create_namespace` and `null` Helm `values`. They reject Terraform-only keys under `helmfile.overrides`.
 - [`atmos kubernetes delete --all` and `--affected`](/cli/commands/kubernetes/delete) delete in reverse dependency order.
 - [Helmfile dry runs](/cli/commands/helmfile/usage) run validation policies and fail on a missing component folder, unless the component has a `source` or generates its files (`auto_generate_files` with a `generate` section).
 - Helm and Kubernetes `apply` refuse abstract components. Renders to stdout start with `---`, and `--output` with `--output-dir` is rejected.
-- `describe component` reports `component_path` for Helm and Kubernetes components, and Helmfile components inherit root and type-level `hooks`.
-- `describe affected` detects changes to Helm values files given relative to the current directory.
+- [`describe component`](/cli/commands/describe/component) reports `component_path` for Helm and Kubernetes components, and Helmfile components inherit root and type-level `hooks`.
+- [`describe affected`](/cli/commands/describe/affected) detects changes to Helm values files given relative to the current directory.
 - An invalid `components.kubernetes.provider` fails when the configuration loads.
 
 ## How to Use It
 
-Validate Helm and Kubernetes components before deploying:
+Validate Helm and Kubernetes components before deploying.
 
 ```shell
 atmos validate stacks
 ```
 
-Delete every Kubernetes component in a stack, dependents first:
+Delete every Kubernetes component in a stack, dependents first.
 
 ```shell
 atmos kubernetes delete --all -s plat-ue2-dev
