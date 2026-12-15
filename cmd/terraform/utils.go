@@ -1741,7 +1741,7 @@ func newTerraformPassthroughSubcommandWithParsers(parent *cobra.Command, name, s
 	cmd := &cobra.Command{
 		Use:                name + " [component] -s [stack]",
 		Short:              short,
-		FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		RunE: func(leaf *cobra.Command, args []string) error {
 			argsForParent := append([]string{name}, args...)
 

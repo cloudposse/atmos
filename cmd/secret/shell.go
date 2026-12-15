@@ -33,7 +33,7 @@ var shellCmd = &cobra.Command{
 
   # Choose the shell binary
   atmos secret shell --stack=dev --component=app --shell=bash`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	ValidArgsFunction:  cobra.NoFileCompletions,
 	RunE:               runSecretShell,
 }

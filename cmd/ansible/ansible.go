@@ -27,7 +27,7 @@ var ansibleCmd = &cobra.Command{
 	Long:    `Run Ansible commands for automating infrastructure configuration, application deployment, and orchestration.`,
 	// FParseErrWhitelist allows unknown flags to pass through to Ansible.
 	// Unlike DisableFlagParsing, this still allows Cobra to parse known Atmos flags.
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	// RunE handles the case when ansible is called without a subcommand.
 	RunE: ansibleGlobalFlagsHandler,
 }

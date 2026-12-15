@@ -18,7 +18,7 @@ var azureCmd = &cobra.Command{
 	Use:                "azure",
 	Short:              "Run Azure-specific commands for interacting with cloud resources",
 	Long:               `This command allows interaction with Azure resources through various CLI commands.`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 }
 

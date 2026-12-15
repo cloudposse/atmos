@@ -31,7 +31,7 @@ The command executes in two ways:
 
 See https://atmos.tools/cli/commands/azure/aks/update-kubeconfig for more information.`,
 
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		defer perf.Track(nil, "aks.updateKubeconfig.RunE")()
