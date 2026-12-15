@@ -337,7 +337,6 @@ func TestApplyStepIdentityNilInputs(t *testing.T) {
 func TestHookEnginesCheckFinalEnvironmentWithPreparedIdentity(t *testing.T) {
 	const inheritedIdentity = "component"
 	const explicitIdentity = "hook"
-	denied := errors.New("test launch denied")
 	tests := []struct {
 		name     string
 		ctx      *ExecContext
@@ -345,9 +344,9 @@ func TestHookEnginesCheckFinalEnvironmentWithPreparedIdentity(t *testing.T) {
 		identity string
 	}{
 		{
-			name: "single step with explicit identity",
-			ctx: stepExecContext(&Hook{Kind: stepKindName, Type: "shell", OnFailure: OnFailureFail, With: map[string]any{
-				"command": "echo unexpected", "identity": explicitIdentity, "env": map[string]string{"LAUNCH_OVERRIDE": "final"},
+			name: "single script step with explicit identity",
+			ctx: stepExecContext(&Hook{Kind: stepKindName, Type: "script", OnFailure: OnFailureFail, With: map[string]any{
+				"interpreter": "sh", "script": "echo unexpected", "identity": explicitIdentity, "env": map[string]string{"LAUNCH_OVERRIDE": "final"},
 			}}),
 			run: stepEngine{}.Run, identity: explicitIdentity,
 		},
@@ -370,12 +369,12 @@ func TestHookEnginesCheckFinalEnvironmentWithPreparedIdentity(t *testing.T) {
 					assert.Equal(t, tt.identity, identity)
 					assert.Contains(t, env, "LAUNCH_BASE=prepared")
 					assert.Contains(t, env, "LAUNCH_OVERRIDE=final")
-					return denied
+					return errUtils.ErrPolicyDenied
 				},
 			}
 			installStepAuthMock(t, fake, nil)
 			_, err := tt.run(tt.ctx)
-			require.ErrorIs(t, err, denied)
+			require.ErrorIs(t, err, errUtils.ErrPolicyDenied)
 			assert.Equal(t, []string{tt.identity}, fake.prepareCalls)
 			assert.Equal(t, 1, checks)
 		})
