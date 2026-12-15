@@ -413,9 +413,11 @@ func processSimpleTags(
 	if matchesPrefix(input, u.AtmosYamlFuncEnv, skip) {
 		// An env entry can itself read another entry with !env; follow those references here so a
 		// cycle between entries fails with a clear error instead of recursing without end.
+		// Every link of the chain is admitted against the origin of the value that holds it, as the first
+		// link is, so a reference stored in a remote manifest cannot be reached through a local one.
 		res, err := functionpkg.ResolveEnvChain(input, func(expression string) (string, error) {
 			return u.ProcessTagEnv(expression, stackInfo)
-		})
+		}, functionpkg.WithNestedAdmission(admitNestedEnv))
 		if err != nil {
 			return nil, true, err
 		}
@@ -624,6 +626,13 @@ func processCustomTagsWithContext(
 	return functionpkg.EvaluateDeferredYAML(context.Background(), input, skip, &functionpkg.ExecutionContext{
 		AtmosConfig: atmosConfig, Stack: currentStack, StackInfo: stackInfo,
 	})
+}
+
+// admitNestedEnv gates an !env reference held by an env value against the policy, using the origin the value
+// had when it was parsed.
+func admitNestedEnv(encodedValue, expression string) error {
+	guard.RememberValue(expression, guard.ValueOrigin(encodedValue))
+	return admission.FunctionValue(context.Background(), u.AtmosYamlFuncEnv, expression)
 }
 
 func skipFunc(skip []string, f string) bool {

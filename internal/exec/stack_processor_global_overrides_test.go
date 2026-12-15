@@ -134,3 +134,67 @@ func TestApplyGlobalOverridesToOtherTypes_Errors(t *testing.T) {
 		require.NoError(t, applyGlobalOverridesToOtherTypes(nil, stack, nil, "deploy/dev.yaml"))
 	})
 }
+
+// TestCustomComponentTypeAppliesEffectiveOverrides verifies the final fields of a custom-type component
+// honor the root-level overrides (which win over the component's own values), not only the recorded
+// `overrides` section, and that earlier editions keep the component's own values.
+func TestCustomComponentTypeAppliesEffectiveOverrides(t *testing.T) {
+	build := func() map[string]any {
+		return map[string]any{
+			"components": map[string]any{
+				"container": map[string]any{
+					"app": map[string]any{
+						"vars":     map[string]any{"team": "component", "keep": "yes"},
+						"settings": map[string]any{"tier": "component"},
+					},
+				},
+			},
+		}
+	}
+	rootOverrides := map[string]any{
+		"vars":     map[string]any{"team": "platform"},
+		"settings": map[string]any{"tier": "root"},
+		"env":      map[string]any{"MODE": "override"},
+	}
+	finalApp := func(t *testing.T, edition string) map[string]any {
+		t.Helper()
+		config := &schema.AtmosConfiguration{Edition: edition}
+		stack := build()
+		require.NoError(t, applyGlobalOverridesToOtherTypes(config, stack, rootOverrides, "deploy/dev.yaml"))
+		result, _, err := ProcessStackConfig(config, "/s", "/t", "/h", "/p", "/a", "dev.yaml", stack, false, false, "",
+			map[string]map[string][]string{}, map[string]map[string]any{}, false)
+		require.NoError(t, err)
+		components := result["components"].(map[string]any)
+		return components["container"].(map[string]any)["app"].(map[string]any)
+	}
+
+	t.Run("current edition applies the overrides to the final fields", func(t *testing.T) {
+		app := finalApp(t, "")
+		assert.Equal(t, map[string]any{"team": "platform", "keep": "yes"}, app["vars"])
+		assert.Equal(t, map[string]any{"tier": "root"}, app["settings"])
+		assert.Equal(t, map[string]any{"MODE": "override"}, app["env"])
+	})
+
+	t.Run("earlier editions keep the component values", func(t *testing.T) {
+		app := finalApp(t, "2026-12-01")
+		assert.Equal(t, map[string]any{"team": "component", "keep": "yes"}, app["vars"])
+		assert.Equal(t, map[string]any{"tier": "component"}, app["settings"])
+	})
+}
+
+func TestApplyOverridesToCustomComponent_EdgeCases(t *testing.T) {
+	t.Run("no overrides is a no-op", func(t *testing.T) {
+		component := map[string]any{"vars": map[string]any{"a": 1}}
+		require.NoError(t, applyOverridesToCustomComponent(nil, component))
+		assert.Equal(t, map[string]any{"a": 1}, component["vars"])
+	})
+	t.Run("empty override section is skipped", func(t *testing.T) {
+		component := map[string]any{"overrides": map[string]any{"vars": map[string]any{}}}
+		require.NoError(t, applyOverridesToCustomComponent(nil, component))
+		_, has := component["vars"]
+		assert.False(t, has)
+	})
+	t.Run("invalid edition pin is reported", func(t *testing.T) {
+		require.Error(t, applyOverridesToCustomComponent(&schema.AtmosConfiguration{Edition: "bad"}, map[string]any{}))
+	})
+}

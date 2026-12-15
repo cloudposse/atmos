@@ -1560,6 +1560,12 @@ func ProcessStackConfig(
 			if len(componentEnv) > 0 {
 				componentMap[cfg.EnvSectionName] = componentEnv
 			}
+			// Apply the component's effective overrides (its own plus the root-level `overrides`
+			// recorded by applyGlobalOverridesToOtherTypes) over the merged sections.
+			if overridesErr := applyOverridesToCustomComponent(atmosConfig, componentMap); overridesErr != nil {
+				return nil, nil, overridesErr
+			}
+			componentSettings, _ = componentMap[cfg.SettingsSectionName].(map[string]any)
 			// Deep-merge global metadata into component metadata (component-local wins),
 			// consistent with how built-in component types merge metadata in
 			// mergeComponentConfigurations, so nested maps like `labels`/`custom`

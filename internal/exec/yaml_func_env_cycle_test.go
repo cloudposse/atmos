@@ -10,6 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 const envReferencesAtmosYAML = `base_path: "./"
@@ -109,4 +112,34 @@ func containsAny(s string, candidates []string) bool {
 		}
 	}
 	return false
+}
+
+// TestEnvReferences_NestedReferencesAreAdmittedByOrigin verifies every link of an !env chain is checked
+// against the policy with the origin of the value that holds it: a local reference whose value is a remote
+// reference must not return the remote reference's variable when remote env calls are denied.
+func TestEnvReferences_NestedReferencesAreAdmittedByOrigin(t *testing.T) {
+	templatePolicy(t, "function", "input.name == 'env' && input.provenance == 'remote'", nil)
+	guard.ResetOrigins()
+	t.Cleanup(guard.ResetOrigins)
+
+	local := guard.Origin{Provenance: "local", SourceFile: "stacks/deploy/dev.yaml"}
+	remote := guard.Origin{Provenance: "remote", SourceFile: "https://example.com/dev.yaml"}
+	// PUBLIC is declared by a local manifest and holds a reference to SECRET declared by a remote manifest.
+	outer := yamlsource.Source{Tag: "!env", Argument: "PUBLIC"}.Encode()
+	nested := yamlsource.Source{Tag: "!env", Argument: "SECRET"}.Encode()
+	guard.RememberValue(outer, local)
+	guard.RememberValue(nested, remote)
+	stackInfo := &schema.ConfigAndStacksInfo{ComponentEnvSection: map[string]any{"PUBLIC": nested, "SECRET": "secret-value"}}
+
+	_, err := processCustomTagsWithContext(&schema.AtmosConfiguration{}, outer, "dev", nil, nil, stackInfo)
+	require.Error(t, err, "the remote link of the chain is denied")
+	assert.NotContains(t, err.Error(), "secret-value")
+
+	// A chain of local values is admitted and resolves.
+	guard.ResetOrigins()
+	guard.RememberValue(outer, local)
+	guard.RememberValue(nested, local)
+	got, err := processCustomTagsWithContext(&schema.AtmosConfiguration{}, outer, "dev", nil, nil, stackInfo)
+	require.NoError(t, err)
+	assert.Equal(t, "secret-value", got)
 }

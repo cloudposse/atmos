@@ -77,3 +77,133 @@ func TestMergeFiles_LoadsFragmentsNextToConfigFile(t *testing.T) {
 		})
 	}
 }
+
+// writeFragmentProject writes a config file and one atmos.d fragment in dir.
+func writeFragmentProject(t *testing.T, dir, main, fragment string) string {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "atmos.d"), 0o755))
+	configFile := filepath.Join(dir, "atmos.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte(main), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.d", "fragment.yaml"), []byte(fragment), 0o600))
+	return configFile
+}
+
+// TestMergeFiles_FragmentYAMLFunctionsStayBelowTheFile verifies that a fragment value produced by a YAML
+// function does not outrank a literal value in the selected file, as a literal fragment value does not.
+func TestMergeFiles_FragmentYAMLFunctionsStayBelowTheFile(t *testing.T) {
+	project := isolateCandidateEnv(t)
+	t.Setenv("TEST_EXCLUDE_ATMOS_D", "")
+	t.Setenv("ATMOS_EDITION", "")
+	t.Setenv("FRAGMENT_WORKFLOWS", "fragment-workflows")
+	t.Setenv("FRAGMENT_COMPONENTS", "fragment-components")
+	configFile := writeFragmentProject(t, project,
+		"base_path: \".\"\nworkflows:\n  base_path: main-workflows\n",
+		"workflows:\n  base_path: !env FRAGMENT_WORKFLOWS\ncomponents:\n  terraform:\n    base_path: !env FRAGMENT_COMPONENTS\n")
+
+	v := viper.New()
+	v.SetConfigType("yaml")
+	_, _, err := mergeConfigFromCLIArgs(v, &schema.ConfigAndStacksInfo{AtmosConfigFilesFromArg: []string{configFile}})
+	require.NoError(t, err)
+
+	assert.Equal(t, "main-workflows", v.GetString("workflows.base_path"), "the file's literal value wins over a fragment function")
+	assert.Equal(t, "fragment-components", v.GetString("components.terraform.base_path"), "a fragment function still supplies values the file omits")
+}
+
+// TestMergeFiles_FragmentCommandsMergeWithTheFilesCommands verifies fragment commands are kept next to the
+// file's commands, with the file's command winning a name clash.
+func TestMergeFiles_FragmentCommandsMergeWithTheFilesCommands(t *testing.T) {
+	project := isolateCandidateEnv(t)
+	t.Setenv("TEST_EXCLUDE_ATMOS_D", "")
+	t.Setenv("ATMOS_EDITION", "")
+	configFile := writeFragmentProject(t, project,
+		"base_path: \".\"\ncommands:\n  - name: shared\n    description: from file\n    steps: [\"echo file\"]\n",
+		"commands:\n  - name: shared\n    description: from fragment\n    steps: [\"echo fragment\"]\n  - name: extra\n    description: only in fragment\n    steps: [\"echo extra\"]\n")
+
+	v := viper.New()
+	v.SetConfigType("yaml")
+	_, _, err := mergeConfigFromCLIArgs(v, &schema.ConfigAndStacksInfo{AtmosConfigFilesFromArg: []string{configFile}})
+	require.NoError(t, err)
+
+	commands, ok := v.Get("commands").([]any)
+	require.True(t, ok)
+	descriptions := map[string]string{}
+	for _, entry := range commands {
+		command, isMap := entry.(map[string]any)
+		require.True(t, isMap)
+		descriptions[command["name"].(string)], _ = command["description"].(string)
+	}
+	assert.Equal(t, map[string]string{"shared": "from file", "extra": "only in fragment"}, descriptions)
+}
+
+// TestConfigFileEditionPin_EnvTag verifies an edition pin written as an !env function selects the fragment
+// behavior by its resolved date, not by the variable's name.
+func TestConfigFileEditionPin_EnvTag(t *testing.T) {
+	tests := []struct {
+		name         string
+		edition      string
+		wantFragment bool
+	}{
+		{name: "a pin on the transition loads the fragments", edition: "2026-12-14", wantFragment: true},
+		{name: "an earlier pin keeps ignoring the fragments", edition: "2026-12-13"},
+		{name: "an unset variable with a default resolves the default", wantFragment: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			project := isolateCandidateEnv(t)
+			t.Setenv("TEST_EXCLUDE_ATMOS_D", "")
+			t.Setenv("ATMOS_EDITION", "")
+			t.Setenv("PROJECT_EDITION", tt.edition)
+			main := "base_path: \".\"\nedition: !env PROJECT_EDITION 2026-12-14\n"
+			configFile := writeFragmentProject(t, project, main, "components:\n  terraform:\n    base_path: fragment-components\n")
+
+			v := viper.New()
+			v.SetConfigType("yaml")
+			_, _, err := mergeConfigFromCLIArgs(v, &schema.ConfigAndStacksInfo{AtmosConfigFilesFromArg: []string{configFile}})
+			require.NoError(t, err)
+
+			if tt.wantFragment {
+				assert.Equal(t, "fragment-components", v.GetString("components.terraform.base_path"))
+				return
+			}
+			assert.Empty(t, v.GetString("components.terraform.base_path"))
+		})
+	}
+
+	t.Run("other forms of the entry are not resolved", func(t *testing.T) {
+		for _, content := range []string{"edition: 2026-12-14\n", "edition: !exec echo 2026-12-14\n", "other: 1\n", "- not a map\n", "key: [unclosed\n"} {
+			_, ok := editionFromEnvTag([]byte(content))
+			assert.False(t, ok, content)
+		}
+	})
+}
+
+// TestMergeFiles_FragmentPathSettingsAnchorToTheirFile verifies that a fragment which declares base_path and
+// profiles.base_path anchors them to its own config file's directory, and that a later file's own declaration
+// still takes precedence over a fragment.
+func TestMergeFiles_FragmentPathSettingsAnchorToTheirFile(t *testing.T) {
+	root := isolateCandidateEnv(t)
+	t.Setenv("TEST_EXCLUDE_ATMOS_D", "")
+	t.Setenv("ATMOS_EDITION", "")
+	one := filepath.Join(root, "a")
+	two := filepath.Join(root, "b")
+	three := filepath.Join(root, "c")
+	first := writeFragmentProject(t, one, "base_path: ./project-a\nprofiles:\n  base_path: profiles-a\n", "stacks:\n  base_path: stacks-a\n")
+	second := writeFragmentProject(t, two, "stacks:\n  base_path: stacks-b\n", "base_path: ./project-b\nprofiles:\n  base_path: profiles-b\n")
+	third := writeFragmentProject(t, three, "base_path: ./project-c\n", "base_path: ./ignored\n")
+
+	v := viper.New()
+	v.SetConfigType("yaml")
+	dirs, err := mergeFiles(v, []string{first, second})
+	require.NoError(t, err)
+	assert.Equal(t, two, dirs.basePath, "the fragment's base_path anchors to the directory of its config file")
+	assert.Equal(t, two, dirs.profilesBasePath, "the fragment's profiles.base_path anchors to the directory of its config file")
+	assert.Equal(t, "./project-b", v.GetString("base_path"))
+
+	v = viper.New()
+	v.SetConfigType("yaml")
+	dirs, err = mergeFiles(v, []string{first, third})
+	require.NoError(t, err)
+	assert.Equal(t, three, dirs.basePath)
+	assert.Equal(t, one, dirs.profilesBasePath, "a file without profiles settings leaves the earlier anchor")
+	assert.Equal(t, "./project-c", v.GetString("base_path"), "the file's own base_path wins over its fragment")
+}

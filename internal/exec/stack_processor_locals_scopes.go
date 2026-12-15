@@ -3,6 +3,7 @@ package exec
 import (
 	stderrors "errors"
 	"maps"
+	"reflect"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -201,19 +202,30 @@ func scopeComponentLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLo
 	return nil
 }
 
-// hasDeferredLocalsReference reports whether a string in value, outside its `locals` section, is a
-// template that still references `.locals` after the load-time render.
-func hasDeferredLocalsReference(in *manifestLocalsInput, value any) bool {
+// hasDeferredLocalsReference reports whether a string in a component, outside the component's own
+// top-level `locals` section, is a template that still references `.locals` after the load-time
+// render. A key named `locals` deeper in the component, such as in a vars payload, is inspected.
+func hasDeferredLocalsReference(in *manifestLocalsInput, component map[string]any) bool {
+	for k, v := range component {
+		if k != cfg.LocalsSectionName && containsLocalsTemplate(in, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsLocalsTemplate reports whether a string in value is a template that references `.locals`.
+func containsLocalsTemplate(in *manifestLocalsInput, value any) bool {
 	switch typed := value.(type) {
 	case map[string]any:
-		for k, v := range typed {
-			if k != cfg.LocalsSectionName && hasDeferredLocalsReference(in, v) {
+		for _, v := range typed {
+			if containsLocalsTemplate(in, v) {
 				return true
 			}
 		}
 	case []any:
 		for _, v := range typed {
-			if hasDeferredLocalsReference(in, v) {
+			if containsLocalsTemplate(in, v) {
 				return true
 			}
 		}
@@ -276,8 +288,7 @@ func renderLocalsString(atmosConfig *schema.AtmosConfiguration, in *manifestLoca
 		}
 		return value
 	}
-	// Field references can only be inspected with the standard delimiters.
-	if !in.delims.IsDefault() || !onlyReferencesLocals(value) {
+	if !templateNeedsScopedLocals(value, in, context) {
 		return value
 	}
 	rendered, err := processTmpl(atmosConfig, &tmplInput{
@@ -290,19 +301,36 @@ func renderLocalsString(atmosConfig *schema.AtmosConfiguration, in *manifestLoca
 	return rendered
 }
 
-// onlyReferencesLocals reports whether a template references at least one field and every field it
-// references is under `.locals`.
-func onlyReferencesLocals(value string) bool {
+// templateNeedsScopedLocals reports whether a template that is not a plain reference must be rendered
+// with the scoped locals now. A template that only references locals always is. A template that also
+// references other fields is left for the file-wide render unless it references a local whose scoped
+// value differs from the file-wide one: that render would otherwise insert the root-level value.
+// A template that cannot be rendered with the file-wide context, such as one that references the
+// component's own fields, fails to render here and is left as written.
+func templateNeedsScopedLocals(value string, in *manifestLocalsInput, context map[string]any) bool {
+	// Field references can only be inspected with the standard delimiters; with custom delimiters a
+	// template that mentions `.locals` is rendered when any scoped local differs from the file-wide one.
+	if !in.delims.IsDefault() {
+		return strings.Contains(value, "."+cfg.LocalsSectionName) &&
+			!reflect.DeepEqual(context[cfg.LocalsSectionName], in.context[cfg.LocalsSectionName])
+	}
 	refs, err := atmostmpl.ExtractFieldRefs(value)
 	if err != nil || len(refs) == 0 {
 		return false
 	}
+	onlyLocals, differs := true, false
 	for _, ref := range refs {
 		if !isLocalsRef(ref.Path) {
-			return false
+			onlyLocals = false
+			continue
+		}
+		scoped, scopedFound := atmostmpl.LookupFieldPath(context, ref.Path)
+		fileWide, fileWideFound := atmostmpl.LookupFieldPath(in.context, ref.Path)
+		if scopedFound != fileWideFound || !reflect.DeepEqual(scoped, fileWide) {
+			differs = true
 		}
 	}
-	return true
+	return onlyLocals || differs
 }
 
 // isLocalsRef reports whether a field path starts at `.locals`.

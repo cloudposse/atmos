@@ -1,0 +1,176 @@
+package merge
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+var errUnusedLookup = errors.New("unused lookup failed")
+
+func replacementConfig(strategy string) *schema.AtmosConfiguration {
+	return &schema.AtmosConfiguration{
+		Edition:  "2026-10-19",
+		Settings: schema.AtmosSettings{ListMergeStrategy: strategy},
+	}
+}
+
+// TestApplyDeferredMerges_SkipsFunctionsReplacedByAConcreteScalar verifies that a function replaced
+// completely by a higher-precedence scalar is not evaluated, so a lookup that would fail cannot abort the
+// path the scalar settles, while a function that still contributes is evaluated.
+func TestApplyDeferredMerges_SkipsFunctionsReplacedByAConcreteScalar(t *testing.T) {
+	const lookup = "!aws.cloudformation.output network VpcId"
+	cfg := replacementConfig(ListMergeStrategyReplace)
+
+	t.Run("a scalar above the function wins and the function is not evaluated", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"vpc": lookup},
+			{"vpc": "vpc-static"},
+		})
+		require.NoError(t, err)
+		calls := 0
+		processor := &mockYAMLProcessor{processFunc: func(string) (any, error) {
+			calls++
+			return nil, errUnusedLookup
+		}}
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+
+		assert.Equal(t, "vpc-static", result["vpc"])
+		assert.Zero(t, calls)
+	})
+
+	t.Run("a function above the scalar is still evaluated", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"vpc": "vpc-static"},
+			{"vpc": lookup},
+		})
+		require.NoError(t, err)
+		processor := &mockYAMLProcessor{processFunc: func(string) (any, error) { return "vpc-resolved", nil }}
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+
+		assert.Equal(t, "vpc-resolved", result["vpc"])
+	})
+
+	t.Run("a function above a replacing scalar is evaluated and the one below is not", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"vpc": "!aws.cloudformation.output old VpcId"},
+			{"vpc": "vpc-static"},
+			{"vpc": lookup},
+		})
+		require.NoError(t, err)
+		var evaluated []string
+		processor := &mockYAMLProcessor{processFunc: func(value string) (any, error) {
+			evaluated = append(evaluated, value)
+			return "vpc-resolved", nil
+		}}
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+
+		assert.Equal(t, "vpc-resolved", result["vpc"])
+		assert.Equal(t, []string{lookup}, evaluated)
+	})
+
+	t.Run("a map above the function still merges and the function is evaluated", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"vpc": lookup},
+			{"vpc": map[string]any{"cidr": "10.0.0.0/16"}},
+		})
+		require.NoError(t, err)
+		calls := 0
+		processor := &mockYAMLProcessor{processFunc: func(string) (any, error) {
+			calls++
+			return map[string]any{"id": "vpc-1"}, nil
+		}}
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, processor))
+
+		assert.Equal(t, 1, calls)
+		assert.Equal(t, map[string]any{"id": "vpc-1", "cidr": "10.0.0.0/16"}, result["vpc"])
+	})
+}
+
+// TestApplyDeferredMerges_LaterLayersWinAfterATypeChange verifies that a value that changes the type at a
+// path does not hide the layers above it, for maps and for lists merged by index.
+func TestApplyDeferredMerges_LaterLayersWinAfterATypeChange(t *testing.T) {
+	const lookup = "!aws.cloudformation.output network VpcId"
+
+	t.Run("map, function, scalar keeps the scalar", func(t *testing.T) {
+		cfg := replacementConfig(ListMergeStrategyReplace)
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"x": map[string]any{"a": 1}},
+			{"x": lookup},
+			{"x": "final"},
+		})
+		require.NoError(t, err)
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+
+		assert.Equal(t, "final", result["x"])
+	})
+
+	t.Run("map, function keeps the function", func(t *testing.T) {
+		cfg := replacementConfig(ListMergeStrategyReplace)
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"x": map[string]any{"a": 1}},
+			{"x": lookup},
+		})
+		require.NoError(t, err)
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+
+		assert.Equal(t, lookup, result["x"])
+	})
+
+	t.Run("map, scalar, map merges the last map over a copy and leaves the inputs alone", func(t *testing.T) {
+		first := map[string]any{"a": 1}
+		last := map[string]any{"b": 2}
+		merged, err := mergeDeferredMaps([]*DeferredValue{{Value: first}, {Value: "scalar"}, {Value: last}})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"b": 2}, merged)
+
+		merged.(map[string]any)["c"] = 3
+		assert.Equal(t, map[string]any{"b": 2}, last, "the result is a copy")
+		assert.Equal(t, map[string]any{"a": 1}, first)
+	})
+
+	t.Run("list, function, scalar keeps the scalar", func(t *testing.T) {
+		cfg := replacementConfig(ListMergeStrategyMerge)
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"x": []any{"a"}},
+			{"x": lookup},
+			{"x": "final"},
+		})
+		require.NoError(t, err)
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+
+		assert.Equal(t, "final", result["x"])
+	})
+
+	t.Run("list, scalar, list merges the last list over a copy", func(t *testing.T) {
+		first := []any{"a"}
+		last := []any{"b", "c"}
+		merged, err := mergeSlicesMergeStrategy([]*DeferredValue{{Value: first}, {Value: "scalar"}, {Value: last}})
+		require.NoError(t, err)
+		assert.Equal(t, []any{"b", "c"}, merged)
+
+		merged.([]any)[0] = "changed"
+		assert.Equal(t, []any{"b", "c"}, last, "the result is a copy")
+		assert.Equal(t, []any{"a"}, first)
+	})
+
+	t.Run("lists keep merging by index", func(t *testing.T) {
+		merged, err := mergeSlicesMergeStrategy([]*DeferredValue{
+			{Value: []any{map[string]any{"a": 1}}},
+			{Value: []any{map[string]any{"b": 2}, "extra"}},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []any{map[string]any{"a": 1, "b": 2}, "extra"}, merged)
+	})
+}

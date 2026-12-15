@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/scheduler/adapters"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -26,6 +27,7 @@ func validateDependencyProject(t *testing.T, manifest, edition string) *schema.A
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.yaml"), []byte(atmosYAML), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "stacks", "deploy", "stack.yaml"), []byte(manifest), 0o644))
 
+	isolateUserDirs(t)
 	t.Chdir(dir)
 	ClearBaseComponentConfigCache()
 	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
@@ -105,6 +107,12 @@ func TestValidateStacksAcceptsSatisfiedDependencies(t *testing.T) {
 			name: "templated required flag is not evaluated",
 			manifest: dependencyManifestHeader +
 				"    app:\n      dependencies:\n        components:\n          - name: network\n            required: \"{{ .vars.network_required }}\"\n",
+		},
+		{
+			name: "templated duplicate that follows a required declaration defers the target",
+			manifest: dependencyManifestHeader +
+				"    app:\n      dependencies:\n        components:\n          - name: network\n" +
+				"          - name: network\n            required: \"{{ .vars.network_required }}\"\n",
 		},
 		{
 			name: "templated target stack is not evaluated",
@@ -197,4 +205,66 @@ func TestWithoutTemplatedRequiredFlags(t *testing.T) {
 	require.Len(t, original, 3)
 	assert.Equal(t, templated, original[0])
 	assert.Equal(t, "legacy", original[2])
+}
+
+// TestWithoutTemplatedRequiredFlags_EffectiveDeclaration verifies that the last declaration for a target is the
+// effective one, whatever the order of a literal and a templated `required` value, and that other targets
+// and stacks are unaffected.
+func TestWithoutTemplatedRequiredFlags_EffectiveDeclaration(t *testing.T) {
+	templated := map[string]any{"name": "network", "required": "{{ .vars.flag }}"}
+	required := map[string]any{"component": "network"}
+	otherStack := map[string]any{"name": "network", "stack": "prod"}
+	otherKind := map[string]any{"name": "network", "kind": "helmfile"}
+	literalLast := map[string]any{"name": "network", "required": false}
+
+	tests := []struct {
+		name    string
+		entries []any
+		want    []any
+	}{
+		{name: "templated after required defers the target", entries: []any{required, templated}, want: []any{}},
+		{name: "literal after templated is the effective declaration", entries: []any{templated, literalLast}, want: []any{templated, literalLast}},
+		{name: "other stack and kind are kept", entries: []any{otherStack, otherKind, templated}, want: []any{otherStack, otherKind}},
+		{name: "entry without a component is kept", entries: []any{map[string]any{"kind": "terraform"}}, want: []any{map[string]any{"kind": "terraform"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := map[string]any{cfg.DependenciesSectionName: map[string]any{"components": tt.entries}}
+			stacks := map[string]any{"dev": map[string]any{cfg.ComponentsSectionName: map[string]any{cfg.TerraformComponentType: map[string]any{"app": app}}}}
+
+			filtered := withoutTemplatedRequiredFlags(stacks, "{{")
+
+			components, ok := nestedMap(filtered["dev"], cfg.ComponentsSectionName, cfg.TerraformComponentType)
+			require.True(t, ok)
+			got := components["app"].(map[string]any)[cfg.DependenciesSectionName].(map[string]any)["components"].([]any)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestDependencyGraphMessages_AbortedGraph verifies that a graph whose nodes collide is reported rather than
+// treated as a successful validation, and that the check still reports targets when the graph builds.
+func TestDependencyGraphMessages_AbortedGraph(t *testing.T) {
+	terraform := func(components map[string]any) map[string]any {
+		return map[string]any{cfg.ComponentsSectionName: map[string]any{cfg.TerraformComponentType: components}}
+	}
+	// Component "app-dev" in stack "prod" and component "app" in stack "dev-prod" share the node ID "app-dev-prod".
+	colliding := map[string]any{
+		"prod":     terraform(map[string]any{"app-dev": map[string]any{}}),
+		"dev-prod": terraform(map[string]any{"app": map[string]any{}}),
+	}
+	messages := dependencyGraphMessages(adapters.ValidateTerraformGraph(colliding, "{{"))
+	require.Len(t, messages, 1)
+	assert.Contains(t, messages[0], "cannot be built")
+
+	missing := map[string]any{
+		"dev": terraform(map[string]any{"app": map[string]any{
+			cfg.DependenciesSectionName: map[string]any{"components": []any{map[string]any{"name": "network"}}},
+		}}),
+	}
+	messages = dependencyGraphMessages(adapters.ValidateTerraformGraph(missing, "{{"))
+	require.Len(t, messages, 1)
+	assert.Contains(t, messages[0], "requires the component 'network'")
+
+	assert.Empty(t, dependencyGraphMessages(nil))
 }

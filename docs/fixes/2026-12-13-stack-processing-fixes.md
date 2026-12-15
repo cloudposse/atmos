@@ -94,6 +94,33 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   working directory's Git root is not loaded for a `--config` file. The edition pin is read from the
   flag, `ATMOS_EDITION`, the file, or an earlier `--config` file. `pkg/config/config_file_fragments.go`,
   `pkg/config/load_config_args.go`, `website/docs/cli/configuration/configuration.mdx`.
+- **Review follow-ups to the changes above.**
+  - Root-level `overrides` now also change the final `vars`, `settings`, and `env` of components of custom
+    types (for example `container`), not only the `overrides` section recorded on them, with the same edition
+    key as the other component types. `internal/exec/stack_processor_global_overrides.go`.
+  - A scoped locals reference in an expression that also reads other fields (such as
+    `{{ .locals.name }}-{{ .vars.stage }}`, a template function call, or custom delimiters) is rendered with
+    the scoped local when it differs from the root-level one, instead of the root-level value; a key named
+    `locals` inside a component's `vars` payload no longer hides a deferred reference.
+    `internal/exec/stack_processor_locals_scopes.go`.
+  - The global `auth` section merges in one pass with the stack layers, so identity names that differ only in
+    case (`admin` and `ADMIN`) merge into one entry with the component's value winning, and a YAML function
+    in a component's auth keeps the inherited fields of the same provider. `internal/exec/stack_processor_merge.go`.
+  - `atmos validate stacks` reports a dependency graph that cannot be built (two components with the same
+    `<component>-<stack>` identity) instead of passing, and a templated `required` value that follows another
+    declaration of the same target defers the whole target. `internal/exec/validate_stacks_dependencies.go`.
+  - A chain of `!env` references is admitted against the policy at every link, using the origin of the value
+    that holds the reference. `pkg/function/env_chain.go`, `internal/exec/yaml_func_utils.go`.
+  - Fragment values produced by YAML functions no longer outrank the selected `--config` file, an
+    `edition: !env NAME` pin selects the fragment behavior by its resolved date, and path settings declared by
+    a fragment are anchored to the directory of its config file. `pkg/config/config_file_fragments.go`,
+    `pkg/config/load_config_args.go`.
+  - The import cycle check compares real paths, so a manifest reached through a directory symlink is detected.
+    `internal/exec/stack_processor_utils.go`.
+  - A value that changes the type at a deferred path no longer hides the layers above it, for maps and lists,
+    and a function replaced completely by a higher-precedence scalar is not evaluated.
+    `pkg/merge/merge_yaml_functions.go`.
+
 
 ## Validation
 
@@ -111,7 +138,14 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   `TestMergeComponentConfigurations_NoGlobalAuth`, `TestMergeConfigFromCLIArgs_ConfigFileImports`,
   `TestIsFatalConfigImportError`, `TestResolveEnvChain`, `TestEnvReferences_Cycle`,
   `TestEnvReferences_ChainResolves`, `TestMergeFiles_LoadsFragmentsNextToConfigFile`,
-  `TestHasDeferredLocalsReference`, new `mixed` cases in `TestScopedLocals_DescribeComponent`, and new
+  `TestHasDeferredLocalsReference`, `TestCustomComponentTypeAppliesEffectiveOverrides`,
+  `TestScopedLocals_MixedExpressionsKeepScopedLocals`, `TestMergeComponentConfigurations_GlobalAuthIdentitySpellings`,
+  `TestMergeComponentConfigurations_GlobalAuthKeepsDeferredContributions`, `TestDependencyGraphMessages_AbortedGraph`,
+  `TestWithoutTemplatedRequiredFlags_EffectiveDeclaration`, `TestEnvReferences_NestedReferencesAreAdmittedByOrigin`,
+  `TestResolveEnvChainAdmitsEveryNestedReference`, `TestMergeFiles_FragmentYAMLFunctionsStayBelowTheFile`,
+  `TestConfigFileEditionPin_EnvTag`, `TestMergeFiles_FragmentPathSettingsAnchorToTheirFile`,
+  `TestProcessYAMLConfigFile_ImportCycleThroughSymlink`, `TestApplyDeferredMerges_SkipsFunctionsReplacedByAConcreteScalar`,
+  `TestApplyDeferredMerges_LaterLayersWinAfterATypeChange`, new `mixed` cases in `TestScopedLocals_DescribeComponent`, and new
   cases in `TestIsAtmosYAMLFunction` and `TestMergeWithDeferred`. Each bug test was run and failed
   before its fix (the import cycle test timed out, and the `!env` cycle tests overflowed the stack).
 - The scoped locals and pinned-edition behavior were also checked with a built binary on a scratch

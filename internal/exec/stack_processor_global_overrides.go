@@ -94,3 +94,35 @@ func mergeGlobalOverridesIntoComponent(atmosConfig *schema.AtmosConfiguration, c
 	component[cfg.OverridesSectionName] = merged
 	return nil
 }
+
+// customComponentOverridable lists the component sections the `overrides` of a custom component type are
+// applied to. They are the sections shared by every component type.
+var customComponentOverridable = []string{cfg.VarsSectionName, cfg.SettingsSectionName, cfg.EnvSectionName}
+
+// applyOverridesToCustomComponent deep-merges the `overrides` of a custom-type component (its own overrides
+// and the root-level overrides merged into them) over the component's vars, settings and env, so the
+// effective values the component exposes honor the overrides, as they do for Terraform components. It is a
+// no-op when the active edition predates the behavior, so earlier editions keep their results.
+func applyOverridesToCustomComponent(atmosConfig *schema.AtmosConfiguration, component map[string]any) error {
+	enabled, err := globalOverridesAllTypesEnabled(atmosConfig)
+	if err != nil || !enabled {
+		return err
+	}
+	overrides, ok := component[cfg.OverridesSectionName].(map[string]any)
+	if !ok {
+		return nil
+	}
+	for _, section := range customComponentOverridable {
+		override, ok := overrides[section].(map[string]any)
+		if !ok || len(override) == 0 {
+			continue
+		}
+		base, _ := component[section].(map[string]any)
+		merged, err := m.Merge(atmosConfig, []map[string]any{base, override})
+		if err != nil {
+			return err
+		}
+		component[section] = merged
+	}
+	return nil
+}

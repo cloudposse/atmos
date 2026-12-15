@@ -183,15 +183,24 @@ func mergeFiles(v *viper.Viper, configFilePaths []string) (configSourceDirs, err
 		if readErr != nil {
 			return configSourceDirs{}, fmt.Errorf(errWrapPathFormat, errUtils.ErrReadConfig, configPath, readErr)
 		}
+		// The atmos.d/.atmos.d fragments next to the file merge first, so the file wins over them.
+		fragmentPaths, err := mergeConfigFileFragments(configPath, content, v)
+		if err != nil {
+			return configSourceDirs{}, err
+		}
+		// Relative path settings a fragment declares resolve against this file's directory, and the
+		// file's own declarations are applied after them, so they keep precedence with their anchors.
+		if fragmentPaths.basePath {
+			dirs.basePath = configDir
+		}
+		if fragmentPaths.profilesBasePath {
+			dirs.profilesBasePath = configDir
+		}
 		dirs.basePath, dirs.profilesBasePath, err = trackConfigDirs(content, configPath, configDir, dirs.basePath, dirs.profilesBasePath)
 		if err != nil {
 			return configSourceDirs{}, err
 		}
-		// The atmos.d/.atmos.d fragments next to the file merge first, so the file wins over them.
-		if err := mergeConfigFileFragments(configPath, content, v); err != nil {
-			return configSourceDirs{}, err
-		}
-		err := mergeConfigFile(configPath, v)
+		err = mergeConfigFile(configPath, v)
 		if err != nil {
 			log.Debug("error loading config file", "path", configPath, "error", err)
 			return configSourceDirs{}, err

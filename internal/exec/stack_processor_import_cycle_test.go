@@ -97,3 +97,24 @@ func TestProcessYAMLConfigFile_RepeatedImportIsNotACycle(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, map[string]any{"left": 1, "right": 1, "shared": 1}, vars)
 }
+
+// TestProcessYAMLConfigFile_ImportCycleThroughSymlink verifies that a manifest reached again through a
+// directory symlink is recognized as the same manifest, so the cycle is reported instead of growing the
+// path with every import until the operating system rejects it.
+func TestProcessYAMLConfigFile_ImportCycleThroughSymlink(t *testing.T) {
+	dir := t.TempDir()
+	root := writeImportCycleFixture(t, dir, map[string]string{
+		"root": "import: [a]\n",
+		"a":    "import: [loop/b]\nvars: {a: 1}\n",
+		"b":    "import: [loop/a]\nvars: {b: 1}\n",
+	})
+	if err := os.Symlink(dir, filepath.Join(dir, "loop")); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: dir}
+
+	_, err := ProcessYAMLConfigFileWithOptions(config, dir, root, StackLoadOptions{SkipTemplates: true})
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrStackImportCycle)
+}

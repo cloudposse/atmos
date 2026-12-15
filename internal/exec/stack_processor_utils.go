@@ -1311,7 +1311,11 @@ func processYAMLConfigFileWithContextInternal(
 	// An import that leads back to a manifest that is still being processed would recurse without end.
 	// A document selected from a multi-stack file is a different manifest from the whole file,
 	// which is what an import of the same path loads.
+	// The key is the real path, so the same manifest reached through a directory symlink is the same manifest.
 	sourceFile := filepath.Clean(filePath)
+	if resolved, err := filepath.EvalSymlinks(sourceFile); err == nil {
+		sourceFile = resolved
+	}
 	if loadOptions != nil && loadOptions.input.document != nil && loadOptions.input.path == filePath {
 		sourceFile += "#" + loadOptions.input.document.Name
 	}

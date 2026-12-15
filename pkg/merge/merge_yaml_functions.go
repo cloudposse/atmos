@@ -2,6 +2,7 @@ package merge
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -245,7 +246,9 @@ func mergeSliceItems(dst, src interface{}) (interface{}, error) {
 	return src, nil
 }
 
-// mergeSlicesMergeStrategy deep-merges slice items by index position.
+// mergeSlicesMergeStrategy deep-merges slice items by index position. A value that is not a slice
+// replaces everything merged before it, and later slices merge over it only if it is a slice itself, so the
+// highest-precedence value decides the result.
 func mergeSlicesMergeStrategy(values []*DeferredValue) (interface{}, error) {
 	// Start with first value.
 	firstSlice, ok := values[0].Value.([]interface{})
@@ -256,30 +259,39 @@ func mergeSlicesMergeStrategy(values []*DeferredValue) (interface{}, error) {
 	// Make a copy to avoid modifying the original.
 	result := make([]interface{}, len(firstSlice))
 	copy(result, firstSlice)
+	var current interface{} = result
 
 	// Merge each subsequent value.
 	for i := 1; i < len(values); i++ {
 		sourceSlice, ok := values[i].Value.([]interface{})
 		if !ok {
-			// Type mismatch - use source value.
-			return values[i].Value, nil
+			// Type changed - the source value replaces what was merged so far.
+			current = values[i].Value
+			continue
+		}
+		target, isSlice := current.([]interface{})
+		if !isSlice {
+			// A slice after a replacement value starts a new merge from a copy of itself.
+			current = append([]interface{}{}, sourceSlice...)
+			continue
 		}
 
 		// Merge items up to length of source slice.
-		for idx := 0; idx < len(sourceSlice) && idx < len(result); idx++ {
-			merged, err := mergeSliceItems(result[idx], sourceSlice[idx])
+		for idx := 0; idx < len(sourceSlice) && idx < len(target); idx++ {
+			merged, err := mergeSliceItems(target[idx], sourceSlice[idx])
 			if err != nil {
 				return nil, err
 			}
-			result[idx] = merged
+			target[idx] = merged
 		}
 
 		// Append remaining source items if source is longer.
-		if len(sourceSlice) > len(result) {
-			result = append(result, sourceSlice[len(result):]...)
+		if len(sourceSlice) > len(target) {
+			target = append(target, sourceSlice[len(target):]...)
 		}
+		current = target
 	}
-	return result, nil
+	return current, nil
 }
 
 // mergeSlices merges slice values according to the configured list merge strategy.
@@ -301,7 +313,9 @@ func mergeSlices(values []*DeferredValue, strategy string) (interface{}, error) 
 	}
 }
 
-// mergeDeferredMaps deep-merges map values.
+// mergeDeferredMaps deep-merges map values. A value that is not a map replaces everything merged before
+// it, and later maps merge over it only if it is a map itself, so the highest-precedence value decides
+// the result.
 func mergeDeferredMaps(values []*DeferredValue) (interface{}, error) {
 	resultMap, ok := values[0].Value.(map[string]interface{})
 	if !ok {
@@ -313,21 +327,30 @@ func mergeDeferredMaps(values []*DeferredValue) (interface{}, error) {
 	for k, v := range resultMap {
 		mergedMap[k] = v
 	}
+	var current interface{} = mergedMap
 
 	for i := 1; i < len(values); i++ {
 		valueMap, ok := values[i].Value.(map[string]interface{})
 		if !ok {
 			// Type changed - override completely.
-			return values[i].Value, nil
+			current = values[i].Value
+			continue
+		}
+		target, isMap := current.(map[string]interface{})
+		if !isMap {
+			// A map after a replacement value starts a new merge from a copy of itself.
+			current = maps.Clone(valueMap)
+			continue
 		}
 
 		// NOTE: Uses mergo (not native merge) — see comment in mergeSliceItems above.
-		if err := mergo.Merge(&mergedMap, valueMap, mergo.WithOverride); err != nil {
+		if err := mergo.Merge(&target, valueMap, mergo.WithOverride); err != nil {
 			return nil, fmt.Errorf("%w: merge deferred maps: %w", errUtils.ErrMerge, err)
 		}
+		current = target
 	}
 
-	return mergedMap, nil
+	return current, nil
 }
 
 // MergeDeferredValues merges all values for a single field path.
@@ -529,6 +552,27 @@ func getConfigOrDefault(atmosConfig *schema.AtmosConfiguration) *schema.AtmosCon
 	return atmosConfig
 }
 
+// withoutReplacedContributions drops the contributions below the highest-precedence concrete scalar. Values
+// are sorted by precedence, lowest first. A map or a list is not a replacement, because a lower contribution
+// can still merge into it, and neither is a function, whose result is not known until it is evaluated.
+func withoutReplacedContributions(values []*DeferredValue) []*DeferredValue {
+	last := -1
+	for i, dv := range values {
+		if !dv.IsFunction && isConcreteScalar(dv.Value) {
+			last = i
+		}
+	}
+	if last <= 0 {
+		return values
+	}
+	return values[last:]
+}
+
+// isConcreteScalar reports whether v is a value that is neither empty nor a map or a list.
+func isConcreteScalar(v interface{}) bool {
+	return v != nil && !isMap(v) && !isSlice(v)
+}
+
 // processDeferredField processes a single deferred field and applies it to the result.
 func processDeferredField(pathKey string, deferredValues []*DeferredValue, result map[string]interface{}, cfgPtr *schema.AtmosConfiguration, processor YAMLFunctionProcessor) error {
 	// Every layer's contribution at this path — deferred function or concrete value — was already
@@ -547,6 +591,9 @@ func processDeferredField(pathKey string, deferredValues []*DeferredValue, resul
 			}
 		}
 	}
+	// A function that a higher-precedence concrete scalar replaces completely cannot affect the result, so
+	// it is not evaluated: a lookup that would fail must not abort a path that its replacement settles.
+	deferredValues = withoutReplacedContributions(deferredValues)
 	if processor != nil {
 		if err := processYAMLFunctions(deferredValues, processor, pathKey); err != nil {
 			return err

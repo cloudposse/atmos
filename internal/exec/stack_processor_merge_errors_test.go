@@ -214,7 +214,7 @@ func TestMergeComponentConfigurations_SectionMergeErrors(t *testing.T) {
 			wantErr: errUtils.ErrMergeKeyCollision,
 		},
 		{
-			name: "auth (second, Terraform-specific pass)",
+			name: "auth (atmos.yaml global layer)",
 			mutate: func(opts *ComponentProcessorOptions, res *ComponentProcessorResult) {
 				opts.AtmosGlobalAuthMap = collidingSection()
 			},

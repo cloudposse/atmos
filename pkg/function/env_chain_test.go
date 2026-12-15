@@ -94,3 +94,39 @@ func TestResolveEnvChainKeepsEvaluatorErrorForMalformedExpression(t *testing.T) 
 	require.ErrorIs(t, err, errMalformed)
 	assert.Equal(t, 1, calls)
 }
+
+// TestResolveEnvChainAdmitsEveryNestedReference proves the admission callback runs for each nested link,
+// receives the value that holds the reference, and stops the chain before the denied link is evaluated.
+func TestResolveEnvChainAdmitsEveryNestedReference(t *testing.T) {
+	values := map[string]string{
+		"FIRST":  envSource("!env", "SECOND"),
+		"SECOND": envSource("!env", "THIRD"),
+		"THIRD":  "end",
+	}
+	errDenied := errors.New("denied")
+
+	var admitted []string
+	got, err := ResolveEnvChain("!env FIRST", fakeEnv(values), WithNestedAdmission(func(value, expression string) error {
+		admitted = append(admitted, expression)
+		assert.NotEmpty(t, value)
+		return nil
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "end", got)
+	assert.Equal(t, []string{"!env SECOND", "!env THIRD"}, admitted)
+
+	evaluated := 0
+	counting := func(expression string) (string, error) {
+		evaluated++
+		return fakeEnv(values)(expression)
+	}
+	got, err = ResolveEnvChain("!env FIRST", counting, WithNestedAdmission(func(_, expression string) error {
+		if expression == "!env THIRD" {
+			return errDenied
+		}
+		return nil
+	}))
+	require.ErrorIs(t, err, errDenied)
+	assert.Empty(t, got)
+	assert.Equal(t, 2, evaluated, "the denied reference is never evaluated")
+}

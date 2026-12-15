@@ -2034,7 +2034,7 @@ func TestProcessAuthConfig(t *testing.T) {
 				globalAuthConfig = map[string]any{}
 			}
 
-			result, _, err := processAuthConfig(atmosConfig, globalAuthConfig, tt.authConfig)
+			result, _, err := processAuthConfig(atmosConfig, globalAuthConfig, []map[string]any{tt.authConfig})
 
 			if tt.expectError {
 				require.Error(t, err)
@@ -2314,7 +2314,7 @@ func TestMergeComponentConfigurations_TestDeferredWriteBackError(t *testing.T) {
 }
 
 // TestProcessAuthConfig_DeferredWriteBackError verifies that processAuthConfig's own nil-processor
-// ApplyDeferredMerges write-back (the second, Terraform-specific auth-merge pass) surfaces a real
+// ApplyDeferredMerges write-back (the auth merge) surfaces a real
 // error rather than swallowing it, using the same nested-path-collides-with-a-scalar-override
 // technique as TestMergeComponentConfigurations_AuthDeferredWriteBackError.
 func TestProcessAuthConfig_DeferredWriteBackError(t *testing.T) {
@@ -2325,7 +2325,7 @@ func TestProcessAuthConfig_DeferredWriteBackError(t *testing.T) {
 	}
 	authConfig := map[string]any{"nested": "concrete-scalar"}
 
-	_, _, err := processAuthConfig(atmosCfg, globalAuthConfig, authConfig)
+	_, _, err := processAuthConfig(atmosCfg, globalAuthConfig, []map[string]any{authConfig})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrInvalidAuthConfig)
 	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)

@@ -82,3 +82,66 @@ func TestMergeComponentConfigurations_NoGlobalAuth(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, result.ComponentAuth, comp[cfg.AuthSectionName])
 }
+
+// TestMergeComponentConfigurations_GlobalAuthIdentitySpellings verifies that identity names are matched
+// case-insensitively against the atmos.yaml auth section, so the component's entry overrides the global one
+// instead of being merged next to it.
+func TestMergeComponentConfigurations_GlobalAuthIdentitySpellings(t *testing.T) {
+	atmosCfg := &schema.AtmosConfiguration{}
+	opts := ComponentProcessorOptions{
+		ComponentType: cfg.HelmComponentType,
+		Component:     "app",
+		AtmosConfig:   atmosCfg,
+		AtmosGlobalAuthMap: map[string]any{
+			"identities": map[string]any{
+				"admin": map[string]any{"kind": "aws/assume-role", "principal": map[string]any{"assume_role": "global-role"}},
+			},
+		},
+	}
+	result := minimalComponentResult()
+	result.ComponentAuth = map[string]any{
+		"identities": map[string]any{
+			"ADMIN": map[string]any{"principal": map[string]any{"assume_role": "component-role"}},
+		},
+	}
+
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, result)
+	require.NoError(t, err)
+
+	identities := comp[cfg.AuthSectionName].(map[string]any)["identities"].(map[string]any)
+	require.Len(t, identities, 1, "one identity, not one per spelling")
+	admin, ok := identities["admin"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "aws/assume-role", admin["kind"], "the global fields are kept")
+	assert.Equal(t, map[string]any{"assume_role": "component-role"}, admin["principal"], "the component value wins")
+}
+
+// TestMergeComponentConfigurations_GlobalAuthKeepsDeferredContributions verifies that a YAML function in the
+// component's auth and an inherited concrete map are both kept for the function-evaluation stage, instead of
+// the context being rebuilt from the unresolved function string alone.
+func TestMergeComponentConfigurations_GlobalAuthKeepsDeferredContributions(t *testing.T) {
+	atmosCfg := &schema.AtmosConfiguration{}
+	opts := ComponentProcessorOptions{
+		ComponentType: cfg.HelmComponentType,
+		Component:     "app",
+		AtmosConfig:   atmosCfg,
+		GlobalAuth: map[string]any{
+			"providers": map[string]any{"sso": map[string]any{"kind": "aws/iam-identity-center", "region": "us-east-1"}},
+		},
+	}
+	result := minimalComponentResult()
+	result.ComponentAuth = map[string]any{
+		"providers": map[string]any{"sso": taggedFunctionForTest(`!exec printf '%s' '{"region":"us-west-2"}'`)},
+	}
+
+	_, deferredContexts, err := mergeComponentConfigurations(atmosCfg, &opts, result)
+	require.NoError(t, err)
+
+	authCtx := deferredContexts[cfg.AuthSectionName]
+	require.NotNil(t, authCtx)
+	var contributions int
+	for _, values := range authCtx.GetDeferredValues() {
+		contributions += len(values)
+	}
+	assert.Greater(t, contributions, 1, "the concrete map and the function are both retained")
+}

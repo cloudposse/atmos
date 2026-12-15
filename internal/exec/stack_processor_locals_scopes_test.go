@@ -31,6 +31,7 @@ templates:
 const scopedLocalsStack = `locals:
   namespace: acme
   environment: dev
+  tier: root
   name_prefix: "{{ .locals.namespace }}-{{ .locals.environment }}"
 vars:
   stage: dev
@@ -38,6 +39,7 @@ terraform:
   locals:
     backend_bucket: "{{ .locals.namespace }}-tfstate"
     shared: from-terraform
+    tier: section
   vars:
     section_bucket: "{{ .locals.backend_bucket }}"
 helmfile:
@@ -60,6 +62,12 @@ components:
         name: "{{ .locals.name_prefix }}"
         shared: "{{ .locals.shared }}"
         mixed: "{{ .locals.name_prefix }}-{{ .locals.backend_bucket }}-{{ .atmos_component }}"
+    mixscope:
+      vars:
+        tier_stage: "{{ .locals.tier }}-{{ .vars.stage }}"
+        payload:
+          locals:
+            label: "{{ .locals.name_prefix }}-{{ .atmos_component }}"
   helmfile:
     echo:
       vars:
@@ -171,16 +179,35 @@ func TestScopedLocals_DescribeComponent(t *testing.T) {
 	}
 }
 
+// TestScopedLocals_MixedExpressionsKeepScopedLocals verifies an expression that references both a
+// scoped local and another field sees the scoped local, and a nested payload key named locals does not
+// hide a deferred reference to the root and section locals.
+func TestScopedLocals_MixedExpressionsKeepScopedLocals(t *testing.T) {
+	isolateUserDirs(t)
+	t.Chdir(writeScopedLocalsProject(t, ""))
+
+	vars := describeScopedLocalsVars(t, "mixscope")
+
+	// The terraform section local overrides the root local; the root var is rendered alongside it.
+	assert.Equal(t, "section-dev", vars["tier_stage"])
+	payload, ok := vars["payload"].(map[string]any)
+	require.True(t, ok)
+	nested, ok := payload["locals"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "acme-dev-mixscope", nested["label"])
+}
+
 func TestHasDeferredLocalsReference(t *testing.T) {
 	in := &manifestLocalsInput{delims: delimiters.Default()}
 	tests := []struct {
 		name  string
-		value any
+		value map[string]any
 		want  bool
 	}{
 		{name: "a template that still references locals", value: map[string]any{"vars": map[string]any{"a": "{{ .locals.x }}-{{ .atmos_component }}"}}, want: true},
 		{name: "a reference inside a list", value: map[string]any{"vars": []any{"plain", "{{ .locals.x }}-{{ .vars.y }}"}}, want: true},
 		{name: "references only in the locals section", value: map[string]any{"locals": map[string]any{"a": "{{ .locals.x }}"}}},
+		{name: "a payload key named locals is inspected", value: map[string]any{"vars": map[string]any{"payload": map[string]any{"locals": map[string]any{"label": "{{ .locals.x }}-{{ .atmos_component }}"}}}}, want: true},
 		{name: "templates without locals", value: map[string]any{"vars": map[string]any{"a": "{{ .atmos_component }}"}}},
 		{name: "text without template delimiters", value: map[string]any{"vars": map[string]any{"a": "see .locals.x", "n": 1}}},
 	}
@@ -218,7 +245,16 @@ func TestRenderLocalsString(t *testing.T) {
 		"locals": map[string]any{"name": "acme", "list": []any{"a", "b"}},
 		"vars":   map[string]any{"stage": "dev"},
 	}
-	in := &manifestLocalsInput{relativeFilePath: "deploy/dev.yaml", filePath: "deploy/dev.yaml", delims: delimiters.Default()}
+	// The file-wide context holds the root-level locals, which the scoped locals override.
+	rootContext := map[string]any{
+		"locals": map[string]any{"name": "root", "list": []any{"a", "b"}},
+		"vars":   map[string]any{"stage": "dev"},
+	}
+	// A file-wide context with the same locals as the scoped context has nothing to preserve.
+	sameContext := map[string]any{"locals": context["locals"], "vars": context["vars"]}
+	in := &manifestLocalsInput{relativeFilePath: "deploy/dev.yaml", filePath: "deploy/dev.yaml", delims: delimiters.Default(), context: rootContext}
+	sameIn := &manifestLocalsInput{relativeFilePath: "deploy/dev.yaml", filePath: "deploy/dev.yaml", delims: delimiters.Default(), context: sameContext}
+	custom := delimiters.Delimiters{Left: "[[", Right: "]]"}
 
 	tests := []struct {
 		name  string
@@ -231,14 +267,30 @@ func TestRenderLocalsString(t *testing.T) {
 		{name: "missing plain locals reference stays", value: "{{ .locals.missing }}", in: in, want: "{{ .locals.missing }}"},
 		{name: "plain reference outside locals stays", value: "{{ .vars.stage }}", in: in, want: "{{ .vars.stage }}"},
 		{name: "locals-only template renders", value: "{{ .locals.name }}-x", in: in, want: "acme-x"},
-		{name: "mixed template stays", value: "{{ .locals.name }}-{{ .vars.stage }}", in: in, want: "{{ .locals.name }}-{{ .vars.stage }}"},
+		{name: "mixed template with a scoped local renders", value: "{{ .locals.name }}-{{ .vars.stage }}", in: in, want: "acme-dev"},
+		{name: "template function over a scoped local renders", value: `{{ printf "%s-%s" .locals.name .vars.stage }}`, in: in, want: "acme-dev"},
+		{name: "mixed template with unchanged locals stays", value: "{{ .locals.name }}-{{ .vars.stage }}", in: sameIn, want: "{{ .locals.name }}-{{ .vars.stage }}"},
+		{name: "mixed template with a component field stays", value: "{{ .locals.name }}-{{ .atmos_component }}", in: in, want: "{{ .locals.name }}-{{ .atmos_component }}"},
 		{name: "template without fields stays", value: `{{ "x" }}`, in: in, want: `{{ "x" }}`},
+		{name: "invalid template stays", value: "{{ .locals.name }", in: in, want: "{{ .locals.name }"},
 		{name: "failed render stays", value: "{{ .locals.missing }}-x", in: in, want: "{{ .locals.missing }}-x"},
 		{
-			name:  "custom delimiters render plain references only",
-			value: "[[ .locals.name ]]-x",
-			in:    &manifestLocalsInput{relativeFilePath: "deploy/dev.yaml", delims: delimiters.Delimiters{Left: "[[", Right: "]]"}},
-			want:  "[[ .locals.name ]]-x",
+			name:  "custom delimiters render a compound expression with a scoped local",
+			value: "[[ .locals.name ]]-[[ .vars.stage ]]",
+			in:    &manifestLocalsInput{relativeFilePath: "deploy/dev.yaml", delims: custom, context: rootContext},
+			want:  "acme-dev",
+		},
+		{
+			name:  "custom delimiters leave unchanged locals alone",
+			value: "[[ .locals.name ]]-[[ .vars.stage ]]",
+			in:    &manifestLocalsInput{relativeFilePath: "deploy/dev.yaml", delims: custom, context: sameContext},
+			want:  "[[ .locals.name ]]-[[ .vars.stage ]]",
+		},
+		{
+			name:  "custom delimiters without locals stay",
+			value: "[[ .vars.stage ]]",
+			in:    &manifestLocalsInput{relativeFilePath: "deploy/dev.yaml", delims: custom, context: rootContext},
+			want:  "[[ .vars.stage ]]",
 		},
 	}
 	for _, tc := range tests {
