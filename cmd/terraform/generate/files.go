@@ -34,7 +34,7 @@ The generate section in stack configuration supports:
 - Map values: serialized based on file extension (.json, .yaml, .hcl, .tf)
 - String values: written as literal templates with Go template support`,
 	Args:               cobra.MaximumNArgs(1),
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Use Viper to respect precedence (flag > env > config > default).
 		v := viper.GetViper()

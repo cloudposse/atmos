@@ -26,7 +26,7 @@ var authValidateCmd = &cobra.Command{
 		"With --stack, validate each concrete component’s merged authentication configuration without authenticating or evaluating dynamic stack expressions.",
 	Args: cobra.NoArgs,
 
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE:               executeAuthValidateCommand,
 }
 

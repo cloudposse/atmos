@@ -341,3 +341,42 @@ func TestNoOptDefValPreprocessor_WithCommandNames(t *testing.T) {
 		assert.Equal(t, []string{"--pager=terraform"}, NewNoOptDefValPreprocessor(flags, WithCommandMatcher(nil)).Preprocess([]string{"--pager", "terraform"}))
 	})
 }
+
+func TestNoOptDefValPreprocessor_WithCommandValueMatcher(t *testing.T) {
+	t.Parallel()
+
+	commands := map[string]bool{"ci": true, "terraform": true, "help": true}
+	// The matcher treats "ci" as a value only when the next token is another command it cannot take.
+	commandIsValue := func(candidate, next string) bool { return candidate == "ci" && commands[next] }
+	flags := []FlagInfo{&mockFlag{name: "profile", noOptDefVal: "__SELECT__"}}
+	p := NewNoOptDefValPreprocessor(flags,
+		WithCommandMatcher(func(s string) bool { return commands[s] }),
+		WithCommandValueMatcher(commandIsValue))
+
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{name: "command-named value before another command folds", args: []string{"--profile", "ci", "terraform", "plan"}, want: []string{"--profile=ci", "terraform", "plan"}},
+		{name: "command-named value before the same command folds", args: []string{"--profile", "ci", "ci", "status"}, want: []string{"--profile=ci", "ci", "status"}},
+		{name: "command followed by its own argument is kept", args: []string{"--profile", "ci", "status"}, want: []string{"--profile", "ci", "status"}},
+		{name: "command followed by a flag is kept", args: []string{"--profile", "ci", "--stack", "dev"}, want: []string{"--profile", "ci", "--stack", "dev"}},
+		{name: "command at the end is kept", args: []string{"--profile", "ci"}, want: []string{"--profile", "ci"}},
+		{name: "matcher rejection keeps the command", args: []string{"--profile", "help", "terraform"}, want: []string{"--profile", "help", "terraform"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, p.Preprocess(tt.args))
+		})
+	}
+
+	t.Run("a nil value matcher is ignored", func(t *testing.T) {
+		t.Parallel()
+		got := NewNoOptDefValPreprocessor(flags,
+			WithCommandMatcher(func(s string) bool { return commands[s] }),
+			WithCommandValueMatcher(nil)).Preprocess([]string{"--profile", "ci", "terraform"})
+		assert.Equal(t, []string{"--profile", "ci", "terraform"}, got)
+	})
+}

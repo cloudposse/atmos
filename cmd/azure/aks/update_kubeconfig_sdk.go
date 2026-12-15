@@ -9,6 +9,7 @@ import (
 	azureCloud "github.com/cloudposse/atmos/pkg/auth/cloud/azure"
 	"github.com/cloudposse/atmos/pkg/auth/cloud/kube"
 	"github.com/cloudposse/atmos/pkg/auth/credentials"
+	"github.com/cloudposse/atmos/pkg/auth/integrations"
 	"github.com/cloudposse/atmos/pkg/auth/realm"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/auth/validation"
@@ -50,6 +51,12 @@ func executeAKSUpdateKubeconfigViaIntegration(integrationName, kubeconfigPath, a
 	mgr, err := newAuthManager(&atmosConfig.Auth, credStore, validator, authStackInfo, atmosConfig.CliConfigPath)
 	if err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrFailedToInitializeAuthManager, err)
+	}
+
+	// Only azure/aks integrations write a kubeconfig; refuse any other kind (an
+	// azure/acr login, for example) instead of running it.
+	if _, err := integrations.RequireKind(atmosConfig.Auth.Integrations, integrationName, integrations.KindAzureAKS); err != nil {
+		return err
 	}
 
 	// Execute the integration (handles authentication, AKS describe, kubeconfig write).

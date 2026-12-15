@@ -4,13 +4,13 @@
 
 This document defines the authentication realm architecture for Atmos. A realm provides complete credential isolation between different repositories, customers, or environments that may use identical identity and provider names.
 
-**Status:** ✅ **Implemented** - Realm isolation is opt-in by design.
+**Status:** ✅ **Implemented** - Every auth config has a realm: the configured one, or one derived from the `atmos.yaml` location.
 
 **Key Problem:** Credentials are cached globally using only identity and provider names, causing collisions when engineers work with multiple customer repositories that use the same naming conventions.
 
-**Solution:** Introduce realms as the top-level isolation boundary for all credential storage. Realms are explicitly configured via `auth.realm` in `atmos.yaml` or `ATMOS_AUTH_REALM` environment variable.
+**Solution:** Introduce realms as the top-level isolation boundary for all credential storage. A realm is configured via `auth.realm` in `atmos.yaml` or the `ATMOS_AUTH_REALM` environment variable; without either, Atmos derives one from the path of the directory that holds `atmos.yaml`.
 
-**Design Decision:** Realm isolation is **opt-in** rather than automatic. When auth is configured, an explicit realm value is required — this ensures users consciously choose their isolation boundary rather than relying on path-derived hashes that break when directories are moved or renamed. See [GitHub issue #2071](https://github.com/cloudposse/atmos/issues/2071) for rationale.
+**Design Decision:** Isolation is **automatic**, and an explicit realm is the stable option. Without `auth.realm` or `ATMOS_AUTH_REALM`, `pkg/config` stores a realm derived from the `atmos.yaml` path (a 16-character hex hash), so repositories and worktrees never share cached credentials by accident. A derived realm changes when the directory is moved or renamed, which is why an explicit realm is recommended for a stable, portable name (see [GitHub issue #2071](https://github.com/cloudposse/atmos/issues/2071) for that trade-off). Atmos records how the realm was resolved in `AuthConfig.RealmSource`, and names that should only change for an explicit realm (kubeconfig users and contexts, `describe component` output) ignore a derived one.
 
 **Implementation Scope:**
 - **AWS:** ✅ Implemented — realm is used for file path isolation and keyring key prefixing
@@ -35,14 +35,14 @@ An authentication realm defines a complete, isolated authentication universe in 
 
 ### Default Behavior
 
-Realm isolation is **opt-in**. When auth is configured (providers and/or identities exist in `atmos.yaml`), an explicit realm value is required via either `ATMOS_AUTH_REALM` environment variable or `auth.realm` in `atmos.yaml`. If neither is set, `NewAuthManager` returns `ErrEmptyRealm` and the auth operation fails with a clear error message.
+When neither `ATMOS_AUTH_REALM` nor `auth.realm` is set, `pkg/config` (`setAuthRealm` in `pkg/config/auth_realm.go`) fills `auth.realm` with a realm derived from the CLI config path: the first 8 bytes of the SHA-256 of the cleaned, lower-cased, slash-separated `CliConfigPath` (the directory that holds `atmos.yaml` under conventional discovery; with several explicit config sources, the full joined value such as `/a;/b;`), as 16 lowercase hex characters. When `CliConfigPath` is empty (no configuration path is available) the realm is `default`; a custom file selected with `--config` still produces a path hash, even when no file named `atmos.yaml` exists. `AuthConfig.RealmSource` records `config-path` or `default` for these, and `env` or `config` for an explicit realm.
 
-This opt-in design ensures:
+This design ensures:
 
-- **Explicit isolation boundaries** - Users consciously choose their realm name
-- **Portable across machines** - Named realms like `customer-acme` work the same everywhere
+- **Isolation by default** - Two repositories (or worktrees) with the same identity and provider names do not share cached credentials, unless their config paths normalize to the same value (for example `/work/Acme` and `/work/acme` on a case-sensitive filesystem, or identical relative `--config` values such as `atmos.yaml`, which are not made absolute before hashing); give such repositories distinct explicit realms or use absolute `--config` paths. AWS SSO tokens are an exception: providers with the same start URL and region share one token cache, so a second repository can reuse the token without a new device login even when the realms differ
+- **Explicit realms stay portable** - Named realms like `customer-acme` work the same on every machine and checkout
 - **CI/CD friendly** - `ATMOS_AUTH_REALM` can be set per pipeline/job
-- **No surprises from path changes** - Moving a directory doesn't invalidate credentials
+- **Path changes are visible** - Moving a directory changes a derived realm, so cached credentials must be re-created with `atmos auth login`; configure an explicit realm to avoid that
 
 ### Precedence Order
 
@@ -50,7 +50,8 @@ This opt-in design ensures:
 |----------|--------|---------|----------|
 | 1 (highest) | `ATMOS_AUTH_REALM` env var | `customer-acme` | CI/CD pipelines, testing |
 | 2 | `auth.realm` in `atmos.yaml` | `customer-acme` | Explicit, portable across machines |
-| 3 (default) | Empty (error) | — | Fails with `ErrEmptyRealm` when auth is configured |
+| 3 (default) | Hash of the `atmos.yaml` directory path | `0123456789abcdef` | Automatic per-repository isolation |
+| 4 | `default` | `default` | `CliConfigPath` is empty (no configuration path available) |
 
 ### Realm Value Requirements
 
@@ -179,10 +180,15 @@ AWS_CONFIG_FILE=~/.config/atmos/customer-a/aws/aws-sso/config
 ## Data Flow Architecture
 
 ```
+pkg/config setAuthRealm (config load)
+│   ATMOS_AUTH_REALM > auth.realm > hash(atmos.yaml dir) > "default"
+│   → AuthConfig.Realm + AuthConfig.RealmSource
+│
+▼
 realm.GetRealm(config.Realm, cliConfigPath)
 │   1. Check ATMOS_AUTH_REALM env var
-│   2. Check config.Realm from atmos.yaml
-│   3. Default: empty → ErrEmptyRealm (realm is required)
+│   2. Use config.Realm (configured or derived; RealmSource tells them apart)
+│   3. Empty only for an auth config that bypassed pkg/config
 │
 ▼
 manager.realm (stored in auth manager)
@@ -228,9 +234,9 @@ type RealmInfo struct {
 }
 
 // GetRealm computes the realm with proper precedence.
-// Returns empty realm with SourceAuto when no explicit realm is configured.
-// NewAuthManager rejects empty realms — explicit configuration is required.
-// Returns error if explicit realm value contains invalid characters.
+// configRealm is normally the realm pkg/config resolved (configured or derived),
+// so an empty realm with SourceAuto only occurs for configs that bypassed pkg/config.
+// Returns error if the realm value contains invalid characters.
 func GetRealm(configRealm, cliConfigPath string) (RealmInfo, error)
 
 // Validate checks that a realm value contains only allowed characters.
@@ -355,10 +361,8 @@ func NewAuthManager(
     if err != nil {
         return nil, fmt.Errorf("failed to compute auth realm: %w", err)
     }
-    // Empty realm is rejected — explicit configuration is required.
-    if realmInfo.Value == "" {
-        return nil, fmt.Errorf("%w: realm computation produced an empty value", ErrEmptyRealm)
-    }
+    // An empty realm (an auth config that bypassed pkg/config) keeps the legacy
+    // credential layout without a realm directory.
     // Realm is propagated to all providers and identities via SetRealm().
     // ...
 }
@@ -402,7 +406,8 @@ func TerraformPreHook(atmosConfig *schema.AtmosConfiguration, stackInfo *schema.
 | `pkg/auth/cloud/aws/files.go` | Realm stored on struct, used in path construction | ✅ Implemented |
 | `pkg/auth/cloud/aws/setup.go` | Pass realm to file operations | ✅ Implemented |
 | `pkg/auth/cloud/azure/files.go` | Realm as top-level directory in paths | 🚧 Future (Azure auth not yet implemented) |
-| `pkg/auth/manager.go` | Store realm, enforce non-empty, propagate via `SetRealm` | ✅ Implemented |
+| `pkg/config/auth_realm.go` | Resolve the realm (env, config, path hash, `default`) and `RealmSource` at config load | ✅ Implemented |
+| `pkg/auth/manager.go` | Store realm, propagate via `SetRealm` | ✅ Implemented |
 | `pkg/auth/manager_chain.go` | Realm in credential lookups | ✅ Implemented |
 | `pkg/auth/identities/aws/user.go` | Realm through PostAuthenticate | ✅ Implemented |
 | `pkg/auth/identities/aws/assume_role.go` | Realm through PostAuthenticate | ✅ Implemented |
@@ -528,7 +533,7 @@ atmos auth login
 
 ### Unit Tests
 
-1. Realm computation with env var, config, and empty default
+1. Realm computation with env var, config, path-derived default, and `default` without an `atmos.yaml`
 2. Validation of realm values (valid and invalid cases)
 3. Error messages for invalid realm values
 4. Path generation with realm
@@ -568,3 +573,4 @@ func TestCredentialRealmIsolation(t *testing.T) {
 | 2026-01-28 | 1.0 | Initial auth realm architecture PRD |
 | 2026-02-19 | 1.1 | Updated to reflect implemented opt-in design: realm is required when auth is configured (no auto-hash default), underscore keyring separator for Windows compatibility, realm stored on AWSFileManager struct. Updated status from Proposed to Implemented. |
 | 2026-11-22 | 1.2 | Realm-scoped keyring keys use `__` between realm and identity (#3720). Unambiguous previous-layout entries are migrated to the new key on read. Ambiguous previous-layout entries holding `aws/user` long-lived keys are adopted only after the user confirms interactively. Cached chain steps carry a configuration digest and are reused only when it matches. |
+| 2026-12-13 | 1.3 | Documented the implemented default: without `auth.realm` or `ATMOS_AUTH_REALM`, the realm is derived from the `atmos.yaml` directory path (`default` without an `atmos.yaml`), and `RealmSource` separates it from an explicit realm. Replaced the outdated opt-in/`ErrEmptyRealm` description. |

@@ -37,11 +37,11 @@ func executeEKSUpdateKubeconfigViaIntegrationDryRun(integrationName, kubeconfigP
 // aws/eks integration. Non-empty kubeconfigPath and alias override the
 // integration's configured values, as they do when it is executed.
 func eksDryRunRequestForIntegration(configured map[string]schema.Integration, name, kubeconfigPath, alias string) (*eksDirectRequest, error) {
-	integration, ok := configured[name]
-	if !ok {
-		return nil, fmt.Errorf(errUtils.ErrWrapWithNameFormat, errUtils.ErrIntegrationNotFound, name)
+	integration, err := integrations.RequireKind(configured, name, integrations.KindAWSEKS)
+	if err != nil {
+		return nil, err
 	}
-	if err := validateEKSIntegration(name, &integration); err != nil {
+	if err := validateEKSIntegration(name, integration); err != nil {
 		return nil, err
 	}
 
@@ -65,12 +65,10 @@ func eksDryRunRequestForIntegration(configured map[string]schema.Integration, na
 	return req, nil
 }
 
-// validateEKSIntegration checks that the named integration is an aws/eks
-// integration with the identity and cluster settings a dry run needs.
+// validateEKSIntegration checks that the named aws/eks integration has the
+// identity and cluster settings a dry run needs.
 func validateEKSIntegration(name string, integration *schema.Integration) error {
 	switch {
-	case integration.Kind != integrations.KindAWSEKS:
-		return fmt.Errorf("%w: integration '%s' is %q, not %s", errUtils.ErrIntegrationFailed, name, integration.Kind, integrations.KindAWSEKS)
 	case integration.Via == nil || integration.Via.Identity == "":
 		return fmt.Errorf("%w: integration '%s' has no identity configured", errUtils.ErrIntegrationFailed, name)
 	case integration.Spec == nil || integration.Spec.Cluster == nil ||
