@@ -59,6 +59,10 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
   `terraform generate varfile` and to the deprecated `terraform varfile` and `terraform write varfile`.
 - `cmd/terraform/generate/varfile.go`: a path-style component argument is resolved with the same resolver
   as plan and apply (`shared.ResolveComponentPath`) before generation.
+- `pkg/component/resolver.go`: a component key that equals the folder name no longer matches when its
+  `component` or `metadata.component` points to a different folder (`./vpc` and `vpc/` count as `vpc`).
+  A declared folder that is still an unrendered template is kept as a match; it is recognized by the
+  component's own `settings.templates.settings.delimiters`, else the project's `templates.settings.delimiters`.
 - `internal/exec/describe_stacks_workspace.go`, `internal/exec/describe_stacks_component_processor.go`:
   `describe stacks` sets the component identity on the workspace context, so derived components report
   the workspace plan and apply select (including `terraform_workspace_pattern` component tokens).
@@ -83,6 +87,9 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
 - `pkg/terraform/clean/deleter_errors_test.go`: a simulated deletion failure is returned (from a collected
   file and from `TF_DATA_DIR`) while other files are still deleted; an already-removed path and a symbolic link
   do not fail the clean; a successful clean returns nil. The existing deleter tests now assert no error.
+- `TestFindComponentMatches_TemplatedFolderKeepsDirectKeyMatch` and
+  `TestFindComponentMatchesWithDelims_CustomDelimiters`: templated folders match with the default, project and
+  component-level delimiters; `{{ }}` under a custom pair and a plain differing folder are rejected.
 - Negative-path tests: plain component names are not path-resolved, a path outside the component folders
   fails without writing, non-derived components keep the stack-name workspace, explicit
   `metadata.terraform_workspace` still wins, invalid `overrides.provision`/`overrides.flags` values are rejected.

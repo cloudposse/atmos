@@ -1209,3 +1209,56 @@ func TestFindComponentMatches_TemplatedFolderKeepsDirectKeyMatch(t *testing.T) {
 		})
 	}
 }
+
+// TestFindComponentMatchesWithDelims_CustomDelimiters verifies that the unrendered-template check
+// honors the configured template delimiters, including a component-level override, and that a
+// plain differing folder is still rejected.
+func TestFindComponentMatchesWithDelims_CustomDelimiters(t *testing.T) {
+	componentDelims := map[string]any{
+		"templates": map[string]any{"settings": map[string]any{"delimiters": []any{"<<", ">>"}}},
+	}
+	tests := []struct {
+		name   string
+		left   string
+		config map[string]any
+		want   []string
+	}{
+		{
+			name:   "project delimiters in metadata.component",
+			left:   "[[",
+			config: map[string]any{"metadata": map[string]any{"component": "[[ .vars.folder ]]"}},
+			want:   []string{"vpc"},
+		},
+		{
+			name:   "project delimiters in component",
+			left:   "[[",
+			config: map[string]any{"component": "[[ .vars.folder ]]"},
+			want:   []string{"vpc"},
+		},
+		{
+			name:   "component-level delimiters override the project pair",
+			left:   "[[",
+			config: map[string]any{"settings": componentDelims, "component": "<< .vars.folder >>"},
+			want:   []string{"vpc"},
+		},
+		{
+			name:   "default braces are a plain folder under custom delimiters",
+			left:   "[[",
+			config: map[string]any{"component": "{{ .vars.folder }}"},
+			want:   nil,
+		},
+		{
+			name:   "different plain folder is rejected under custom delimiters",
+			left:   "[[",
+			config: map[string]any{"metadata": map[string]any{"component": "other"}},
+			want:   nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findComponentMatchesWithDelims(map[string]any{"vpc": tt.config}, "vpc", tt.left)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}

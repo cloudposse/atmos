@@ -15,6 +15,7 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/tags"
 	"github.com/cloudposse/atmos/pkg/terminal"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
@@ -326,6 +327,16 @@ func findComponentMatches(
 	typeComponentsMap map[string]any,
 	componentName string,
 ) []string {
+	return findComponentMatchesWithDelims(typeComponentsMap, componentName, "")
+}
+
+// findComponentMatchesWithDelims is findComponentMatches with the project's left template delimiter
+// (empty selects the default "{{"), used to recognize component folders that are unrendered templates.
+func findComponentMatchesWithDelims(
+	typeComponentsMap map[string]any,
+	componentName string,
+	projectLeftDelim string,
+) []string {
 	var matches []string
 
 	// Iterate through all components to find matches.
@@ -339,7 +350,7 @@ func findComponentMatches(
 		// Check for direct key match first. A key whose configuration points to a different
 		// component folder does not use the requested folder, even though its name equals the path.
 		if stackKey == componentName {
-			if !configIsMap || targetsFolder(componentConfigMap, componentName) {
+			if !configIsMap || targetsFolder(componentConfigMap, componentName, projectLeftDelim) {
 				matches = append(matches, stackKey)
 			}
 			continue
@@ -372,24 +383,47 @@ func findComponentMatches(
 
 // targetsFolder reports whether a component configuration uses the given component folder. A component
 // that declares neither `component` nor `metadata.component` uses the folder named by its own key.
-func targetsFolder(componentConfig map[string]any, folder string) bool {
+func targetsFolder(componentConfig map[string]any, folder string, projectLeftDelim string) bool {
+	leftDelim := componentLeftDelim(componentConfig, projectLeftDelim)
 	if comp, ok := componentConfig[ComponentKey].(string); ok && comp != "" {
-		return sameFolder(comp, folder)
+		return sameFolder(comp, folder, leftDelim)
 	}
 	if metadata, ok := componentConfig["metadata"].(map[string]any); ok {
 		if metaComp, ok := metadata[ComponentKey].(string); ok && metaComp != "" {
-			return sameFolder(metaComp, folder)
+			return sameFolder(metaComp, folder, leftDelim)
 		}
 	}
 	return true
 }
 
+// componentLeftDelim returns the left template delimiter that applies to a component: its own
+// settings.templates.settings.delimiters when set, otherwise the project's pair, otherwise "{{".
+func componentLeftDelim(componentConfig map[string]any, projectLeftDelim string) string {
+	if settings, ok := componentConfig["settings"].(map[string]any); ok {
+		if templates, ok := settings["templates"].(map[string]any); ok {
+			if templateSettings, ok := templates["settings"].(map[string]any); ok {
+				if configured, ok := templateSettings["delimiters"].([]any); ok && len(configured) == 2 {
+					left, leftOK := configured[0].(string)
+					right, rightOK := configured[1].(string)
+					if leftOK && rightOK && left != "" && right != "" {
+						return left
+					}
+				}
+			}
+		}
+	}
+	if projectLeftDelim != "" {
+		return projectLeftDelim
+	}
+	return tags.DefaultLeftDelim
+}
+
 // sameFolder reports whether two declared component folders name the same directory. Forms such as
 // "./vpc" and "vpc/" are normalized the same way component path resolution normalizes them.
-// A declared folder that is still an unrendered template cannot be compared, so it is treated as a
-// match and the effective folder is verified after rendering.
-func sameFolder(a, b string) bool {
-	if strings.Contains(a, "{{") {
+// A declared folder that is still an unrendered template (it contains leftDelim) cannot be compared,
+// so it is treated as a match and the effective folder is verified after rendering.
+func sameFolder(a, b, leftDelim string) bool {
+	if strings.Contains(a, leftDelim) {
 		return true
 	}
 	return filepath.Clean(a) == filepath.Clean(b)
@@ -574,8 +608,13 @@ func (r *Resolver) validateComponentInStack(
 		return "", err
 	}
 
-	// Find all matching components.
-	matches := findComponentMatches(typeComponentsMap, componentName)
+	// Find all matching components. Folders that are unrendered templates are recognized by the
+	// configured template delimiters.
+	projectLeftDelim := ""
+	if atmosConfig != nil {
+		projectLeftDelim, _ = tags.TemplateDelims(atmosConfig.Templates.Settings.Delimiters)
+	}
+	matches := findComponentMatchesWithDelims(typeComponentsMap, componentName, projectLeftDelim)
 
 	// Handle match results (none, one, or multiple).
 	resolvedComponent, err := handleComponentMatches(matches, componentName, stack, componentType)
