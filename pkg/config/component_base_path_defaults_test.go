@@ -139,7 +139,10 @@ func TestMergeDefaultConfigKeepsEditionGatedBasePathsUnset(t *testing.T) {
 // no atmos.yaml still resolves a Helmfile base_path that the Helmfile config check accepts,
 // while Helm and Kubernetes keep resolving at the project root.
 func TestLoadConfigPinnedWithoutAtmosYamlRunsHelmfile(t *testing.T) {
-	dir := t.TempDir()
+	// Isolate home, XDG, git-root and env-var config discovery (and the Windows system directory),
+	// so no ambient atmos.yaml can set components.helmfile.base_path and mask the built-in default.
+	dir := isolateCandidateEnv(t)
+	t.Setenv(WindowsAppDataEnvVar, filepath.Join(dir, "appdata"))
 	t.Chdir(dir)
 	t.Setenv("ATMOS_EDITION", "2026-12-13")
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", filepath.Join(dir, "missing"))
