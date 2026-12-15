@@ -3,6 +3,8 @@ def main():
         return
     response = steps.http(
         url = "http://local-backstage-git:3000/api/v1/repos/atmos/deployments/actions/runners/registration-token",
+        # Gitea 28.x only serves the registration token on POST; GET returns 404.
+        method = "POST",
         headers = {"Authorization": "Basic YXRtb3M6YXRtb3M="},
         expect = {"status": [200]}, output = "none",
     )
