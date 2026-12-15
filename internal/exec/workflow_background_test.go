@@ -157,7 +157,10 @@ func TestExecuteWorkflow_ReadinessGateCountsAgainstStepTimeout(t *testing.T) {
 		Steps: []schema.WorkflowStep{
 			svc,
 			{
-				Name: "build", Type: schema.TaskTypeShell, WorkingDirectory: tmpDir, Timeout: "300ms",
+				// The timeout leaves the service time to start and record its PID even under the race
+				// detector, so the teardown assertion below observes a process that actually ran. It
+				// stays far below the service's own one-minute lifetime and the 30-second bound.
+				Name: "build", Type: schema.TaskTypeShell, WorkingDirectory: tmpDir, Timeout: "5s",
 				Command:   fmt.Sprintf("echo built > '%s'", filepath.ToSlash(marker)),
 				Artifacts: &schema.Artifacts{Paths: []string{"build.txt"}},
 			},
