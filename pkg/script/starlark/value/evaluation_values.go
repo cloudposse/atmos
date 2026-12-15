@@ -3,10 +3,14 @@ package value
 import (
 	"fmt"
 	"math"
+	"math/big"
+	"strconv"
+	"strings"
 
 	"go.starlark.net/starlark"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/yaml/scalar"
 )
 
 // ItemErrors records the first failure hit while enumerating a mapping through Items, which
@@ -35,11 +39,63 @@ func configurationValue(raw any, sink *ItemErrors) (starlark.Value, error) {
 		return starlark.MakeInt64(value), nil
 	case uint64:
 		return starlark.MakeUint64(value), nil
+	case scalar.Number:
+		return preservedNumber(value)
 	case float64:
 		return starlark.Float(value), nil
 	default:
 		return configurationInputCollection(raw, sink)
 	}
+}
+
+const (
+	decimalBase          = 10
+	floatBits            = 64
+	floatSignificandBits = 53
+)
+
+// preservedNumber converts only the value read by the script. Keep the original
+// token in the configuration for JSON and HCL generation.
+func preservedNumber(number scalar.Number) (starlark.Value, error) {
+	text := string(number)
+	if _, err := number.MarshalJSON(); err != nil || text == "" {
+		return nil, fmt.Errorf("%w: invalid preserved number", errUtils.ErrStarlark)
+	}
+	if !strings.ContainsAny(text, ".eE") {
+		integer, _ := new(big.Int).SetString(text, decimalBase)
+		return starlark.MakeBigInt(integer), nil
+	}
+
+	return preservedDecimal(text)
+}
+
+func preservedDecimal(text string) (starlark.Value, error) {
+	// Check the float range before expanding an exponent into a rational.
+	f, err := strconv.ParseFloat(text, floatBits)
+	if err != nil {
+		return nil, fmt.Errorf("%w: preserved number exceeds the Starlark float range", errUtils.ErrStarlark)
+	}
+	if f == 0 {
+		significand, _, _ := strings.Cut(strings.ToLower(text), "e")
+		if strings.Trim(significand, "-0.") == "" {
+			return starlark.Float(f), nil
+		}
+		return nil, fmt.Errorf("%w: preserved number would lose precision in Starlark", errUtils.ErrStarlark)
+	}
+	exact, ok := new(big.Rat).SetString(text)
+	if ok {
+		// HCL may emit a large integer in scientific notation.
+		if exact.IsInt() && exact.Num().BitLen() > floatSignificandBits {
+			return starlark.MakeBigInt(exact.Num()), nil
+		}
+		// Compare decimal values, allowing insignificant trailing zeros and
+		// exponent spelling just as the producer allows ordinary float64 values.
+		roundTrip, _ := new(big.Rat).SetString(strconv.FormatFloat(f, 'g', -1, floatBits))
+		if exact.Cmp(roundTrip) == 0 {
+			return starlark.Float(f), nil
+		}
+	}
+	return nil, fmt.Errorf("%w: preserved number would lose precision in Starlark", errUtils.ErrStarlark)
 }
 
 func configurationInputCollection(raw any, sink *ItemErrors) (starlark.Value, error) {
@@ -89,6 +145,7 @@ func configurationNumber(value starlark.Value) (any, error) {
 		if n, ok := number.Uint64(); ok {
 			return n, nil
 		}
+		return nil, fmt.Errorf("%w: integer result exceeds the int64 and uint64 ranges", errUtils.ErrStarlark)
 	case starlark.Float:
 		if !math.IsInf(float64(number), 0) && !math.IsNaN(float64(number)) {
 			return float64(number), nil

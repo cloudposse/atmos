@@ -19,6 +19,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/yaml/scalar"
 )
 
 // filePermissions is the default permission mode for generated config files.
@@ -612,6 +613,13 @@ func toCtyValue(value any) (cty.Value, error) {
 		return cty.NumberIntVal(int64(v)), nil
 	case int64:
 		return cty.NumberIntVal(v), nil
+	case uint64:
+		return cty.NumberUIntVal(v), nil
+	case scalar.Number:
+		if !json.Valid([]byte(v)) {
+			return cty.NilVal, fmt.Errorf("%w: invalid number %q", errUtils.ErrInvalidConfig, v)
+		}
+		return cty.ParseNumberVal(string(v))
 	case float64:
 		return cty.NumberFloatVal(v), nil
 	case []any:

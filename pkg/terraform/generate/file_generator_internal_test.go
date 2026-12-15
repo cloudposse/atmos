@@ -11,6 +11,7 @@ import (
 	"github.com/zclconf/go-cty/cty"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/yaml/scalar"
 )
 
 // Test renderTemplate function.
@@ -1195,4 +1196,12 @@ func TestRenderArrayTemplates_NestedArrayError(t *testing.T) {
 
 	_, err := renderArrayTemplates(content, nil)
 	require.Error(t, err)
+}
+
+func TestSerializePreservedNumbersToHCL(t *testing.T) {
+	for _, text := range []string{"18446744073709551617", "0.12345678901234567890123456789"} {
+		data, err := serializeToHCL(map[string]any{"x": scalar.Number(text)})
+		require.NoError(t, err)
+		require.Equal(t, "x = "+text+"\n", string(data))
+	}
 }
