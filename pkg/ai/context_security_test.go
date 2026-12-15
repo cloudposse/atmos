@@ -26,6 +26,9 @@ const (
 	// PEM armor lines of a fake RSA key, split so secret scanners do not flag the test source.
 	testPEMBegin = "-----BEGIN " + "RSA PRIVATE KEY-----"
 	testPEMEnd   = "-----END " + "RSA PRIVATE KEY-----"
+	// PEM armor lines of a fake key with no algorithm prefix, split for the same reason.
+	testPEMBeginPlain = "-----BEGIN " + "PRIVATE KEY-----"
+	testPEMEndPlain   = "-----END " + "PRIVATE KEY-----"
 )
 
 // secretStackContent is a stack manifest that mixes secrets with ordinary settings.
@@ -148,7 +151,7 @@ func TestRedactSecrets(t *testing.T) {
 		},
 		{
 			name:        "complete private key block without algorithm prefix",
-			input:       "key: |\n  -----BEGIN PRIVATE KEY-----\n  MIIEvgIBADANBgkqhkiG9w0BAQEF\n  -----END PRIVATE KEY-----\nregion: us-east-2",
+			input:       "key: |\n  " + testPEMBeginPlain + "\n  MIIEvgIBADANBgkqhkiG9w0BAQEF\n  " + testPEMEndPlain + "\nregion: us-east-2",
 			contains:    []string{"-----BEGIN *** PRIVATE KEY-----", "-----END *** PRIVATE KEY-----", "region: us-east-2"},
 			notContains: []string{"MIIEvgIBADANBgkqhkiG9w0BAQEF"},
 		},
