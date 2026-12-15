@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/cache"
 	"github.com/cloudposse/atmos/pkg/duration"
 )
 
@@ -119,10 +118,6 @@ func TestSaveCacheCreatesDirectory(t *testing.T) {
 
 func TestConcurrentCacheAccess(t *testing.T) {
 	// Test concurrent reads and writes to the cache.
-	if runtime.GOOS == "windows" {
-		t.Skip("Skipping concurrent cache test on Windows: file locking is disabled")
-	}
-
 	testDir := t.TempDir()
 	cleanup := withTestXDGHome(t, testDir)
 	defer cleanup()
@@ -407,7 +402,7 @@ func TestWithCacheFileLockTimeout(t *testing.T) {
 	// Start two concurrent operations.
 	for i := 0; i < 2; i++ {
 		go func() {
-			lock := cache.NewFileLock(cacheFile)
+			lock := getCacheFileLock(cacheFile)
 			err := lock.WithLock(func() error {
 				// Simulate some work.
 				time.Sleep(10 * time.Millisecond)

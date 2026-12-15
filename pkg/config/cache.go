@@ -55,7 +55,7 @@ func GetCacheFilePath() (string, error) {
 
 // getCacheFileLock returns a FileLock for the cache file.
 func getCacheFileLock(cacheFile string) cache.FileLock {
-	return cache.NewFileLock(cacheFile)
+	return cache.NewNativeFileLock(cacheFile)
 }
 
 // LoadCache loads the cache configuration from the cache file.
@@ -99,8 +99,8 @@ func LoadCache() (CacheConfig, error) {
 		return cfg, nil
 	}
 
-	// On Windows, cache read errors are silently ignored because file locking
-	// is a no-op and corrupted cache files should not block normal operation.
+	// On Windows, cache read errors are silently ignored because corrupted
+	// cache files should not block normal operation.
 	if readErr != nil {
 		if runtime.GOOS == "windows" {
 			log.Trace("Cache read error ignored on Windows", "error", readErr, "file", cacheFile)
