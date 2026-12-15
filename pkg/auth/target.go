@@ -76,7 +76,7 @@ func ValidateTargetAuth(options *TargetAuthOptions) error {
 // authenticateTarget creates an independent manager from the merged target scope.
 func authenticateTarget(options *TargetAuthOptions, targetAuth map[string]any, requestedIdentity string) (*schema.ConfigAndStacksInfo, error) {
 	atmosConfig, info, targetConfig := options.AtmosConfig, options.Info, options.TargetConfig
-	merged, err := MergeComponentAuthFromConfig(&atmosConfig.Auth, info.ComponentSection, atmosConfig, cfg.AuthSectionName)
+	merged, err := MergeStoredComponentAuthFromConfig(&atmosConfig.Auth, info.ComponentSection, atmosConfig, cfg.AuthSectionName)
 	if err != nil {
 		return nil, targetAuthError(options, errUtils.ErrProvisionTargetAuthInvalid).WithCause(err).Err()
 	}

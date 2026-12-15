@@ -288,6 +288,8 @@ func TestRenderLocalsString(t *testing.T) {
 			},
 			want: "{{ .locals.name }}-{{ .locals.name }}-{{ .vars.stage }}",
 		},
+		{name: "variable access to locals renders", value: "{{ $scope := . }}{{ $scope.locals.name }}-{{ .vars.stage }}", in: in, want: "acme-dev"},
+		{name: "index over locals with a variable name renders", value: `{{ $n := "name" }}{{ index .locals $n }}-{{ .vars.stage }}`, in: in, want: "acme-dev"},
 		{name: "index over unchanged locals stays", value: `{{ index .locals "name" }}-{{ .vars.stage }}`, in: sameIn, want: `{{ index .locals "name" }}-{{ .vars.stage }}`},
 		{name: "mixed template with unchanged locals stays", value: "{{ .locals.name }}-{{ .vars.stage }}", in: sameIn, want: "{{ .locals.name }}-{{ .vars.stage }}"},
 		{name: "mixed template with a component field stays", value: "{{ .locals.name }}-{{ .atmos_component }}", in: in, want: "{{ .locals.name }}-{{ .atmos_component }}"},

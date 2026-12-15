@@ -147,6 +147,27 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   - The root-level `overrides` reach an inheriting custom component once, not once per base: they are recorded
     apart from the component's own overrides and applied after inheritance, while a base's own overrides are
     still inherited. `internal/exec/stack_processor_global_overrides.go`.
+  - After a container type change at a deferred path, maps keep merging into maps and lists into lists according to
+    the list merge strategy, in either direction, and a quoted function-like string counts as a concrete value
+    under the edition with explicit YAML tags, so it replaces a parent like any other literal.
+    `pkg/merge/merge_yaml_functions.go`.
+  - Variable-based accesses such as `$scope.locals.name` still render with the scoped locals.
+    `internal/exec/stack_processor_locals_scopes.go`.
+  - The `auth` section of atmos.yaml is still merged into every component type's stored `auth`, so describe output
+    shows it, but runtime authentication no longer applies it a second time. A stored section is merged with the
+    global configuration so that its lists are authoritative (`auth.MergeStoredComponentAuthFromConfig`), which
+    removes the repeated identity and provider list entries under `list_merge_strategy: append` on the Terraform
+    path and on every other path that builds an auth manager from a described component. A section that does not
+    carry the global layer, such as a scoped one, still merges with the configured strategy.
+    `pkg/auth/config_helpers.go`.
+  - A realm that Atmos only derived for the project (from the configuration path or the default) is no longer
+    stored in a component's `auth`, and a decoded component section regains the project's realm and its source, so
+    a derived realm is not reported as a realm the component configured. A realm set in atmos.yaml or the
+    environment keeps its source, and an explicit component realm stays a configured one.
+    `internal/exec/stack_processor_merge.go`, `pkg/auth/config_helpers.go`.
+  - A component identity whose `default` is a function that resolves to true clears the default identity of
+    atmos.yaml once the functions are evaluated, as a literal `true` does.
+    `internal/exec/stack_processor_auth_defaults.go`.
 
 ## Validation
 

@@ -210,7 +210,7 @@ func resolveAuthManager(p *resolveAuthManagerParams) (auth.AuthManager, error) {
 		// For other errors (e.g., permission issues), continue with global auth config.
 	} else {
 		var err error
-		mergedAuthConfig, err = auth.MergeComponentAuthFromConfig(&p.atmosConfig.Auth, componentConfig, p.atmosConfig, cfg.AuthSectionName)
+		mergedAuthConfig, err = auth.MergeStoredComponentAuthFromConfig(&p.atmosConfig.Auth, componentConfig, p.atmosConfig, cfg.AuthSectionName)
 		if err != nil {
 			return nil, err
 		}

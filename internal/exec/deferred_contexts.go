@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/cloudposse/atmos/pkg/component"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/deferred"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -117,6 +118,9 @@ func resolveDeferredYamlFunctions(
 		if err := m.ApplyDeferredMerges(selected, sectionMap, mergeConfig, processor); err != nil {
 			return fmt.Errorf("failed to resolve deferred YAML functions in %q: %w", sectionName, err)
 		}
+	}
+	if deferred.IsSectionRequired(evalSections, cfg.AuthSectionName) {
+		clearGlobalDefaultsSupersededByStack(atmosConfig, configAndStacksInfo.ComponentSection)
 	}
 
 	return nil

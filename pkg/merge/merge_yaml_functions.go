@@ -267,52 +267,78 @@ func copyContainer(value interface{}) interface{} {
 }
 
 // mergeSlicesMergeStrategy deep-merges slice items by index position. A value that is not a slice
-// replaces everything merged before it, and later slices merge over it only if it is a slice itself, so the
+// replaces everything merged before it, and later values merge over it according to their own type, so the
 // highest-precedence value decides the result.
 func mergeSlicesMergeStrategy(values []*DeferredValue) (interface{}, error) {
-	// Start with first value.
-	firstSlice, ok := values[0].Value.([]interface{})
-	if !ok {
+	if _, ok := values[0].Value.([]interface{}); !ok {
 		return values[0].Value, nil
 	}
+	return foldContainers(values, ListMergeStrategyMerge)
+}
 
-	// Make a copy to avoid modifying the original.
-	current := copyContainer(firstSlice)
-
-	// Merge each subsequent value.
-	for i := 1; i < len(values); i++ {
-		sourceValue := values[i].Value
-		sourceSlice, ok := sourceValue.([]interface{})
-		if !ok {
-			// Type changed - the source value replaces what was merged so far.
-			current = values[i].Value
-			continue
+// foldContainers merges values in precedence order. The merge operation follows the type of the value merged
+// so far: maps deep-merge into maps, and lists combine according to the list merge strategy. Any other value,
+// or a container of the other type, replaces everything merged before it, and the values after it then merge
+// over that. The result is a copy: no input is modified, and the result shares no container with them.
+func foldContainers(values []*DeferredValue, strategy string) (interface{}, error) {
+	current := copyContainer(values[0].Value)
+	for _, dv := range values[1:] {
+		next, err := mergeContainerPair(current, dv.Value, strategy)
+		if err != nil {
+			return nil, err
 		}
-		target, isSlice := current.([]interface{})
-		if !isSlice {
-			// A slice after a replacement value starts a new merge from a copy of itself.
-			current = copyContainer(sourceSlice)
-			continue
-		}
-		// Items taken from the source are inserted by reference, so merge over a copy of it.
-		sourceSlice = copyContainer(sourceSlice).([]interface{})
-
-		// Merge items up to length of source slice.
-		for idx := 0; idx < len(sourceSlice) && idx < len(target); idx++ {
-			merged, err := mergeSliceItems(target[idx], sourceSlice[idx])
-			if err != nil {
-				return nil, err
-			}
-			target[idx] = merged
-		}
-
-		// Append remaining source items if source is longer.
-		if len(sourceSlice) > len(target) {
-			target = append(target, sourceSlice[len(target):]...)
-		}
-		current = target
+		current = next
 	}
 	return current, nil
+}
+
+// mergeContainerPair merges value over current when both are maps or both are lists, and returns a copy of
+// value otherwise.
+func mergeContainerPair(current, value interface{}, strategy string) (interface{}, error) {
+	switch dst := current.(type) {
+	case map[string]interface{}:
+		if src, ok := value.(map[string]interface{}); ok {
+			// NOTE: Uses mergo (not native merge) — see comment in mergeSliceItems above.
+			// Nested containers taken from the source are inserted by reference, so merge over a copy of it.
+			if err := mergo.Merge(&dst, copyContainer(src), mergo.WithOverride); err != nil {
+				return nil, fmt.Errorf("%w: merge deferred maps: %w", errUtils.ErrMerge, err)
+			}
+			return dst, nil
+		}
+	case []interface{}:
+		if src, ok := value.([]interface{}); ok {
+			return mergeListPair(dst, src, strategy)
+		}
+	}
+	return copyContainer(value), nil
+}
+
+// mergeListPair combines two lists according to the list merge strategy, from a copy of the source.
+func mergeListPair(dst, src []interface{}, strategy string) (interface{}, error) {
+	src, _ = copyContainer(src).([]interface{})
+	switch strategy {
+	case ListMergeStrategyMerge:
+		return mergeListsByIndex(dst, src)
+	case ListMergeStrategyAppend:
+		return append(dst, src...), nil
+	default:
+		return src, nil
+	}
+}
+
+// mergeListsByIndex deep-merges the items of src into dst by position and appends the items dst lacks.
+func mergeListsByIndex(dst, src []interface{}) (interface{}, error) {
+	for idx := 0; idx < len(src) && idx < len(dst); idx++ {
+		merged, err := mergeSliceItems(dst[idx], src[idx])
+		if err != nil {
+			return nil, err
+		}
+		dst[idx] = merged
+	}
+	if len(src) > len(dst) {
+		dst = append(dst, src[len(dst):]...)
+	}
+	return dst, nil
 }
 
 // mergeSlices merges slice values according to the configured list merge strategy.
@@ -335,40 +361,13 @@ func mergeSlices(values []*DeferredValue, strategy string) (interface{}, error) 
 }
 
 // mergeDeferredMaps deep-merges map values. A value that is not a map replaces everything merged before
-// it, and later maps merge over it only if it is a map itself, so the highest-precedence value decides
+// it, and later values merge over it according to their own type, so the highest-precedence value decides
 // the result.
-func mergeDeferredMaps(values []*DeferredValue) (interface{}, error) {
-	resultMap, ok := values[0].Value.(map[string]interface{})
-	if !ok {
+func mergeDeferredMaps(values []*DeferredValue, strategy string) (interface{}, error) {
+	if _, ok := values[0].Value.(map[string]interface{}); !ok {
 		return values[len(values)-1].Value, nil
 	}
-
-	// Make a copy to avoid modifying the original.
-	current := copyContainer(resultMap)
-
-	for i := 1; i < len(values); i++ {
-		valueMap, ok := values[i].Value.(map[string]interface{})
-		if !ok {
-			// Type changed - override completely.
-			current = values[i].Value
-			continue
-		}
-		target, isMap := current.(map[string]interface{})
-		if !isMap {
-			// A map after a replacement value starts a new merge from a copy of itself.
-			current = copyContainer(valueMap)
-			continue
-		}
-
-		// NOTE: Uses mergo (not native merge) — see comment in mergeSliceItems above.
-		// Nested containers taken from the source are inserted by reference, so merge over a copy of it.
-		if err := mergo.Merge(&target, copyContainer(valueMap), mergo.WithOverride); err != nil {
-			return nil, fmt.Errorf("%w: merge deferred maps: %w", errUtils.ErrMerge, err)
-		}
-		current = target
-	}
-
-	return current, nil
+	return foldContainers(values, strategy)
 }
 
 // mergeAboveLastScalar returns the last value when no container follows the last non-container value.
@@ -409,7 +408,7 @@ func MergeDeferredValues(values []*DeferredValue, atmosConfig *schema.AtmosConfi
 	}
 
 	// For maps: deep-merge all values.
-	return mergeDeferredMaps(values)
+	return mergeDeferredMaps(values, atmosConfig.Settings.ListMergeStrategy)
 }
 
 // MergeWithDeferred performs a merge operation with YAML function deferral.
@@ -583,10 +582,11 @@ func fillExplicitNulls(dctx *DeferredMergeContext, rawInputs []map[string]any) {
 // below such a parent, so it must not be written back or evaluated. A contribution that a higher layer
 // makes under a map that survives is kept.
 func dropReplacedDescendants(dctx *DeferredMergeContext, rawInputs []map[string]any) {
+	strict := dctx.explicitTags
 	for pathKey, values := range dctx.deferredValues {
 		kept := values[:0:0]
 		for _, dv := range values {
-			if !parentReplaced(rawInputs, dv.Path, dv.Precedence) {
+			if !parentReplaced(rawInputs, dv.Path, dv.Precedence, strict) {
 				kept = append(kept, dv)
 			}
 		}
@@ -602,14 +602,15 @@ func dropReplacedDescendants(dctx *DeferredMergeContext, rawInputs []map[string]
 }
 
 // parentReplaced reports whether a layer above precedence holds a concrete non-map value at an ancestor of path.
-func parentReplaced(rawInputs []map[string]any, path []string, precedence int) bool {
+// Under the edition with explicit YAML tags, a quoted function-like string is concrete.
+func parentReplaced(rawInputs []map[string]any, path []string, precedence int, strict bool) bool {
 	for layer := precedence + 1; layer < len(rawInputs); layer++ {
 		for end := 1; end < len(path); end++ {
 			value, ok := GetValueAtPath(rawInputs[layer], path[:end])
 			if !ok || isMap(value) {
 				continue
 			}
-			if text, isText := value.(string); isText && isAtmosYAMLFunction(text) {
+			if text, isText := value.(string); isText && isDeferredFunction(text, strict) {
 				continue
 			}
 			return true
@@ -815,21 +816,33 @@ func soleEffectiveFunction(values []*DeferredValue) *DeferredValue {
 	if len(values) == 1 {
 		return values[0]
 	}
+	top := highestPrecedence(values)
+	if top == nil || !top.IsFunction || contributesBelow(values, top) {
+		return nil
+	}
+	return top
+}
+
+// highestPrecedence returns the contribution of the highest-precedence layer, or nil when there is none.
+func highestPrecedence(values []*DeferredValue) *DeferredValue {
 	var top *DeferredValue
 	for _, dv := range values {
 		if top == nil || dv.Precedence > top.Precedence {
 			top = dv
 		}
 	}
-	if top == nil || !top.IsFunction {
-		return nil
-	}
+	return top
+}
+
+// contributesBelow reports whether a contribution other than top is a function or a concrete value, which an
+// explicit null is not.
+func contributesBelow(values []*DeferredValue, top *DeferredValue) bool {
 	for _, dv := range values {
 		if dv != top && (dv.IsFunction || dv.Value != nil) {
-			return nil
+			return true
 		}
 	}
-	return top
+	return false
 }
 
 // isResolvedNonFunctionValue reports whether v is a concrete, already-resolved value — i.e. neither

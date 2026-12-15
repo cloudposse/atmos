@@ -99,17 +99,22 @@ func mergeFragmentsBelow(configDir string, v *viper.Viper) (fragmentPathDeclarat
 	if err := v.MergeConfig(bytes.NewReader(yamlBytes)); err != nil {
 		return fragmentPathDeclarations{}, errors.Join(errUtils.ErrMerge, err)
 	}
-	// Commands are arrays, which MergeConfig replaces rather than merges. A fragment that unsets them
-	// replaces the earlier commands with whatever the fragments define after the reset.
-	if commands := fragments.Get(commandsKey); commandsReset {
-		if commands == nil {
-			commands = []any{}
-		}
+	mergeFragmentCommands(v, fragments.Get(commandsKey), commandsReset)
+	return declarations, nil
+}
+
+// mergeFragmentCommands merges the commands the fragments define into v. Commands are arrays, which
+// MergeConfig replaces rather than merges. A fragment that unsets them replaces the earlier commands with
+// whatever the fragments define after the reset.
+func mergeFragmentCommands(v *viper.Viper, commands any, reset bool) {
+	switch {
+	case reset && commands == nil:
+		v.Set(commandsKey, []any{})
+	case reset:
 		v.Set(commandsKey, commands)
-	} else if commands != nil {
+	case commands != nil:
 		v.Set(commandsKey, mergeCommandArrays(v.Get(commandsKey), commands))
 	}
-	return declarations, nil
 }
 
 // overrideShadows reports whether v holds a value for key that a value merged from a file cannot replace,

@@ -306,8 +306,8 @@ func renderLocalsString(atmosConfig *schema.AtmosConfiguration, in *manifestLoca
 var localsAccessPattern = regexp.MustCompile(`\.` + cfg.LocalsSectionName + `\b`)
 
 // directLocalsAccessPattern matches an access of the form `.locals.<name>`, which the field scan records,
-// and leaves out `$.locals.<name>`, which it does not.
-var directLocalsAccessPattern = regexp.MustCompile(`(?:^|[^$])\.` + cfg.LocalsSectionName + `\.\w`)
+// and leaves out `$.locals.<name>` and `$scope.locals.<name>`, which it does not.
+var directLocalsAccessPattern = regexp.MustCompile(`(?:^|[^$\w])\.` + cfg.LocalsSectionName + `\.\w`)
 
 // templateNeedsScopedLocals reports whether a template that is not a plain reference must be rendered
 // with the scoped locals now. A template that only references locals always is. A template that also

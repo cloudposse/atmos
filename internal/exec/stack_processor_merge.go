@@ -5,6 +5,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
+	"github.com/cloudposse/atmos/pkg/auth/realm"
 	cfnmanifest "github.com/cloudposse/atmos/pkg/component/aws/cloudformation/manifest"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	m "github.com/cloudposse/atmos/pkg/merge"
@@ -837,6 +838,7 @@ func processAuthConfig(atmosConfig *schema.AtmosConfiguration, globalAuthConfig 
 	// Use the pre-converted global auth config to avoid race conditions.
 	// The globalAuthConfig parameter is pre-converted from atmosConfig.Auth before parallel processing starts.
 	inputs := make([]map[string]any, 0, len(layers))
+	globalAuthConfig = withoutDerivedRealm(atmosConfig, globalAuthConfig)
 	inputs = append(inputs, globalAuthConfig)
 	for _, layer := range layers {
 		inputs = append(inputs, auth.AlignIdentitySpellings(globalAuthConfig, layer))
@@ -855,4 +857,21 @@ func processAuthConfig(atmosConfig *schema.AtmosConfiguration, globalAuthConfig 
 	}
 
 	return mergedAuthConfig, mergeCtx, nil
+}
+
+// withoutDerivedRealm returns the global auth layer without a realm that Atmos derived for the project (from
+// the configuration path, or the default). Only a realm that the environment or atmos.yaml sets belongs in a
+// component's stored auth section: a derived one is path dependent, and stored there it would be taken for a
+// realm the component configures. The map is shared by every component, so it is copied, not modified.
+func withoutDerivedRealm(atmosConfig *schema.AtmosConfiguration, globalAuthConfig map[string]any) map[string]any {
+	if _, hasRealm := globalAuthConfig["realm"]; !hasRealm || realm.IsExplicitSource(atmosConfig.Auth.RealmSource) {
+		return globalAuthConfig
+	}
+	explicit := make(map[string]any, len(globalAuthConfig))
+	for key, value := range globalAuthConfig {
+		if key != "realm" {
+			explicit[key] = value
+		}
+	}
+	return explicit
 }

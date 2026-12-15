@@ -142,6 +142,23 @@ func RestoreComponentAuthMetadata(authConfig *schema.AuthConfig, atmosConfig *sc
 		return
 	}
 	authConfig.Edition = atmosConfig.Edition
+	restoreRealm(authConfig, &atmosConfig.Auth)
+}
+
+// restoreRealm gives a decoded component auth section the project's realm when it has none, and the source
+// of the project's realm when it carries that same explicitly configured realm. Any other realm is one the
+// component sets, so it is a configured realm. The source has no serialized field, so without this a realm that was only
+// derived from the configuration path would be taken for an explicit one.
+func restoreRealm(authConfig, projectAuth *schema.AuthConfig) {
+	switch {
+	case authConfig.Realm == "":
+		authConfig.Realm = projectAuth.Realm
+		authConfig.RealmSource = projectAuth.RealmSource
+	case isGlobalRealm(projectAuth, authConfig.Realm):
+		authConfig.RealmSource = projectAuth.RealmSource
+	default:
+		authConfig.RealmSource = realm.SourceConfig
+	}
 }
 
 // MergeComponentAuthConfig merges component-level auth config with global auth config.
@@ -204,7 +221,7 @@ func MergeComponentAuthConfig(
 	finalAuthConfig.RealmSource = workingGlobalAuth.RealmSource
 	// The edition pin is project-wide runtime metadata, lost in the same round trip.
 	finalAuthConfig.Edition = workingGlobalAuth.Edition
-	if v, ok := normalizedComponentAuth["realm"].(string); ok && v != "" {
+	if v, ok := normalizedComponentAuth["realm"].(string); ok && v != "" && !isGlobalRealm(workingGlobalAuth, v) {
 		finalAuthConfig.RealmSource = realm.SourceConfig
 	}
 
@@ -231,6 +248,13 @@ func MergeComponentAuthConfig(
 	}
 
 	return &finalAuthConfig, nil
+}
+
+// isGlobalRealm reports whether value is the explicitly configured realm of the global auth configuration, which
+// a stored component auth section carries from the global layer. It keeps the source of that realm. A derived
+// realm is never stored, so a component that repeats one has set it.
+func isGlobalRealm(globalAuth *schema.AuthConfig, value string) bool {
+	return globalAuth != nil && globalAuth.Realm == value && realm.IsExplicitSource(globalAuth.RealmSource)
 }
 
 // normalizeComponentIdentityDefaultMarkers removes component identity entries that are only
@@ -453,6 +477,29 @@ func MergeComponentAuthFromConfig(
 
 	// Merge component auth with global auth.
 	return MergeComponentAuthConfig(atmosConfig, mergedAuthConfig, componentAuthSection)
+}
+
+// MergeStoredComponentAuthFromConfig merges the auth section of a component configuration that the stack
+// processor produced with the global auth configuration. The stored section already includes the `auth` layer
+// of atmos.yaml, so a list in it is authoritative: under the append list merge strategy, merging the global
+// layer again would repeat its entries. Maps still merge, so settings the section does not carry (such as the
+// keyring) come from the global configuration. Use MergeComponentAuthFromConfig for a section that does not
+// include the global layer.
+func MergeStoredComponentAuthFromConfig(
+	globalAuth *schema.AuthConfig,
+	componentConfig map[string]any,
+	atmosConfig *schema.AtmosConfiguration,
+	authSectionName string,
+) (*schema.AuthConfig, error) {
+	defer perf.Track(atmosConfig, "auth.MergeStoredComponentAuthFromConfig")()
+
+	// Lists of the stored section replace the global ones; every other setting merges as usual.
+	replacing := schema.AtmosConfiguration{}
+	if atmosConfig != nil {
+		replacing = *atmosConfig
+	}
+	replacing.Settings.ListMergeStrategy = merge.ListMergeStrategyReplace
+	return MergeComponentAuthFromConfig(globalAuth, componentConfig, &replacing, authSectionName)
 }
 
 // componentAuthHasDefault checks whether a component-level auth section

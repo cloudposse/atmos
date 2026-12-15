@@ -59,7 +59,7 @@ func checkLifecycleAuth(cmd *cobra.Command, run *lifecycleRun) error {
 			return err
 		}
 		node := run.plan.Graph.Nodes[id]
-		merged, err := auth.MergeComponentAuthFromConfig(&run.config.Auth, node.Metadata, run.config, cfg.AuthSectionName)
+		merged, err := auth.MergeStoredComponentAuthFromConfig(&run.config.Auth, node.Metadata, run.config, cfg.AuthSectionName)
 		if err == nil {
 			err = checkLifecycleIdentity(merged, run.options.identity)
 		}

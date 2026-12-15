@@ -245,7 +245,7 @@ func CreateComponentAuthManager(
 	defer perf.Track(nil, "terraform.CreateComponentAuthManager")()
 
 	// Merge component auth with global auth.
-	mergedAuthConfig, err := auth.MergeComponentAuthFromConfig(
+	mergedAuthConfig, err := auth.MergeStoredComponentAuthFromConfig(
 		&atmosConfig.Auth,
 		componentConfig,
 		atmosConfig,

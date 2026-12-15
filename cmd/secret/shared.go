@@ -316,7 +316,7 @@ func buildAuthManager(atmosConfig *schema.AtmosConfiguration, scope secretScope)
 		return nil, fmt.Errorf("failed to load component config for auth: %w", err)
 	}
 
-	mergedAuthConfig, err := auth.MergeComponentAuthFromConfig(&atmosConfig.Auth, componentConfig, atmosConfig, cfg.AuthSectionName)
+	mergedAuthConfig, err := auth.MergeStoredComponentAuthFromConfig(&atmosConfig.Auth, componentConfig, atmosConfig, cfg.AuthSectionName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to merge component auth: %w", err)
 	}

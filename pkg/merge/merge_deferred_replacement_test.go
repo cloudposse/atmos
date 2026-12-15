@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -130,7 +131,7 @@ func TestApplyDeferredMerges_LaterLayersWinAfterATypeChange(t *testing.T) {
 	t.Run("map, scalar, map merges the last map over a copy and leaves the inputs alone", func(t *testing.T) {
 		first := map[string]any{"a": 1}
 		last := map[string]any{"b": 2}
-		merged, err := mergeDeferredMaps([]*DeferredValue{{Value: first}, {Value: "scalar"}, {Value: last}})
+		merged, err := mergeDeferredMapsForTest([]*DeferredValue{{Value: first}, {Value: "scalar"}, {Value: last}})
 		require.NoError(t, err)
 		assert.Equal(t, map[string]any{"b": 2}, merged)
 
@@ -218,7 +219,7 @@ func TestApplyDeferredMerges_SurvivingContainersMergeAfterAScalarCutoff(t *testi
 func TestRestartedMergesDoNotAliasTheirInputs(t *testing.T) {
 	t.Run("maps", func(t *testing.T) {
 		third := map[string]any{"n": map[string]any{"a": 1}}
-		merged, err := mergeDeferredMaps([]*DeferredValue{
+		merged, err := mergeDeferredMapsForTest([]*DeferredValue{
 			{Value: map[string]any{"seed": 1}},
 			{Value: "!aws.cloudformation.output network VpcId"},
 			{Value: third},
@@ -249,7 +250,7 @@ func TestSurvivingContainersDoNotAliasLaterInputs(t *testing.T) {
 	t.Run("maps", func(t *testing.T) {
 		third := map[string]any{"n": map[string]any{"a": 1}}
 		fourth := map[string]any{"n": map[string]any{"b": 2}}
-		merged, err := mergeDeferredMaps([]*DeferredValue{
+		merged, err := mergeDeferredMapsForTest([]*DeferredValue{
 			{Value: map[string]any{}},
 			{Value: third},
 			{Value: fourth},
@@ -322,6 +323,90 @@ func TestApplyDeferredMerges_ReusesResolvedFunctionAboveALowerNull(t *testing.T)
 
 		assert.Zero(t, calls)
 		assert.Nil(t, result["x"])
+	})
+}
+
+// TestApplyDeferredMerges_ContainersMergeAfterAContainerTypeChange verifies that the merge operation follows
+// the type of the value merged so far: maps merge into maps and lists into lists after a replacement changed
+// the type, in either direction.
+func TestApplyDeferredMerges_ContainersMergeAfterAContainerTypeChange(t *testing.T) {
+	const lookup = "!aws.cloudformation.output network VpcId"
+
+	tests := []struct {
+		name     string
+		strategy string
+		layers   []any
+		want     any
+	}{
+		{
+			name: "list, function, maps", strategy: ListMergeStrategyMerge,
+			layers: []any{[]any{0}, lookup, map[string]any{"a": 1}, map[string]any{"b": 2}},
+			want:   map[string]any{"a": 1, "b": 2},
+		},
+		{
+			name: "map, function, lists", strategy: ListMergeStrategyMerge,
+			layers: []any{map[string]any{"a": 1}, lookup, []any{map[string]any{"a": 1}}, []any{map[string]any{"b": 2}}},
+			want:   []any{map[string]any{"a": 1, "b": 2}},
+		},
+		{
+			name: "map, function, lists appended", strategy: ListMergeStrategyAppend,
+			layers: []any{map[string]any{"a": 1}, lookup, []any{"x"}, []any{"y"}},
+			want:   []any{"x", "y"},
+		},
+		{
+			name: "map, function, lists replaced", strategy: ListMergeStrategyReplace,
+			layers: []any{map[string]any{"a": 1}, lookup, []any{"x"}, []any{"y"}},
+			want:   []any{"y"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := replacementConfig(tt.strategy)
+			inputs := make([]map[string]any, 0, len(tt.layers))
+			for _, layer := range tt.layers {
+				inputs = append(inputs, map[string]any{"x": layer})
+			}
+			result, dctx, err := MergeWithDeferred(cfg, inputs)
+			require.NoError(t, err)
+
+			require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+
+			assert.Equal(t, tt.want, result["x"])
+		})
+	}
+}
+
+// TestApplyDeferredMerges_QuotedStringReplacesAParentUnderExplicitTags verifies that, under the edition with
+// explicit YAML tags, a quoted function-like string is a concrete value that replaces its parent, so a lower
+// layer's deferred child is discarded as it is for any other literal, while a real tagged function above the
+// parent keeps the child.
+func TestApplyDeferredMerges_QuotedStringReplacesAParentUnderExplicitTags(t *testing.T) {
+	cfg := replacementConfig(ListMergeStrategyReplace)
+	cfg.Edition = "2026-10-20"
+	child := (yamlsource.Source{Tag: "!aws.cloudformation.output", Argument: "network VpcId"}).Encode()
+
+	t.Run("quoted function-like string", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"x": map[string]any{"child": child}},
+			{"x": "!env FOO"},
+		})
+		require.NoError(t, err)
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+
+		assert.Equal(t, "!env FOO", result["x"])
+	})
+
+	t.Run("plain literal", func(t *testing.T) {
+		result, dctx, err := MergeWithDeferred(cfg, []map[string]any{
+			{"x": map[string]any{"child": child}},
+			{"x": "static"},
+		})
+		require.NoError(t, err)
+
+		require.NoError(t, ApplyDeferredMerges(dctx, result, cfg, nil))
+
+		assert.Equal(t, "static", result["x"])
 	})
 }
 
@@ -422,4 +507,9 @@ func TestApplyDeferredMerges_DiscardsChildrenOfAReplacedParent(t *testing.T) {
 
 		assert.Equal(t, map[string]any{"child": "!template 'high'"}, result["x"])
 	})
+}
+
+// mergeDeferredMapsForTest merges with the default list merge strategy.
+func mergeDeferredMapsForTest(values []*DeferredValue) (interface{}, error) {
+	return mergeDeferredMaps(values, ListMergeStrategyReplace)
 }
