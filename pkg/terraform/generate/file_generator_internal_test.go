@@ -1213,3 +1213,14 @@ func TestRejectInfiniteHCLNumber(t *testing.T) {
 		require.Empty(t, data)
 	}
 }
+
+func TestBoundHCLNumberExpansion(t *testing.T) {
+	for _, token := range []scalar.Number{"1e600000000", "1e-600000000", "-1e600000000"} {
+		data, err := serializeToTFVars(map[string]any{"x": token})
+		require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
+		require.Empty(t, data)
+	}
+	data, err := serializeToTFVars(map[string]any{"x": scalar.Number("1e500")})
+	require.NoError(t, err)
+	require.Len(t, data, len("x = 1\n")+500)
+}

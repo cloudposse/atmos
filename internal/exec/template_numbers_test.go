@@ -50,3 +50,22 @@ func TestTemplatePreservedIntegerRange(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, data, templateData(data, false))
 }
+
+func TestTemplateCheckedArithmetic(t *testing.T) {
+	data := map[string]any{
+		"x": scalar.Number("9007199254740993.0"), "zero": scalar.Number("0.0"),
+		"max": scalar.Number("9223372036854775807.0"), "min": scalar.Number("-9223372036854775808.0"),
+		"exact": scalar.Number("9007199254740992.0"),
+	}
+	for _, expression := range []string{"math.Add .x .zero", "math.Sub .zero .x", "math.Mul .x 1.0"} {
+		_, err := ProcessTmpl(nil, "test", "{{ "+expression+" }}", data, false)
+		require.ErrorContains(t, err, "lose precision")
+	}
+	for _, expression := range []string{"math.Add .max 1", "math.Sub .min 1", "math.Mul .max 2", "math.Mul .min -1", "math.Add .max 1 -1"} {
+		_, err := ProcessTmpl(nil, "test", "{{ "+expression+" }}", data, false)
+		require.ErrorContains(t, err, "integer arithmetic overflow")
+	}
+	got, err := ProcessTmpl(nil, "test", "{{ math.Sub .x 1 }} {{ math.Mul .x 2 }} {{ math.Add .exact .zero | printf \"%.0f\" }}", data, false)
+	require.NoError(t, err)
+	require.Equal(t, "9007199254740992 18014398509481986 9007199254740992", got)
+}
