@@ -80,11 +80,11 @@ func HasIndirectFieldAccess(templateStr, name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if tmpl.Tree == nil || tmpl.Tree.Root == nil {
+	if tmpl.Tree == nil || tmpl.Root == nil {
 		return false, nil
 	}
 	found := false
-	walkAST(tmpl.Tree.Root, func(node parse.Node) {
+	walkAST(tmpl.Root, func(node parse.Node) {
 		found = found || isIndirectAccess(node, name)
 	})
 	return found, nil
