@@ -356,21 +356,8 @@ func findComponentMatchesWithDelims(
 			continue
 		}
 
-		if !configIsMap {
-			continue
-		}
-
-		// Check 'component' field for alias.
-		if comp, ok := componentConfigMap[ComponentKey].(string); ok && comp == componentName {
+		if configIsMap && aliasesFolder(componentConfigMap, componentName) {
 			matches = append(matches, stackKey)
-			continue
-		}
-
-		// Check 'metadata.component' field for alias.
-		if metadata, ok := componentConfigMap["metadata"].(map[string]any); ok {
-			if metaComp, ok := metadata[ComponentKey].(string); ok && metaComp == componentName {
-				matches = append(matches, stackKey)
-			}
 		}
 	}
 
@@ -379,6 +366,23 @@ func findComponentMatchesWithDelims(
 	sort.Strings(matches)
 
 	return matches
+}
+
+// aliasesFolder reports whether a component configuration references the given folder by name through
+// its 'component' field or, when that is not a match, its 'metadata.component' field.
+func aliasesFolder(componentConfig map[string]any, componentName string) bool {
+	// Check 'component' field for alias.
+	if comp, ok := componentConfig[ComponentKey].(string); ok && comp == componentName {
+		return true
+	}
+
+	// Check 'metadata.component' field for alias.
+	if metadata, ok := componentConfig["metadata"].(map[string]any); ok {
+		if metaComp, ok := metadata[ComponentKey].(string); ok && metaComp == componentName {
+			return true
+		}
+	}
+	return false
 }
 
 // targetsFolder reports whether a component configuration uses the given component folder. A component
