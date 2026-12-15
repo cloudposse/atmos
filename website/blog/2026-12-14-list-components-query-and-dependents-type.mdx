@@ -5,45 +5,37 @@ authors: [aknysh]
 tags: [enhancement, bugfix]
 ---
 
-In a large repository, a component listing is only useful when you can narrow it to the rows you care about, and a dependency answer is only useful when it is about the component you meant. [`atmos list components`](/cli/commands/list/components#flags) now filters rows with a query and lists abstract components on request. [`atmos describe dependents`](/cli/commands/describe/dependents#flags) can be told which component type to use when a name is shared.
+The [`atmos list components`](/cli/commands/list/components#flags) command rejected the documented `--query` flag as unknown. You can now filter the list with a yq `select(...)` expression and include abstract components with `--abstract`.
+
+When two component types shared a name, [`atmos describe dependents`](/cli/commands/describe/dependents#flags) silently picked one. An ambiguous lookup now fails with a hint to specify `--type`. Use it to select the component whose dependents you want to see.
 
 <!--truncate-->
 
-## The Problem
+## Filter components and select a type
 
-- The `--query` flag was documented for `atmos list components` but rejected as unknown, and `--abstract` was accepted without changing the output.
-- When the same component name existed under two component types, for example a Terraform `vpc` and a Helmfile `vpc`, `atmos describe dependents vpc` picked one silently.
-- Several validation and describe commands reported less than they should:
-  - [`validate stacks`](/cli/commands/validate/stacks) ignored unparseable `dependencies.components` entries and `!store` functions that name a store that is not configured;
-  - [`validate config`](/cli/commands/validate/usage) succeeded when a required import failed;
-  - [`describe component --provenance`](/cli/commands/describe/component#flags) silently dropped provenance in JSON output;
-  - [`describe component`](/cli/commands/describe/component) hid some native Helm release fields.
-
-## The Fix
-
-- `atmos list components --query` keeps the rows a yq `select(...)` expression matches. A query that does not filter rows fails with a hint instead of returning surprising output.
-- `atmos list components --abstract` includes abstract components.
-- `atmos describe dependents --type` selects the component type. Without it, an ambiguous name fails with a hint instead of guessing.
-- [`validate stacks`](/cli/commands/validate/stacks) reports broken component dependencies and references to unconfigured stores.
-- [`validate config`](/cli/commands/validate/usage) fails on a required import that cannot be loaded.
-- [`validate component`](/cli/commands/validate/component) reports real errors instead of trying other component types, and runs validations in a stable order.
-- [`describe component --provenance`](/cli/commands/describe/component#flags) with `--format json` fails clearly, since provenance is shown only in YAML output.
-- [`describe --query`](/cli/commands/describe/usage) returns a list when the expression yields more than one result.
-- [`describe locals`](/cli/commands/describe/locals) works for components whose stack has no stack-level locals.
-
-## How to Use It
-
-List only Terraform components that are used in more than one stack:
+List only Terraform components that are used in more than one stack.
 
 ```shell
 atmos list components --query 'select(.type == "terraform" and .stack_count > 1)'
 ```
 
-Find what depends on the Helmfile `vpc` component in a stack:
+A query that extracts values instead of filtering rows fails with a hint.
+
+Find what depends on the Helmfile `vpc` component in a stack.
 
 ```shell
 atmos describe dependents vpc -s plat-ue2-prod --type helmfile
 ```
+
+## Other validation and describe fixes
+
+- [`validate stacks`](/cli/commands/validate/stacks) reports broken component dependencies and references to unconfigured stores in `!store` calls.
+- [`validate config`](/cli/commands/validate/usage) fails on a required import that cannot be loaded.
+- [`validate component`](/cli/commands/validate/component) reports real errors instead of trying other component types, and runs validations in a stable order.
+- [`describe component --provenance`](/cli/commands/describe/component#flags) with `--format json` fails clearly, since provenance is shown only in YAML output.
+- [`describe --query`](/cli/commands/describe/usage) returns a list when the expression yields more than one result.
+- [`describe locals`](/cli/commands/describe/locals) works for components whose stack has no stack-level locals.
+- [`describe component`](/cli/commands/describe/component) now shows previously omitted native Helm release fields.
 
 ## Get Involved
 
