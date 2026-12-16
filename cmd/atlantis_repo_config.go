@@ -16,6 +16,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/tags"
+	"github.com/cloudposse/atmos/pkg/ui"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -197,5 +198,15 @@ func executeAtlantisGenerateRepoConfig(atmosConfig *schema.AtmosConfiguration, o
 		return err
 	}
 	const fileMode = 0o644
-	return u.WriteToFileAsYAML(absolute, atlantisYaml, fileMode)
+	if err := u.WriteToFileAsYAML(absolute, atlantisYaml, fileMode); err != nil {
+		return err
+	}
+
+	count := len(atlantisYaml.Projects)
+	noun := "projects"
+	if count == 1 {
+		noun = "project"
+	}
+	ui.Successf("Generated %s with %d %s.", outputPath, count, noun)
+	return nil
 }

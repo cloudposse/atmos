@@ -3,41 +3,116 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/data"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/ui"
 )
 
-func TestAtlantisGenerateRepoConfigCmd(t *testing.T) {
+func setupAtlantisRepoConfig(t *testing.T) {
+	t.Helper()
+	NewTestKit(t)
 	dir := t.TempDir()
 	require.NoError(t, os.CopyFS(dir, os.DirFS(filepath.Join("..", "examples", "demo-atlantis"))))
 	t.Chdir(dir)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", dir)
 	t.Setenv("ATMOS_BASE_PATH", dir)
+}
 
+func TestAtlantisGenerateRepoConfigCmd(t *testing.T) {
+	setupAtlantisRepoConfig(t)
 	cmd := atlantisGenerateRepoConfigCmd
-	require.NoError(t, cmd.RunE(cmd, nil))
-	data, err := os.ReadFile("atlantis.yaml")
+	stdout, stderr := captureStdoutStderr(t, func() {
+		ui.ReinitFormatter()
+		require.NoError(t, cmd.RunE(cmd, nil))
+	})
+	require.Empty(t, stdout)
+	require.Contains(t, stderr, "Generated atlantis.yaml with 2 projects.")
+	original, err := os.ReadFile("atlantis.yaml")
 	require.NoError(t, err)
 	var config schema.AtlantisConfigOutput
-	require.NoError(t, yaml.Unmarshal(data, &config))
+	require.NoError(t, yaml.Unmarshal(original, &config))
 	require.Equal(t, 3, config.Version)
 	require.Len(t, config.Projects, 2)
 	require.ElementsMatch(t, []string{"demo-hello", "qa-hello"}, []string{config.Projects[0].Name, config.Projects[1].Name})
 
-	flag := cmd.Flags().Lookup("config-template")
-	original, changed := flag.Value.String(), flag.Changed
-	t.Cleanup(func() {
-		require.NoError(t, flag.Value.Set(original))
-		flag.Changed = changed
-	})
 	require.NoError(t, cmd.Flags().Set("config-template", "missing"))
-	require.ErrorIs(t, cmd.RunE(cmd, nil), errUtils.ErrAtlantisRepositoryConfig)
+	stderr = captureUIStderr(t, func() {
+		require.ErrorIs(t, cmd.RunE(cmd, nil), errUtils.ErrAtlantisRepositoryConfig)
+	})
+	require.NotContains(t, stderr, "Generated ")
 	after, err := os.ReadFile("atlantis.yaml")
 	require.NoError(t, err)
-	require.Equal(t, data, after)
+	require.Equal(t, original, after)
+}
+
+func TestAtlantisRepoConfigOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, output, components, message string
+	}{
+		{"override", "selected.yaml", "", "Generated selected.yaml with 1 project."},
+		{"empty", "empty.yaml", "missing", "Generated empty.yaml with 0 projects."},
+		{"write failure", ".", "", ""},
+		{"stdout", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupAtlantisRepoConfig(t)
+			if tc.output == "" {
+				config, err := os.ReadFile("atmos.yaml")
+				require.NoError(t, err)
+				withoutPath := strings.Replace(string(config), "path: atlantis.yaml", "path: ''", 1)
+				require.NoError(t, os.WriteFile("atmos.yaml", []byte(withoutPath), 0o600))
+			}
+			cmd := atlantisGenerateRepoConfigCmd
+			require.NoError(t, cmd.Flags().Set("output-path", tc.output))
+			require.NoError(t, cmd.Flags().Set("components", tc.components))
+			require.NoError(t, cmd.Flags().Set("labels", "atlantis:true"))
+			var runErr error
+			stdout, stderr := captureStdoutStderr(t, func() {
+				ctx, err := iolib.NewContext()
+				require.NoError(t, err)
+				data.InitWriter(ctx)
+				ui.InitFormatter(ctx)
+				runErr = cmd.RunE(cmd, nil)
+			})
+			require.NoFileExists(t, "atlantis.yaml")
+			if tc.output == "." {
+				require.Error(t, runErr)
+			} else {
+				require.NoError(t, runErr)
+			}
+			if tc.message != "" {
+				require.Contains(t, stderr, tc.message)
+				require.FileExists(t, tc.output)
+			} else {
+				require.NotContains(t, stderr, "Generated ")
+			}
+			if tc.output != "" {
+				require.Empty(t, stdout)
+				return
+			}
+			var config schema.AtlantisConfigOutput
+			require.NoError(t, yaml.Unmarshal([]byte(stdout), &config))
+			require.Len(t, config.Projects, 1)
+			require.Equal(t, "demo-hello", config.Projects[0].Name)
+		})
+	}
+}
+
+func TestAtlantisRepoConfigRespectsUISuppression(t *testing.T) {
+	setupAtlantisRepoConfig(t)
+	defer iolib.SuppressUI()()
+	cmd := atlantisGenerateRepoConfigCmd
+	stderr := captureUIStderr(t, func() {
+		require.NoError(t, cmd.RunE(cmd, nil))
+	})
+	require.NotContains(t, stderr, "Generated ")
+	require.FileExists(t, "atlantis.yaml")
 }
