@@ -118,3 +118,23 @@ func TestProcessYAMLConfigFile_ImportCycleThroughSymlink(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrStackImportCycle)
 }
+
+// TestProcessYAMLConfigFile_ImportCycleChainIsTheActiveAncestry verifies that, with provenance tracking, the
+// reported chain lists only the manifests that lead to the repeated one, not an earlier sibling import that
+// provenance records in the importer's history.
+func TestProcessYAMLConfigFile_ImportCycleChainIsTheActiveAncestry(t *testing.T) {
+	dir := t.TempDir()
+	root := writeImportCycleFixture(t, dir, map[string]string{
+		"root":    "import: [earlier, a]\n",
+		"earlier": "vars: {earlier: 1}\n",
+		"a":       "import: [b]\n",
+		"b":       "import: [a]\n",
+	})
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: dir, TrackProvenance: true}
+
+	_, err := ProcessYAMLConfigFileWithOptions(config, dir, root, StackLoadOptions{SkipTemplates: true})
+
+	require.ErrorIs(t, err, errUtils.ErrStackImportCycle)
+	assert.Contains(t, err.Error(), "root.yaml -> a.yaml -> b.yaml -> a.yaml")
+	assert.NotContains(t, err.Error(), "earlier")
+}

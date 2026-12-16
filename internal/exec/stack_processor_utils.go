@@ -2183,8 +2183,10 @@ func processYAMLConfigFileWithContextInternal(
 		TerraformOverridesImports: importOverrides.forImporter(parentTerraformOverridesImports),
 		HelmfileOverridesInline:   parentHelmfileOverridesInline,
 		HelmfileOverridesImports:  importOverrides.forImporter(parentHelmfileOverridesImports),
-		GlobalOverridesInline:     parentGlobalOverrides.inline,
-		GlobalOverridesImports:    importOverrides.forImporter(parentGlobalOverrides.imports),
+		// Only the manifest's own root-level overrides go back to the importer: the importer's overrides, which
+		// the inline chain also holds, already reach the importer's later imports through its own inline chain.
+		GlobalOverridesInline:  globalOverrides,
+		GlobalOverridesImports: importOverrides.forImporter(parentGlobalOverrides.imports),
 	}, mergeContext, nil
 }
 

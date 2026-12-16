@@ -142,8 +142,12 @@ func foldRootOverridesIntoComponent(atmosConfig *schema.AtmosConfiguration, comp
 	if atmosConfig == nil {
 		atmosConfig = &schema.AtmosConfiguration{}
 	}
+	// The component's list merge strategy, then the one its own overrides declare, then the one the root-level
+	// overrides declare decide how the lists fold, as they decide it when the folded overrides are applied.
 	settings, _ := component[cfg.SettingsSectionName].(map[string]any)
-	merged, err := m.Merge(effectiveAtmosConfig(atmosConfig, settings), []map[string]any{own, root})
+	ownSettings, _ := own[cfg.SettingsSectionName].(map[string]any)
+	rootSettings, _ := root[cfg.SettingsSectionName].(map[string]any)
+	merged, err := m.Merge(effectiveAtmosConfig(atmosConfig, settings, ownSettings, rootSettings), []map[string]any{own, root})
 	if err != nil {
 		return err
 	}

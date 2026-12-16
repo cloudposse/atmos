@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/auth/realm"
+	"github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -67,4 +68,27 @@ func TestGlobalAuthSectionForComponents(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "0123456789abcdef", cfg.Realm)
 	})
+}
+
+// TestGlobalAuthSectionForComponents_IntegrationsOnly verifies that global integrations are part of the stored
+// global layer even without providers or identities, so a stack that sets repos on an integration of the same
+// name extends the global repos instead of replacing them at runtime.
+func TestGlobalAuthSectionForComponents_IntegrationsOnly(t *testing.T) {
+	global := &schema.AuthConfig{Integrations: map[string]schema.Integration{
+		"gh": {Kind: "github/sts", Spec: &schema.IntegrationSpec{Repos: []string{"acme/global"}}},
+	}}
+
+	section, err := GlobalAuthSectionForComponents(global)
+	require.NoError(t, err)
+	require.Contains(t, section, "integrations")
+
+	appendConfig := &schema.AtmosConfiguration{Settings: schema.AtmosSettings{ListMergeStrategy: "append"}}
+	stackAuth := map[string]any{"integrations": map[string]any{"gh": map[string]any{"spec": map[string]any{"repos": []any{"acme/stack"}}}}}
+	stored, err := merge.Merge(appendConfig, []map[string]any{section, stackAuth})
+	require.NoError(t, err)
+
+	merged, err := MergeStoredComponentAuthFromConfig(global, map[string]any{"auth": stored}, appendConfig, "auth")
+	require.NoError(t, err)
+	require.NotNil(t, merged.Integrations["gh"].Spec)
+	assert.Equal(t, []string{"acme/global", "acme/stack"}, merged.Integrations["gh"].Spec.Repos)
 }
