@@ -1,7 +1,7 @@
 load("../cast_checks.star", "load_text", "strip_ansi", "assert_no_experimental", "assert_colored", "assert_no_error_output", "assert_no_local_paths")
 
 def validate():
-    text = load_text("../../website/static/casts/examples/demo-atlantis/repo-config.cast")
+    text = load_text("../../website/static/casts/examples/atlantis/repo-config.cast")
     assert_no_experimental(text)
     assert_no_error_output(text)
     assert_no_local_paths(text)
@@ -29,9 +29,9 @@ def validate():
             'atmos terraform apply hello -s {} --planfile "$PLANFILE"'.format(stack),
         ]:
             if needle not in config:
-                fail("demo-atlantis cast missing {!r}".format(needle))
+                fail("atlantis cast missing {!r}".format(needle))
     names = [line.strip() for line in lines[positions[-1] + 1:] if "name:" in line]
     if names != ["- name: demo-hello"]:
-        fail("demo-atlantis cast must show only demo-hello after label selection")
+        fail("atlantis cast must show only demo-hello after label selection")
 
 validate()

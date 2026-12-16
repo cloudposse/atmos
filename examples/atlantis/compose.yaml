@@ -1,0 +1,40 @@
+services:
+  gitea:
+    image: gitea/gitea:28.3
+    environment:
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__server__ROOT_URL: http://gitea:3000/
+      GITEA__server__OFFLINE_MODE: "true"
+      GITEA__webhook__ALLOWED_HOST_LIST: 10.243.125.3
+      GITEA__service__DISABLE_REGISTRATION: "true"
+      GITEA__actions__ENABLED: "false"
+    ports: ["127.0.0.1::3000"]
+  atlantis:
+    networks:
+      default:
+        ipv4_address: 10.243.125.3
+    image: ghcr.io/runatlantis/atlantis:v0.37.1
+    command: server
+    environment:
+      ATLANTIS_GITEA_BASE_URL: http://gitea:3000
+      ATLANTIS_GITEA_USER: robot
+      ATLANTIS_GITEA_TOKEN: ${BOT_TOKEN:-}
+      ATLANTIS_GITEA_WEBHOOK_SECRET: ${HOOK_SECRET:-}
+      ATLANTIS_REPO_ALLOWLIST: gitea/author/hello
+      ATLANTIS_REPO_CONFIG: /repos.yaml
+      ATLANTIS_CHECKOUT_STRATEGY: branch
+      ATLANTIS_DEFAULT_TF_VERSION: 1.13.5
+      ATMOS_CHECK_FOR_UPDATES: "false"
+      ATMOS_TELEMETRY_ENABLED: "false"
+      CHECKPOINT_DISABLE: "1"
+    volumes:
+      - ../../.context/atlantis-lab/atmos:/usr/local/bin/atmos:ro
+      - ./repos.yaml:/repos.yaml:ro
+      - ../../.context/atlantis-lab/state:/state
+    ports: ["127.0.0.1::4141"]
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.243.125.0/28

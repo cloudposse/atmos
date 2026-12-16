@@ -227,9 +227,9 @@ commands:
         path: "../../.context/cast-fixtures/demo-ansible"
         reset: true
       - type: workdir
-        name: demo-atlantis-fixture
-        source: "../../examples/demo-atlantis"
-        path: "../../.context/cast-fixtures/demo-atlantis"
+        name: atlantis-fixture
+        source: "../../examples/atlantis"
+        path: "../../.context/cast-fixtures/atlantis"
         reset: true
       - type: workdir
         name: interactive-workflows-fixture

@@ -1,5 +1,5 @@
 commands:
-  - name: casts generate examples demo-atlantis repo-config
+  - name: casts generate examples atlantis repo-config
     description: Regenerate the Atlantis example cast
     env: !include cast-defaults.yaml .env.command
     steps:
@@ -8,7 +8,7 @@ commands:
         command: atmos casts setup
       - type: shell
         name: reset-atlantis
-        working_directory: &atlantis_fixture "../../.context/cast-fixtures/demo-atlantis"
+        working_directory: &atlantis_fixture "../../.context/cast-fixtures/atlantis"
         output: none
         command: |
           git init --quiet
@@ -29,7 +29,7 @@ commands:
           labels: false
         output:
           mode: raw
-          cast: "../../website/static/casts/examples/demo-atlantis/repo-config.cast"
+          cast: "../../website/static/casts/examples/atlantis/repo-config.cast"
         steps:
           - type: simulate
             text: "# generate an Atlantis project for each deployment of hello"
@@ -65,11 +65,11 @@ commands:
             command: *show_selected
       - type: shell
         name: validate
-        command: atmos casts validate examples demo-atlantis repo-config
-  - name: casts validate examples demo-atlantis repo-config
+        command: atmos casts validate examples atlantis repo-config
+  - name: casts validate examples atlantis repo-config
     description: Validate the Atlantis example cast
     steps:
       - type: script
         name: validate
         interpreter: starlark
-        script: !include scripts/validate-demo-atlantis.star
+        script: !include scripts/validate-atlantis.star

@@ -1,0 +1,150 @@
+load("gitea.star", "account", "compose", "repo", "request", "root", "run", "seed", "stack")
+
+def setup():
+    if fs.exists(root + "project"):
+        fail("Run atmos lab down before setup")
+    if not fs.exists(root):
+        fs.mkdir(root, parents = True)
+    run(["docker", "compose", "-f", "compose.yaml", "pull"])
+    arch = run(["docker", "version", "--format", "{{.Server.Arch}}"])
+    run(["go", "build", "-p", "3", "-o", fs.resolve(root + "atmos"), "."], env = {"GOOS":"linux", "GOARCH":arch, "CGO_ENABLED":"0"}, directory = "../..")
+
+def generate(directory):
+    run(["atmos", "atlantis", "generate", "repo-config"], directory = directory)
+    config = yaml.decode(fs.read_file(directory + "/atlantis.yaml"))
+    if sorted([p["name"] for p in config["projects"]]) != ["demo-hello", "qa-hello"]:
+        fail("Expected both projects")
+
+def git(args):
+    run(["git"] + args, env = {"GIT_CONFIG_GLOBAL":"/dev/null", "GIT_CONFIG_NOSYSTEM":"1"}, directory = seed)
+
+def encode(value):
+    return run(["base64"], value).replace("\n", "")
+
+def up():
+    if not fs.exists(root + "atmos"):
+        fail("Run atmos lab setup")
+    fs.write_file(root + "project", "hello" + run(["openssl", "rand", "-hex", "8"]))
+    fs.mkdir(root + "state")
+    compose(["up", "-d", "--pull", "never", "gitea"])
+    compose(["exec", "-T", "gitea", "curl", "-q", "-fsS", "--retry", "20", "--retry-connrefused", "--retry-delay", "1", "http://gitea:3000/api/v1/version"])
+    for user in ["author", "reviewer", "robot"]:
+        account(user)
+    request("/user/repos", "author", {"name":"hello", "auto_init":True, "default_branch":"main"})
+    for user in ["reviewer", "robot"]:
+        request(repo + "/collaborators/" + user, "author", {"permission":"write"}, "PUT")
+    fs.mkdir(seed)
+    git(["init", "-q"])
+    run(["cp", "-R", "components", "stacks", "atmos.yaml", seed])
+    for name in ["demo", "qa"]:
+        path = seed + "/stacks/deploy/" + name + ".yaml"
+        fs.write_file(path, fs.read_file(path).replace("path: " + name, "path: /state/" + name), overwrite = True)
+    generate(seed)
+    files = [{"operation":"create", "path":p, "content":encode(fs.read_file(seed + "/" + p))} for p in ["atmos.yaml", "atlantis.yaml", stack, "stacks/deploy/qa.yaml", "components/terraform/hello/main.tf"]]
+    request(repo + "/contents", "author", {"files":files, "message":"Seed both stacks"})
+    secret = run(["openssl", "rand", "-hex", "32"])
+    compose(["up", "-d", "--pull", "never", "atlantis"], env = {"HOOK_SECRET":secret, "BOT_TOKEN":fs.read_file(root + "robot")})
+    compose(["exec", "-T", "gitea", "curl", "-q", "-fsS", "--retry", "15", "--retry-connrefused", "--retry-delay", "1", "http://atlantis:4141/healthz"])
+    request(repo + "/hooks", "author", {"type":"gitea", "active":True, "events":["pull_request","issue_comment"], "config":{"url":"http://atlantis:4141/events", "content_type":"json", "secret":secret}})
+    status()
+
+def status():
+    print(compose(["ps"]))
+
+def logs():
+    for line in compose(["logs", "--no-log-prefix", "atlantis"]).splitlines():
+        if line.startswith("{"):
+            message = json.decode(line).get("msg", "")
+            if message.startswith(("Handling Gitea", "Updating Gitea check status", "plan success", "apply success")):
+                print(message)
+
+def down():
+    if fs.exists(root + "project"):
+        compose(["down", "-v"])
+        label = "label=com.docker.compose.project=" + fs.read_file(root + "project")
+        for kind in ["container", "network", "volume"]:
+            if run(["docker", kind, "ls", "-q", "--filter", label] + (["-a"] if kind == "container" else [])):
+                fail("Lab " + kind + " remains after teardown")
+        for path in ["seed","state","author","reviewer","robot","revision","digest","project"]:
+            if fs.exists(root + path):
+                fs.remove(root + path, recursive = True)
+
+def validate():
+    source = request(repo + "/contents/" + stack, "author")
+    changed = fs.read_file(seed + "/" + stack).replace("Hello from Atlantis", "Reviewed locally")
+    commit = request(repo + "/contents/" + stack, "author", {"new_branch":"change", "sha":source["sha"], "content":encode(changed), "message":"Change demo greeting"}, "PUT")
+    pr = request(repo + "/pulls", "author", {"title":"Change demo greeting", "head":"change", "base":"main"})
+    if pr["number"] != 1 or pr["head"]["sha"] != commit["commit"]["sha"]:
+        fail("Unexpected PR head")
+    review_plan(commit["commit"]["sha"])
+
+def comments():
+    return [c["body"] for c in request(repo + "/issues/1/comments", "reviewer") if c["user"]["login"] == "robot"]
+
+def feedback(needle):
+    for i in range(30):
+        for body in comments():
+            if "qa-hello" in body or "Error" in body or "Failed" in body:
+                fail("Unexpected PR feedback. Check atmos lab logs")
+            if needle in body and "demo-hello" in body:
+                return body
+        run(["sleep","1"])
+    fail("Timed out awaiting Atlantis " + needle)
+
+def server(args):
+    return compose(["exec", "-T", "atlantis"] + args)
+
+def verify_revision(revision):
+    head = request(repo + "/pulls/1", "reviewer")["head"]["sha"]
+    if head != revision or server(["git", "-C", checkout, "rev-parse", "HEAD"]) != revision:
+        fail("The checkout or PR changed. Start over.")
+    files = request(repo + "/pulls/1/files", "reviewer")
+    if [f["filename"] for f in files] != [stack]:
+        fail("Only the demo stack may change")
+    expected = fs.read_file(seed + "/" + stack).replace("Hello from Atlantis", "Reviewed locally")
+    if server(["cat", checkout + "/" + stack]) != expected.strip():
+        fail("Unexpected demo change")
+
+def approve(revision):
+    if not revision or revision != fs.read_file(root + "revision"):
+        fail("Supply the full reviewed SHA from atmos lab validate")
+    verify_revision(revision)
+    if plan_digest() != fs.read_file(root + "digest"):
+        fail("The saved plan changed")
+    review = request(repo + "/pulls/1/reviews", "reviewer", {"event":"APPROVED", "commit_id":revision, "body":"Reviewed demo greeting and saved plan for " + revision})
+    if review["state"] != "APPROVED" or review["commit_id"] != revision:
+        fail("Review does not match PR head")
+    print("Approved", revision, "review", review["id"])
+    request(repo + "/issues/1/comments", "reviewer", {"body":"atlantis apply -p demo-hello"})
+    print(feedback("Ran Apply").splitlines()[0])
+    state = json.decode(fs.read_file(root + "state/demo-hello.tfstate"))
+    if state["outputs"]["message"]["value"] != "Reviewed locally (demo)" or fs.exists(root + "state/qa-hello.tfstate"):
+        fail("Unexpected Terraform state")
+    if plan_digest() != fs.read_file(root + "digest"):
+        fail("Plan changed during apply")
+    evidence = compose(["logs", "--no-log-prefix", "atlantis"])
+    if "qa-hello" in evidence or "Handling Gitea Pull Request" not in evidence:
+        fail("Unexpected webhook or project activity")
+    for action in ["plan", "apply"]:
+        if "atlantis/" + action + ": demo-hello' to 'success'" not in evidence:
+            fail("Missing successful project check for " + action)
+    print("demo state", state["lineage"], state["outputs"]["message"]["value"])
+
+checkout = "/home/atlantis/.atlantis/repos/author/hello/1/default"
+
+def plan_digest():
+    plan = server(["find", checkout, "-name", "*.tfplan"])
+    if not plan or "\n" in plan or "demo-hello" not in plan:
+        fail("Expected exactly one saved demo plan")
+    return server(["sha256sum", plan]).split()[0]
+
+def review_plan(revision):
+    body = feedback("Ran Plan")
+    if "Reviewed locally (demo)" not in body:
+        fail("Unexpected planned output")
+    verify_revision(revision)
+    digest = plan_digest()
+    fs.write_file(root + "digest", digest)
+    fs.write_file(root + "revision", revision)
+    print(body.splitlines()[0], "Hello from Atlantis -> Reviewed locally", "saved plan SHA256", digest)
+    print("Review the change, then run atmos lab approve --revision=" + revision)

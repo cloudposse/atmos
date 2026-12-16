@@ -1,0 +1,67 @@
+base_path: "./"
+
+components:
+  terraform:
+    base_path: components/terraform
+    auto_generate_backend_file: true
+
+stacks:
+  base_path: stacks
+  included_paths:
+    - "deploy/**/*"
+  excluded_paths:
+    - "**/_defaults.yaml"
+
+commands:
+  - name: test
+    description: Generate the example Atlantis projects
+    steps:
+      - type: script
+        source: scripts/generate.star
+  - name: lab
+    description: Local Atlantis and Gitea
+    commands:
+      - name: setup
+        description: Atlantis lab setup
+        steps:
+          - type: script
+            source: scripts/setup.star
+      - name: up
+        description: Atlantis lab up
+        steps:
+          - type: script
+            source: scripts/up.star
+      - name: validate
+        description: Atlantis lab validate
+        steps:
+          - type: script
+            source: scripts/validate.star
+      - name: approve
+        description: Review and apply the saved demo plan at a specific commit
+        flags:
+          - name: revision
+            type: string
+            default: ""
+            description: Full reviewed PR head SHA
+        steps:
+          - type: script
+            source: scripts/approve.star
+      - name: down
+        description: Atlantis lab down
+        steps:
+          - type: script
+            source: scripts/down.star
+      - name: status
+        description: Atlantis lab status
+        steps:
+          - type: script
+            source: scripts/status.star
+      - name: logs
+        description: Atlantis lab logs
+        steps:
+          - type: script
+            source: scripts/logs.star
+
+integrations:
+  atlantis:
+    path: atlantis.yaml

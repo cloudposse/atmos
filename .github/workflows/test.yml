@@ -1942,7 +1942,7 @@ jobs:
           - { os: windows-2022, target: windows }
           - { os: "macos-15", target: macos }
         demo-folder:
-          - examples/demo-atlantis
+          - examples/atlantis
           # - examples/demo-component-manifest
           - examples/demo-component-versions
           - examples/demo-context

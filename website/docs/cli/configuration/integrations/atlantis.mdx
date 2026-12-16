@@ -30,7 +30,7 @@ Run the generator from the Atmos project directory.
 atmos atlantis generate repo-config
 ```
 
-Atmos generates an Atlantis v3 project for each deployable Terraform component in each stack. The [runnable example](/examples/demo-atlantis) registers `hello` in stacks `demo` and `qa`. One command generates both `demo-hello` and `qa-hello`. Each project's workflow invokes `atmos terraform` with its own component and stack.
+Atmos generates an Atlantis v3 project for each deployable Terraform component in each stack. The [runnable example](/examples/atlantis) registers `hello` in stacks `demo` and `qa`. One command generates both `demo-hello` and `qa-hello`. Each project's workflow invokes `atmos terraform` with its own component and stack.
 
 By default the command prints YAML. The example writes a file by setting the output path in `atmos.yaml`.
 
@@ -85,7 +85,7 @@ To select templates for a deployment in its stack manifest, set `settings.atlant
 
 Explore a working example that demonstrates Atlantis integration in action.
 
-<EmbedExample example="demo-atlantis" />
+<EmbedExample example="atlantis" />
 
 ## Why call Atmos from Atlantis?
 

@@ -21,7 +21,7 @@ func setupAtlantisRepoConfig(t *testing.T) {
 	t.Helper()
 	NewTestKit(t)
 	dir := t.TempDir()
-	require.NoError(t, os.CopyFS(dir, os.DirFS(filepath.Join("..", "examples", "demo-atlantis"))))
+	require.NoError(t, os.CopyFS(dir, os.DirFS(filepath.Join("..", "examples", "atlantis"))))
 	t.Chdir(dir)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", dir)
 	t.Setenv("ATMOS_BASE_PATH", dir)

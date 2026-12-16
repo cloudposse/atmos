@@ -27,7 +27,7 @@ type atlantisDemoConfig struct {
 func TestCLIAtlantisDemo(t *testing.T) {
 	ensureAtmosRunner(t)
 	projectDir := t.TempDir()
-	require.NoError(t, os.CopyFS(projectDir, os.DirFS("../examples/demo-atlantis")))
+	require.NoError(t, os.CopyFS(projectDir, os.DirFS("../examples/atlantis")))
 	runGit(t, projectDir, "init", "--quiet")
 
 	generate := func(t *testing.T, flags ...string) atlantisDemoConfig {
@@ -145,7 +145,7 @@ func TestCLIAtlantisDemo(t *testing.T) {
 func TestCLIAtlantisExplicitConfig(t *testing.T) {
 	ensureAtmosRunner(t)
 	repo := t.TempDir()
-	require.NoError(t, os.CopyFS(repo, os.DirFS("../examples/demo-atlantis")))
+	require.NoError(t, os.CopyFS(repo, os.DirFS("../examples/atlantis")))
 	runGit(t, repo, "init", "--quiet")
 	const base = "custom config.yaml"
 	const overlay = "ci overlay.yaml"
