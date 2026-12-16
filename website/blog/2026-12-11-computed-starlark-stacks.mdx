@@ -1,13 +1,13 @@
 ---
 slug: computed-starlark-stacks
-title: "Convert stacks between YAML and HCL or define them in Starlark"
+title: "Define reusable stacks in Starlark"
 authors: [osterman]
 tags: [feature]
 cast: "/casts/examples/starlark-stacks/factory.cast"
 castTitle: "Declare two components with one Starlark factory"
 ---
 
-Some stacks are easier to describe as data. Others are easier to write as code, especially when several environments share logic. That is why Atmos supports [native HCL manifests](/stacks#native-hcl-manifests) and lets you [define stacks in Starlark](/stacks#native-starlark-declarations). If you already use YAML, [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) can give you a starting point in HCL. It converts one manifest at a time. It doesn’t follow imports or render `.yaml.tmpl` files. If templates generate parts of your stack, you may need to rewrite that logic by hand.
+Define your architecture once in a [Starlark function](/stacks#native-starlark-declarations) and call it for each environment. Development and production can share the same components and defaults while each call specifies only what changes, such as the number of replicas.
 
 <!--truncate-->
 
@@ -18,44 +18,7 @@ import CastEmbed from '@site/src/components/CastEmbed'
 
 [View the full example](/examples/starlark-stacks)
 
-## Convert an existing YAML stack to HCL
-
-Expand YAML aliases and merge keys first. Write the HCL file outside your stacks directory so you can review it before switching.
-
-```shell
-atmos stack convert stacks/deploy/prod.yaml --to hcl --output prod-preview.atmos.hcl
-```
-
-## How the conversion preserves a lookup
-
-Suppose your YAML manifest reads the region with [`!env AWS_REGION`](/functions/yaml/env#usage).
-
-```yaml title="stacks/deploy/prod.yaml"
-name: prod
-vars:
-  region: !env AWS_REGION
-```
-
-The converted manifest still looks up the region when Atmos evaluates the stack. You can run the conversion with `AWS_REGION` unset.
-
-```hcl title="prod-preview.atmos.hcl"
-stack {
-  name = "prod"
-  vars = {
-    "region" = atmos::env("AWS_REGION")
-  }
-}
-```
-
-Convert the HCL back to YAML to compare the source with the original. This round trip doesn’t compare resolved settings.
-
-```shell
-atmos stack convert prod-preview.atmos.hcl --to yaml
-```
-
-Before switching, use separate checkouts. Configure imports and discovery so one checkout selects only the original YAML for this stack and the other selects only the converted HCL. Run [`atmos describe component <component> -s prod`](/cli/commands/describe/component#usage) in both with the same component and inputs. Compare the resolved settings.
-
-## Define a computed stack in Starlark
+## Declare two instances of one module
 
 The storefront has a public shop and an admin site. Both use the same Terraform module in `components/terraform/site`. It echoes the replica count as an output and requires no providers.
 
@@ -71,7 +34,7 @@ Production overrides that default in `stacks/deploy/prod.atmos.star`. The admin 
 
 <EmbedFile filePath="examples/starlark-stacks/stacks/deploy/prod.atmos.star" language="python" />
 
-Loading the catalog declares nothing. Each call to `web_app` declares a stack without deploying it. Atmos discovers the entries through `deploy/**/*.atmos.star` in `stacks.included_paths`.
+Loading the catalog declares nothing. Each call to `web_app` declares a stack without deploying it. Atmos discovers the entries through `deploy/**/*.atmos.star` in [`stacks.included_paths`](/cli/configuration/stacks).
 
 From `examples/starlark-stacks`, run these commands with Atmos on your path. They work offline without Terraform or credentials.
 
@@ -104,6 +67,8 @@ The `storefront` [Custom CLI App](/scripting/standalone-cli-apps) calls `atmos s
 ./storefront down dev --dry-run
 ```
 
+If the stack name depends on a runtime input such as a pull request number, a standalone script can also [declare and plan a stack in memory](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack).
+
 ### Optional remote source
 
 For a project that fetches its Terraform code, set `components.terraform.base_path` in `atmos.yaml` and pass a pinned [source](/cli/commands/terraform/source) to the factory's component declaration.
@@ -117,4 +82,4 @@ Set `repo_uri` to a Git URI without a `ref` query parameter and `revision` to th
 
 ## Get Involved
 
-Where would you use a manifest, and which stacks would you generate in Starlark? Share your experience in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).
+Which parts of your architecture would you share across environments? Share your experience in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).
