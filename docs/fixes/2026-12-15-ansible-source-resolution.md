@@ -24,7 +24,12 @@ Reject unknown or malformed query fields before shared publication and reuse. Co
 
 Remove the installed receipt before rollback and retain the backup on failure. Check entry playbooks in isolated workdirs too. Record a redacted Ansible workdir address and bind reuse to public revision parameters and file filters. Require an explicit refresh of older shared receipts.
 
+For a forced legacy isolated refresh, validate the owner and source, move the complete checkout to a private backup and install a clean staged tree. Reject downloaded ownership receipts before writing metadata. Use a private temporary variables directory outside the checkout.
+
 ## Validation
+
+`TestPlaybookIsolatedLegacyMigration`, `TestPlaybookWorkdirRefusesAmbiguousOwner` and `TestPlaybookIsolatedInstallRollback` cover filtered replacement, recovery and refusal. `TestPlaybookRejectsDownloadedReceipts` checks both layouts. `TestPrivatePlaybookVariables` checks collision avoidance and cleanup on success, failure and cancellation.
+
 
 `TestPlaybookRollbackBlockedReceipt` checks both receipt types when removal fails. `TestPlaybookIsolatedInventory` rejects stale entries. `TestPlaybookFilteredCallers` and `TestPlaybookSharedFilterIdentity` cover different stack selections and older shared markers. `TestPlaybookWorkdirSelection` and `TestPlaybookLegacyWorkdirRefresh` check credential redaction, revision changes and provider compatibility.
 

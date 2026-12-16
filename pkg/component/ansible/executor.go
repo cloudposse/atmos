@@ -140,23 +140,15 @@ func runPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfiguration, in
 		return err
 	}
 
-	// Print component variables.
-	log.Debug("Variables for component in stack", "component", info.ComponentFromArg, "stack", info.Stack, "variables", info.ComponentVarsSection)
+	return withPlaybookVars(ctx, componentPath, info, func(varFilePath string) error {
+		return runPreparedPlaybook(ctx, atmosConfig, info, playbookConfig, playbookExecution{componentPath, varFilePath})
+	})
+}
 
-	// Write variables to a file.
-	varFilePath := constructVarfilePath(componentPath, info)
+type playbookExecution struct{ directory, variables string }
 
-	log.Debug("Writing the variables to file", "file", varFilePath)
-
-	if !info.DryRun {
-		err = u.WriteToFileAsYAML(varFilePath, info.ComponentVarsSection, 0o644)
-		if err != nil {
-			return errors.Join(errUtils.ErrFileOperation, fmt.Errorf("failed to write varfile %s: %w", varFilePath, err))
-		}
-
-		defer removePlaybookVarfile(varFilePath)
-	}
-
+func runPreparedPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, playbookConfig *PlaybookConfig, paths playbookExecution) error {
+	componentPath, varFilePath := paths.directory, paths.variables
 	logPlaybookContext(info, playbookConfig, componentPath)
 
 	// Build command arguments.
@@ -195,10 +187,61 @@ func checkSelectedPlaybook(config *schema.AtmosConfiguration, info *schema.Confi
 	return source.ValidateSourcePlaybook(target, dir, playbook)
 }
 
-func removePlaybookVarfile(path string) {
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		log.Trace("Failed to remove var file during cleanup", "error", err, "file", path)
+const playbookVarsMode = 0o600
+
+// Only a dry run displays the conventional filename. Never write variables
+// into a checkout where an authored file could have that name.
+func withPlaybookVars(ctx context.Context, checkout string, info *schema.ConfigAndStacksInfo, run func(string) error) (result error) {
+	if info.DryRun {
+		return run(constructVarfilePath(checkout, info))
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	base, err := privateVarsBase(checkout)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(base, "atmos-ansible-vars-")
+	if err != nil {
+		return errors.Join(errUtils.ErrFileOperation, err)
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			result = errors.Join(result, err)
+		}
+	}()
+	file := filepath.Join(dir, "vars.yaml")
+	if err := u.WriteToFileAsYAML(file, info.ComponentVarsSection, playbookVarsMode); err != nil {
+		return errors.Join(errUtils.ErrFileOperation, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return run(file)
+}
+
+func privateVarsBase(checkout string) (string, error) {
+	root, err := filepath.Abs(checkout)
+	if err != nil {
+		return "", err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	base, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	base, err = filepath.EvalSymlinks(base)
+	if err != nil {
+		return "", err
+	}
+	if rel, err := filepath.Rel(root, base); err == nil && filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%w: Ansible temporary directory must be outside the checkout", errUtils.ErrFileOperation)
+	}
+	return base, nil
 }
 
 func logPlaybookContext(info *schema.ConfigAndStacksInfo, playbookConfig *PlaybookConfig, componentPath string) {

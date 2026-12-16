@@ -183,7 +183,9 @@ components:
           inventory: inventory/production
 ```
 
-Variables defined in `vars` are passed to Ansible as extra variables via a generated YAML file.
+Atmos passes `vars` to Ansible in a private, temporary YAML file outside the checkout.
+Each run uses a separate directory and removes it when the command returns, including on error or cancellation.
+Choose a system temporary directory outside the component tree.
 
 ## Shared source checkouts
 
@@ -213,10 +215,22 @@ If an older marker cannot verify those filters, inspect the checkout before runn
 Use separate workdirs for callers that need different file selections.
 In both shared and isolated directories, the entry playbook must appear in the selected source inventory.
 
-### Recover an interrupted explicit workdir
+## Isolated source workdirs
 
-An explicit working directory can require proof of which component and stack own it.
-If a refresh stops while the ownership metadata is absent, even a forced pull can refuse the directory.
+When an older isolated workdir lacks a file inventory, automatic provisioning stops.
+Inspect it before running `atmos ansible source pull demo -s dev --force`.
+Atmos requires existing ownership metadata matching the component, stack and source origin.
+It moves the **entire** old tree to a private sibling backup and prints the recovery path.
+The replacement contains the selected source files and new Atmos receipts.
+Local roles and imports stay in the backup so they cannot change which files the new playbook loads.
+
+Keep Atmos ownership files out of downloaded sources, including `.atmos/source.json`, `.atmos/metadata.json`,
+`.atmos/source-files.json` and `.workdir-metadata.json`. Ordinary manifests such as `roles/metadata.json` are supported.
+
+### Recover an interrupted workdir
+
+For both default and explicit paths, a nonempty workdir with missing or ambiguous ownership data requires manual recovery.
+Even a forced pull will refuse to adopt it.
 Stop any users of the workdir and set aside the complete directory and its sibling backup.
 Keep the configured path unchanged and pull into the now-empty location with the original component and stack.
 Compare the fresh checkout with both saved copies before restoring trusted local edits.

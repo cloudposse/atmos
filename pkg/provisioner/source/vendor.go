@@ -34,6 +34,8 @@ type vendorSourceOptions struct {
 	artifact        *downloader.ResolvedArtifact
 	metadata        func(string) error
 	forcedPlaybook  *Target
+	playbook        *ProvisionParams
+	playbookTarget  *Target
 }
 
 // WithReplaceTarget controls whether VendorSource may replace an existing target directory.

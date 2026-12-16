@@ -159,6 +159,10 @@ func withProvenance(target *Target, stack string, spec *schema.VendorComponentSo
 // validateTargetOwner also runs under the publication lock before a new receipt is
 // staged, so two instances cannot race to claim one explicit working directory.
 func validateTargetOwner(target *Target, stack string) error {
+	if target.playbookWorkdir {
+		_, err := playbookWorkdirOwner(target, stack)
+		return err
+	}
 	if !target.EnforceOwner {
 		return nil
 	}
@@ -236,7 +240,11 @@ func validateProvisionTarget(target *Target, stack, componentType string, spec *
 	if err := validateTargetOwner(target, stack); err != nil {
 		return err
 	}
-	if componentType != cfg.AnsibleComponentType || target.IsWorkdir || !isNonEmptyDir(target.Dir) {
+	if componentType == cfg.AnsibleComponentType && target.IsWorkdir {
+		_, err := checkPlaybookWorkdir(&ProvisionParams{ComponentType: componentType, Stack: stack}, target, spec)
+		return err
+	}
+	if componentType != cfg.AnsibleComponentType || !isNonEmptyDir(target.Dir) {
 		return nil
 	}
 	if matchesPlaybookPin(target.Dir, spec) {
@@ -254,10 +262,12 @@ func validateProvisionTarget(target *Target, stack, componentType string, spec *
 func withPlaybookWorkdir(target *Target, stack string, spec *schema.VendorComponentSource, receipt *downloader.ResolvedArtifact) VendorSourceOption {
 	return func(opts *vendorSourceOptions) {
 		opts.metadata = func(stage string) error {
-			if err := validateTargetOwner(target, stack); err != nil {
+			metadata := buildWorkdirMetadata(stage, target.Instance, stack, spec, receipt)
+			if previous, err := playbookWorkdirOwner(target, stack); err != nil {
 				return err
+			} else if previous != nil && !previous.CreatedAt.IsZero() {
+				metadata.CreatedAt = previous.CreatedAt
 			}
-			metadata := buildWorkdirMetadata(target.Dir, target.Instance, stack, spec, receipt)
 			metadata.Source = downloader.RedactSource(spec.Uri)
 			metadata.SourceURI = downloader.RedactSource(metadata.SourceURI)
 			metadata.SourceResolved = downloader.RedactSource(metadata.SourceResolved)

@@ -89,6 +89,10 @@ func provisionTarget(ctx context.Context, params *ProvisionParams, target *Targe
 	}
 	targetDir := target.Dir
 
+	if _, err := checkPlaybookWorkdir(params, target, sourceSpec); err != nil {
+		return err
+	}
+
 	// Check if vendoring is needed.
 	if !params.Force && !needsVendoring(targetDir) {
 		ui.Info(fmt.Sprintf("Component already exists at `%s` (use --force to re-vendor)", targetDir))
@@ -152,8 +156,13 @@ func publicationOptions(params *ProvisionParams, target *Target, sourceSpec *sch
 	} else if staged {
 		options = append(options, withProvenance(target, params.Stack, sourceSpec, receipt))
 	}
-	if params.ComponentType == cfg.AnsibleComponentType && params.Force && !target.IsWorkdir {
-		options = append(options, func(opts *vendorSourceOptions) { opts.forcedPlaybook = target })
+	if params.ComponentType == cfg.AnsibleComponentType {
+		options = append(options, func(opts *vendorSourceOptions) {
+			opts.playbook, opts.playbookTarget = params, target
+			if params.Force && !target.IsWorkdir {
+				opts.forcedPlaybook = target
+			}
+		})
 	}
 	return options, staged
 }

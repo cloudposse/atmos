@@ -127,12 +127,30 @@ func stageSourceRefresh(ctx context.Context, config *schema.AtmosConfiguration, 
 			return err
 		}
 	}
+	return publishStagedSource(ctx, stage, target, spec, &opts)
+}
+
+func publishStagedSource(ctx context.Context, stage, target string, spec *schema.VendorComponentSource, opts *vendorSourceOptions) error {
+	migrate := false
+	if opts.playbook != nil {
+		if err := rejectPlaybookReceipts(stage); err != nil {
+			return err
+		}
+		var err error
+		migrate, err = checkPlaybookWorkdir(opts.playbook, opts.playbookTarget, spec)
+		if err != nil {
+			return err
+		}
+	}
 	if opts.metadata != nil {
 		if err := opts.metadata(stage); err != nil {
 			return err
 		}
 	}
 	publication := sourcePublication{stage: stage, target: target, rename: os.Rename}
+	if migrate {
+		return publication.replaceLegacyWorkdir(ctx)
+	}
 	return publication.refresh(ctx, opts.componentConfig, opts.forcedPlaybook)
 }
 

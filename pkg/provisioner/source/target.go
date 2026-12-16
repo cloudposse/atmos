@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -17,6 +18,7 @@ import (
 // used by render/deploy/plan) and by the `source pull` / `source delete` commands, so the commands
 // always act on exactly the directory the runtime reads from.
 type Target struct {
+	playbookWorkdir bool
 	// Instance is the stack component identity owning a source workdir.
 	Instance string
 	// EnforceOwner rejects reuse of an explicit workdir owned by another instance.
@@ -75,7 +77,7 @@ func ResolveTarget(
 	if err != nil {
 		return nil, err
 	}
-	target := &Target{Dir: dir, IsWorkdir: isWorkdir, Component: component, Instance: instance, EnforceOwner: enforceOwner}
+	target := &Target{playbookWorkdir: isWorkdir && componentType == cfg.AnsibleComponentType, Dir: dir, IsWorkdir: isWorkdir, Component: component, Instance: instance, EnforceOwner: enforceOwner}
 	stack, _ := componentConfig["atmos_stack"].(string)
 	if err := validateTargetOwner(target, stack); err != nil {
 		return nil, err
