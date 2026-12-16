@@ -291,7 +291,7 @@ func TestProcessDeferredField(t *testing.T) {
 			},
 		}
 
-		err := processDeferredField("config", deferredValues, result, cfg, processor)
+		err := processDeferredField("config", deferredValues, result, cfg, processor, false)
 
 		assert.NoError(t, err)
 		assert.Equal(t, "processed2", result["config"]) // Higher precedence wins.
@@ -319,7 +319,7 @@ func TestProcessDeferredField(t *testing.T) {
 			},
 		}
 
-		err := processDeferredField("config", deferredValues, result, cfg, nil)
+		err := processDeferredField("config", deferredValues, result, cfg, nil, false)
 
 		assert.NoError(t, err)
 		assert.Equal(t, "value2", result["config"]) // Higher precedence wins.
@@ -350,7 +350,7 @@ func TestProcessDeferredField(t *testing.T) {
 			},
 		}
 
-		err := processDeferredField("config", deferredValues, result, cfg, nil)
+		err := processDeferredField("config", deferredValues, result, cfg, nil, false)
 
 		assert.NoError(t, err)
 		// Higher-precedence concrete value wins over the (unresolved, since processor is nil)
@@ -379,7 +379,7 @@ func TestProcessDeferredField(t *testing.T) {
 			},
 		}
 
-		err := processDeferredField("config", deferredValues, result, cfg, processor)
+		err := processDeferredField("config", deferredValues, result, cfg, processor, false)
 
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "template processing failed")
@@ -404,7 +404,7 @@ func TestProcessDeferredField(t *testing.T) {
 			},
 		}
 
-		err := processDeferredField("level1.level2.key", deferredValues, result, cfg, nil)
+		err := processDeferredField("level1.level2.key", deferredValues, result, cfg, nil, false)
 
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to set value at level1.level2.key")

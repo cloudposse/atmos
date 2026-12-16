@@ -146,10 +146,10 @@ func TestMergeDeferredValues_MapsAboveAListMergeForEveryStrategy(t *testing.T) {
 		assert.Equal(t, []any{"b"}, got)
 	})
 
-	t.Run("append without any container has no result", func(t *testing.T) {
+	t.Run("append without any container keeps the last value", func(t *testing.T) {
 		got, err := mergeSlices(deferredValues("x", "y"), ListMergeStrategyAppend)
 		require.NoError(t, err)
-		assert.Nil(t, got)
+		assert.Equal(t, "y", got)
 	})
 
 	t.Run("an unknown strategy is an error", func(t *testing.T) {

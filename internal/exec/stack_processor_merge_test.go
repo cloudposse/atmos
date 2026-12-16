@@ -3,7 +3,6 @@ package exec
 import (
 	"encoding/json"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +10,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -2201,7 +2201,7 @@ func TestMergeComponentConfigurations_AuthDeferredWriteBackError(t *testing.T) {
 
 	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
 	require.NoError(t, err)
-	assertParentFunctionReplacesDeferredChild(t, comp["auth"])
+	assertParentFunctionReplacesDeferredChild(t, comp["auth"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestMergeComponentConfigurations_ProvidersDeferredWriteBackError mirrors
@@ -2223,7 +2223,7 @@ func TestMergeComponentConfigurations_ProvidersDeferredWriteBackError(t *testing
 
 	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
 	require.NoError(t, err)
-	assertParentFunctionReplacesDeferredChild(t, comp["providers"])
+	assertParentFunctionReplacesDeferredChild(t, comp["providers"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestMergeComponentConfigurations_RequiredProvidersDeferredWriteBackError mirrors
@@ -2245,7 +2245,7 @@ func TestMergeComponentConfigurations_RequiredProvidersDeferredWriteBackError(t 
 
 	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
 	require.NoError(t, err)
-	assertParentFunctionReplacesDeferredChild(t, comp["required_providers"])
+	assertParentFunctionReplacesDeferredChild(t, comp["required_providers"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestMergeComponentConfigurations_HooksDeferredWriteBackError mirrors
@@ -2267,7 +2267,7 @@ func TestMergeComponentConfigurations_HooksDeferredWriteBackError(t *testing.T) 
 
 	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
 	require.NoError(t, err)
-	assertParentFunctionReplacesDeferredChild(t, comp["hooks"])
+	assertParentFunctionReplacesDeferredChild(t, comp["hooks"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestMergeComponentConfigurations_GenerateDeferredWriteBackError mirrors
@@ -2289,7 +2289,7 @@ func TestMergeComponentConfigurations_GenerateDeferredWriteBackError(t *testing.
 
 	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
 	require.NoError(t, err)
-	assertParentFunctionReplacesDeferredChild(t, comp["generate"])
+	assertParentFunctionReplacesDeferredChild(t, comp["generate"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestMergeComponentConfigurations_TestDeferredWriteBackError mirrors
@@ -2312,7 +2312,7 @@ func TestMergeComponentConfigurations_TestDeferredWriteBackError(t *testing.T) {
 
 	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
 	require.NoError(t, err)
-	assertParentFunctionReplacesDeferredChild(t, comp["test"])
+	assertParentFunctionReplacesDeferredChild(t, comp["test"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestProcessAuthConfig_DeferredWriteBackError verifies that processAuthConfig's own nil-processor
@@ -2329,19 +2329,27 @@ func TestProcessAuthConfig_DeferredWriteBackError(t *testing.T) {
 
 	merged, _, err := processAuthConfig(atmosCfg, globalAuthConfig, []map[string]any{authConfig})
 	require.NoError(t, err)
-	assertParentFunctionReplacesDeferredChild(t, merged)
+	assertParentFunctionReplacesDeferredChild(t, merged, taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // assertParentFunctionReplacesDeferredChild checks a merged section in which a higher layer replaced the parent
 // of a lower layer's deferred function with a function: the higher layer wins, so the lower child is dropped
-// and only the parent's function is written back.
-func assertParentFunctionReplacesDeferredChild(t *testing.T, section any) {
+// and only the parent's function is written back. The written-back value must be the parent exactly as
+// declared, with its YAML tag, so a write-back that strips the tag or keeps only the argument fails.
+func assertParentFunctionReplacesDeferredChild(t *testing.T, section any, wantParent string) {
 	t.Helper()
 	sectionMap, ok := section.(map[string]any)
 	require.True(t, ok)
 	nested, ok := sectionMap["nested"].(string)
 	require.True(t, ok, "the parent is the higher layer's function, not a map holding the lower child")
-	assert.Contains(t, strings.ToLower(nested), "parent")
+
+	want, wantTagged := yamlsource.Decode(wantParent)
+	require.True(t, wantTagged, "the expected parent must be a tagged value")
+	got, tagged := yamlsource.Decode(nested)
+	require.True(t, tagged, "the written-back parent must keep its YAML tag")
+	assert.Equal(t, want.Tag, got.Tag)
+	assert.Equal(t, want.Argument, got.Argument)
+	assert.Equal(t, wantParent, nested)
 }
 
 // TestMergeComponentConfigurations_RemoteStateBackendError verifies that

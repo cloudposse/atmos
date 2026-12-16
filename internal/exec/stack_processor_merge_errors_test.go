@@ -432,7 +432,7 @@ func TestMergeComponentConfigurations_DeferredWriteBackNavigationError(t *testin
 
 			require.NoError(t, err)
 			require.NotNil(t, deferredContexts)
-			assertParentFunctionReplacesDeferredChild(t, comp[tt.section])
+			assertParentFunctionReplacesDeferredChild(t, comp[tt.section], taggedFunctionForTest("!env PARENT"))
 		})
 	}
 }

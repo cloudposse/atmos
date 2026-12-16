@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	fntag "github.com/cloudposse/atmos/pkg/function/tag"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -45,8 +46,11 @@ func isAtmosYAMLFunction(s string) bool {
 		u.AtmosYamlFuncTags,
 	}
 
+	// The evaluator recognizes a function only when its tag is complete, so a string such as
+	// "!aws.cloudformation.output-suffix" stays a literal and must not be deferred as a function.
+	// The cheap prefix test runs first because this check runs for every string in the stacks.
 	for _, fn := range postMergeFunctions {
-		if strings.HasPrefix(s, fn) {
+		if strings.HasPrefix(s, fn) && fntag.MatchesTag(s, fn) {
 			return true
 		}
 	}
@@ -202,193 +206,6 @@ func GetValueAtPath(data map[string]interface{}, path []string) (interface{}, bo
 
 	val, exists := current[path[len(path)-1]]
 	return val, exists
-}
-
-// mergeSlicesAppendStrategy folds list and map values in precedence order: consecutive lists are
-// concatenated, maps deep-merge into maps, and a container of the other type replaces everything merged
-// before it, so maps that follow a list still merge with each other. Values that are neither lists nor maps
-// are silently skipped to handle type mismatches gracefully.
-func mergeSlicesAppendStrategy(values []*DeferredValue) (interface{}, error) {
-	containers := make([]*DeferredValue, 0, len(values))
-	for _, dv := range values {
-		if isMap(dv.Value) || isSlice(dv.Value) {
-			containers = append(containers, dv)
-		}
-		// Skip non-container values in append mode.
-	}
-	if len(containers) == 0 {
-		return nil, nil
-	}
-	return foldContainers(containers, ListMergeStrategyAppend)
-}
-
-// mergeSliceItems merges two slice items, deep-merging if both are maps. The lists nested in the items
-// combine according to the list merge strategy, as the stack merge combines them.
-func mergeSliceItems(dst, src interface{}, strategy string) (interface{}, error) {
-	srcMap, srcIsMap := src.(map[string]interface{})
-	dstMap, dstIsMap := dst.(map[string]interface{})
-
-	if srcIsMap && dstIsMap {
-		mergedMap := make(map[string]interface{}, len(dstMap))
-		// Copy destination first.
-		for k, v := range dstMap {
-			mergedMap[k] = v
-		}
-		if err := mergeMapInto(mergedMap, srcMap, strategy); err != nil {
-			return nil, fmt.Errorf("%w: merge slice items: %w", errUtils.ErrMerge, err)
-		}
-		return mergedMap, nil
-	}
-
-	// Override with source value if not both maps.
-	return src, nil
-}
-
-// mergeMapInto deep-merges a copy of src into dst, which the caller owns, with the rules of the native merge:
-// maps merge into maps, the lists nested in them combine according to the list merge strategy (append appends,
-// merge merges by index, any other strategy replaces), and any other value replaces. Unlike the native merge,
-// a value that is neither a map nor a list is kept as is, so the opaque leaves a processor wraps concrete
-// strings in survive the merge.
-func mergeMapInto(dst, src map[string]interface{}, strategy string) error {
-	for key, value := range src {
-		current, exists := dst[key]
-		if !exists {
-			dst[key] = copyContainer(value)
-			continue
-		}
-		merged, err := mergeContainerPair(current, value, strategy)
-		if err != nil {
-			return err
-		}
-		dst[key] = merged
-	}
-	return nil
-}
-
-// copyContainer returns a copy of a map or list with every nested map and list copied too, and any other
-// value, including the opaque leaves a processor wraps concrete strings in, as is. Merging over a value that
-// restarted a merge after a type change then never writes into the containers nested in the caller's input.
-func copyContainer(value interface{}) interface{} {
-	switch typed := value.(type) {
-	case map[string]interface{}:
-		copied := make(map[string]interface{}, len(typed))
-		for k, v := range typed {
-			copied[k] = copyContainer(v)
-		}
-		return copied
-	case []interface{}:
-		copied := make([]interface{}, len(typed))
-		for i, v := range typed {
-			copied[i] = copyContainer(v)
-		}
-		return copied
-	}
-	return value
-}
-
-// mergeSlicesMergeStrategy deep-merges slice items by index position. A value that is not a slice
-// replaces everything merged before it, and later values merge over it according to their own type, so the
-// highest-precedence value decides the result.
-func mergeSlicesMergeStrategy(values []*DeferredValue) (interface{}, error) {
-	if _, ok := values[0].Value.([]interface{}); !ok {
-		return values[0].Value, nil
-	}
-	return foldContainers(values, ListMergeStrategyMerge)
-}
-
-// foldContainers merges values in precedence order. The merge operation follows the type of the value merged
-// so far: maps deep-merge into maps, and lists combine according to the list merge strategy. Any other value,
-// or a container of the other type, replaces everything merged before it, and the values after it then merge
-// over that. The result is a copy: no input is modified, and the result shares no container with them.
-func foldContainers(values []*DeferredValue, strategy string) (interface{}, error) {
-	current := copyContainer(values[0].Value)
-	for _, dv := range values[1:] {
-		next, err := mergeContainerPair(current, dv.Value, strategy)
-		if err != nil {
-			return nil, err
-		}
-		current = next
-	}
-	return current, nil
-}
-
-// mergeContainerPair merges value over current when both are maps or both are lists, and returns a copy of
-// value otherwise.
-func mergeContainerPair(current, value interface{}, strategy string) (interface{}, error) {
-	switch dst := current.(type) {
-	case map[string]interface{}:
-		if src, ok := value.(map[string]interface{}); ok {
-			// Every container taken from the source is copied, so no container of the source is shared.
-			if err := mergeMapInto(dst, src, strategy); err != nil {
-				return nil, fmt.Errorf("%w: merge deferred maps: %w", errUtils.ErrMerge, err)
-			}
-			return dst, nil
-		}
-	case []interface{}:
-		if src, ok := value.([]interface{}); ok {
-			return mergeListPair(dst, src, strategy)
-		}
-	}
-	return copyContainer(value), nil
-}
-
-// mergeListPair combines two lists according to the list merge strategy, from a copy of the source.
-func mergeListPair(dst, src []interface{}, strategy string) (interface{}, error) {
-	src, _ = copyContainer(src).([]interface{})
-	switch strategy {
-	case ListMergeStrategyMerge:
-		return mergeListsByIndex(dst, src)
-	case ListMergeStrategyAppend:
-		return append(dst, src...), nil
-	default:
-		return src, nil
-	}
-}
-
-// mergeListsByIndex deep-merges the items of src into dst by position and appends the items dst lacks.
-func mergeListsByIndex(dst, src []interface{}) (interface{}, error) {
-	for idx := 0; idx < len(src) && idx < len(dst); idx++ {
-		merged, err := mergeSliceItems(dst[idx], src[idx], ListMergeStrategyMerge)
-		if err != nil {
-			return nil, err
-		}
-		dst[idx] = merged
-	}
-	if len(src) > len(dst) {
-		dst = append(dst, src[len(dst):]...)
-	}
-	return dst, nil
-}
-
-// mergeSlices merges slice values according to the configured list merge strategy. Under every strategy the
-// values fold in precedence order by type, so maps that follow a list still merge with each other; only
-// consecutive lists combine according to the strategy.
-func mergeSlices(values []*DeferredValue, strategy string) (interface{}, error) {
-	if len(values) == 0 {
-		return nil, nil
-	}
-
-	switch strategy {
-	case ListMergeStrategyReplace:
-		// Default: a later list replaces an earlier one, and any later value replaces a list.
-		return foldContainers(values, ListMergeStrategyReplace)
-	case ListMergeStrategyAppend:
-		return mergeSlicesAppendStrategy(values)
-	case ListMergeStrategyMerge:
-		return mergeSlicesMergeStrategy(values)
-	default:
-		return nil, fmt.Errorf("%w: %s", errUtils.ErrUnknownListMergeStrategy, strategy)
-	}
-}
-
-// mergeDeferredMaps deep-merges map values. A value that is not a map replaces everything merged before
-// it, and later values merge over it according to their own type, so the highest-precedence value decides
-// the result.
-func mergeDeferredMaps(values []*DeferredValue, strategy string) (interface{}, error) {
-	if _, ok := values[0].Value.(map[string]interface{}); !ok {
-		return values[len(values)-1].Value, nil
-	}
-	return foldContainers(values, strategy)
 }
 
 // mergeAboveLastScalar returns the last value when no container follows the last non-container value.
@@ -599,16 +416,21 @@ func fillExplicitNulls(dctx *DeferredMergeContext, rawInputs []map[string]any) {
 }
 
 // dropReplacedDescendants removes the contributions below a parent that a higher layer replaced with a
-// value that is not a map, such as a scalar, a list, null, or a function. Ordinary merging discards everything
+// concrete value that is not a map, such as a scalar, a list or null. Ordinary merging discards everything
 // below such a parent, so it must not be written back or evaluated. A contribution that a higher layer
-// makes under a map that survives is kept.
+// makes under a map that survives is kept. A contribution below a parent that only functions replace is kept
+// and marked as shadowed: it survives only if those functions return maps, which is known after evaluation.
 func dropReplacedDescendants(dctx *DeferredMergeContext, rawInputs []map[string]any) {
 	for pathKey, values := range dctx.deferredValues {
 		kept := values[:0:0]
 		for _, dv := range values {
-			if !parentReplaced(rawInputs, dv.Path, dv.Precedence) {
-				kept = append(kept, dv)
+			switch classifyAncestors(rawInputs, dv.Path, dv.Precedence, dctx.explicitTags) {
+			case ancestorReplacedByValue:
+				continue
+			case ancestorReplacedByFunction:
+				dv.shadowed = true
 			}
+			kept = append(kept, dv)
 		}
 		if len(kept) == len(values) {
 			continue
@@ -619,20 +441,6 @@ func dropReplacedDescendants(dctx *DeferredMergeContext, rawInputs []map[string]
 		}
 		dctx.deferredValues[pathKey] = kept
 	}
-}
-
-// parentReplaced reports whether a layer above precedence holds a value that is not a map at an ancestor of
-// path. Whatever replaces the parent, a scalar, null, list or function, the higher layer wins, as it does in
-// ordinary merging, so nothing below it survives.
-func parentReplaced(rawInputs []map[string]any, path []string, precedence int) bool {
-	for layer := precedence + 1; layer < len(rawInputs); layer++ {
-		for end := 1; end < len(path); end++ {
-			if value, ok := GetValueAtPath(rawInputs[layer], path[:end]); ok && !isMap(value) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // processYAMLFunctions processes YAML functions in deferred values using the provided processor.
@@ -657,6 +465,7 @@ func processYAMLFunctions(deferredValues []*DeferredValue, processor YAMLFunctio
 		// Update the deferred value with the processed result.
 		dv.Value = processedValue
 		dv.IsFunction = false
+		dv.evaluated = true
 	}
 
 	return nil
@@ -693,7 +502,7 @@ func isConcreteScalar(v interface{}) bool {
 }
 
 // processDeferredField processes a single deferred field and applies it to the result.
-func processDeferredField(pathKey string, deferredValues []*DeferredValue, result map[string]interface{}, cfgPtr *schema.AtmosConfiguration, processor YAMLFunctionProcessor) error {
+func processDeferredField(pathKey string, deferredValues []*DeferredValue, result map[string]interface{}, cfgPtr *schema.AtmosConfiguration, processor YAMLFunctionProcessor, strict bool) error {
 	// Every layer's contribution at this path — deferred function or concrete value — was already
 	// collected into deferredValues by MergeWithDeferred (see fillMissingLayerValues), each at its
 	// own layer's precedence. Sort by precedence (lower first, so higher precedence wins in merge).
@@ -705,7 +514,7 @@ func processDeferredField(pathKey string, deferredValues []*DeferredValue, resul
 	concreteProcessor, resolveConcrete := processor.(ConcreteValueProcessor)
 	if resolveConcrete {
 		for _, dv := range deferredValues {
-			if !dv.IsFunction {
+			if !dv.IsFunction && !dv.resolved {
 				dv.Value = concreteProcessor.DeferConcreteValue(dv.Value)
 			}
 		}
@@ -731,11 +540,28 @@ func processDeferredField(pathKey string, deferredValues []*DeferredValue, resul
 		}
 	}
 
-	// Apply to result at the correct path.
-	if err := SetValueAtPath(result, deferredValues[0].Path, merged); err != nil {
+	return applyDeferredResult(pathKey, deferredValues, result, merged, processor != nil, strict)
+}
+
+// applyDeferredResult writes the merged value of a path into the result. After evaluation, an !unset that
+// wins the path removes the key, and the !unset entries nested in the value are removed, as the document pass
+// removes them; without a processor the marker is written back for that later pass. A path whose surviving
+// contributions are shadowed by an ancestor function is written only where its parent is still a map.
+func applyDeferredResult(pathKey string, values []*DeferredValue, result map[string]interface{}, merged any, evaluated, strict bool) error {
+	path := values[0].Path
+	if slices.ContainsFunc(values, func(dv *DeferredValue) bool { return dv.shadowed }) && !hasNavigableParent(result, path) {
+		return nil
+	}
+	if evaluated {
+		if isRemoval(merged, strict) {
+			deleteValueAtPath(result, path)
+			return nil
+		}
+		merged = withoutRemovals(merged, strict)
+	}
+	if err := SetValueAtPath(result, path, merged); err != nil {
 		return fmt.Errorf("failed to set value at %s: %w", pathKey, err)
 	}
-
 	return nil
 }
 
@@ -788,41 +614,57 @@ func ApplyDeferredMerges(dctx *DeferredMergeContext, result map[string]interface
 
 	// Process each deferred field.
 	for _, pathKey := range pathKeys {
-		deferredValues := allDeferred[pathKey]
-
-		// Single-contribution reuse: when a deferred path has exactly one contributing layer
-		// (no concrete override and no competing deferred function to deep-merge against) and
-		// `result` already holds a fully resolved value at that path, re-resolving here would
-		// execute the same function a SECOND time. In Atmos, exec.processStacks runs a
-		// document-wide YAML-function pass (ProcessCustomYamlTags) before this Stage 3 resolver,
-		// so the surviving (highest-precedence) function at a no-collision path is already
-		// resolved in `result` by the time we get here. Re-running it is a harmless no-op for
-		// pure/cached functions (!template, !terraform.output/state, !labels, !tags, !env), but
-		// doubles the side effects and cost of UNCACHED functions such as !exec (runs the shell
-		// again) and !store (an extra backend read). Reuse the value the earlier pass produced.
-		// See docs/fixes/2026-08-13-deferred-merge-double-execution.md.
-		//
-		// Scope of the guard:
-		//   - processor != nil restricts this to the Stage 3 resolution pass; the nil-processor
-		//     structural-writeback callers never resolve functions and must keep placing the raw
-		//     string, so they must not skip.
-		//   - len == 1 restricts this to no-collision paths; a genuine collision (concrete
-		//     override, or multiple competing functions) still needs the full resolve-and-merge.
-		//   - isResolvedNonFunctionValue guards a real-processor caller that has NOT had a prior
-		//     resolution pass (result still holds a nil placeholder or the raw function string):
-		//     that caller must still resolve the function here rather than skip it.
-		if sole := soleEffectiveFunction(deferredValues); processor != nil && sole != nil {
-			if existing, ok := GetValueAtPath(result, sole.Path); ok && isResolvedNonFunctionValue(existing, dctx.explicitTags) {
-				continue
-			}
-		}
-
-		if err := processDeferredField(pathKey, deferredValues, result, cfgPtr, processor); err != nil {
+		if err := resolveDeferredPath(dctx, pathKey, allDeferred[pathKey], result, cfgPtr, processor); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// resolveDeferredPath resolves the contributions of one deferred path and writes the result.
+func resolveDeferredPath(
+	dctx *DeferredMergeContext,
+	pathKey string,
+	values []*DeferredValue,
+	result map[string]interface{},
+	cfgPtr *schema.AtmosConfiguration,
+	processor YAMLFunctionProcessor,
+) error {
+	// Functions that replace an ancestor decide, once evaluated, which shadowed contributions survive.
+	deferredValues := withAncestorFunctionResults(dctx, values)
+	if len(deferredValues) == 0 {
+		return nil
+	}
+
+	// Single-contribution reuse: when a deferred path has exactly one contributing layer
+	// (no concrete override and no competing deferred function to deep-merge against) and
+	// `result` already holds a fully resolved value at that path, re-resolving here would
+	// execute the same function a SECOND time. In Atmos, exec.processStacks runs a
+	// document-wide YAML-function pass (ProcessCustomYamlTags) before this Stage 3 resolver,
+	// so the surviving (highest-precedence) function at a no-collision path is already
+	// resolved in `result` by the time we get here. Re-running it is a harmless no-op for
+	// pure/cached functions (!template, !terraform.output/state, !labels, !tags, !env), but
+	// doubles the side effects and cost of UNCACHED functions such as !exec (runs the shell
+	// again) and !store (an extra backend read). Reuse the value the earlier pass produced.
+	// See docs/fixes/2026-08-13-deferred-merge-double-execution.md.
+	//
+	// Scope of the guard:
+	//   - processor != nil restricts this to the Stage 3 resolution pass; the nil-processor
+	//     structural-writeback callers never resolve functions and must keep placing the raw
+	//     string, so they must not skip.
+	//   - len == 1 restricts this to no-collision paths; a genuine collision (concrete
+	//     override, or multiple competing functions) still needs the full resolve-and-merge.
+	//   - isResolvedNonFunctionValue guards a real-processor caller that has NOT had a prior
+	//     resolution pass (result still holds a nil placeholder or the raw function string):
+	//     that caller must still resolve the function here rather than skip it.
+	if sole := soleEffectiveFunction(deferredValues); processor != nil && sole != nil {
+		if existing, ok := GetValueAtPath(result, sole.Path); ok && isResolvedNonFunctionValue(existing, dctx.explicitTags) {
+			return nil
+		}
+	}
+
+	return processDeferredField(pathKey, deferredValues, result, cfgPtr, processor, dctx.explicitTags)
 }
 
 // soleEffectiveFunction returns the only contribution that decides a path's value, or nil when several do.

@@ -13,6 +13,9 @@ type DeferredValue struct {
 	Value      interface{} // The YAML function string or the final processed value.
 	Precedence int         // Merge precedence (higher = later in import chain = higher priority).
 	IsFunction bool        // True if Value is still a YAML function string, false if processed.
+	evaluated  bool        // True if Value is the result of evaluating a function.
+	resolved   bool        // True if Value comes from a function result and must not be prepared again.
+	shadowed   bool        // True if only functions replace an ancestor, so survival depends on their results.
 }
 
 // DeferredMergeContext tracks all deferred values during the merge process.
@@ -97,6 +100,9 @@ func (dmc *DeferredMergeContext) Clone() *DeferredMergeContext {
 				Value:      dv.Value,
 				Precedence: dv.Precedence,
 				IsFunction: dv.IsFunction,
+				evaluated:  dv.evaluated,
+				resolved:   dv.resolved,
+				shadowed:   dv.shadowed,
 			}
 		}
 		newDmc.deferredValues[key] = clonedValues
