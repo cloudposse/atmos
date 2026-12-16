@@ -2360,6 +2360,10 @@ type ConfigAndStacksInfo struct {
 	// UseMocks resolves Terraform state/output YAML functions from the referenced
 	// component's literal `mocks` map instead of remote Terraform state.
 	UseMocks bool
+	// StaticTemplatesOnly renders Go templates from the stack configuration alone: template
+	// functions that read live data (atmos.Component, atmos.Store, atmos.GomplateDatasource,
+	// atmos.Resolve) fail instead of calling out, so a dry run makes no network calls.
+	StaticTemplatesOnly bool
 	// MocksMode overrides components.terraform.mocks.mode from atmos.yaml (fallback, always)
 	// for this run; set by `--use-mocks=fallback|always`.
 	MocksMode  string

@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/cloudposse/atmos/cmd/internal"
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/flags"
 )
 
@@ -77,7 +78,7 @@ func init() {
 		flags.WithStackFlag(),
 		flags.WithIdentityFlag(),
 		flags.WithStringFlag("target", "", "", "The `kind: aws/s3` provision target to use. Required when more than one is declared."),
-		flags.WithBoolFlag("force", "", false, "Force deletion without confirmation"),
+		flags.WithBoolFlag("force", "", false, "Required to delete the bucket and every object in it; there is no confirmation prompt"),
 		flags.WithEnvVars("force", "ATMOS_FORCE"),
 		flags.WithCompletionPrompt("stack", "Choose a stack", stackFlagCompletion),
 		flags.WithPositionalArgPrompt("component", "Choose an aws/cloudformation component", componentArgCompletion),
@@ -115,6 +116,15 @@ func executeDelete(ctx context.Context, req deleteRequest) error {
 
 	if req.DryRun {
 		return executeDryRun(ctx, &dryRunRequest{Verb: verbDelete, Action: "delete", Component: req.Component, Stack: req.Stack, Target: req.Target})
+	}
+
+	// --force is a required safety flag. Reject its absence before authenticating,
+	// so a forgotten flag never triggers a login prompt or an AWS call.
+	if !req.Force {
+		return errUtils.Build(errUtils.ErrForceRequired).
+			WithExplanation("Backend deletion requires explicit confirmation").
+			WithHintf("Run `atmos aws cloudformation backend delete %s -s %s --force` to permanently delete the bucket and every object in it.", req.Component, req.Stack).
+			Err()
 	}
 
 	atmosConfig, info, err := configInit.InitConfigAndAuth(req.Component, req.Stack, req.Identity)

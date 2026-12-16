@@ -173,13 +173,19 @@ func wrapConfigError(err error, stack string) error {
 
 // fetchAndFilterListSources fetches stack data and extracts filtered sources.
 func fetchAndFilterListSources(opts *listOptions, atmosConfig *schema.AtmosConfiguration) ([]map[string]any, error) {
+	// Render Go templates so source URIs and versions built from stack variables
+	// show their real values; YAML functions are not evaluated. Only the sections the
+	// source commands read are rendered, so unrelated values (for example in an abstract
+	// blueprint's vars) cannot fail the listing.
+	scoped := *atmosConfig
+	scoped.ListEvaluationPaths = sourceEvaluationPaths()
 	stacksMap, err := executeDescribeStacksFunc(
-		atmosConfig,
+		&scoped,
 		opts.stack,
 		nil,
 		[]string{opts.componentType},
 		nil,
-		false, false, false, false,
+		false, true, false, false,
 		nil, nil,
 	)
 	if err != nil {
@@ -321,7 +327,7 @@ func extractSourcesFromStack(stacksMap map[string]any, stack, componentType stri
 			continue
 		}
 
-		if !source.HasSource(componentMap) {
+		if isAbstractComponent(componentMap) || !source.HasSource(componentMap) {
 			continue
 		}
 
@@ -350,6 +356,15 @@ func extractSourcesFromStack(stacksMap map[string]any, stack, componentType stri
 	})
 
 	return sources
+}
+
+// isAbstractComponent reports whether a component is abstract (`metadata.type: abstract`).
+// An abstract component is a base for inheritance and is never provisioned, so its
+// source is never pulled on its own.
+func isAbstractComponent(componentMap map[string]any) bool {
+	metadata, _ := componentMap["metadata"].(map[string]any)
+	componentType, _ := metadata["type"].(string)
+	return componentType == "abstract"
 }
 
 // extractSourcesFromAllStacks extracts sources from ALL stacks in stacksMap.
@@ -401,7 +416,7 @@ func extractSingleSourceEntry(stackName, componentName string, componentData any
 		return nil
 	}
 
-	if !source.HasSource(componentMap) {
+	if isAbstractComponent(componentMap) || !source.HasSource(componentMap) {
 		return nil
 	}
 
