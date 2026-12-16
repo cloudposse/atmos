@@ -1,6 +1,6 @@
 load("modules/lifecycle.star", "current", "start", "stop")
 
-directory = fs.mkdtemp(dir = "../../.context") + "/"
+directory = fs.mkdtemp() + "/"
 defer(fs.remove, directory, recursive = True)
 paths = ["project", "author", "reviewer", "robot", "state", "revision", "digest", "seed"]
 
