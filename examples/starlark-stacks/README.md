@@ -43,7 +43,7 @@ Loading the catalog declares nothing. Each call to `web_app` declares a stack wi
 From `examples/starlark-stacks`, run these commands with Atmos on your path. They work offline without Terraform or credentials.
 
 ```shell
-atmos list instances -f csv
+atmos list instances
 atmos describe stacks --query 'map_values(.components.terraform | map_values(.vars.replicas))'
 ```
 
@@ -60,25 +60,43 @@ prod:
 
 Use `atmos stack export -s prod` for YAML or add `-f hcl` for native HCL. A factory can also combine Terraform, Packer and Helmfile. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
 
-### Preview deployment and destruction
+### Run the local example
 
-The `storefront` [Custom CLI App](https://atmos.tools/scripting/standalone-cli-apps) calls `atmos stack deploy` for `up` and `atmos stack destroy` for `down`. Keep `--dry-run` to preview both instances without running Terraform.
+The `storefront` [Custom CLI App](https://atmos.tools/scripting/standalone-cli-apps) calls `atmos stack deploy` for `up` and `atmos stack destroy` for `down`. For a preview with Atmos alone, add `--dry-run` to each command.
 
 ```shell
 ./storefront up dev --dry-run
 ./storefront down dev --dry-run
 ```
 
-### Optional remote source
+To run the example, start in a clean checkout with Terraform on your path. The recording uses Terraform 1.13.5. The module writes only local outputs in separate workspaces. It creates no cloud resources.
 
-For a project that fetches its Terraform code, set `components.terraform.base_path` in `atmos.yaml` and pass a pinned [source](https://atmos.tools/cli/commands/terraform/source) to the factory's component declaration.
+```shell
+./storefront up dev
+atmos terraform output shop -s dev
+atmos terraform output admin -s dev
+```
+
+The shop reports `replicas = 2` and the admin site reports `replicas = 1`. Run the following commands to remove both outputs and check the result.
+
+```shell
+./storefront down dev
+atmos terraform output shop -s dev -json
+atmos terraform output admin -s dev -json
+```
+
+Both output commands now return `{}`. The example automatically approves removal of the local outputs for these two instances. Keep approval prompts when adapting the script to manage real resources.
+
+### Use components from a shared library
+
+The local example needs no downloads. To use a shared Terraform module instead, set `components.terraform.base_path` in `atmos.yaml` and pass a pinned [source](https://atmos.tools/cli/commands/terraform/source) to the factory's component declaration.
 
 ```python
 component.new("shop", stack=app, source={"uri": repo_uri, "version": revision},
               provision={"workdir": {"enabled": True}})
 ```
 
-Set `repo_uri` to a Git URI without a `ref` query parameter and `revision` to the commit. A `ref` in the URI takes precedence over `revision`. Discovery leaves the source untouched. An explicit source pull or the first plan fetches it into a separate workdir for each stack.
+Set `repo_uri` to a Git URI without a `ref` query parameter and `revision` to the commit. A `ref` in the URI takes precedence over `revision`. The `source` argument tells `component.new` which revision supplies the code for `shop`. Declaring or discovering the stack does not fetch it. Run [`atmos terraform source pull shop -s dev`](https://atmos.tools/cli/commands/terraform/source/pull) to fetch it explicitly, or configure just-in-time provisioning to fetch it on first use. The workdir setting keeps each stack’s copy separate.
 
 ### Constructor and export limits
 

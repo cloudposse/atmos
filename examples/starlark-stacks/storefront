@@ -4,7 +4,17 @@ def main(args, flags):
     verb = args["action"]
     if verb not in operations:
         fail("Choose up or down")
-    atmos.stack(operations[verb], flags={"stack": args["environment"], "all": True, "dry-run": flags["dry-run"]})
+    if args["environment"] not in ["dev", "prod"]:
+        fail("Choose dev or prod")
+    if os.getcwd() != ctx.script.directory:
+        fail("Run ./storefront from the example directory")
+    # This output-only example has no resources. Keep approval scoped to its two instances.
+    atmos.stack(operations[verb], flags={
+        "stack": args["environment"],
+        "component": "shop,admin",
+        "dry-run": flags["dry-run"],
+        "auto-approve": verb == "down",
+    })
 
 cli.command(
     description="Manage a storefront environment",

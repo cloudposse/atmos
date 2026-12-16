@@ -5,7 +5,7 @@ authors: [osterman]
 tags: [feature]
 ---
 
-You can use [native Atmos HCL](/stacks#native-hcl-manifests) to write expressions directly in a stack manifest while keeping the rest of your project in YAML. If you already use YAML, [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) can give you a starting point in HCL. It converts one manifest at a time. It doesn’t follow imports or render `.yaml.tmpl` files. If templates generate parts of your stack, you may need to rewrite that logic by hand.
+When you want to write expressions directly in one stack, moving that manifest to [native Atmos HCL](/stacks#native-hcl-manifests) lets you keep the rest of your project in YAML. If you already use YAML, [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) can give you a starting point in HCL. It converts one manifest at a time. It doesn’t follow imports or render `.yaml.tmpl` files. If templates generate parts of your stack, you may need to rewrite that logic by hand.
 
 <!--truncate-->
 
