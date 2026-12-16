@@ -1498,6 +1498,13 @@ func ProcessStackConfig(
 		if !ok {
 			continue
 		}
+		// The stack-level component-type section (e.g. top-level `container:` or
+		// `emulator:`) provides defaults for every component of this type, the same
+		// way `terraform:` does for Terraform components.
+		typeDefaults, typeDefaultsErr := customComponentTypeDefaults(config, componentType, stackName)
+		if typeDefaultsErr != nil {
+			return nil, nil, typeDefaultsErr
+		}
 		// For each custom component, merge global vars/settings into component section.
 		processedComponents := make(map[string]any)
 		for componentName, componentConfig := range componentsMap {
@@ -1514,7 +1521,12 @@ func ProcessStackConfig(
 			if inheritErr != nil {
 				return nil, nil, inheritErr
 			}
-			componentMap = resolvedMap
+			// Component-type defaults sit beneath the component's own (and inherited) config.
+			componentMap, err = mergeCustomComponentTypeDefaults(
+				effectiveAtmosConfig(atmosConfig, globalSettingsSection), typeDefaults, resolvedMap)
+			if err != nil {
+				return nil, nil, err
+			}
 			// Merge global vars into component vars.
 			componentVars := map[string]any{}
 			for k, v := range globalVarsSection {

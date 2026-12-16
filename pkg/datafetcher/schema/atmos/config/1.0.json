@@ -1310,7 +1310,8 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Unused: accepted for compatibility but not read; use the --source flag to choose finding sources."
         },
         "default_severity": {
           "anyOf": [
@@ -1351,7 +1352,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Maximum findings per analysis run (0 = unlimited; controls AI costs when \u003e 0)."
+          "description": "Maximum findings per analysis run (default 500; 0 or unset uses the default, use --max-findings 0 for unlimited)."
         },
         "tag_mapping": {
           "anyOf": [
@@ -1503,7 +1504,7 @@
         }
       },
       "type": "object",
-      "description": "AWSSecuritySources controls which AWS security services to query."
+      "description": "AWSSecuritySources lists per-service toggles for AWS security sources.\nThe `aws.security.sources` section is accepted for compatibility but is not\ncurrently read by any command; the `--source` flag selects finding sources."
     },
     "AWSSecurityTagMapping": {
       "properties": {

@@ -1767,6 +1767,8 @@ func Execute() error {
 	// Dispatch before configuration, project init, authentication, or tool installation.
 	// Flag arity comes from the registered root flags, so any root flag may precede the command.
 	if index, ok := doctorcmd.InvocationIndex(os.Args[1:], RootCmd.PersistentFlags()); ok {
+		// Rewrite `--help=<topic>` before Cobra parses the boolean help flag, as for every other command.
+		preprocessHelpTopicArgs()
 		// Other commands get this folding in preprocessArgs, which runs after configuration
 		// loading; without it Cobra reads the value of "--no-color false doctor" as a command.
 		if args := preprocessDoctorArgs(os.Args[1:], index); !slicesEqual(args, os.Args[1:]) {
@@ -1777,6 +1779,8 @@ func Execute() error {
 	}
 	// Policy authoring commands deliberately do not load or execute project configuration.
 	if policycmd.IsInspection(RootCmd, os.Args[1:]) {
+		// Rewrite `--help=<topic>` before Cobra parses the boolean help flag, as for every other command.
+		preprocessHelpTopicArgs()
 		RootCmd.SilenceErrors = true
 		RootCmd.SilenceUsage = true
 		_, err := RootCmd.ExecuteC()

@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,36 +163,14 @@ var complianceReportCmd = &cobra.Command{
 		fetcher := security.NewFindingFetcher(&atmosConfig, authCtx)
 		renderer := security.NewReportRenderer(outputFormat)
 
-		for _, fw := range frameworks {
-			report, err := fetcher.FetchComplianceStatus(ctx, fw, stack)
-			if err != nil {
-				return fmt.Errorf("%w: %w", errUtils.ErrAWSSecurityFetchFailed, err)
-			}
-
-			if report == nil {
-				if outputFormat == security.FormatMarkdown {
-					ui.Warningf("No compliance data available for framework: %s", fw)
-				}
-				continue
-			}
-
-			// Filter report to specific control IDs if --controls was provided.
-			if len(controlFilter) > 0 {
-				report = filterComplianceReport(report, controlFilter)
-			}
-
-			// For Markdown to stdout, render with colors via ui.Markdown().
-			if outputFormat == security.FormatMarkdown && fileOutput == "" {
-				var buf strings.Builder
-				if err := renderer.RenderComplianceReport(&buf, report); err != nil {
-					return err
-				}
-				ui.Markdown(buf.String())
-			} else {
-				if err := renderer.RenderComplianceReport(output, report); err != nil {
-					return err
-				}
-			}
+		if err := renderComplianceReports(ctx, fetcher, renderer, frameworks, &complianceRenderOptions{
+			stack:         stack,
+			format:        outputFormat,
+			toFile:        fileOutput != "",
+			output:        output,
+			controlFilter: controlFilter,
+		}); err != nil {
+			return err
 		}
 
 		if fileOutput != "" {
@@ -207,7 +186,7 @@ func init() {
 	complianceParser = flags.NewStandardParser(
 		flags.WithStringFlag("stack", "s", "", "Target stack"),
 		flags.WithStringFlag("framework", "", "", "Compliance framework: cis-aws, pci-dss, soc2, hipaa, nist"),
-		flags.WithStringFlag("format", "f", "markdown", "Output format: markdown, json, yaml, csv"),
+		flags.WithStringFlag("format", "f", "markdown", "Output format: markdown, json, yaml, csv, sarif, ocsf"),
 		flags.WithStringFlag("file", "", "", "Write output to file instead of stdout"),
 		flags.WithStringFlag("controls", "", "", "Specific control IDs to check"),
 		flags.WithStringFlag("identity", "i", "", "Atmos Auth identity for AWS credentials"),
@@ -234,6 +213,58 @@ func init() {
 		complianceReportCmd,
 		internal.WithDocumentationURL("https://atmos.tools/cli/commands/aws/compliance/report"),
 	)
+}
+
+// complianceRenderOptions holds the per-run settings for rendering compliance reports.
+type complianceRenderOptions struct {
+	stack         string
+	format        security.OutputFormat
+	toFile        bool
+	output        io.Writer
+	controlFilter map[string]bool
+}
+
+// renderComplianceReports fetches and renders the compliance report of each framework.
+// A framework without compliance data is reported as a warning on stderr for every
+// output format, so machine-readable output on stdout stays clean while the user
+// still learns that the framework was skipped.
+func renderComplianceReports(
+	ctx context.Context,
+	fetcher security.FindingFetcher,
+	renderer security.ReportRenderer,
+	frameworks []string,
+	opts *complianceRenderOptions,
+) error {
+	for _, fw := range frameworks {
+		report, err := fetcher.FetchComplianceStatus(ctx, fw, opts.stack)
+		if err != nil {
+			return fmt.Errorf("%w: %w", errUtils.ErrAWSSecurityFetchFailed, err)
+		}
+
+		if report == nil {
+			ui.Warningf("No compliance data available for framework: %s", fw)
+			continue
+		}
+
+		// Filter report to specific control IDs if --controls was provided.
+		if len(opts.controlFilter) > 0 {
+			report = filterComplianceReport(report, opts.controlFilter)
+		}
+
+		// For Markdown to stdout, render with colors via ui.Markdown().
+		if opts.format == security.FormatMarkdown && !opts.toFile {
+			var buf strings.Builder
+			if err := renderer.RenderComplianceReport(&buf, report); err != nil {
+				return err
+			}
+			ui.Markdown(buf.String())
+			continue
+		}
+		if err := renderer.RenderComplianceReport(opts.output, report); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // parseControlFilter parses a comma-separated list of control IDs into a set.

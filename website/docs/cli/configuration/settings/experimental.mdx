@@ -54,6 +54,8 @@ The `settings.experimental` setting accepts five values that control how Atmos h
   <dd>
     Completely disable experimental commands. When a user attempts to run an experimental command, Atmos will display an error and exit. Use this in production environments where experimental features should not be accessible.
 
+    Experimental settings are disabled too. When an experimental setting such as `edition` (including `ATMOS_EDITION` or `--edition`) or `settings.yaml.key_delimiter` is set, every command that loads project configuration fails with this error, not only experimental commands. Offline `atmos policy` inspection does not load project configuration and is not affected. Remove the setting, or choose another mode, to keep using it.
+
     ```yaml
     settings:
       experimental: disable
@@ -113,6 +115,8 @@ The `settings.experimental` setting accepts five values that control how Atmos h
   <dt>`error`</dt>
   <dd>
     Show a warning notification and exit with an error code. Use this when you want to be notified about experimental features but prefer explicit opt-in before using them.
+
+    As with `disable`, an experimental setting such as `edition` or `settings.yaml.key_delimiter` makes every command that loads project configuration fail in this mode, not only experimental commands. Offline `atmos policy` inspection is not affected.
 
     ```yaml
     settings:

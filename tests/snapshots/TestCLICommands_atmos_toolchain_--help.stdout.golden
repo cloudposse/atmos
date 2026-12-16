@@ -39,7 +39,8 @@ FLAGS
 
       --tool-versions string   Path to tool-versions file (default .tool-versions)
 
-      --toolchain-path string  Directory to store installed tools (default .tools)
+      --toolchain-path string  Directory to store installed tools (default: toolchain.install_path, else the XDG cache
+                               toolchain directory, else .tools)
 
 
 
