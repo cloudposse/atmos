@@ -112,7 +112,15 @@ atmos list affected --columns "Component={{ .component }},Stack={{ .stack }},Del
 # For destroy/apply workflows, filter the full `describe affected` output with jq
 atmos describe affected | jq '[.[] | select(.deleted == true)]'
 atmos describe affected | jq '[.[] | select(.deleted != true)]'
+
+# Pass the same selectors to keep the list scope
+atmos describe affected --tags=production --labels=ci=auto | jq '[.[] | select(.deleted == true)]'
 ```
+
+`describe affected` does not read the `list affected` selector variables `ATMOS_COMPONENT_TAGS` and
+`ATMOS_COMPONENT_LABELS`. It reads `ATMOS_TAGS` and `ATMOS_LABELS` instead. To filter the same components
+that `list affected` selects, pass the same `--tags` and `--labels` values to `describe affected` explicitly,
+as shown above; otherwise the `jq` examples see every affected component.
 
 :::note
 The `--format json` and `--format yaml` output of `list affected` contains one object per row, keyed by the
@@ -210,7 +218,7 @@ The default table output shows:
 | Stack | Affected stack name |
 | Type | Component type (`terraform`, `helmfile`, etc.) |
 | Affected | Reason for being affected (`component`, `file`, `folder`, `stack.vars`, etc.) |
-| File | Configured file dependency (path or glob pattern) that matched a change (if applicable) |
+| File | File dependency that matched a change (if applicable): a configured path or glob pattern, or, for reason `secret.file`, the [SOPS secret file](/cli/commands/describe/affected#output) the component's declared secrets are stored in |
 
 ## Available Fields
 
@@ -224,7 +232,7 @@ All fields from [`atmos describe affected`](/cli/commands/describe/affected) are
 - `namespace`, `tenant`, `environment`, `stage` - Stack naming parts
 - `affected` - Primary reason for being affected
 - `affected_all` - All reasons (comma-separated)
-- `file` - Configured file dependency (path or glob pattern) that matched a change
+- `file` - File dependency that matched a change: a configured path or glob pattern, or, for reason `secret.file`, the SOPS secret file the component's declared secrets are stored in
 - `folder` - Configured folder dependency (path or glob pattern) that matched a change
 - `spacelift_stack` - Spacelift stack name
 - `atlantis_project` - Atlantis project name
