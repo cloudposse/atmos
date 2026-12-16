@@ -115,9 +115,6 @@ commands:
         name: demo-ansible-playbook
         command: atmos casts generate examples demo-ansible playbook
       - type: shell
-        name: atlantis-repo-config
-        command: atmos casts generate examples atlantis repo-config
-      - type: shell
         name: starlark-stacks-factory
         command: atmos casts generate examples starlark-stacks factory
       - type: shell

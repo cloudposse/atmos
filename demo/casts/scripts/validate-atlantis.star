@@ -35,3 +35,41 @@ def validate():
         fail("atlantis cast must show only demo-hello after label selection")
 
 validate()
+
+def validate_lab():
+    text = strip_ansi(load_text("../../website/static/casts/examples/atlantis/repo-config.cast"))
+    lines = text.splitlines()
+    heads = [line.split()[-1] for line in lines if line.startswith("Gitea PR #1:")]
+    hashes = [line.split()[-1] for line in lines if line.startswith("Saved plan SHA256:")]
+    if len(heads) != 1 or not regex.search(r"^[0-9a-f]{40}$", heads[0]):
+        fail("Expected one Gitea PR head")
+    if len(hashes) != 1 or not regex.search(r"^[0-9a-f]{64}$", hashes[0]):
+        fail("Expected one saved plan digest")
+    ordered = [
+        "> atmos lab up",
+        "Running locally: atlantis, gitea",
+        "> atmos lab validate",
+        "Gitea PR #1: Change demo greeting @ " + heads[0],
+        "stacks/deploy/demo.yaml: Hello from Atlantis -> Reviewed locally",
+        "Ran Plan for project: `demo-hello` dir: `.` workspace: `default`",
+        '+ message = "Reviewed locally (demo)"',
+        "Saved plan SHA256: " + hashes[0],
+        "> atmos lab approve --revision=" + heads[0],
+        "Review #1 by reviewer: APPROVED " + heads[0],
+        "PR comment: atlantis apply -p demo-hello",
+        "Ran Apply for project: `demo-hello` dir: `.` workspace: `default`",
+        "Applied plan SHA256: " + hashes[0],
+        "demo-hello.tfstate: Reviewed locally (demo)",
+        "qa-hello: no plan, no apply, no state",
+        "> atmos lab down",
+        "Remaining lab resources: 0 containers, 0 networks, 0 volumes",
+    ]
+    last = lines.index("> grep 'name:' atlantis.yaml")
+    for line in ordered:
+        if line not in lines or lines.index(line) <= last:
+            fail("Missing or out-of-order lab evidence: " + line)
+        last = lines.index(line)
+    if regex.search(r"(?i)authorization:|bearer |token |secret|https?://[^/ ]+@|Ran (Plan|Apply) for project: `qa-hello`", text):
+        fail("Unexpected credentials or QA activity")
+
+validate_lab()

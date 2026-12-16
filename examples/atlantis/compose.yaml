@@ -1,5 +1,14 @@
+x-limits: &limits
+  cpus: 1
+  mem_limit: 1g
+  logging:
+    driver: json-file
+    options:
+      max-size: 5m
+      max-file: "2"
 services:
   gitea:
+    <<: *limits
     image: gitea/gitea:28.3
     environment:
       GITEA__security__INSTALL_LOCK: "true"
@@ -10,6 +19,7 @@ services:
       GITEA__actions__ENABLED: "false"
     ports: ["127.0.0.1::3000"]
   atlantis:
+    <<: *limits
     networks:
       default:
         ipv4_address: 10.243.125.3

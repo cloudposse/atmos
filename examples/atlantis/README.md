@@ -3,7 +3,7 @@ title: Atlantis
 tags: [Automation]
 cast:
   file: /casts/examples/atlantis/repo-config.cast
-  title: atmos Atlantis repo config
+  title: Review and apply a saved Atlantis plan in local Gitea
 related_docs:
   - label: "Atlantis commands"
     url: /cli/commands/atlantis/usage
@@ -110,3 +110,21 @@ inspect both workflows and repeat up, validate, approve and down. The test expec
 project names and demo greeting. If plan feedback times out, check `atmos lab status` and
 `atmos lab logs` for the opened event and project check. Use the internal Gitea hostname for
 API requests so clone URLs match the exact repository allowlist.
+
+### Refresh the terminal recording
+
+After setup, set `ATLANTIS_RECORD=true` in your terminal and run the four lab commands
+`up`, `validate`, `approve --revision=REVIEWED_SHA` and `down` as above. Review the actual
+plan before approving it. This opt-in mode saves the printed summaries in
+`.context/atlantis-recording`. Starting another recording clears the previous summaries.
+Unset the variable after teardown.
+
+From `demo/casts`, with your source build of Atmos on PATH, run
+
+```shell
+atmos casts generate examples atlantis repo-config
+atmos casts validate examples atlantis repo-config
+```
+
+Generation reruns the quick walkthrough in a fresh fixture and replays the four captured
+summaries without repeating the apply. Bulk validation checks the saved recording offline.

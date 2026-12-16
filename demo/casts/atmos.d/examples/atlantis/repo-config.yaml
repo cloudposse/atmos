@@ -1,75 +1,23 @@
 commands:
+  # Like Backstage, this recording requires an explicitly reviewed live run.
   - name: casts generate examples atlantis repo-config
-    description: Regenerate the Atlantis example cast
+    description: Combine the generator walkthrough with a completed local Atlantis recording
     env: !include cast-defaults.yaml .env.command
     steps:
-      - type: shell
-        name: setup
-        command: atmos casts setup
-      - type: shell
-        name: reset-atlantis
-        working_directory: &atlantis_fixture "../../.context/cast-fixtures/atlantis"
-        output: none
-        command: |
-          git init --quiet
-          rm -f atlantis.yaml
-      - type: cast
-        name: repo-config
-        working_directory: *atlantis_fixture
-        title: "Atlantis calls Atmos to plan and apply"
-        mode: steps
-        defaults:
-          cast:
-            width: 132
-            height: 36
-            rate: 12ms
-          simulate: !include cast-defaults.yaml .simulate
-        env: !include cast-defaults.yaml .env.recording
-        show:
-          labels: false
-        output:
-          mode: raw
-          cast: "../../website/static/casts/examples/atlantis/repo-config.cast"
-        steps:
-          - type: simulate
-            text: "# generate an Atlantis project for each deployment of hello"
-          - type: simulate
-            text: &generate_cmd atmos atlantis generate repo-config
-          - type: shell
-            name: generate
-            duration: 450ms
-            interval: 750ms
-            command: *generate_cmd
-          - type: simulate
-            text: "# inspect the project names and the Atmos commands Atlantis will run"
-          - type: simulate
-            text: &show_cmd "grep -E 'name:|run:' atlantis.yaml"
-          - type: shell
-            name: show-config
-            duration: 450ms
-            interval: 750ms
-            command: *show_cmd
-          - type: simulate
-            text: "# include only deployments labeled for Atlantis"
-          - type: simulate
-            text: &generate_selected atmos atlantis generate repo-config --label=atlantis:true
-          - type: shell
-            name: generate-selected
-            command: *generate_selected
-          - type: simulate
-            text: &show_selected "grep 'name:' atlantis.yaml"
-          - type: shell
-            name: show-selected
-            duration: 450ms
-            interval: 750ms
-            command: *show_selected
-      - type: shell
+      - type: workdir
+        name: atlantis-fixture
+        source: "../../examples/atlantis"
+        path: "../../.context/cast-fixtures/atlantis"
+        reset: true
+      - type: script
+        name: record
+        source: scripts/casts/atlantis.star
+      - type: script
         name: validate
-        command: atmos casts validate examples atlantis repo-config
+        source: scripts/validate-atlantis.star
   - name: casts validate examples atlantis repo-config
-    description: Validate the Atlantis example cast
+    description: Validate the saved recording without Docker
     steps:
       - type: script
         name: validate
-        interpreter: starlark
-        script: !include scripts/validate-atlantis.star
+        source: scripts/validate-atlantis.star

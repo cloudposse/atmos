@@ -1,5 +1,23 @@
 load("gitea.star", "account", "compose", "repo", "request", "root", "run", "seed", "stack")
 
+recording = "../../.context/atlantis-recording/"
+
+def report(action, lines):
+    # Keep only the same safe summary printed to the reader. Never capture raw API responses.
+    text = "\n".join(lines)
+    print(text)
+    if os.getenv("ATLANTIS_RECORD", "") == "true":
+        fs.mkdir(recording, parents = True)
+        if action == "up":
+            for old in ["up", "validate", "approve", "down"]:
+                if fs.exists(recording + old):
+                    fs.remove(recording + old)
+        fs.write_file(recording + action, text + "\n")
+
+def resources(project):
+    label = "label=com.docker.compose.project=" + project
+    return {kind: run(["docker", kind, "ls", "-q", "--filter", label] + (["-a"] if kind == "container" else [])).splitlines() for kind in ["container", "network", "volume"]}
+
 def setup():
     if fs.exists(root + "project"):
         fail("Run atmos lab down before setup")
@@ -24,7 +42,10 @@ def encode(value):
 def up():
     if not fs.exists(root + "atmos"):
         fail("Run atmos lab setup")
-    fs.write_file(root + "project", "hello" + run(["openssl", "rand", "-hex", "8"]))
+    project = "hello" + run(["openssl", "rand", "-hex", "8"])
+    if any(resources(project).values()):
+        fail("Docker project already exists")
+    fs.write_file(root + "project", project)
     fs.mkdir(root + "state")
     compose(["up", "-d", "--pull", "never", "gitea"])
     compose(["exec", "-T", "gitea", "curl", "-q", "-fsS", "--retry", "20", "--retry-connrefused", "--retry-delay", "1", "http://gitea:3000/api/v1/version"])
@@ -46,7 +67,10 @@ def up():
     compose(["up", "-d", "--pull", "never", "atlantis"], env = {"HOOK_SECRET":secret, "BOT_TOKEN":fs.read_file(root + "robot")})
     compose(["exec", "-T", "gitea", "curl", "-q", "-fsS", "--retry", "15", "--retry-connrefused", "--retry-delay", "1", "http://atlantis:4141/healthz"])
     request(repo + "/hooks", "author", {"type":"gitea", "active":True, "events":["pull_request","issue_comment"], "config":{"url":"http://atlantis:4141/events", "content_type":"json", "secret":secret}})
-    status()
+    services = sorted(compose(["ps", "--services", "--status", "running"]).splitlines())
+    if services != ["atlantis", "gitea"]:
+        fail("Both services must be running")
+    report("up", ["Running locally: " + ", ".join(services)])
 
 def status():
     print(compose(["ps"]))
@@ -61,13 +85,14 @@ def logs():
 def down():
     if fs.exists(root + "project"):
         compose(["down", "-v"])
-        label = "label=com.docker.compose.project=" + fs.read_file(root + "project")
-        for kind in ["container", "network", "volume"]:
-            if run(["docker", kind, "ls", "-q", "--filter", label] + (["-a"] if kind == "container" else [])):
+        remaining = resources(fs.read_file(root + "project"))
+        for kind, ids in remaining.items():
+            if ids:
                 fail("Lab " + kind + " remains after teardown")
         for path in ["seed","state","author","reviewer","robot","revision","digest","project"]:
             if fs.exists(root + path):
                 fs.remove(root + path, recursive = True)
+        report("down", ["Remaining lab resources: " + ", ".join(["{} {}s".format(len(ids), kind) for kind, ids in remaining.items()])])
 
 def validate():
     source = request(repo + "/contents/" + stack, "author")
@@ -76,7 +101,7 @@ def validate():
     pr = request(repo + "/pulls", "author", {"title":"Change demo greeting", "head":"change", "base":"main"})
     if pr["number"] != 1 or pr["head"]["sha"] != commit["commit"]["sha"]:
         fail("Unexpected PR head")
-    review_plan(commit["commit"]["sha"])
+    review_plan(pr)
 
 def comments():
     return [c["body"] for c in request(repo + "/issues/1/comments", "reviewer") if c["user"]["login"] == "robot"]
@@ -114,9 +139,8 @@ def approve(revision):
     review = request(repo + "/pulls/1/reviews", "reviewer", {"event":"APPROVED", "commit_id":revision, "body":"Reviewed demo greeting and saved plan for " + revision})
     if review["state"] != "APPROVED" or review["commit_id"] != revision:
         fail("Review does not match PR head")
-    print("Approved", revision, "review", review["id"])
-    request(repo + "/issues/1/comments", "reviewer", {"body":"atlantis apply -p demo-hello"})
-    print(feedback("Ran Apply").splitlines()[0])
+    comment = request(repo + "/issues/1/comments", "reviewer", {"body":"atlantis apply -p demo-hello"})
+    applied = feedback("Ran Apply")
     state = json.decode(fs.read_file(root + "state/demo-hello.tfstate"))
     if state["outputs"]["message"]["value"] != "Reviewed locally (demo)" or fs.exists(root + "state/qa-hello.tfstate"):
         fail("Unexpected Terraform state")
@@ -128,7 +152,14 @@ def approve(revision):
     for action in ["plan", "apply"]:
         if "atlantis/" + action + ": demo-hello' to 'success'" not in evidence:
             fail("Missing successful project check for " + action)
-    print("demo state", state["lineage"], state["outputs"]["message"]["value"])
+    report("approve", [
+        "Review #{} by {}: {} {}".format(review["id"], review["user"]["login"], review["state"], review["commit_id"]),
+        "PR comment: " + comment["body"],
+        applied.splitlines()[0],
+        "Applied plan SHA256: " + fs.read_file(root + "digest"),
+        "demo-hello.tfstate: " + state["outputs"]["message"]["value"],
+        "qa-hello: no plan, no apply, no state",
+    ])
 
 checkout = "/home/atlantis/.atlantis/repos/author/hello/1/default"
 
@@ -138,7 +169,8 @@ def plan_digest():
         fail("Expected exactly one saved demo plan")
     return server(["sha256sum", plan]).split()[0]
 
-def review_plan(revision):
+def review_plan(pr):
+    revision = pr["head"]["sha"]
     body = feedback("Ran Plan")
     if "Reviewed locally (demo)" not in body:
         fail("Unexpected planned output")
@@ -146,5 +178,17 @@ def review_plan(revision):
     digest = plan_digest()
     fs.write_file(root + "digest", digest)
     fs.write_file(root + "revision", revision)
-    print(body.splitlines()[0], "Hello from Atlantis -> Reviewed locally", "saved plan SHA256", digest)
+    report("validate", [
+        "Gitea PR #{}: {} @ {}".format(pr["number"], pr["title"], revision),
+        stack + ": Hello from Atlantis -> Reviewed locally",
+        body.splitlines()[0],
+        next_line(body, "message ="),
+        "Saved plan SHA256: " + digest,
+    ])
     print("Review the change, then run atmos lab approve --revision=" + revision)
+
+def next_line(body, needle):
+    for line in body.splitlines():
+        if needle in line:
+            return line.strip()
+    fail("Missing planned output")
