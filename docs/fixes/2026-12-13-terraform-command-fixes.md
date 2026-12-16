@@ -4,8 +4,10 @@
 
 ## Summary
 
-A set of Terraform command fixes: `terraform clean` without a component now removes the same artifacts as
-the single-component path, `terraform generate varfile` honors `--dry-run` and resolves path arguments such
+A set of Terraform command fixes: `terraform clean` without a component now removes planfiles, removes
+`backend.tf.json` when the project generates it, and honors `--skip-lock-file`, as the single-component path
+does (files a component declares in its `generate` section are still removed only by a single-component
+clean), `terraform generate varfile` honors `--dry-run` and resolves path arguments such
 as `.` to the stack component, `describe stacks` reports the same Terraform workspace as plan and apply for
 derived components, `terraform migrate list` reports the same history key and workspace that `migrate plan`
 and `migrate apply` use, and the stack manifest schemas accept `overrides.provision` and `overrides.flags`.
@@ -42,7 +44,8 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
 
 - `pkg/terraform/clean/clean.go`: the all-components file list now includes `*.planfile`, includes
   `backend.tf.json` when `components.terraform.auto_generate_backend_file` is enabled, and keeps
-  `.terraform.lock.hcl` when `--skip-lock-file` is set.
+  `.terraform.lock.hcl` when `--skip-lock-file` is set. Files from a component's `generate` section are not
+  in this list: without a component there is no `generate` section to read them from.
 - `pkg/terraform/clean/deleter.go`, `pkg/terraform/clean/clean.go`: deletion failures are joined and returned
   (wrapped in `ErrCleanDeletePath`, aliased as `clean.ErrDeletePath`), so the command exits with an error when a collected path is left behind. A
   path that is already gone (removed with a parent folder earlier in the same clean, such as a stack folder
@@ -58,8 +61,10 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
   `cmd/terraform/varfile.go`: `VarfileOptions.DryRun` carries the inherited `--dry-run` flag; a dry run
   resolves the component and reports the path without writing the varfile. This applies to
   `terraform generate varfile` and to the deprecated `terraform varfile` and `terraform write varfile`.
-- `cmd/terraform/generate/varfile.go`: a path-style component argument is resolved with the same resolver
-  as plan and apply (`shared.ResolveComponentPath`) before generation.
+- `cmd/terraform/generate/varfile.go`, `cmd/terraform/varfile.go`, `cmd/terraform/shared/execution.go`: a
+  path-style component argument is resolved with the same resolver as plan and apply
+  (`shared.ResolveComponentArgument`, built on `shared.ResolveComponentPath`) before generation. This applies
+  to `terraform generate varfile` and to the deprecated `terraform varfile` and `terraform write varfile`.
 - `pkg/component/resolver.go`: a component key that equals the folder name no longer matches when its
   `component` or `metadata.component` points to a different folder (`./vpc` and `vpc/` count as `vpc`).
   A declared folder that is still an unrendered template is kept as a match; it is recognized by the
@@ -84,6 +89,7 @@ The unused `terraform clean --everything` flag is marked deprecated, and the doc
 
 - Reproduced each code bug with a failing test before the fix: `TestInitializeFilesToClear` (new
   all-components cases), `TestExecuteGenerateVarfile_DryRun`, `TestVarfileCmd_ResolvesCurrentDirectoryToStackComponent`,
+  `TestExecuteVarfileGeneration_ResolvesPathArgument` (deprecated handlers),
   `TestVarfileCmd_DryRunDoesNotWriteVarfile`, `TestDescribeStacksWorkspaceMatchesProcessStacks`,
   `TestTfmigrateListRowMatchesPlanHistory`, `TestManifestSchema_OverridesProvision`, `TestManifestSchema_OverridesFlags`.
 - `pkg/terraform/clean/deleter_errors_test.go`: a simulated deletion failure is returned (from a collected

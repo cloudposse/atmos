@@ -4,6 +4,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/terraform/shared"
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -63,12 +64,18 @@ func ValidateVarfileConfig(config *VarfileConfig) error {
 
 // ExecuteVarfileGeneration executes the varfile generation with the given config.
 func ExecuteVarfileGeneration(config *VarfileConfig) error {
+	// Resolve a path argument (such as ".") to the Atmos component in the stack, as
+	// `terraform generate varfile` does. A plain component name is used as is.
+	component, err := shared.ResolveComponentArgument(config.Component, config.Stack, &schema.ConfigAndStacksInfo{})
+	if err != nil {
+		return err
+	}
 	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
 	if err != nil {
 		return err
 	}
 	opts := &e.VarfileOptions{
-		Component: config.Component,
+		Component: component,
 		Stack:     config.Stack,
 		File:      config.File,
 		DryRun:    config.DryRun,
