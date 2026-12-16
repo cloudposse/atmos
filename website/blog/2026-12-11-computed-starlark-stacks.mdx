@@ -59,8 +59,6 @@ Production overrides that default in `stacks/deploy/prod.atmos.star`. The admin 
 
 Loading the catalog declares nothing. Each call to `web_app` declares a stack without deploying it. Atmos discovers the entries through `deploy/**/*.atmos.star` in [`stacks.included_paths`](/cli/configuration/stacks).
 
-For the EKS architecture above, your release process runs Packer separately and passes the resulting AMI ID to Terraform. Once the cluster is ready, you run Helmfile. Declaring the stack runs none of these steps.
-
 From `examples/starlark-stacks`, run these commands with Atmos on your path. They work offline without Terraform or credentials.
 
 ```shell
