@@ -9,8 +9,9 @@ Fixes a set of stack processing bugs: import overrides that leaked up the import
 per section and component, circular imports that recursed without end, `!aws.cloudformation.output`
 missing from type-aware merging, abstract components offered as path candidates, required dependencies
 that only graph commands reported, global `auth` missing from non-Terraform component descriptions,
-`--config` files that ignored a failed required import or the `atmos.d` folders next to them, and
-circular `!env` references that overflowed the stack. Documentation now matches the behavior.
+`--config` files that ignored a failed required import or the `atmos.d` folders next to them,
+`!append` lists in atmos.yaml that dropped the inherited list, and circular `!env` references that
+overflowed the stack. Documentation now matches the behavior.
 
 ## Context
 
@@ -37,6 +38,7 @@ Not gated (they fix errors, crashes, or output that did not match the documented
 - `!aws.cloudformation.output` takes part in type-aware merging, and the deferred merging follow-ups
   (type changes, explicit `null`, replaced parents, list merge strategies) apply to every deferred function.
 - Path-based component resolution ignores abstract components.
+- `!append` lists in atmos.yaml extend the list from the earlier configuration sources.
 - The `auth` section of atmos.yaml shows in the described `auth` of every component type, with the runtime
   and default-identity follow-ups to auth.
 - The `!env` documentation fix.
@@ -119,6 +121,15 @@ Not gated (they fix errors, crashes, or output that did not match the documented
   working directory's Git root is not loaded for a `--config` file. The edition pin is read from the
   flag, `ATMOS_EDITION`, the file, or an earlier `--config` file. `pkg/config/config_file_fragments.go`,
   `pkg/config/load_config_args.go`, `website/docs/cli/configuration/configuration.mdx`.
+- **`!append` lists in atmos.yaml extend the earlier sources.** An `!append` list in an atmos.yaml file was
+  stored as an internal wrapper map that nothing in the configuration loader resolved, so decoding the
+  setting failed or the inherited list was dropped. It is now resolved when each file loads: the items are added
+  to the list that the earlier sources set (the system and home configuration, `atmos.d` and `.atmos.d`
+  fragments, imports, earlier `--config` files, and a profile's base configuration), and become a plain list
+  when nothing earlier sets one or the earlier value is not a list. The file's own `!append` is not merged a
+  second time through its imports. `pkg/config/config_append.go`, `pkg/config/load.go`,
+  `pkg/config/import_config.go`, `pkg/config/config_file_fragments.go`,
+  `website/docs/functions/yaml/append.mdx`.
 - **Review follow-ups to the changes above.**
   - Root-level `overrides` now also change the final `vars`, `settings`, and `env` of components of custom
     types (for example `container`), not only the `overrides` section recorded on them, with the same edition
@@ -229,6 +240,15 @@ Not gated (they fix errors, crashes, or output that did not match the documented
     `internal/exec/stack_processor_utils.go`.
   - The import cycle error shows the chain of manifests that are being imported, not earlier sibling imports that
     were recorded for provenance. `internal/exec/stack_processor_import_cycle.go`.
+  - Each root-level `overrides` declaration is applied once to a component of a type without a type-level
+    overrides chain. Components record the declarations by the declaring manifest's position in the import tree
+    instead of carrying merged copies, so a component declared in several manifests (for example two manifests
+    matched by one glob import), a manifest imported twice, or a base declared in a sibling manifest no longer
+    repeats the root-level list values under `list_merge_strategy: append`, while values that one declaration
+    lists twice are kept. Built-in types fold the declarations once the top-level manifest has merged, before
+    `helm.overrides`, which still takes precedence; custom types fold them after inheritance.
+    `internal/exec/stack_processor_root_overrides.go`, `internal/exec/stack_processor_global_overrides.go`,
+    `internal/exec/stack_processor_utils.go`.
   - A global `auth` section in atmos.yaml that only sets `integrations` is merged into the components' `auth`.
     `pkg/auth/component_auth_section.go`.
   - A fragment that sets a key to `!unset` removes the value that an earlier `--config` file set, and a literal
@@ -273,7 +293,11 @@ Not gated (they fix errors, crashes, or output that did not match the documented
   `TestFoldRootOverrides_UsesTheOverrideListMergeStrategy`, `TestRootOverridesReachLaterImportsOnce`,
   `TestProcessYAMLConfigFile_ImportCycleChainIsTheActiveAncestry`, `TestGlobalAuthSectionForComponents_IntegrationsOnly`,
   `TestMergeFiles_FragmentUnsetRemovesAnEarlierFilesKey`, `TestMergeFiles_FragmentsFollowTheEffectiveEdition`,
-  `TestIsLiteralNode`, `TestUnsetKeyPaths`, root-map cases in `TestInspectFieldAccess`,
+  `TestIsLiteralNode`, `TestUnsetKeyPaths`, `TestLoadConfig_AppendExtendsTheInheritedList`,
+  `TestLoadConfig_AppendExtendsLowerSources`, `TestAppendLayerHelpers`, `TestRootOverridesApplyOncePerDeclaration`,
+  `TestRootOverridesKeepIntentionalDuplicates`, `TestRootOverridesApplyOnceAcrossImports`,
+  `TestRootOverridesKeepHelmTypeOverridesPrecedence`, `TestRootOverridesPinnedEditionKeepsComponentValues`,
+  `TestRootOverridesDeclarationsAndRecords`, root-map cases in `TestInspectFieldAccess`,
   `TestCustomComponentTypesShowGlobalAuth`, `TestMergeCustomComponentAuth`, new `mixed` cases in `TestScopedLocals_DescribeComponent`, and new
   cases in `TestIsAtmosYAMLFunction` and `TestMergeWithDeferred`. Each bug test was run and failed
   before its fix (the import cycle test timed out, and the `!env` cycle tests overflowed the stack).
