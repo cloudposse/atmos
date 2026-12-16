@@ -40,8 +40,9 @@ Child processes from Atmos Starlark: `exec.run`, background process handles, `ex
   time (the timeout does not stop it); without `ready`, `wait_ready()` returns at once and confirms nothing
   (use `ready=` to gate on startup, or `wait()` to surface launch errors); `wait()` returns the usual result and applies `check=` (skipped only when `cancel()`
   stopped it while running; stdout/stderr are the last 1 MiB); `cancel()` is idempotent and stops only the process
-  group Atmos started (on Windows, only the direct process, so a descendant that keeps its output open can
-  hold `wait()` after `cancel()`), leaving pre-existing listeners alone. Attributes: `name`, `argv`, `running`, `ready`. A
+  group Atmos started, leaving pre-existing listeners alone. On Windows, Atmos stops only the direct child.
+  If a descendant keeps captured stdout or stderr open, `cancel()` itself can block before the script reaches
+  `wait()`. Calling `wait()` directly can also block until those handles close. Attributes: `name`, `argv`, `running`, `ready`. A
   still-running process is cancelled through the defer stack when the script or task ends (also on `fail()` and
   Ctrl-C). On normal return or `fail()`, later-registered defers run first; Ctrl-C and task cancellation stop the
   process directly, possibly before a later defer runs, so such defers must tolerate it being gone. Invalid: `ready` without `background`; `background` with `timeout=`
