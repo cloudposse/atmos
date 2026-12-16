@@ -207,6 +207,7 @@ func askHelmTarget(ctx context.Context, r *adoption.Registration, dir string) (b
 }
 
 func reviewRegistration(ctx context.Context, r *adoption.Registration, guided bool) error {
+	interactive := r.Interactive
 	for {
 		resolved, err := previewRegistration(ctx, r)
 		if err != nil {
@@ -226,6 +227,12 @@ func reviewRegistration(ctx context.Context, r *adoption.Registration, guided bo
 			return err
 		}
 		fmt.Fprintln(r.Output, "Registration inputs changed. Review the updated preview.")
+		// A refreshed preview can point to another owner's state. Obtain a new
+		// sharing decision before showing the next save confirmation.
+		if resolved.ShareState {
+			resolved.ShareState = false
+			resolved.Interactive = interactive
+		}
 		r = resolved
 		guided = true
 	}

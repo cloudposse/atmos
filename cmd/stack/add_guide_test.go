@@ -437,3 +437,35 @@ func TestHelmPreviewRejectsChangedValuesTarget(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(saved), "prod.yaml")
 }
+
+func TestChangedBackendRequiresFreshSharingApproval(t *testing.T) {
+	project := t.TempDir()
+	dir := filepath.Join(project, "infra", "net")
+	backendFile := filepath.Join(dir, "main.tf")
+	writeBackend := func(target string) {
+		writeAdoptionFile(t, backendFile, fmt.Sprintf("terraform {\n backend \"local\" {\n  path = %q\n }\n}", target))
+	}
+	writeBackend("first.tfstate")
+	writeAdoptionFile(t, filepath.Join(project, "stacks", "dev.yaml"), "components: {terraform: {existing: {metadata: {component: infra/net, terraform_workspace: default}}}}")
+	bin := t.TempDir()
+	name := "terraform"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(bin, name), nil, 0o700))
+	t.Setenv("PATH", bin)
+	t.Setenv("TF_WORKSPACE", "")
+	t.Setenv("TF_DATA_DIR", "")
+	var output bytes.Buffer
+	r := adoption.Registration{Project: project, Dir: dir, Stack: "prod", Explicit: "terraform", Workspace: "default", Adapters: stackAdapters(), Output: &output, ShareState: true}
+	old := runCreationForm
+	t.Cleanup(func() { runCreationForm = old })
+	runCreationForm = func(ctx context.Context, form *huh.Form) error {
+		writeBackend("replacement.tfstate")
+		return form.WithAccessible(true).WithInput(strings.NewReader("y\n")).WithOutput(io.Discard).RunWithContext(ctx)
+	}
+	err := reviewRegistration(t.Context(), &r, true)
+	require.ErrorContains(t, err, "component existing in Atmos stack dev", "changed shared target requires a fresh decision")
+	require.ErrorContains(t, err, "replacement.tfstate")
+	require.NoFileExists(t, filepath.Join(project, "stacks", "prod.yaml"))
+}

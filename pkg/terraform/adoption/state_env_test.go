@@ -190,17 +190,46 @@ func TestInheritedOwnerWorkspacePrecedence(t *testing.T) {
 		name      string
 		project   map[string]string
 		component envSetting
-		want      string
+		want      []string
 	}{
-		{"process", nil, envSetting{}, "ambient"},
-		{"project", map[string]string{workspaceEnv: "project"}, envSetting{}, "project"},
-		{"component", map[string]string{workspaceEnv: "project"}, envSetting{value: "component", tag: "!!str"}, "component"},
-		{"cleared", nil, envSetting{tag: "!!str"}, "metadata"},
+		{"process", nil, envSetting{}, []string{"metadata", "ambient"}},
+		{"project", map[string]string{workspaceEnv: "project"}, envSetting{}, []string{"project"}},
+		{"component", map[string]string{workspaceEnv: "project"}, envSetting{value: "component", tag: "!!str"}, []string{"component"}},
+		{"cleared", nil, envSetting{tag: "!!str"}, []string{"metadata"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ownerWorkspace(&schema.AtmosConfiguration{Env: tc.project}, tc.component, "metadata")
+			got, err := ownerWorkspaces(&schema.AtmosConfiguration{Env: tc.project}, tc.component, "metadata")
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestAmbientWorkspacePreservesRecordedOwner(t *testing.T) {
+	r := registration(t)
+	r.Explicit, r.Stack = terraform, "prod"
+	stacks := filepath.Join(r.Project, "stacks")
+	write(t, filepath.Join(stacks, "dev.yaml"), "components: {terraform: {existing: {metadata: {component: infra/net, terraform_workspace: default}}}}")
+	require.NoError(t, os.MkdirAll(filepath.Join(r.Dir, "terraform.tfstate.d", "blue"), 0o700))
+	for _, tc := range []struct{ name, ambient, requested string }{
+		{"ambient target", "blue", "blue"},
+		{"recorded target while overridden", "blue", "default"},
+		{"recorded target after clearing environment", "", "default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(workspaceEnv, tc.ambient)
+			r.Workspace = tc.requested
+			file := filepath.Join(stacks, "prod.yaml")
+			t.Cleanup(func() { _ = os.Remove(file) })
+			err := r.Save(t.Context())
+			if err == nil {
+				t.Setenv(workspaceEnv, "")
+				data, readErr := os.ReadFile(file)
+				require.NoError(t, readErr)
+				t.Fatalf("unexpected registration after clearing TF_WORKSPACE: %s", data)
+			}
+			require.ErrorContains(t, err, "component existing in Atmos stack dev (workspace "+tc.requested+")")
+			require.NoFileExists(t, file)
 		})
 	}
 }

@@ -83,7 +83,7 @@ func (r *request) checkStateTarget(layout backend.LocalState, workspace string, 
 		if !exists {
 			return workspace, nil
 		}
-		workspace, err = r.chooseStateTarget(layout, workspace, owner)
+		workspace, err = r.chooseStateTarget(layout, workspace, owner, state)
 		if err != nil || r.ShareState {
 			return workspace, err
 		}
@@ -92,9 +92,9 @@ func (r *request) checkStateTarget(layout backend.LocalState, workspace string, 
 
 var promptStateTarget = flags.PromptForValue
 
-func (r *request) chooseStateTarget(layout backend.LocalState, current, owner string) (string, error) {
+func (r *request) chooseStateTarget(layout backend.LocalState, current, owner, state string) (string, error) {
 	const share = "Share this state with the existing instance"
-	message := fmt.Sprintf("Workspace %q uses the same local state as %s", current, owner)
+	message := fmt.Sprintf("Workspace %q uses the same local state as %s at %s", current, owner, state)
 	if !r.Interactive {
 		return "", fmt.Errorf("%w: %s; choose another existing --workspace or pass --share-state to share it intentionally", errUtils.ErrInvalidStackConfig, message)
 	}
@@ -198,13 +198,13 @@ func (inventory *stateInventory) indexOwners(stack, base string, config *schema.
 		if err != nil {
 			return fmt.Errorf("inspect environment for component %s in Atmos stack %s: %w", name, stack, err)
 		}
-		entry.Metadata.Workspace, err = ownerWorkspace(config, inventory.workspaces.effective(name), entry.Metadata.Workspace)
+		workspaces, err := ownerWorkspaces(config, inventory.workspaces.effective(name), entry.Metadata.Workspace)
 		if err != nil {
 			return fmt.Errorf("inspect workspace for component %s in Atmos stack %s: %w", name, stack, err)
 		}
-		label := fmt.Sprintf("component %s in Atmos stack %s (workspace %s)", name, stack, entry.Metadata.Workspace)
-		if err := indexDeployment(dir, dataDir, entry, label, owners); err != nil {
-			return fmt.Errorf("%s: %w", label, err)
+		owner := fmt.Sprintf("component %s in Atmos stack %s", name, stack)
+		if err := entry.indexStateTargets(dir, dataDir, owner, workspaces, owners); err != nil {
+			return fmt.Errorf("%s: %w", owner, err)
 		}
 	}
 	return nil
@@ -386,7 +386,7 @@ func (i *stateInventory) loadLocalImport(path, file string) error {
 
 // A wrapper can launch either engine. Consider both native file layouts without
 // executing another component's wrapper during discovery.
-func indexDeployment(dir, dataDir string, entry deployment, owner string, owners map[string]string) error {
+func (entry *deployment) indexStateTargets(dir, dataDir, owner string, workspaces []string, owners map[string]string) error {
 	engines := []bool{false, true}
 	switch strings.TrimSuffix(filepath.Base(entry.Command), ".exe") {
 	case terraform:
@@ -402,11 +402,13 @@ func indexDeployment(dir, dataDir string, entry deployment, owner string, owners
 		if err != nil {
 			return err
 		}
-		key, err := filesystem.CanonicalPath(layout.Path(entry.Metadata.Workspace))
-		if err != nil {
-			return err
+		for _, workspace := range workspaces {
+			key, err := filesystem.CanonicalPath(layout.Path(workspace))
+			if err != nil {
+				return err
+			}
+			owners[key] = fmt.Sprintf("%s (workspace %s)", owner, workspace)
 		}
-		owners[key] = owner
 	}
 	return nil
 }

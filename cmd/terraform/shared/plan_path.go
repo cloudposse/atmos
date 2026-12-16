@@ -90,7 +90,7 @@ func matchingPlanTargets(config *schema.AtmosConfiguration, stacks map[string]an
 				continue
 			}
 			if err != nil {
-				return nil, fmt.Errorf("inspect component %s in stack %s: %w", name, stack, err)
+				return nil, fmt.Errorf("%w: inspect component %s in stack %s: %w", errUtils.ErrStatFile, name, stack, err)
 			}
 			if os.SameFile(root, dir) {
 				command := shellescape.QuoteCommand([]string{"atmos", "terraform", "plan", name, "-s", stack})

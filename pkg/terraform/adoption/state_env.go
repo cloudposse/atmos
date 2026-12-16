@@ -163,16 +163,25 @@ func effectiveWorkspace(config *schema.AtmosConfiguration, setting envSetting, f
 
 // An existing owner runs with the process environment unless the manifest or
 // project sets TF_WORKSPACE, including an explicitly empty override.
-func ownerWorkspace(config *schema.AtmosConfiguration, setting envSetting, fallback string) (string, error) {
+func ownerWorkspaces(config *schema.AtmosConfiguration, setting envSetting, recorded string) ([]string, error) {
 	setting, err := literalStateEnv(workspaceEnv, config, setting)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if setting.tag == "" {
+	inherited := setting.tag == ""
+	if inherited {
 		//nolint:forbidigo // Match the environment inherited by the native Terraform process.
 		setting.value = os.Getenv(workspaceEnv)
 	}
-	return validatedWorkspace(setting.value, fallback)
+	effective, err := validatedWorkspace(setting.value, recorded)
+	if err != nil {
+		return nil, err
+	}
+	// An inherited override is temporary. Clearing it restores the recorded target.
+	if inherited && effective != recorded {
+		return []string{recorded, effective}, nil
+	}
+	return []string{effective}, nil
 }
 
 func validatedWorkspace(value, fallback string) (string, error) {

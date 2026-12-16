@@ -52,6 +52,7 @@ func TestStateTargetChoice(t *testing.T) {
 	t.Cleanup(func() { promptStateTarget = prev })
 	promptStateTarget = func(_, title string, options []string) (string, error) {
 		require.Contains(t, title, "Atmos stack dev")
+		require.Contains(t, title, "terraform.tfstate")
 		require.Contains(t, options, "blue")
 		return "blue", nil
 	}
@@ -109,7 +110,7 @@ func TestStateIndexErrors(t *testing.T) {
 	require.Error(t, indexManifestStates(r.Dir, base, nil, owners))
 	write(t, filepath.Join(base, "file"), "")
 	r.Interactive = true
-	_, err := r.chooseStateTarget(backend.LocalState{Workspaces: filepath.Join(base, "file", "dir")}, "default", "owner")
+	_, err := r.chooseStateTarget(backend.LocalState{Workspaces: filepath.Join(base, "file", "dir")}, "default", "owner", filepath.Join(base, "state"))
 	require.Error(t, err)
 }
 

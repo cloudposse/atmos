@@ -84,6 +84,7 @@ func TestSelectRegisteredPlanPath(t *testing.T) {
 		var pathErr *os.PathError
 		require.ErrorAs(t, err, &pathErr)
 		require.Equal(t, loop, pathErr.Path)
+		require.ErrorIs(t, err, errUtils.ErrStatFile)
 		require.NotErrorIs(t, err, errUtils.ErrComponentNotInStack)
 	})
 	stacks["stage"] = stack(map[string]any{"unit": map[string]any{"settings": map[string]any{"configuration": map[string]any{
