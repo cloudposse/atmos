@@ -115,6 +115,10 @@ func materialize(kind string, instance, processed map[string]any) (map[string]an
 			value[key] = section
 		}
 	}
+	// Custom kinds retain URI shorthand instead of normalizing it to a map.
+	if uri, ok := processed[cfg.SourceSectionName].(string); ok {
+		value[cfg.SourceSectionName] = uri
+	}
 	if metadata := effectiveMetadata(kind, processed); len(metadata) > 0 {
 		value[cfg.MetadataSectionName] = metadata
 	}

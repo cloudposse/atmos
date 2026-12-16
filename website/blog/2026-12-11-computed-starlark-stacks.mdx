@@ -7,7 +7,7 @@ cast: "/casts/examples/starlark-stacks/factory.cast"
 castTitle: "Declare two components with one Starlark factory"
 ---
 
-Some stacks are easier to describe as data. Others are easier to write as code, especially when several environments share logic. That is why Atmos supports [native HCL manifests](/stacks#native-hcl-manifests) and lets you [define stacks in Starlark](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack). If you already use YAML, [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) can give you a starting point in HCL. It converts one manifest at a time. It doesn’t follow imports or render `.yaml.tmpl` files. If templates generate parts of your stack, you may need to rewrite that logic by hand.
+Some stacks are easier to describe as data. Others are easier to write as code, especially when several environments share logic. That is why Atmos supports [native HCL manifests](/stacks#native-hcl-manifests) and lets you [define stacks in Starlark](/stacks#native-starlark-declarations). If you already use YAML, [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) can give you a starting point in HCL. It converts one manifest at a time. It doesn’t follow imports or render `.yaml.tmpl` files. If templates generate parts of your stack, you may need to rewrite that logic by hand.
 
 <!--truncate-->
 
@@ -59,7 +59,7 @@ Before switching, use separate checkouts. Configure imports and discovery so one
 
 The storefront has a public shop and an admin site. Both use the same Terraform module in `components/terraform/site`. It echoes the replica count as an output and requires no providers.
 
-In `stacks/catalog/apps.star`, the two calls to `component.new` give each instance its own name and inputs.
+In `stacks/catalog/apps.star`, the two calls to [`component.new`](/stacks#component-declarations) give each instance its own name and inputs.
 
 <EmbedFile filePath="examples/starlark-stacks/stacks/catalog/apps.star" language="python" />
 
@@ -91,7 +91,7 @@ prod:
   shop: 4
 ```
 
-Use `atmos stack export -s prod` for YAML or add `-f hcl` for native HCL. A factory can also combine Terraform, Packer and Helmfile. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
+Use [`atmos stack export -s prod`](/cli/commands/stack/usage#export-a-starlark-stack) for YAML or add `-f hcl` for native HCL. A factory can also combine Terraform, Packer and Helmfile. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
 
 Some fields, including `env` and `backend`, work in YAML but aren't constructor keywords. If a shared stack uses them, standalone export stops and names the unsupported field. See [constructor and export limits](/examples/starlark-stacks#readme).
 
@@ -113,7 +113,7 @@ component.new("shop", stack=app, source={"uri": repo_uri, "version": revision},
               provision={"workdir": {"enabled": True}})
 ```
 
-Supply your Git URI and commit as `repo_uri` and `revision`. Discovery leaves the source untouched. An explicit source pull or the first plan fetches it into a separate workdir for each stack.
+Set `repo_uri` to a Git URI without a `ref` query parameter and `revision` to the commit. A `ref` in the URI takes precedence over `revision`. Discovery leaves the source untouched. An explicit source pull or the first plan fetches it into a separate workdir for each stack.
 
 ## Get Involved
 

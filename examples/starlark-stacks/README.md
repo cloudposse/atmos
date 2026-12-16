@@ -78,7 +78,7 @@ component.new("shop", stack=app, source={"uri": repo_uri, "version": revision},
               provision={"workdir": {"enabled": True}})
 ```
 
-Supply your Git URI and commit as `repo_uri` and `revision`. Discovery leaves the source untouched. An explicit source pull or the first plan fetches it into a separate workdir for each stack.
+Set `repo_uri` to a Git URI without a `ref` query parameter and `revision` to the commit. A `ref` in the URI takes precedence over `revision`. Discovery leaves the source untouched. An explicit source pull or the first plan fetches it into a separate workdir for each stack.
 
 ### Constructor and export limits
 

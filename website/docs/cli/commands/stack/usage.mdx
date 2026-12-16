@@ -46,6 +46,19 @@ atmos stack validate
 
 Paths are component-relative (e.g. `vars.region`, `settings.spacelift.workspace_enabled`).
 
+## Export a Starlark stack
+
+Use `atmos stack export` to print a [discovered Starlark stack](/stacks#native-starlark-declarations). Select its logical name with `--stack` (`-s`). The default format is YAML. Set `--format` (`-f`) to `hcl` for native HCL.
+
+```shell
+atmos stack export -s prod
+atmos stack export --stack prod --format hcl
+```
+
+Export keeps deferred output references without reading Terraform state. It requires a Starlark declaration for the selected stack. When several files contribute, each parent must explicitly name the stack. Atmos resolves each parent's settings separately and rejects conflicting components. Shared export accepts component variables, settings, dependencies, implementation metadata, source and provision settings. An unsupported field such as `env` or `backend` stops export with an error.
+
+Use [`atmos stack convert`](/cli/commands/stack/stack-convert) to translate one YAML or HCL source file. Neither command generates Starlark code.
+
 ## Subcommands
 
 - [`atmos stack list`](/cli/commands/stack/stack-list) — alias of `atmos list stacks`.

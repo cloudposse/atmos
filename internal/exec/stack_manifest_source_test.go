@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"gopkg.in/yaml.v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -513,5 +514,30 @@ components:
 				describe(&reloaded)
 			}
 		})
+	}
+}
+
+func TestSharedExportCustomSource(t *testing.T) {
+	root := t.TempDir()
+	writeIncidentFile(t, root, "app.atmos.star", `s = stack.new("dev")
+component.new("app", stack=s, kind="custom", source="../library")`)
+	writeIncidentFile(t, root, "other.atmos.star", `s = stack.new("dev")
+component.new("other", stack=s, kind="custom", source={"uri": "../other"})`)
+	config := schema.AtmosConfiguration{
+		StacksBaseAbsolutePath:        root,
+		StackConfigFilesAbsolutePaths: []string{filepath.Join(root, "app.atmos.star"), filepath.Join(root, "other.atmos.star")},
+	}
+	for _, format := range []string{"yaml", "hcl"} {
+		data, err := ExportStack(t.Context(), &config, "dev", format)
+		require.NoError(t, err)
+		if format == "hcl" {
+			data, err = manifest.Convert("dev.atmos.hcl", data, "yaml")
+			require.NoError(t, err)
+		}
+		var result map[string]any
+		require.NoError(t, yaml.Unmarshal(data, &result))
+		group := result["components"].(map[string]any)["custom"].(map[string]any)
+		require.Equal(t, "../library", group["app"].(map[string]any)["source"], format)
+		require.Equal(t, map[string]any{"uri": "../other"}, group["other"].(map[string]any)["source"], format)
 	}
 }

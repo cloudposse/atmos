@@ -62,6 +62,26 @@ Pure functions can be nested and used in Atmos call arguments, for example `atmo
 - **Collections** — `concat`, `contains`, `distinct`, `flatten`, `keys`, `merge`, `sort`, `values`.
 - **Numbers and JSON** — `min`, `max`, `jsondecode`, `jsonencode`.
 
+## Native Starlark declarations
+
+Add `deploy/**/*.atmos.star` to [`stacks.included_paths`](/cli/configuration/stacks) to discover entries under `stacks/deploy`. Keep any YAML and HCL patterns you still use. Put reusable functions in ordinary `.star` libraries. A library path is relative to the file that loads it. Loading a library cannot declare stacks. Calling its factory from an entry registers the resulting stacks under that entry.
+
+```python title="stacks/deploy/dev.atmos.star"
+dev = stack.new(name="dev", vars={"stage": "dev"})
+network = component.new("network", stack=dev, component="vpc")
+component.new("shop", stack=dev, component="site", vars={"vpc_id": network.output("id")})
+```
+
+### Component declarations
+
+`stack.new` takes a unique name within the entry and optional `vars`. Pass its handle and a component instance name to `component.new`. The optional `kind` defaults to `terraform`. Use `component` to select a different implementation, and `vars` and `settings` for per-instance dictionaries. The constructor copies these values when called.
+
+For [source provisioning](/cli/commands/terraform/source), use a URI string or a `source` dictionary with `uri` and an optional `version`. Omit the URI's `ref` parameter when specifying a Git version. Set `provision={"workdir": {"enabled": True}}` for [isolated workdirs](/stacks/components/provision/workdir). Declaration does not fetch code or run deployments.
+
+A handle's `output("id")` refers to a Terraform producer in the same stack. Using it in another component records a dependency and a deferred `!terraform.state` lookup. To inspect the declaration without reading state, use `atmos describe component shop -s dev --process-functions=false` or [export the stack](/cli/commands/stack/usage#export-a-starlark-stack).
+
+See the [storefront example](/examples/starlark-stacks) for two entries that reuse one factory.
+
 ## Configuration Sections
 
 The reference sidebar follows YAML nesting. Literal labels are YAML keys; `<name>`
