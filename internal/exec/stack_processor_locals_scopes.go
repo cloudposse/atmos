@@ -188,6 +188,7 @@ func scopeComponentLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLo
 			return err
 		}
 		log.Debug("Deferring component locals", "file", in.relativeFilePath, "error", err)
+		keepParentLocals(component, typeLocals)
 		return nil
 	}
 	renderScopedLocals(atmosConfig, in, component, resolved)
@@ -200,6 +201,21 @@ func scopeComponentLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLo
 		component[cfg.LocalsSectionName] = resolved
 	}
 	return nil
+}
+
+// keepParentLocals layers a component's own locals, as written, over the root-level and type section locals,
+// so the later render with the component's full context still sees every local in the component's scope.
+// Locals that are not a map are left as written for that render to report.
+func keepParentLocals(component, typeLocals map[string]any) {
+	declared, ok := component[cfg.LocalsSectionName].(map[string]any)
+	if !ok {
+		return
+	}
+	// Size from a single len(): a summed allocation size could overflow. The map grows for the declared locals.
+	layered := make(map[string]any, len(typeLocals))
+	maps.Copy(layered, typeLocals)
+	maps.Copy(layered, declared)
+	component[cfg.LocalsSectionName] = layered
 }
 
 // hasDeferredLocalsReference reports whether a string in a component, outside the component's own
@@ -308,24 +324,23 @@ func renderLocalsString(atmosConfig *schema.AtmosConfiguration, in *manifestLoca
 // A template that cannot be rendered with the file-wide context, such as one that references the
 // component's own fields, fails to render here and is left as written.
 func templateNeedsScopedLocals(value string, in *manifestLocalsInput, context map[string]any) bool {
-	// Field references can only be inspected with the standard delimiters; with custom delimiters a
-	// template that mentions `.locals` is rendered when any scoped local differs from the file-wide one.
-	if !in.delims.IsDefault() {
-		return strings.Contains(value, "."+cfg.LocalsSectionName) &&
-			!reflect.DeepEqual(context[cfg.LocalsSectionName], in.context[cfg.LocalsSectionName])
-	}
-	refs, err := atmostmpl.ExtractFieldRefs(value)
-	if err != nil || len(refs) == 0 {
+	// The template is parsed with the manifest's delimiters, and its functions are not resolved, so a template
+	// that calls a function such as `upper` is inspected too. Only real accesses in the parsed template count,
+	// not text inside a string.
+	access, err := atmostmpl.InspectFieldAccess(value, in.delims, cfg.LocalsSectionName)
+	if err != nil {
 		return false
 	}
-	onlyLocals, differs := classifyLocalsRefs(refs, in, context)
 	// Access that is not a `.locals.<name>` path, such as `index .locals "name"` or `$.locals.name`, cannot
-	// be compared per local, so any scoped local that differs counts. Only real accesses in the parsed
-	// template count, not text inside a string.
-	if indirect, _ := atmostmpl.HasIndirectFieldAccess(value, cfg.LocalsSectionName); indirect {
-		onlyLocals = false
-		differs = differs || !reflect.DeepEqual(context[cfg.LocalsSectionName], in.context[cfg.LocalsSectionName])
+	// be compared per local, so any scoped local that differs counts. It is checked before an empty list of
+	// field paths is rejected, because a variable access such as `$.locals.name` records no field path.
+	if access.Indirect {
+		return !reflect.DeepEqual(context[cfg.LocalsSectionName], in.context[cfg.LocalsSectionName])
 	}
+	if len(access.Refs) == 0 {
+		return false
+	}
+	onlyLocals, differs := classifyLocalsRefs(access.Refs, in, context)
 	return onlyLocals || differs
 }
 
