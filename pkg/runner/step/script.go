@@ -94,7 +94,7 @@ func (h *ScriptHandler) validateInterpreter(step *schema.WorkflowStep, source st
 }
 
 // scriptPathMayBeTemplated reports whether path could hold a template expression under any
-// configured delimiters. A plain path only uses letters, digits, and common path punctuation, so
+// configured delimiters. The http step uses it for literal checksums, which are plain the same way. A plain path only uses letters, digits, and common path punctuation, so
 // anything else (spaces, braces, brackets, angle brackets, or other symbols) is treated as a
 // possible template, mirroring the conservative output-mode check.
 func scriptPathMayBeTemplated(path string) bool {

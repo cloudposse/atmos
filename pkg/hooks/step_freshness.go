@@ -119,6 +119,16 @@ func (p hookStepPolicy) shouldRun(runCtx context.Context, ctx *ExecContext, step
 	effective := freshness.EffectiveWhen(step.When, declared)
 	cc := hookStepConditionContext(ctx, step)
 	if declaresFreshness(step) {
+		// The hook payload, inputs.sources and artifacts.paths included, was already rendered
+		// with the hook template data (see workflowStepFromHookPayload), so only check that no
+		// template text is left to be globbed literally.
+		delims, err := ctx.stepDelimiters()
+		if err != nil {
+			return false, err
+		}
+		if _, err := (freshness.PatternRenderer{StepName: step.Name, Delimiters: delims}).Apply(declared); err != nil {
+			return false, err
+		}
 		if runCtx == nil {
 			runCtx = context.Background()
 		}
@@ -143,7 +153,7 @@ func (p hookStepPolicy) recordSuccess(step *schema.WorkflowStep, index int) {
 	if step.Inputs == nil && step.Artifacts == nil {
 		return
 	}
-	if err := p.checker.RecordSuccess(step.Inputs, hookStepFreshnessDir(step), p.stateDir, p.scope, hookStepFreshnessName(step, index)); err != nil {
+	if err := p.checker.RecordStepSuccess(freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts}, freshness.StepIdentity{BaseDir: hookStepFreshnessDir(step), StateDir: p.stateDir, Scope: p.scope, StepName: hookStepFreshnessName(step, index)}); err != nil {
 		log.Debug("Failed to record freshness state for hook step", "hook", p.scope, "step", step.Name, "error", err)
 	}
 }

@@ -488,6 +488,7 @@ var (
 	ErrCustomCommandArgumentMissing  = errors.New("missing required argument for custom command")
 	ErrCustomCommandFlagType         = errors.New("unsupported custom command flag type")
 	ErrCustomCommandFlagDefault      = errors.New("invalid default value for custom command flag")
+	ErrCustomCommandStepUnsupported  = errors.New("custom command step uses a field that custom commands do not support")
 	ErrCustomCommandFlagConflict     = errors.New("conflicting custom command flag settings")
 	ErrHTTPStepURLRequired           = errors.New("url is required for http step")
 	ErrHTTPStepInvalidMethod         = errors.New("invalid HTTP method for http step")

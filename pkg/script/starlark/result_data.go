@@ -51,6 +51,22 @@ func newProcessResult(output script.ProcessOutput, atmos bool) *decodedResult {
 	return &decodedResult{attrs: attrs, payload: output.Stdout, source: "stdout", kind: "process_result", hint: processDataHint}
 }
 
+// newPipelineResult wraps a finished pipeline: the last stage's stdout, the combined stderr, the
+// pipefail exit code, and the exit code of every stage. Data decodes stdout as for a process.
+func newPipelineResult(output script.PipelineOutput) *decodedResult {
+	codes := make([]starlark.Value, len(output.ExitCodes))
+	for i, code := range output.ExitCodes {
+		codes[i] = starlark.MakeInt(code)
+	}
+	exitCodes := starlark.NewList(codes)
+	exitCodes.Freeze()
+	attrs := starlarkstruct.FromStringDict(starlark.String("pipeline_result"), starlark.StringDict{
+		"stdout": starlark.String(output.Stdout), "stderr": starlark.String(output.Stderr),
+		"exit_code": starlark.MakeInt(output.ExitCode), "exit_codes": exitCodes,
+	})
+	return &decodedResult{attrs: attrs, payload: output.Stdout, source: "stdout", kind: "pipeline_result", hint: processDataHint}
+}
+
 // String preserves the raw result representation without decoding stdout.
 func (r *decodedResult) String() string {
 	defer perf.Track(nil, "starlark.decodedResult.String")()
