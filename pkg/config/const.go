@@ -270,3 +270,15 @@ const (
 	// SliceSeparator is the separator used for splitting comma-separated strings into slices.
 	SliceSeparator = ","
 )
+
+// IsBuiltinStackKind reports whether the stack processor resolves a physical
+// implementation for this kind. Other kinds use the custom component path.
+func IsBuiltinStackKind(kind string) bool {
+	switch kind {
+	case TerraformComponentType, HelmfileComponentType, PackerComponentType, AnsibleComponentType,
+		KubernetesComponentType, HelmComponentType, CloudFormationComponentType:
+		return true
+	default:
+		return false
+	}
+}

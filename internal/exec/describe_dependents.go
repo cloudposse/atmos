@@ -343,7 +343,10 @@ func sortDependentsByStackSlug(deps []schema.Dependent) {
 		if deps[i].Component != deps[j].Component {
 			return deps[i].Component < deps[j].Component
 		}
-		return deps[i].Stack < deps[j].Stack
+		if deps[i].Stack != deps[j].Stack {
+			return deps[i].Stack < deps[j].Stack
+		}
+		return deps[i].ComponentType < deps[j].ComponentType
 	})
 }
 

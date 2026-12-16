@@ -73,6 +73,19 @@ func TestResolveProvidedComponentSection(t *testing.T) {
 		assert.NotNil(t, section)
 	})
 
+	t.Run("internal kind from affected traversal selects that type", func(t *testing.T) {
+		section, componentType, err := resolveProvidedComponentSection(stacks, &DescribeDependentsArgs{Component: "app", Stack: "dev", componentType: "helmfile", rejectAmbiguousType: true})
+		require.NoError(t, err)
+		assert.Equal(t, "helmfile", componentType)
+		assert.NotNil(t, section)
+	})
+
+	t.Run("explicit type wins over the internal kind", func(t *testing.T) {
+		_, componentType, err := resolveProvidedComponentSection(stacks, &DescribeDependentsArgs{Component: "app", Stack: "dev", ComponentType: "terraform", componentType: "helmfile"})
+		require.NoError(t, err)
+		assert.Equal(t, "terraform", componentType)
+	})
+
 	t.Run("ambiguity check is opt-in", func(t *testing.T) {
 		_, componentType, err := resolveProvidedComponentSection(stacks, &DescribeDependentsArgs{Component: "app", Stack: "dev"})
 		require.NoError(t, err)

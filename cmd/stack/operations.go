@@ -147,6 +147,9 @@ func runStackSet(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkEditableSource(tgt.file); err != nil {
+		return err
+	}
 	warnIfSharedFile(tgt)
 	typeResult, err := effectiveStackValueType(tgt, args[1])
 	if err != nil {
@@ -325,6 +328,9 @@ func runStackDelete(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkEditableSource(tgt.file); err != nil {
+		return err
+	}
 	warnIfSharedFile(tgt)
 	existed, err := atmosyaml.DeleteFile(tgt.file, tgt.yqPath)
 	if err != nil {
@@ -344,6 +350,9 @@ func runStackFormat() error {
 		return err
 	}
 	for _, file := range files {
+		if err := checkEditableSource(file); err != nil {
+			return err
+		}
 		if err := atmosyaml.FormatFile(file); err != nil {
 			return err
 		}
@@ -557,4 +566,11 @@ func resolveTargetByProvenance(atmosConfig *schema.AtmosConfiguration, result *e
 	tgt.file = absFile
 	tgt.sharedFile = !isTopLevelStackFile(atmosConfig, tgt.file)
 	return tgt, nil
+}
+
+func checkEditableSource(file string) error {
+	if filepath.Ext(file) == ".star" {
+		return fmt.Errorf("%w: edit the Starlark declaration in %s directly", errUtils.ErrInvalidStackManifest, file)
+	}
+	return nil
 }
