@@ -1580,6 +1580,14 @@ func ProcessStackConfig(
 			if len(componentRetry) > 0 {
 				componentMap[cfg.RetrySectionName] = componentRetry
 			}
+			// Merge the `auth` section of atmos.yaml beneath the component's own auth, as the built-in
+			// types do, keeping the merge's deferred context for the function-evaluation stage.
+			if authErr := mergeCustomComponentAuth(effectiveCfg, componentMap, &customComponentAuth{
+				componentType: componentType, componentName: componentName,
+				atmosAuthConfig: atmosAuthConfig, deferredContexts: allDeferredContexts,
+			}); authErr != nil {
+				return nil, nil, authErr
+			}
 			// Add metadata fields expected by the template system.
 			componentMap["component"] = componentName
 			componentMap[cfg.ComponentTypeSectionName] = componentType

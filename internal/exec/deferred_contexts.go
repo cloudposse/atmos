@@ -3,6 +3,7 @@ package exec
 import (
 	"fmt"
 
+	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/deferred"
@@ -95,6 +96,10 @@ func resolveDeferredYamlFunctions(
 	// would see Stage 2 and Stage 3 disagree on how its own lists combine.
 	mergeConfig := effectiveAtmosConfig(atmosConfig, configAndStacksInfo.ComponentSettingsSection)
 
+	// Record what the functions that set a whole identity return, so a default they declare is not taken
+	// for one inherited from atmos.yaml.
+	processor, authDefaults := auth.WatchDefaultDeclarations(processor, compDctx[cfg.AuthSectionName])
+
 	// Render inherited strings only after merging, so replaced values are never evaluated.
 	concreteFilter := deferred.ConcreteStringFilter(atmosConfig.Templates.Settings.Delimiters, componentTemplateContext != nil)
 	processor = deferred.WithConcreteResolution(processor, concreteFilter)
@@ -103,7 +108,8 @@ func resolveDeferredYamlFunctions(
 		return err
 	}
 	if deferred.IsSectionRequired(evalSections, cfg.AuthSectionName) {
-		clearInheritedDefaultsSupersededByStack(compDctx[cfg.AuthSectionName], configAndStacksInfo.ComponentSection)
+		authSection, _ := configAndStacksInfo.ComponentSection[cfg.AuthSectionName].(map[string]any)
+		auth.ClearInheritedDefaults(compDctx[cfg.AuthSectionName], authSection, authDefaults)
 	}
 
 	return nil

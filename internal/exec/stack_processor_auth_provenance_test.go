@@ -1,12 +1,12 @@
 package exec
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/auth/realm"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -85,7 +85,7 @@ func TestStoredAuthIsNotMergedWithTheGlobalLayerTwice(t *testing.T) {
 
 	t.Run("a failed component lookup falls back to the global configuration", func(t *testing.T) {
 		info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", ComponentType: cfg.TerraformComponentType}
-		merged, err := getMergedAuthConfigWithFetcher(atmosConfig, info, componentFetcher(nil, errors.New("lookup failed")))
+		merged, err := getMergedAuthConfigWithFetcher(atmosConfig, info, componentFetcher(nil, errUtils.ErrDescribeComponent))
 		require.NoError(t, err)
 		assert.Equal(t, []string{"global"}, merged.Identities["admin"].Tags)
 	})
@@ -229,14 +229,4 @@ func TestResolvedDefaultIdentityKeepsAStackDeclaredGlobalDefault(t *testing.T) {
 			assert.Equal(t, tc.wantAdmin, identities["admin"].(map[string]any)["default"])
 		})
 	}
-
-	t.Run("no auth contribution is a no-op", func(t *testing.T) {
-		section := map[string]any{cfg.AuthSectionName: map[string]any{"identities": map[string]any{
-			"admin": map[string]any{"default": true}, "dev": map[string]any{"default": true},
-		}}}
-		clearInheritedDefaultsSupersededByStack(nil, section)
-		clearInheritedDefaultsSupersededByStack(m.NewDeferredMergeContext(), section)
-		identities := section[cfg.AuthSectionName].(map[string]any)["identities"].(map[string]any)
-		assert.Equal(t, true, identities["admin"].(map[string]any)["default"])
-	})
 }
