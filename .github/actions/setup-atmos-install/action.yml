@@ -8,6 +8,9 @@ description: >
   build artifact already produced earlier in the same run.
 
 inputs:
+  run-id:
+    description: Producer workflow run ID; empty means the current run.
+    default: ''
   target:
     description: 'Build flavor the artifact was built for (e.g. linux, macos, macos-intel, windows); used to derive the default build-artifacts-<target> artifact name'
     required: true
@@ -36,12 +39,12 @@ runs:
   using: composite
   steps:
     - name: Download atmos build artifact
-      uses: ./.github/actions/download-artifact-retry
+      uses: $/.github/actions/download-artifact-retry
       with:
         name: ${{ inputs.name || format('build-artifacts-{0}', inputs.target) }}
         path: ${{ inputs.path }}
         backoff-seconds: ${{ inputs.backoff-seconds }}
-        run-id: ${{ github.run_id }}
+        run-id: ${{ inputs.run-id || github.run_id }}
         github-token: ${{ inputs.github-token }}
 
     - name: Add install directory to PATH

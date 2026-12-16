@@ -28,6 +28,20 @@ on:
       - Release Documentation Check
       - Screengrabs
       - Tests
+      - CI Build Linux
+      - CI Build macOS
+      - CI Build Windows
+      - CI Test Linux
+      - CI Test macOS
+      - CI Test Windows
+      - CI Test Floci
+      - CI Test k3s Linux
+      - CI Test k3s macOS
+      - CI Test Integrations
+      - CI Test Go
+      - CI Test Kubernetes
+      - CI Lint Docker
+      - CI Coverage
       - TruffleHog secret scan
       - Validate Agent Skills
       - Validate Codeowners
@@ -39,18 +53,21 @@ on:
     types: [completed]
 
 # Deny by default; the coordinator job grants only the API access it uses.
+cache-mode: none
+
 permissions: {}
 
 jobs:
   summarize:
     # Cancellation belongs only to timing, never to the quality reporter.
     concurrency:
-      group: ci-timing-summary-${{ github.event.workflow_run.head_sha }}
+      group: ci-timing-summary-${{ github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.id || github.event.workflow_run.head_sha }}
       cancel-in-progress: true
     # Admit runs explicitly associated with a PR even when their original event
     # was workflow_dispatch or another non-PR event. The action still verifies
     # that the open PR points at the triggering run's exact head SHA.
     if: >-
+      (vars.CI_SPLIT_WORKFLOWS == 'true' && github.event.workflow_run.event == 'workflow_run') ||
       github.event.workflow_run.name == 'Quality Gate Signal' ||
       github.event.workflow_run.event == 'pull_request' ||
       github.event.workflow_run.event == 'pull_request_target' ||
@@ -71,6 +88,7 @@ jobs:
           # reviewed action implementation from that branch, never from the PR.
           policies: >-
             github
+            github-archives
       - name: Check out timing action from the default branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -85,11 +103,13 @@ jobs:
           github-token: ${{ github.token }}
           workflow-run-id: ${{ github.event.workflow_run.id }}
           settle-seconds: "30"
+          include-ci-pipeline: ${{ vars.CI_SPLIT_WORKFLOWS == 'true' }}
 
   quality-report:
     # Independent sibling: timing cancellation or failure cannot skip a report.
     # Keep this admission condition aligned with summarize above.
     if: >-
+      (vars.CI_SPLIT_WORKFLOWS == 'true' && github.event.workflow_run.event == 'workflow_run') ||
       github.event.workflow_run.name == 'Quality Gate Signal' ||
       github.event.workflow_run.event == 'pull_request' ||
       github.event.workflow_run.event == 'pull_request_target' ||

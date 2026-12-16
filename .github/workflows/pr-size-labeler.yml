@@ -35,7 +35,7 @@ jobs:
           sparse-checkout: .github/actions/pr-sizer
 
       - name: PR Size Labeler
-        uses: ./.github/actions/pr-sizer
+        uses: $/.github/actions/pr-sizer
         with:
           publish: ${{ github.event_name == 'workflow_run' }}
           xs_label: "size/xs"
