@@ -15,6 +15,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets"
 	"github.com/cloudposse/atmos/pkg/tags"
+	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // Affected reason constants.
@@ -771,7 +772,12 @@ func helmValuesFileChanged(
 		return false
 	}
 
-	componentPath := filepath.Join(atmosConfig.BasePath, atmosConfig.Components.Helm.BasePath, component)
+	// Resolve the component directory the way Helm does at run time, so an absolute
+	// components.helm.base_path is not prefixed with the project base path again.
+	componentPath, err := u.GetComponentPath(atmosConfig, cfg.HelmComponentType, "", component)
+	if err != nil {
+		return false
+	}
 	for _, ref := range stringSlice(componentSection[cfg.ValuesFilesSectionName]) {
 		absPath, err := filepath.Abs(valuesfile.Resolve(ref, componentPath))
 		if err == nil && filesIndex.isChangedFile(absPath) {

@@ -2,6 +2,13 @@
 # Append changes here; keep old/new in the configuration field's type.
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
+- date: "2026-12-16"
+  key: components.helmfile.inherit_hooks
+  kind: behavior
+  old: give Helmfile components only the hooks declared on the component, ignoring root-level hooks and helmfile.hooks
+  new: merge root-level hooks and helmfile.hooks into every Helmfile component, like Terraform, Helm and Kubernetes components
+  description: A root-level or helmfile.hooks hook that subscribes to a Helmfile event now runs for Helmfile components; earlier editions keep only the hooks declared on the component.
+  ref: https://github.com/cloudposse/atmos/pull/3894
 - date: "2026-12-14"
   key: components.helmfile.base_path
   kind: value

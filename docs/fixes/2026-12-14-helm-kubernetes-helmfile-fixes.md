@@ -43,6 +43,7 @@ Default changes are gated by the configuration edition.
   - `checkHelmfilePreviewComponent` now reports a missing component directory (unless the component has a `source`).
   - It also runs the component's validation policies, matching a real run.
 - **Helmfile hooks.** `internal/exec/stack_processor_process_stacks.go` merges root-level `hooks:` with `helmfile.hooks:` and passes the result to Helmfile components, as it already did for Terraform, Kubernetes, and Helm. A non-map `helmfile.hooks` is rejected with `ErrInvalidHooksSection`.
+  - This is behind the `components.helmfile.inherit_hooks` `KindBehavior` entry dated `2026-12-16` (`resolveGlobalAndHelmfileHooks` in `internal/exec/stack_processor_helmfile_hooks.go`). Earlier `edition:` pins keep only the hooks declared on the component, so a root-level hook with a Helmfile event does not start running on upgrade.
 - **Type-level `helm.render`.** Added to the lifecycle keys a stack-level `helm:` section applies to every Helm component.
 - **Schemas** (`pkg/datafetcher/schema/atmos/manifest/1.0.json`, `pkg/datafetcher/schema/stacks/stack-config/1.0.json`, and the same changes in the test fixture copy `tests/fixtures/schemas/atmos/atmos-manifest/1.0/atmos-manifest.json`):
   - Helm `values` accepts `null`.
@@ -94,7 +95,7 @@ Default changes are gated by the configuration edition.
   - `TestLoadConfigComponentBasePathDefaults`, `TestLoadConfigKubernetesProvider`
   - `TestProcessEnvVars_HelmfileClusterName`
   - `TestHelmKubernetesHelmfileSectionSchemas`
-  - `TestProcessStackConfig_HelmfileInheritsGlobalAndTypeHooks`, `TestProcessStackConfig_HelmfileHooksInvalidType`
+  - `TestProcessStackConfig_HelmfileInheritsGlobalAndTypeHooks`, `TestProcessStackConfig_HelmfileHooksInvalidType`, `TestProcessStackConfig_HelmfileHookInheritanceEditionGate`
   - `TestExtractComponentInfoFromPath_NestedBasePaths`
   - `TestValidateStacksRejectsHelmWaitJobsWithoutWaitStrategy`
   - `TestProcessHelmComponentsIndexed_ValuesFilesResolvedLikeRuntime`

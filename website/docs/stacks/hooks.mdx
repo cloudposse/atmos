@@ -56,6 +56,10 @@ merges into the final result so you can keep configuration
 [DRY](https://en.wikipedia.org/wiki/Don%27t_repeat_yourself). Hooks in a
 type section apply only to components of that type.
 
+Helmfile components inherit global and `helmfile` hooks starting with the
+`2026-12-16` [edition](/cli/editions). A project pinned to an earlier
+`edition` keeps only the hooks declared on each Helmfile component.
+
 ## Supported Lifecycle Events
 
 | Family | Events |

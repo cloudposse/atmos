@@ -92,3 +92,33 @@ func TestProcessHelmComponentsIndexed_ValuesFilesResolvedLikeRuntime(t *testing.
 		})
 	}
 }
+
+// TestHelmValuesFileChanged_AbsoluteHelmBasePath verifies that an absolute
+// components.helm.base_path is not prefixed with the project base path again, so a
+// values file in the component directory is resolved there, as native Helm reads it,
+// and a same-named file at the project root does not mark the component affected.
+func TestHelmValuesFileChanged_AbsoluteHelmBasePath(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Chdir(tempDir)
+	t.Setenv("ATMOS_COMPONENTS_HELM_BASE_PATH", "")
+
+	helmBasePath := filepath.Join(tempDir, "charts")
+	componentPath := filepath.Join(helmBasePath, "app")
+	require.NoError(t, os.MkdirAll(componentPath, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(componentPath, "values.yaml"), []byte("a: 1\n"), 0o600))
+
+	atmosConfig := helmAtmosConfig()
+	atmosConfig.BasePath = tempDir
+	atmosConfig.Components.Helm.BasePath = helmBasePath
+	section := map[string]any{sectionNameValuesF: []any{"values.yaml"}}
+
+	t.Run("component values file change is detected", func(t *testing.T) {
+		filesIndex := newChangedFilesIndex(atmosConfig, []string{filepath.Join(componentPath, "values.yaml")}, tempDir)
+		assert.True(t, helmValuesFileChanged("app", section, atmosConfig, filesIndex))
+	})
+
+	t.Run("unrelated project-root values file change is ignored", func(t *testing.T) {
+		filesIndex := newChangedFilesIndex(atmosConfig, []string{filepath.Join(tempDir, "values.yaml")}, tempDir)
+		assert.False(t, helmValuesFileChanged("app", section, atmosConfig, filesIndex))
+	})
+}
