@@ -1395,6 +1395,7 @@ func processYAMLConfigFileWithContextInternal(
 	// https://atmos.tools/core-concepts/stacks/imports#go-templates-in-imports
 	if !skipTemplatesProcessingInImports && (u.IsTemplateFile(filePath) || len(context) > 0) { //nolint:nestif // Template processing error handling requires conditional formatting based on context
 		stackManifestTemplateInput := stackYamlConfig
+		var manifestInput *manifestLocalsInput
 		if len(context) > 0 {
 			// Preserve explicit YAML function tags while evaluating structured template references.
 			// A plain yaml.Unmarshal drops a scalar's custom tag and leaves only its arguments,
@@ -1403,18 +1404,12 @@ func processYAMLConfigFileWithContextInternal(
 			if err != nil {
 				return nil, nil, err
 			}
-			if rawStackConfig, err := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, stackYamlConfig, filePath); err == nil {
-				if err := scopeManifestLocals(atmosConfig, &manifestLocalsInput{
-					yamlContent: stackYamlConfig, filePath: filePath, relativeFilePath: relativeFilePath,
-					manifest: rawStackConfig, context: context, delims: delims,
-				}); err != nil {
-					return nil, nil, err
-				}
-				if processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, context, delims).(map[string]any); ok {
-					if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
-						stackManifestTemplateInput = renderedStructured
-					}
-				}
+			manifestInput = &manifestLocalsInput{
+				yamlContent: stackYamlConfig, filePath: filePath, relativeFilePath: relativeFilePath,
+				context: context, delims: delims,
+			}
+			if stackManifestTemplateInput, err = manifestTemplateInput(atmosConfig, manifestInput); err != nil {
+				return nil, nil, err
 			}
 		}
 
@@ -1432,7 +1427,7 @@ func processYAMLConfigFileWithContextInternal(
 			if canDeferManifestTemplateError(originalContextProvided, filePath, tmplErr) {
 				log.Debug("Template processing deferred for file with file-extracted context only",
 					"file", relativeFilePath, "error", tmplErr)
-				stackManifestTemplatesProcessed = stackManifestTemplateInput
+				stackManifestTemplatesProcessed = deferredManifestTemplateInput(atmosConfig, manifestInput, stackManifestTemplateInput)
 			} else {
 				if atmosConfig.Logs.Level == u.LogLevelTrace || atmosConfig.Logs.Level == u.LogLevelDebug {
 					stackManifestTemplatesErrorMessage = fmt.Sprintf("\n\n%s", stackYamlConfig)

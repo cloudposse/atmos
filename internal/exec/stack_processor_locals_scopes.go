@@ -14,6 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	atmostmpl "github.com/cloudposse/atmos/pkg/template"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
+	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // Locals are scoped within a manifest: root-level `locals` are visible everywhere in the file, the
@@ -101,6 +102,12 @@ type manifestLocalsInput struct {
 	// context is the file-wide template context, whose `locals` are the root-level locals.
 	context map[string]any
 	delims  delimiters.Delimiters
+	// deferMixed leaves a component template that reads fields other than locals for the component's render.
+	// It is set when the whole-manifest render is deferred, so those fields bind to the component's values.
+	deferMixed bool
+	// deferredLocals are the names of the component locals that can only be resolved with the component's
+	// context. A template that reads one of them is left for the component's render.
+	deferredLocals map[string]bool
 }
 
 // scopeManifestLocals renders the references to locals in each component type section and each
@@ -117,9 +124,13 @@ func scopeManifestLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLoc
 	if scopes == nil {
 		return nil
 	}
+	// Type section templates are inherited by components that may not keep any locals for their own render,
+	// so they are rendered with the section's locals now, even when the whole-manifest render is deferred.
+	sectionInput := *in
+	sectionInput.deferMixed = false
 	for _, sectionName := range localsScopeSections {
 		if section, ok := in.manifest[sectionName].(map[string]any); ok {
-			renderScopedLocals(atmosConfig, in, section, scopes.MergeForComponentType(sectionName))
+			renderScopedLocals(atmosConfig, &sectionInput, section, scopes.MergeForComponentType(sectionName))
 		}
 	}
 	components, ok := in.manifest[cfg.ComponentsSectionName].(map[string]any)
@@ -188,7 +199,12 @@ func scopeComponentLocals(atmosConfig *schema.AtmosConfiguration, in *manifestLo
 			return err
 		}
 		log.Debug("Deferring component locals", "file", in.relativeFilePath, "error", err)
+		// The templates that read only root-level and type section locals still see the type section's values;
+		// those that read one of the component's own locals wait for the component's render.
+		deferredInput := *in
+		deferredInput.deferredLocals = declaredLocalNames(component)
 		keepParentLocals(component, typeLocals)
+		renderScopedLocals(atmosConfig, &deferredInput, component, typeLocals)
 		return nil
 	}
 	renderScopedLocals(atmosConfig, in, component, resolved)
@@ -218,6 +234,18 @@ func keepParentLocals(component, typeLocals map[string]any) {
 	component[cfg.LocalsSectionName] = layered
 }
 
+// declaredLocalNames returns the names of a component's own locals as written. Locals that are not a map
+// declare no names.
+func declaredLocalNames(component map[string]any) map[string]bool {
+	names := map[string]bool{}
+	if declared, ok := component[cfg.LocalsSectionName].(map[string]any); ok {
+		for name := range declared {
+			names[name] = true
+		}
+	}
+	return names
+}
+
 // hasDeferredLocalsReference reports whether a string in a component, outside the component's own
 // top-level `locals` section, is a template that still references `.locals` after the load-time
 // render. A key named `locals` deeper in the component, such as in a vars payload, is inspected.
@@ -230,7 +258,8 @@ func hasDeferredLocalsReference(in *manifestLocalsInput, component map[string]an
 	return false
 }
 
-// containsLocalsTemplate reports whether a string in value is a template that references `.locals`.
+// containsLocalsTemplate reports whether a string in value is a template that references `.locals`, including
+// through the root data, such as `index . "locals" "name"`.
 func containsLocalsTemplate(in *manifestLocalsInput, value any) bool {
 	switch typed := value.(type) {
 	case map[string]any:
@@ -246,9 +275,17 @@ func containsLocalsTemplate(in *manifestLocalsInput, value any) bool {
 			}
 		}
 	case string:
-		return in.delims.Contains(typed) && strings.Contains(typed, "."+cfg.LocalsSectionName)
+		return in.delims.Contains(typed) && mentionsLocals(typed)
 	}
 	return false
+}
+
+// mentionsLocals reports whether a template's text names the locals field, as a field path or as a quoted key.
+// It over-approximates on purpose: it decides only whether a component keeps its locals for its later render.
+func mentionsLocals(text string) bool {
+	return strings.Contains(text, "."+cfg.LocalsSectionName) ||
+		strings.Contains(text, `"`+cfg.LocalsSectionName+`"`) ||
+		strings.Contains(text, "`"+cfg.LocalsSectionName+"`")
 }
 
 // renderScopedLocals renders, in every key of section except `locals`, the templates that only
@@ -295,6 +332,9 @@ func renderLocalsString(atmosConfig *schema.AtmosConfiguration, in *manifestLoca
 	if _, tagged := yamlsource.Decode(value); tagged {
 		return value
 	}
+	if readsDeferredLocal(value, in) {
+		return value
+	}
 	if ref, ok, err := atmostmpl.ExtractPlainFieldRefWithDelimiters(value, in.delims); err == nil && ok {
 		if !isLocalsRef(ref.Path) {
 			return value
@@ -331,6 +371,12 @@ func templateNeedsScopedLocals(value string, in *manifestLocalsInput, context ma
 	if err != nil {
 		return false
 	}
+	onlyLocals, differs := classifyLocalsRefs(access.Refs, in, context)
+	// When the whole-manifest render is deferred, a component template that also reads other fields is
+	// rendered later with the component's context, where those fields have the component's values.
+	if in.deferMixed && !onlyLocals {
+		return false
+	}
 	// Access that is not a `.locals.<name>` path, such as `index .locals "name"` or `$.locals.name`, cannot
 	// be compared per local, so any scoped local that differs counts. It is checked before an empty list of
 	// field paths is rejected, because a variable access such as `$.locals.name` records no field path.
@@ -340,8 +386,62 @@ func templateNeedsScopedLocals(value string, in *manifestLocalsInput, context ma
 	if len(access.Refs) == 0 {
 		return false
 	}
-	onlyLocals, differs := classifyLocalsRefs(access.Refs, in, context)
 	return onlyLocals || differs
+}
+
+// readsDeferredLocal reports whether a template reads one of the component locals that can only be resolved
+// with the component's context. An access that is not a `.locals.<name>` path may read any of them.
+func readsDeferredLocal(value string, in *manifestLocalsInput) bool {
+	if len(in.deferredLocals) == 0 {
+		return false
+	}
+	access, err := atmostmpl.InspectFieldAccess(value, in.delims, cfg.LocalsSectionName)
+	if err != nil || access.Indirect {
+		return true
+	}
+	for _, ref := range access.Refs {
+		if isLocalsRef(ref.Path) && in.deferredLocals[ref.Path[1]] {
+			return true
+		}
+	}
+	return false
+}
+
+// deferredManifestTemplateInput returns the manifest kept when its load-time render is deferred to each
+// component: the component templates that read locals and other fields are left as written, so the other
+// fields bind to the component's values in that render. Without locals scoping input, or if that input
+// cannot be prepared again, the manifest rendered for load time is kept.
+func deferredManifestTemplateInput(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput, rendered string) string {
+	if in == nil {
+		return rendered
+	}
+	deferred := *in
+	deferred.deferMixed = true
+	input, err := manifestTemplateInput(atmosConfig, &deferred)
+	if err != nil {
+		return rendered
+	}
+	return input
+}
+
+// manifestTemplateInput returns the manifest text to render at load time: the manifest with the references
+// to locals rendered in each scope and plain field references replaced. With deferMixed, the component
+// templates that also read other fields are left for the component's render. A manifest that is not YAML,
+// such as a template file, is returned as written.
+func manifestTemplateInput(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput) (string, error) {
+	rawStackConfig, parseErr := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, in.yamlContent, in.filePath)
+	if parseErr == nil {
+		in.manifest = rawStackConfig
+		if err := scopeManifestLocals(atmosConfig, in); err != nil {
+			return "", err
+		}
+		if processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, in.context, in.delims).(map[string]any); ok {
+			if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
+				return renderedStructured, nil
+			}
+		}
+	}
+	return in.yamlContent, nil
 }
 
 // classifyLocalsRefs reports whether every field reference of a template is a local, whether any referenced

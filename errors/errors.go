@@ -67,6 +67,7 @@ var (
 	ErrInvalidTemplateSettings               = errors.New("invalid template settings")
 	ErrTemplateEvaluation                    = errors.New("template evaluation failed")
 	ErrTemplateConversion                    = errors.New("template value conversion failed")
+	ErrTemplateParse                         = errors.New("template parse failed")
 	ErrCommandEnvDecodeFailed                = schemaPkg.ErrCommandEnvDecodeFailed
 	ErrInvalidDependencyPath                 = schemaPkg.ErrInvalidDependencyPath
 	ErrComponentDependencyMissingComponent   = schemaPkg.ErrComponentDependencyMissingComponent

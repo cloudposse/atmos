@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
@@ -31,6 +32,12 @@ func TestInspectFieldAccess(t *testing.T) {
 		{name: "a different section by variable", template: "{{ $.vars.stage }}", delims: delimiters.Default()},
 		{name: "inside a conditional", template: `{{ if .vars.on }}{{ index .locals "name" }}{{ end }}`, delims: delimiters.Default(), wantRefs: []string{"vars.on", "locals"}, wantIndirect: true},
 		{name: "inside a defined template", template: `{{ define "x" }}{{ .locals.name }}{{ end }}{{ template "x" . }}`, delims: delimiters.Default(), wantRefs: []string{"locals.name"}},
+		{name: "index over the root map", template: `{{ index . "locals" "name" }}`, delims: delimiters.Default(), wantIndirect: true},
+		{name: "index over the root variable", template: `{{ index $ "locals" "name" }}`, delims: delimiters.Default(), wantIndirect: true},
+		{name: "index over the root map in a pipeline", template: `{{ index . "locals" | toJson }}`, delims: delimiters.Default(), wantIndirect: true},
+		{name: "index over the root map for another section", template: `{{ index . "vars" "stage" }}`, delims: delimiters.Default()},
+		{name: "index over a field is not root access", template: `{{ index .vars "locals" }}`, delims: delimiters.Default(), wantRefs: []string{"vars"}},
+		{name: "index with a single argument", template: `{{ index . }}`, delims: delimiters.Default()},
 		{name: "custom delimiters", template: "[[ upper .locals.name ]]-[[ $.locals.other ]]", delims: custom, wantRefs: []string{"locals.name"}, wantIndirect: true},
 		{name: "custom delimiters with quoted text", template: `[[ printf "%s" ".locals.name" ]]`, delims: custom},
 		{name: "default delimiters are text with custom delimiters", template: "{{ .locals.name }}", delims: custom},
@@ -51,6 +58,6 @@ func TestInspectFieldAccess(t *testing.T) {
 
 	t.Run("a template that does not parse is an error", func(t *testing.T) {
 		_, err := InspectFieldAccess("{{ .locals.name }", delimiters.Default(), "locals")
-		assert.Error(t, err)
+		require.ErrorIs(t, err, errUtils.ErrTemplateParse)
 	})
 }
