@@ -118,9 +118,11 @@ atmos describe affected --tags=production --labels=ci=auto | jq '[.[] | select(.
 ```
 
 `describe affected` does not read the `list affected` selector variables `ATMOS_COMPONENT_TAGS` and
-`ATMOS_COMPONENT_LABELS`. It reads `ATMOS_TAGS` and `ATMOS_LABELS` instead. To filter the same components
-that `list affected` selects, pass the same `--tags` and `--labels` values to `describe affected` explicitly,
-as shown above; otherwise the `jq` examples see every affected component.
+`ATMOS_COMPONENT_LABELS`. It reads its own selector variables, `ATMOS_TAGS` and `ATMOS_LABELS`, instead.
+To filter the same components that `list affected` selects, pass the same `--tags` and `--labels` values to
+`describe affected` explicitly, as shown above. Without `--tags` or `--labels`, `describe affected` still
+applies any `ATMOS_TAGS` or `ATMOS_LABELS` set in the environment, so unset those variables when the `jq`
+examples must see every affected component (for example, every deleted component in a destroy workflow).
 
 :::note
 The `--format json` and `--format yaml` output of `list affected` contains one object per row, keyed by the
