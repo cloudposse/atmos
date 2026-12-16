@@ -96,7 +96,7 @@ component.new("shop", stack=app, source={"uri": repo_uri, "version": revision},
               provision={"workdir": {"enabled": True}})
 ```
 
-Set `repo_uri` to a Git URI without a `ref` query parameter and `revision` to the commit. A `ref` in the URI takes precedence over `revision`. The `source` argument tells `component.new` which revision supplies the code for `shop`. Declaring or discovering the stack does not fetch it. Run [`atmos terraform source pull shop -s dev`](https://atmos.tools/cli/commands/terraform/source/pull) to fetch it explicitly, or configure just-in-time provisioning to fetch it on first use. The workdir setting keeps each stack’s copy separate.
+Set `repo_uri` to a Git URI without a `ref` query parameter and `revision` to the commit. A `ref` in the URI takes precedence over `revision`. The `source` argument tells `component.new` which revision supplies the code for `shop`. Declaring or discovering the stack does not fetch it. Run [`atmos terraform source pull shop -s dev`](https://atmos.tools/cli/commands/terraform/source/pull) to fetch it explicitly. Where supported, you can configure just-in-time provisioning to fetch the code on first use. The workdir setting keeps each stack’s copy separate.
 
 ### Constructor and export limits
 
