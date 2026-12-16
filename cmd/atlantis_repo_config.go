@@ -207,6 +207,19 @@ func executeAtlantisGenerateRepoConfig(atmosConfig *schema.AtmosConfiguration, o
 	if count == 1 {
 		noun = "project"
 	}
-	ui.Successf("Generated %s with %d %s.", outputPath, count, noun)
+	ui.Successf("Generated %s with %d %s.", atlantisDisplayPath(outputPath), count, noun)
 	return nil
+}
+
+// atlantisDisplayPath protects literal filenames from Successf's Markdown renderer.
+func atlantisDisplayPath(path string) string {
+	if !strings.ContainsAny(path, "\\*_`~[<&") {
+		return path
+	}
+	// Use a delimiter absent from the path and pad it so edge backticks stay literal.
+	fence := "`"
+	for strings.Contains(path, fence) {
+		fence += "`"
+	}
+	return fence + " " + strings.ReplaceAll(path, "&", "&amp;") + " " + fence
 }
