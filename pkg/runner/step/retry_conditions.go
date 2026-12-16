@@ -68,8 +68,10 @@ func stepResultOutput(result *StepResult) (string, string) {
 }
 
 // RetryPredicate builds the predicate that decides whether a failed attempt of a step is retried.
-// Cancellation, a step exit, and a user abort are never retried. Without `retry.conditions` every
-// other error is retried. With conditions, an error is retried only when a condition (a regular
+// Cancellation, a step exit, and a user abort are never retried. A command whose output did not
+// satisfy its `expect` is retried whenever the step sets `retry:`, whatever `retry.conditions`
+// say, because `expect` defines success and `retry` defines what happens when an attempt falls
+// short. Without `retry.conditions` every other error is retried. With conditions, an error is retried only when a condition (a regular
 // expression, optionally written /like this/) matches the attempt's stdout, its stderr, or the
 // error text; any other failure ends the retry loop at once. An invalid pattern is an error.
 func RetryPredicate(cfg *schema.RetryConfig) (func(error) bool, error) {
@@ -87,7 +89,7 @@ func RetryPredicate(cfg *schema.RetryConfig) (func(error) bool, error) {
 		if !retryableStepError(err) {
 			return false
 		}
-		if len(patterns) == 0 {
+		if len(patterns) == 0 || expectationNotMet(err) {
 			return true
 		}
 		return matchesRetryPatterns(patterns, err)

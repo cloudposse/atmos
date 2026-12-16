@@ -55,6 +55,10 @@ Omitting a parameter disables that limit or uses the default behavior. Explicit 
 
 Atmos rejects unknown `retry` keys instead of ignoring them. The key for the wait before the first retry is `initial_delay`; `delay` is not a key, so a policy that uses it fails validation.
 
+## Retrying until output matches
+
+Pair `retry` with [`expect`](/steps/expect) to poll. `expect` defines what success looks like, and `retry` defines what happens when an attempt does not succeed. A `shell` step whose output does not match its `expect` runs again whenever it sets `retry`, whatever `conditions` say.
+
 ## Duration values
 
 Atmos uses one duration syntax for step `timeout`, retry delays, cache TTLs, the version-check frequency, and authentication session lengths. Each setting still applies its own minimum and error handling:

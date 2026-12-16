@@ -22,7 +22,7 @@ func findDependentsFromIndexWithStacks(atmosConfig *schema.AtmosConfiguration, a
 		e := &entries[i]
 
 		// Skip self-references.
-		if e.StackName == args.Stack && e.StackComponentName == args.Component {
+		if e.StackName == args.Stack && e.StackComponentName == args.Component && (args.componentType == "" || e.StackComponentType == args.componentType) {
 			continue
 		}
 
@@ -121,7 +121,7 @@ func scanComponentForDependents(p *scanComponentParams) ([]schema.Dependent, err
 		return nil, nil
 	}
 
-	if p.StackComponentName == p.Args.Component && (p.Args.Stack == "" || p.StackName == p.Args.Stack) {
+	if p.StackComponentName == p.Args.Component && (p.Args.componentType == "" || p.StackComponentType == p.Args.componentType) && (p.Args.Stack == "" || p.StackName == p.Args.Stack) {
 		return nil, nil
 	}
 	if isAbstractOrDisabled(stackComponentMap, p.StackComponentName) {

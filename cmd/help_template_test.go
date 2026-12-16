@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/stretchr/testify/assert"
 
 	terraformcmd "github.com/cloudposse/atmos/cmd/terraform"
 	"github.com/cloudposse/atmos/pkg/ansi"
@@ -1481,4 +1482,70 @@ func TestRegisterProviderFlagsWithoutEnabledProvidersChangesNothing(t *testing.T
 func plan() *cobra.Command {
 	command, _, _ := RootCmd.Find([]string{"terraform", "plan"})
 	return command
+}
+
+func TestIsConfigFreeCommand(t *testing.T) {
+	root := &cobra.Command{Use: "atmos"}
+	doctor := &cobra.Command{Use: "doctor"}
+	policy := &cobra.Command{Use: "policy"}
+	policyTest := &cobra.Command{Use: "test"}
+	terraform := &cobra.Command{Use: "terraform"}
+	plan := &cobra.Command{Use: "plan"}
+	root.AddCommand(doctor, policy, terraform)
+	policy.AddCommand(policyTest)
+	terraform.AddCommand(plan)
+
+	assert.True(t, isConfigFreeCommand(doctor))
+	assert.True(t, isConfigFreeCommand(policy))
+	assert.True(t, isConfigFreeCommand(policyTest))
+	assert.False(t, isConfigFreeCommand(terraform))
+	assert.False(t, isConfigFreeCommand(plan))
+	assert.False(t, isConfigFreeCommand(root))
+}
+
+// TestApplyColoredHelpTemplate_ConfigFreeCommandRendersHelp verifies that doctor and policy help
+// render without loading the project configuration, keeping the built-in focused-help default,
+// while other commands still load it.
+func TestApplyColoredHelpTemplate_ConfigFreeCommandRendersHelp(t *testing.T) {
+	tests := []struct {
+		name       string
+		command    string
+		wantLoaded bool
+	}{
+		{name: "doctor skips configuration loading", command: "doctor", wantLoaded: false},
+		{name: "policy skips configuration loading", command: "policy", wantLoaded: false},
+		{name: "other commands load configuration", command: "terraform", wantLoaded: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			original := atmosConfig
+			atmosConfig = schema.AtmosConfiguration{}
+			t.Cleanup(func() { atmosConfig = original })
+
+			originalLoader := loadHelpCLIConfig
+			t.Cleanup(func() { loadHelpCLIConfig = originalLoader })
+			loaded := false
+			loadHelpCLIConfig = func(schema.ConfigAndStacksInfo, bool) (schema.AtmosConfiguration, error) {
+				loaded = true
+				return schema.AtmosConfiguration{}, nil
+			}
+
+			root := &cobra.Command{Use: "atmos"}
+			sub := &cobra.Command{Use: tt.command, Short: "Inspect configuration.", Run: func(*cobra.Command, []string) {}}
+			root.AddCommand(sub)
+
+			var buf bytes.Buffer
+			sub.SetOut(&buf)
+			applyColoredHelpTemplate(sub)
+			sub.HelpFunc()(sub, nil)
+
+			assert.Equal(t, tt.wantLoaded, loaded)
+			out := ansi.Strip(buf.String())
+			assert.Contains(t, out, "Inspect configuration.")
+			if !tt.wantLoaded {
+				// Without a loaded configuration, the built-in focused-help default still applies.
+				assert.Contains(t, out, "--help=all", "focused help shows the help-topic hint")
+			}
+		})
+	}
 }

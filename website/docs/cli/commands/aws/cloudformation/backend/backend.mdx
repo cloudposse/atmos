@@ -72,8 +72,10 @@ way:
 
 The `create`, `update`, and `delete` verbs honor `--dry-run`. They resolve the component
 and its `kind: aws/s3` target from static configuration, print what they would
-do (bucket and region), and make no AWS calls. A component or stack that does
-not exist is an error, exactly as in a real run.
+do (bucket and region), and make no AWS calls. Go templates in the target, such as
+a bucket name built from stack variables, are rendered; YAML functions are not
+evaluated. A component or stack that does not exist is an error, exactly as in a
+real run.
 
 ## Relationship to Automatic Provisioning
 

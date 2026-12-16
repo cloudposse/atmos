@@ -53,6 +53,7 @@ func TestDefaultGitRepo_GetLocalRepoInfo(t *testing.T) {
 				assert.NotEmpty(t, info.LocalRepoPath)
 				assert.NotNil(t, info.LocalWorktree)
 				assert.Equal(t, "https://github.com/cloudposse/atmos.git", info.RepoUrl)
+				assert.NotEmpty(t, info.LocalWorktreePath)
 				assert.Equal(t, "cloudposse", info.RepoOwner)
 				assert.Equal(t, "atmos", info.RepoName)
 				assert.Equal(t, "github.com", info.RepoHost)
@@ -144,6 +145,9 @@ func TestDefaultGitRepo_GetRepoInfo(t *testing.T) {
 				assert.Empty(t, info.RepoUrl)
 				assert.Empty(t, info.RepoOwner)
 				assert.Empty(t, info.RepoName)
+				assert.NotEmpty(t, info.LocalRepoPath)
+				assert.NotEmpty(t, info.LocalWorktreePath)
+				assert.NotNil(t, info.LocalWorktree)
 			},
 		},
 		{

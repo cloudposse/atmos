@@ -463,6 +463,12 @@ func extractSourceEntry(stackName, componentType, componentName string, componen
 		return nil
 	}
 
+	// Abstract components are blueprints that are never deployed, so their sources are never
+	// provisioned; skip them like `atmos <type> source list` does.
+	if metadata, ok := componentMap["metadata"].(map[string]any); ok && e.IsComponentAbstract(metadata) {
+		return nil
+	}
+
 	sourceSpec, err := source.ExtractSource(componentMap)
 	if err != nil || sourceSpec == nil {
 		return nil

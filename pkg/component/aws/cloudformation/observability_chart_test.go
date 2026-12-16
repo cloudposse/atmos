@@ -48,6 +48,7 @@ func TestRenderEventChart_KeepsARNOnlyForNameCollisions(t *testing.T) {
 	assert.NotContains(t, out, uniqueStack)
 }
 
+// A single stack has nothing to disambiguate, so its rows carry the logical ID alone.
 func TestRenderEventChart_SingleStack(t *testing.T) {
 	events := []cfntypes.StackEvent{
 		{StackId: awsString("root"), LogicalResourceId: awsString("Bucket"), ResourceStatus: cfntypes.ResourceStatusCreateInProgress},
@@ -58,8 +59,8 @@ func TestRenderEventChart_SingleStack(t *testing.T) {
 
 	out := captureStdout(t, func() { renderEventChart(events) })
 
-	assert.Equal(t, "root/Bucket                    CREATE_IN_PROGRESS -> CREATE_COMPLETE\n"+
-		"root/Role                      CREATE_IN_PROGRESS -> CREATE_COMPLETE\n", out)
+	assert.Equal(t, "Bucket                         CREATE_IN_PROGRESS -> CREATE_COMPLETE\n"+
+		"Role                           CREATE_IN_PROGRESS -> CREATE_COMPLETE\n", out)
 }
 
 func TestRenderEventChart_NoStackIdentity(t *testing.T) {

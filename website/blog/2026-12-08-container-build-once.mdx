@@ -4,27 +4,20 @@ title: "Build a Container Image Once, Deploy It Anywhere"
 authors: [osterman]
 tags: [feature]
 ---
-Environments that run the same commit should run the same image. When the image build lives next to the
-deployment, though, every environment builds it again: dev builds it, staging builds it, production builds
-it. Each rebuild costs minutes, and each one produces different bytes under the same tag. The usual fix is
-a shell wrapper that asks the registry whether the image exists before deciding to build.
+
+We wanted deployments to promote the image you tested, whether you deploy with Terraform or another tool. Rebuilding the same commit for production can pull in a newer dependency than the one you tested in staging. You can now declare [the images a step publishes](/steps/artifacts#container-images) and let Atmos check the registry before building again.
+
 <!--truncate-->
 
-## The Problem
+## When Atmos skips the build
 
-A component that deploys a container needs its image to exist before `terraform apply` runs. A
-`before.terraform.apply` hook is the natural place to build and push it, because the image and the
-deployment then travel together. That hook runs for every environment, so three environments mean three
-builds of one commit.
+With only `artifacts.images` and the default step condition, Atmos skips the build when every
+declared image exists in the registry. If you also declare [inputs](/steps/inputs), Atmos checks
+whether they have changed. A fresh runner has no local record of the previous build, so it
+rebuilds even if the image exists.
 
-Skipping the build safely takes more than a condition on the step. The answer lives in the registry, the
-check needs registry credentials, and a credentials problem must never be mistaken for a missing image.
-
-## The Fix
-
-Steps can now declare the container images they publish. Before a step runs, Atmos asks each image's
-registry whether the reference exists. When every image exists, the step is skipped. When one is missing,
-the step runs.
+The same check works in workflows, custom commands and hooks. For example, a Terraform
+component can build and push its image in a `before.terraform.apply` hook.
 
 The container step's [`build`](/steps/type/container#build) action also gained
 [`push` and `platforms`](/steps/type/container#build), so one step builds, targets a platform, and
@@ -65,7 +58,7 @@ components:
                   - '123456789012.dkr.ecr.us-east-2.amazonaws.com/platform/core-backend:instance-{{ env "GITHUB_SHA" }}'
 ```
 
-The first environment to deploy a commit builds and pushes the image. Every later environment finds it in
+In this example, the first environment to deploy a commit builds and pushes the image. Every later environment finds it in
 the registry and skips the step, with a line naming the image it found.
 
 A few behaviors are worth knowing:
@@ -77,7 +70,6 @@ A few behaviors are worth knowing:
   `latest` points to older content.
 - A step that sets its own `when` replaces the implicit check. Use `when: ci && checksum.changed` to keep
   both.
-- The same field works in workflow steps and custom command steps.
 
 ## Changes to Hook Behavior
 

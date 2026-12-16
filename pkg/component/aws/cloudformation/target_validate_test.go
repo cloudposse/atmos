@@ -76,13 +76,18 @@ func TestValidateDirectTargetKeys(t *testing.T) {
 
 // TestDryRunValidatesSelectedTargetAuth makes a dry run reject the target auth blocks a real run would.
 func TestDryRunValidatesSelectedTargetAuth(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{Auth: schema.AuthConfig{Identities: map[string]schema.Identity{
+		"dev": {Kind: "aws/assume-role"},
+	}}}
 	for _, tc := range []struct {
 		name    string
 		auth    any
 		wantErr error
 	}{
 		{name: "valid identity", auth: map[string]any{"identity": "dev"}},
+		{name: "valid identity in another case", auth: map[string]any{"identity": "DEV"}},
 		{name: "valid default identity", auth: map[string]any{"identities": map[string]any{"dev": map[string]any{"default": true}}}},
+		{name: "undefined identity", auth: map[string]any{"identity": "prod"}, wantErr: errUtils.ErrIdentityNotFound},
 		{name: "misspelled key", auth: map[string]any{"identitty": "dev"}, wantErr: errUtils.ErrProvisionTargetAuthUnknownKey},
 		{name: "identity never selected", auth: map[string]any{"identities": map[string]any{"dev": map[string]any{}}}, wantErr: errUtils.ErrProvisionTargetAuthNoIdentity},
 		{name: "scalar auth", auth: "dev", wantErr: errUtils.ErrProvisionTargetAuthInvalid},
@@ -90,7 +95,8 @@ func TestDryRunValidatesSelectedTargetAuth(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			targets := map[string]any{"direct": directTarget(map[string]any{"auth": tc.auth})}
 			section := dryRunSection("Resources: {}", targets, map[string]any{"default": "direct"})
-			err := runDryRun(t, section, nil, OperationApply)
+			info := &schema.ConfigAndStacksInfo{ComponentFromArg: "vpc", Stack: "dev", ComponentSection: section}
+			err := validateDryRun(atmosConfig, info, nil, OperationApply)
 			if tc.wantErr == nil {
 				require.NoError(t, err)
 				return

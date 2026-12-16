@@ -316,6 +316,7 @@ func ExecuteDescribeComponent(params *ExecuteDescribeComponentParams) (map[strin
 		Skip:                 params.Skip,
 		AuthManager:          params.AuthManager,
 		AuthDisabled:         params.AuthDisabled,
+		StaticTemplatesOnly:  params.StaticTemplatesOnly,
 		ErrorOptions:         params.ErrorOptions,
 		CommandPath:          params.CommandPath,
 	})
@@ -481,6 +482,8 @@ type DescribeComponentContextParams struct {
 	AuthManager          auth.AuthManager // Optional: Auth manager for credential management.
 	AuthDisabled         bool
 	ErrorOptions         DescribeStacksErrorOptions
+	// StaticTemplatesOnly renders Go templates without template functions that read live data.
+	StaticTemplatesOnly bool
 	// CommandPath names the CLI command that needs the component for admission.
 	// Empty means `describe component`.
 	CommandPath []string
@@ -602,6 +605,7 @@ func ExecuteDescribeComponentWithContext(params DescribeComponentContextParams) 
 	configAndStacksInfo.ComponentSection = make(map[string]any)
 	configAndStacksInfo.AuthDisabled = params.AuthDisabled
 	configAndStacksInfo.UseMocks = params.UseMocks
+	configAndStacksInfo.StaticTemplatesOnly = params.StaticTemplatesOnly
 
 	var err error
 	atmosConfig := params.AtmosConfig
