@@ -2,29 +2,52 @@
 slug: computed-starlark-stacks
 title: "Define reusable stacks in Starlark"
 authors: [osterman]
+description: >-
+  Some stacks are easy to describe in YAML. Others are better expressed in code.
+  Over the years, templating has become one of the most popular features of Atmos. Ironically, it’s also one we tend to use sparingly at Cloud Posse. We’ve found that as templates grow in complexity, they become increasingly difficult to read, debug, and maintain.
+  YAML is great for describing what you want to deploy. But when you want to dynamically compose infrastructure based on a set of inputs, sometimes it’s just easier to write a function.
+  That’s why we’ve added support for defining stacks in Starlark.
 tags: [feature]
 cast: "/casts/examples/starlark-stacks/factory.cast"
 castTitle: "Declare two components with one Starlark factory"
 ---
 
-Define your architecture once in a [Starlark function](/stacks#native-starlark-declarations) and call it for each environment. Your stack function can point each component at a specific revision in a shared Git repository. For example, one stack can use a Packer image definition, a Terraform module, and a Helmfile release from that library.
+Some stacks are easy to describe in YAML. Others are better expressed in code.
+
+Over the years, [templating](/cli/configuration/templates) has become one of the most popular features of Atmos. Ironically, it’s also one we tend to use sparingly at Cloud Posse. We’ve found that as templates grow in complexity, they become increasingly difficult to read, debug, and maintain.
+
+YAML is great for describing what you want to deploy. But when you want to dynamically compose infrastructure based on a set of inputs, sometimes it’s just easier to write a function.
+
+That’s why we’ve added support for [defining stacks in Starlark](/stacks#native-starlark-declarations).
 
 <!--truncate-->
 
 import EmbedFile from '@site/src/components/EmbedFile'
 import CastEmbed from '@site/src/components/CastEmbed'
 
-<CastEmbed src="/casts/examples/starlark-stacks/factory.cast" title="Declare two components with one Starlark factory" chrome controls scrubber />
+## What if your architecture were a function?
 
-[View the full example](/examples/starlark-stacks)
+Imagine being able to define your organization’s standard application architecture as a function. Every time you need to deploy another application, you simply call that function with the parameters that make it unique.
 
-## Declare two instances of one module
+That function could declare a Packer component to build a machine image, a Terraform component to provision an EKS cluster using that image, and a Helmfile component to deploy your application. Each component could come from a centralized library, pinned to a specific version.
 
-The storefront has a public shop and an admin site. Both use the same Terraform module in `components/terraform/site`. It echoes the replica count as an output and requires no providers.
+It’s the same Atmos you know and love, just another way to express your infrastructure.
+
+## A simple example
+
+For example, imagine you’re building an online storefront with two web applications — a public shop and an administrative interface. Both follow the same deployment pattern but have different scaling requirements.
+
+Let’s define that architecture as a reusable function.
 
 In `stacks/catalog/apps.star`, the two calls to [`component.new`](/stacks#component-declarations) give each instance its own name and inputs.
 
 <EmbedFile filePath="examples/starlark-stacks/stacks/catalog/apps.star" language="python" />
+
+This local example uses the same provider-free Terraform module in `components/terraform/site` twice. Each instance only echoes its replica count as an output.
+
+<CastEmbed src="/casts/examples/starlark-stacks/factory.cast" title="Declare two components with one Starlark factory" chrome controls scrubber />
+
+[View the full example](/examples/starlark-stacks)
 
 The development entry in `stacks/deploy/dev.atmos.star` keeps the default of two shop replicas.
 
@@ -35,6 +58,8 @@ Production overrides that default in `stacks/deploy/prod.atmos.star`. The admin 
 <EmbedFile filePath="examples/starlark-stacks/stacks/deploy/prod.atmos.star" language="python" />
 
 Loading the catalog declares nothing. Each call to `web_app` declares a stack without deploying it. Atmos discovers the entries through `deploy/**/*.atmos.star` in [`stacks.included_paths`](/cli/configuration/stacks).
+
+For the EKS architecture above, your release process runs Packer separately and passes the resulting AMI ID to Terraform. Once the cluster is ready, you run Helmfile. Declaring the stack runs none of these steps.
 
 From `examples/starlark-stacks`, run these commands with Atmos on your path. They work offline without Terraform or credentials.
 
@@ -54,13 +79,13 @@ prod:
   shop: 4
 ```
 
-Use [`atmos stack export -s prod`](/cli/commands/stack/stack-export) for YAML or add `-f hcl` for native HCL. A factory can also combine Terraform, Packer and Helmfile. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
+Use [`atmos stack export -s prod`](/cli/commands/stack/stack-export) for YAML or add `-f hcl` for native HCL. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
 
 Some fields, including `env` and `backend`, work in YAML but aren't constructor keywords. If a shared stack uses them, standalone export stops and names the unsupported field. See [constructor and export limits](/examples/starlark-stacks#readme).
 
 ### Run the local example
 
-The `storefront` [Custom CLI App](/scripting/standalone-cli-apps) calls `atmos stack deploy` for `up` and `atmos stack destroy` for `down`. For a preview with Atmos alone, add `--dry-run` to each command.
+The example includes a `storefront` script. This [Custom CLI App](/scripting/standalone-cli-apps) calls `atmos stack deploy` for `up` and `atmos stack destroy` for `down`. For a preview with Atmos alone, add `--dry-run` to each command.
 
 ```shell
 ./storefront up dev --dry-run

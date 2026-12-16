@@ -13,7 +13,11 @@ related_docs:
 
 # Starlark stacks
 
-The storefront has a public shop and an admin site. Both use the same Terraform module in `components/terraform/site`. It echoes the replica count as an output and requires no providers.
+For example, imagine you’re building an online storefront with two web applications — a public shop and an administrative interface. Both follow the same deployment pattern but have different scaling requirements.
+
+Let’s define that architecture as a reusable function.
+
+This local example uses the same provider-free Terraform module in `components/terraform/site` twice. Each instance only echoes its replica count as an output.
 
 In `stacks/catalog/apps.star`, the two calls to `component.new` give each instance its own name and inputs.
 
@@ -58,11 +62,11 @@ prod:
   shop: 4
 ```
 
-Use `atmos stack export -s prod` for YAML or add `-f hcl` for native HCL. A factory can also combine Terraform, Packer and Helmfile. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
+Use `atmos stack export -s prod` for YAML or add `-f hcl` for native HCL. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
 
 ### Run the local example
 
-The `storefront` [Custom CLI App](https://atmos.tools/scripting/standalone-cli-apps) calls `atmos stack deploy` for `up` and `atmos stack destroy` for `down`. For a preview with Atmos alone, add `--dry-run` to each command.
+The example includes a `storefront` script. This [Custom CLI App](https://atmos.tools/scripting/standalone-cli-apps) calls `atmos stack deploy` for `up` and `atmos stack destroy` for `down`. For a preview with Atmos alone, add `--dry-run` to each command.
 
 ```shell
 ./storefront up dev --dry-run
