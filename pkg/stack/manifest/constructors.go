@@ -119,6 +119,18 @@ func (d *declarations) newComponent(t *starlark.Thread, b *starlark.Builtin, arg
 		section(component, "metadata")["component"] = impl
 		c.record(path + ".metadata.component")
 	}
+	if err := c.captureSections(path, vars, settings, provision); err != nil {
+		return nil, err
+	}
+	if source != nil {
+		if err := c.captureSource(path+".source", source); err != nil {
+			return nil, err
+		}
+	}
+	return componentHandle(owner, kind, name), nil
+}
+
+func (c *capture) captureSections(path string, vars, settings, provision *starlark.Dict) error {
 	for _, field := range []struct {
 		key  string
 		dict *starlark.Dict
@@ -128,16 +140,11 @@ func (d *declarations) newComponent(t *starlark.Thread, b *starlark.Builtin, arg
 		}
 		value, err := c.copy(path+"."+field.key, field.dict, 0)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		component[field.key] = value
+		c.component[field.key] = value
 	}
-	if source != nil {
-		if err := c.captureSource(path+".source", source); err != nil {
-			return nil, err
-		}
-	}
-	return componentHandle(owner, kind, name), nil
+	return nil
 }
 
 // Keep source in its authored form. The provisioner resolves paths and versions
