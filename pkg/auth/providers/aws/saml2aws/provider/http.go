@@ -206,7 +206,8 @@ func (hc *HTTPClient) doWithRetry(req *http.Request) (*http.Response, error) {
 					WithField("Attempt #", n).
 					WithField("Caused by", err).
 					Debug("Retry")
-			}),
+			},
+		),
 	)
 	return resp, err
 }

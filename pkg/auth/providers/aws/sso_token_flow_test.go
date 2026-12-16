@@ -181,7 +181,8 @@ func TestPollForAccessToken(t *testing.T) {
 			p := &ssoProvider{name: "sso", startURL: "https://example.awsapps.com/start", region: "us-east-1"}
 
 			before := time.Now()
-			result, err := p.pollForAccessToken(context.Background(), newFakeOIDCClient(srv.URL),
+			result, err := p.pollForAccessToken(
+				context.Background(), newFakeOIDCClient(srv.URL),
 				&ssooidc.RegisterClientOutput{ClientId: aws.String("client-id"), ClientSecret: aws.String("client-secret")},
 				&ssooidc.StartDeviceAuthorizationOutput{DeviceCode: aws.String("device-code"), ExpiresIn: tt.expiresIn, Interval: 1},
 			)

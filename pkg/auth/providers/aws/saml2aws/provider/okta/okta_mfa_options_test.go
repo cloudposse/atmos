@@ -130,7 +130,8 @@ func TestVerifyMfa_FidoBadKeyTriesEveryOtherFactorOnce(t *testing.T) {
 
 			oc, _ := offlineTestClient(t)
 			oc.mfa = "Auto"
-			resp := mfaRequiredResponse(t, "state-1",
+			resp := mfaRequiredResponse(
+				t, "state-1",
 				testFactor{id: "a", provider: "FIDO", factorType: "webauthn", href: ts.URL + "/verify/a", authName: "Key A"},
 				testFactor{id: "b", provider: "FIDO", factorType: "webauthn", href: ts.URL + "/verify/b", authName: "Key B"},
 			)

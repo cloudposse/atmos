@@ -143,7 +143,7 @@ func TestCliPrompterChooseDuplicateLabels(t *testing.T) {
 
 	t.Run("an index that does not match the answer is bad input", func(t *testing.T) {
 		askOne = func(_ survey.Prompt, response interface{}, _ ...survey.AskOpt) error {
-			*(response.(*survey.OptionAnswer)) = survey.OptionAnswer{Value: "push", Index: 1}
+			*response.(*survey.OptionAnswer) = survey.OptionAnswer{Value: "push", Index: 1}
 			return nil
 		}
 		_, err := NewCli().Choose("Pick", options)

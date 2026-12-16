@@ -140,7 +140,8 @@ func TestVerifyMfa_OptionSelection(t *testing.T) {
 		}).Return(1, nil).Times(1)
 
 		oc, _ := offlineTestClient(t)
-		resp := mfaRequiredResponse(t, "state-1",
+		resp := mfaRequiredResponse(
+			t, "state-1",
 			testFactor{id: "push", provider: "OKTA", factorType: "push", href: vs.href("push")},
 			testFactor{id: "totp", provider: "GOOGLE", factorType: "token:software:totp", href: vs.href("totp"), authName: "Authenticator App"},
 			testFactor{id: "bird", provider: "ACME", factorType: "carrier-pigeon", href: vs.href("bird")},
@@ -157,7 +158,8 @@ func TestVerifyMfa_OptionSelection(t *testing.T) {
 
 		oc, _ := offlineTestClient(t)
 		oc.mfa = "TOTP"
-		resp := mfaRequiredResponse(t, "state-1",
+		resp := mfaRequiredResponse(
+			t, "state-1",
 			testFactor{id: "push", provider: "OKTA", factorType: "push", href: vs.href("push")},
 			testFactor{id: "totp", provider: "GOOGLE", factorType: "token:software:totp", href: vs.href("totp")},
 		)
@@ -177,7 +179,8 @@ func TestVerifyMfa_OptionSelection(t *testing.T) {
 
 		oc, _ := offlineTestClient(t)
 		oc.mfa = "OKTA"
-		resp := mfaRequiredResponse(t, "state-1",
+		resp := mfaRequiredResponse(
+			t, "state-1",
 			testFactor{id: "first", provider: "OKTA", factorType: "token:software:totp", href: vs.href("first")},
 			testFactor{id: "second", provider: "OKTA", factorType: "token:software:totp", href: vs.href("second")},
 		)
@@ -336,7 +339,8 @@ func TestVerifyMfa_FidoWebAuthn(t *testing.T) {
 
 		oc, _ := offlineTestClient(t)
 		oc.mfa = "FIDO"
-		resp := mfaRequiredResponse(t, "state-1",
+		resp := mfaRequiredResponse(
+			t, "state-1",
 			testFactor{id: "a", provider: "FIDO", factorType: "webauthn", href: ts.URL + "/verify/a", authName: "Key A"},
 			testFactor{id: "b", provider: "FIDO", factorType: "webauthn", href: ts.URL + "/verify/b", authName: "Key B"},
 		)
@@ -374,7 +378,8 @@ func TestVerifyMfa_FidoWebAuthn(t *testing.T) {
 
 		oc, _ := offlineTestClient(t)
 		oc.mfa = "Auto"
-		resp := mfaRequiredResponse(t, "state-1",
+		resp := mfaRequiredResponse(
+			t, "state-1",
 			testFactor{id: "a", provider: "FIDO", factorType: "webauthn", href: ts.URL + "/verify/a", authName: "Key A"},
 			testFactor{id: "b", provider: "FIDO", factorType: "webauthn", href: ts.URL + "/verify/b", authName: "Key B"},
 		)
@@ -450,7 +455,8 @@ func TestVerifyMfa_PromptFailureStopsAuthentication(t *testing.T) {
 			return `{}`
 		})
 		oc, _ := offlineTestClient(t)
-		resp := mfaRequiredResponse(t, "state-1",
+		resp := mfaRequiredResponse(
+			t, "state-1",
 			testFactor{id: "a", provider: "OKTA", factorType: "push", href: vs.href("a")},
 			testFactor{id: "b", provider: "OKTA", factorType: "push", href: vs.href("b")},
 		)
