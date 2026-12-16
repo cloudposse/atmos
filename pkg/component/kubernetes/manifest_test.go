@@ -247,3 +247,25 @@ func TestManifestPathHelpers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"one"}, strSlice)
 }
+
+func TestManifestRelativeWorkdir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := filepath.Join(".workdir", "kubernetes", "dev-demo")
+	for _, dir := range []string{filepath.Join(root, "files", "nested"), filepath.Join(root, root)} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	for path, name := range map[string]string{
+		"files/demo.yaml": "selected", "files/nested/two.json": "nested", filepath.Join(root, "stale.yaml"): "stale",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, path), []byte(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"`+name+`"}}`), 0o600))
+	}
+	absolute, err := filepath.Abs(root)
+	require.NoError(t, err)
+	for _, dir := range []string{root, absolute} {
+		objects, err := (manifestLoader{componentPath: dir}).Load(nil)
+		require.NoError(t, err)
+		require.Len(t, objects, 2)
+		assert.Equal(t, "selected", objects[0].GetName())
+		assert.Equal(t, "nested", objects[1].GetName())
+	}
+}

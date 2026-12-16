@@ -80,7 +80,8 @@ func (l manifestLoader) resolveManifestPaths(componentSection map[string]any, lo
 	}
 	if len(paths) == 0 && loadedObjects == 0 && l.componentPath != "" {
 		if _, err := os.Stat(l.componentPath); err == nil {
-			paths = []string{l.componentPath}
+			// loadPath joins relative entries to componentPath. Use the root itself.
+			paths = []string{"."}
 		}
 	}
 	return paths, nil
@@ -207,7 +208,8 @@ func manifestFilesInDir(root string) ([]string, error) {
 			return err
 		}
 		if entry.IsDir() {
-			if entry.Name() == ".git" {
+			// Nested workdirs can contain stale copies of the same manifests.
+			if path != root && (entry.Name() == ".git" || entry.Name() == ".workdir") {
 				return filepath.SkipDir
 			}
 			return nil
