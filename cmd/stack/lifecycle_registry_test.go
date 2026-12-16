@@ -8,12 +8,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	// Blank imports register the built-in lifecycle handlers and command providers.
+	_ "github.com/cloudposse/atmos/cmd/ansible"
 	_ "github.com/cloudposse/atmos/cmd/aws"
 	_ "github.com/cloudposse/atmos/cmd/helm"
 	_ "github.com/cloudposse/atmos/cmd/helmfile"
 	"github.com/cloudposse/atmos/cmd/internal"
 	_ "github.com/cloudposse/atmos/cmd/kubernetes"
 	_ "github.com/cloudposse/atmos/cmd/terraform"
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/stack/lifecycle"
 )
 
@@ -50,4 +53,28 @@ func TestHelmfileDeployMapsToApply(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, []string{"helmfile", "destroy"}, destroy.Path)
 	assert.Equal(t, []string{"before.helmfile.destroy", "after.helmfile.destroy"}, destroy.HookEvents)
+}
+
+func TestDeployCustomOverrideIsInvocationLocal(t *testing.T) {
+	root, _ := registerFixtureCommands(t)
+	config := &schema.AtmosConfiguration{}
+	for _, name := range []string{"first", "second"} {
+		group := &cobra.Command{Use: name}
+		group.AddCommand(&cobra.Command{Use: "deploy", Annotations: map[string]string{"customCommand": "true"}})
+		root.AddCommand(group)
+		config.Commands = append(config.Commands, schema.Command{Name: name, Commands: []schema.Command{{
+			Name: "deploy", Component: &schema.CommandComponent{Type: "ansible"},
+		}}})
+		handler := discoverLifecycleCommands(root, config, "deploy")["ansible"]
+		require.NotNil(t, handler)
+		if name == "first" {
+			require.NoError(t, handler.Err)
+			assert.Equal(t, []string{"first", "deploy"}, handler.Path)
+		} else {
+			require.ErrorIs(t, handler.Err, errUtils.ErrInvalidConfig)
+		}
+	}
+	native := discoverLifecycleCommands(root, &schema.AtmosConfiguration{}, "deploy")["ansible"]
+	require.NotNil(t, native)
+	assert.Equal(t, []string{"ansible", "playbook"}, native.Path)
 }

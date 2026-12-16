@@ -410,7 +410,7 @@ func TestExecuteLifecycleChildrenPublishesCombinedCIResults(t *testing.T) {
 	assert.Equal(t, "2", parsed["components_total"])
 	assert.Equal(t, "2", parsed["components_succeeded"])
 	assert.Equal(t, "0", parsed["components_failed"])
-	assert.Equal(t, "1", parsed["components_excluded"], "the packer component without a handler is counted")
+	assert.Equal(t, "1", parsed["components_excluded"], "Packer is absent from this provider-only test root")
 	assert.Equal(t, "true", parsed["success"])
 	// Each child wrote to its own private files, and the parent collected them per component.
 	var results []ciResult
