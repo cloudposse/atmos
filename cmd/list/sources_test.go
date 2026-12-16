@@ -1054,3 +1054,18 @@ func TestSourcesProcessTemplatesAndFunctionsFlags(t *testing.T) {
 		assert.Equal(t, "true", processFunctionsFlag.DefValue)
 	}
 }
+
+func TestSourceInventoryResolvedKinds(t *testing.T) {
+	types := []string{"ansible", "aws/cloudformation", "example", "helm", "helmfile", "kubernetes", "packer", "terraform"}
+	components := map[string]any{}
+	for _, kind := range types {
+		components[kind] = map[string]any{"demo": map[string]any{"source": map[string]any{"uri": "./library", "version": "pinned"}}, "local": map[string]any{}}
+	}
+	rows := extractSourcesFromStackData("dev", map[string]any{"components": components})
+	require.Len(t, rows, len(types))
+	sortSourcesByStackTypeComponent(rows)
+	for i, row := range rows {
+		assert.Equal(t, types[i], row[keyType])
+		assert.Equal(t, "pinned", row[keyVersion])
+	}
+}

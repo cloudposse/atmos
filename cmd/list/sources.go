@@ -78,7 +78,7 @@ If --stack is specified, limits to that stack.
 If neither specified, lists all components with source across all stacks.
 
 This shows which components can be vendored using the source provisioner.
-Lists sources for all component types (terraform, helmfile, packer).`,
+Lists sources for all component types with a configured source.`,
 	Example: `  # List all sources across all stacks
   atmos list sources
 
@@ -426,9 +426,9 @@ func extractSourcesFromStackData(stackName string, stackData any) []map[string]a
 	}
 
 	var sources []map[string]any
-	componentTypes := []string{"terraform", "helmfile", "packer"}
-
-	for _, componentType := range componentTypes {
+	// Describe has already selected the registered types. Include any that
+	// carry a source, including command-defined types.
+	for componentType := range components {
 		typeSources := extractSourcesFromComponentType(stackName, componentType, components)
 		sources = append(sources, typeSources...)
 	}
