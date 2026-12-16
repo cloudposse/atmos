@@ -144,14 +144,7 @@ func (p *atlantisProject) selector() string {
 
 func (c *atlantisConfig) describe(r *request, out io.Writer, repo string, p *atlantisProject) {
 	fmt.Fprintf(out, "Project %s (dir %q, workspace %q, workflow %q)\n", p.selector(), p.Dir, cmp.Or(p.Workspace, atlantisDefault), cmp.Or(p.Workflow, "inherited from Atlantis server"))
-	for _, k := range []string{"plan_requirements", "apply_requirements", "import_requirements"} {
-		if n, ok := p.Other[k]; ok {
-			var gates []string
-			if err := n.Decode(&gates); err == nil {
-				fmt.Fprintf(out, "  Atlantis %s: %s\n", k, strings.Join(gates, ", "))
-			}
-		}
-	}
+	p.describeRequirements(out)
 	_, err := c.planFiles(p)
 	if err == nil {
 		_, err = r.atlantisRoot(repo, p.Dir)
@@ -162,6 +155,17 @@ func (c *atlantisConfig) describe(r *request, out io.Writer, repo string, p *atl
 	}
 	if err != nil {
 		fmt.Fprintf(out, "  Inventory only: %v\n", err)
+	}
+}
+
+func (p *atlantisProject) describeRequirements(out io.Writer) {
+	for _, k := range []string{"plan_requirements", "apply_requirements", "import_requirements"} {
+		if n, ok := p.Other[k]; ok {
+			var gates []string
+			if err := n.Decode(&gates); err == nil {
+				fmt.Fprintf(out, "  Atlantis %s: %s\n", k, strings.Join(gates, ", "))
+			}
+		}
 	}
 }
 

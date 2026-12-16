@@ -108,18 +108,26 @@ func (u *unitRegistration) pinEngine(ctx context.Context, dir, project, command 
 	if err != nil {
 		return err
 	}
-	product := "Terraform"
-	if command == tofu {
-		product = "OpenTofu"
-	}
-	version, matched := strings.CutPrefix(versionLine(ctx, dir, engine.Path), product+" v")
-	if !matched || !releasePin.MatchString(version) {
-		return fmt.Errorf("%w: could not determine %s version", errUtils.ErrExecutableVersion, command)
+	version, err := nativeUnitEngineVersion(ctx, dir, command, engine.Path)
+	if err != nil {
+		return err
 	}
 	if pin := strings.TrimPrefix(pins[command], "v"); pin != "" && pin != "system" && pin != version {
 		return fmt.Errorf("%w: project pins %s %s but the native unit uses %s; select the pinned binary on PATH", errUtils.ErrExecutableVersion, command, pin, version)
 	}
 	return u.componentValue("dependencies.tools."+command, version)
+}
+
+func nativeUnitEngineVersion(ctx context.Context, dir, command, executable string) (string, error) {
+	product := "Terraform"
+	if command == tofu {
+		product = "OpenTofu"
+	}
+	version, matched := strings.CutPrefix(versionLine(ctx, dir, executable), product+" v")
+	if !matched || !releasePin.MatchString(version) {
+		return "", fmt.Errorf("%w: could not determine %s version", errUtils.ErrExecutableVersion, command)
+	}
+	return version, nil
 }
 
 func (u *unitRegistration) finish(ctx context.Context, r *request) error {

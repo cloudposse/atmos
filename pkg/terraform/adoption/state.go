@@ -44,11 +44,11 @@ func (r *request) registrationWorkspace(ctx context.Context, engine Engine, entr
 		return "", err
 	}
 	workspace, err := verifiedWorkspace(dataDir, layout, selected)
-	if err == nil && workspace != cfg.TerraformDefaultWorkspace && !localWorkspacesEnabled(r.Config) {
-		return "", fmt.Errorf("%w: workspace %q cannot be adopted when components.terraform.workspaces_enabled is false", errUtils.ErrInvalidStackConfig, workspace)
-	}
 	if err != nil {
 		return "", err
+	}
+	if workspace != cfg.TerraformDefaultWorkspace && !localWorkspacesEnabled(r.Config) {
+		return "", fmt.Errorf("%w: workspace %q cannot be adopted when components.terraform.workspaces_enabled is false", errUtils.ErrInvalidStackConfig, workspace)
 	}
 	if r.ShareState || entry.Metadata.Component == relative {
 		_, err := filesystem.CanonicalPath(layout.Path(workspace))
@@ -301,7 +301,7 @@ func (i *stateInventory) addEntries(file string, manifest *adoptionManifest, inh
 			continue
 		}
 		// Standalone literal components use the filename and workspace defaults.
-		if !inherited && entry.hasImplicitTarget() && entry.hasLiteralDefaults(name) {
+		if !inherited && entry.hasLiteralDefaults(name) {
 			entry.Metadata.Component = name
 		} else if i.units[name] || !literalTarget(entry) {
 			return fmt.Errorf("%w: cannot establish native state for component %s in %s", errUtils.ErrInvalidStackConfig, name, file)
@@ -318,7 +318,7 @@ func (entry *deployment) hasImplicitTarget() bool {
 // A legacy base or computed name needs the full stack processor.
 func (entry *deployment) hasLiteralDefaults(name string) bool {
 	_, legacyBase := entry.Fields["component"]
-	return !legacyBase && filepath.IsLocal(name) && !overridesStateWorkspace(entry.Metadata.Other) && !stackimports.IsTemplatedPath(name)
+	return entry.hasImplicitTarget() && !legacyBase && filepath.IsLocal(name) && !overridesStateWorkspace(entry.Metadata.Other) && !stackimports.IsTemplatedPath(name)
 }
 
 // A workspace pattern or template takes precedence over terraform_workspace.

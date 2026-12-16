@@ -25,6 +25,7 @@ type request struct {
 type rootAdapter struct{}
 
 func (rootAdapter) Kind() string {
+	defer perf.Track(nil, "adoption.rootAdapter.Kind")()
 	return terraform
 }
 
@@ -60,6 +61,7 @@ func (rootAdapter) Adopt(ctx context.Context, r *stackadoption.Registration, pat
 type unitAdapter struct{}
 
 func (unitAdapter) Kind() string {
+	defer perf.Track(nil, "adoption.unitAdapter.Kind")()
 	return tg
 }
 
@@ -89,6 +91,7 @@ func (unitAdapter) Adopt(ctx context.Context, r *stackadoption.Registration, pat
 type atlantisAdapter struct{}
 
 func (atlantisAdapter) Kind() string {
+	defer perf.Track(nil, "adoption.atlantisAdapter.Kind")()
 	return "atlantis"
 }
 

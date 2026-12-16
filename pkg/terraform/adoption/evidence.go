@@ -127,19 +127,20 @@ type runDefaults struct {
 }
 
 func workflowHints(repo, dir string, h evidence) error {
-	files, err := os.ReadDir(filepath.Join(repo, ".github", "workflows"))
+	workflows := filepath.Join(repo, ".github", "workflows")
+	files, err := os.ReadDir(workflows)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf(evidencePathErrorFormat, errUtils.ErrReadDirectory, filepath.Join(repo, ".github", "workflows"), err)
+		return fmt.Errorf(evidencePathErrorFormat, errUtils.ErrReadDirectory, workflows, err)
 	}
 	for _, f := range files {
 		ext := filepath.Ext(f.Name())
 		if f.IsDir() || (ext != ".yaml" && ext != ".yml") {
 			continue
 		}
-		path := filepath.Join(repo, ".github", "workflows", f.Name())
+		path := filepath.Join(workflows, f.Name())
 		if err := readWorkflow(path, repo, dir, h); err != nil {
 			return err
 		}

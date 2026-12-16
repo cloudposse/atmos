@@ -20,6 +20,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/stack/adoption"
 )
 
+const wrappedErrorFormat = "%w: %w"
+
 func askAdoption(ctx context.Context, field huh.Field) error {
 	form := huh.NewForm(huh.NewGroup(field)).WithTheme(uiutils.NewAtmosHuhTheme()).WithKeyMap(uiutils.NewAtmosKeyMap())
 	err := runCreationForm(ctx, form)
@@ -27,7 +29,7 @@ func askAdoption(ctx context.Context, field huh.Field) error {
 		return errUtils.ErrUserAborted
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %w", errUtils.ErrPromptFailed, err)
+		return fmt.Errorf(wrappedErrorFormat, errUtils.ErrPromptFailed, err)
 	}
 	return nil
 }
@@ -66,7 +68,7 @@ func adoptionPath(ctx context.Context, r *adoption.Registration, cwd string, arg
 		for _, root := range roots {
 			rel, err := filepath.Rel(cwd, root.Path)
 			if err != nil {
-				return "", fmt.Errorf("%w: %w", errUtils.ErrPathResolution, err)
+				return "", fmt.Errorf(wrappedErrorFormat, errUtils.ErrPathResolution, err)
 			}
 			options = append(options, huh.NewOption(fmt.Sprintf("%s (%s)", rel, root.Kind), rel))
 		}
@@ -134,7 +136,7 @@ func guidedSource(ctx context.Context, r *adoption.Registration, cwd string, arg
 	r.SourcePath = path
 	r.Dir, err = filepath.Abs(path)
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: %w", errUtils.ErrPathResolution, err)
+		return nil, "", fmt.Errorf(wrappedErrorFormat, errUtils.ErrPathResolution, err)
 	}
 	a, selected, err := r.Adapters.Detect(r.Dir)
 	if err != nil {
@@ -145,7 +147,7 @@ func guidedSource(ctx context.Context, r *adoption.Registration, cwd string, arg
 	}
 	stat, err := os.Stat(selected)
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: %w", errUtils.ErrStatFile, err)
+		return nil, "", fmt.Errorf(wrappedErrorFormat, errUtils.ErrStatFile, err)
 	}
 	if !stat.IsDir() {
 		selected = filepath.Dir(selected)
