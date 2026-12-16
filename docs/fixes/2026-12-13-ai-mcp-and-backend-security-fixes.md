@@ -57,9 +57,14 @@ All of these now behave as documented.
     arrays and objects), and JSON `null`, number, and boolean secret values no longer swallow the sibling
     fields on the same line. Brackets inside double- or single-quoted items (with `\"` and `''` escapes)
     do not end the masked collection early. The JSON boundary applies only to JSON members (a double-quoted
-    key followed by `:`), so a YAML plain scalar such as `123}tail` is masked whole. Text inside a quoted
+    key followed by `:`) inside a flow collection (a JSON document or a YAML `{...}`/`[...]`), so YAML
+    block values such as `123}tail` or `"password": 123, "tail"` are masked whole. Text inside a quoted
     value that looks like a collection key (for example a password containing `token: [`) is not treated
-    as a key, so the whole value stays masked.
+    as a key, also when the quoted value spans several lines, so the whole value stays masked. A YAML tag
+    or anchor before a secret value (such as `!!str`) is masked with it. These rules come from a
+    lightweight scan of quotes, comments, and brackets, not a full YAML parser. Each discovered context
+    file is redacted on its own, so an unclosed quote or bracket in one file cannot change how the next
+    file is read.
   - `atmos ai ask` sends stack context only when `ai.send_context` is true. With `ai.prompt_on_send`, the user
     is asked first, and without a TTY nothing is sent and a warning is shown. With `ai.prompt_on_send` false,
     context is sent without a TTY check. The keyword heuristic is removed. `atmos ai exec --context` is an

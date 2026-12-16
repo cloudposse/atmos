@@ -1,0 +1,137 @@
+package ai
+
+import "strings"
+
+// syntaxScanner walks YAML, JSON, or HCL text from front to back and tracks the syntax around a
+// position: comments, quoted scalars (which may span lines), and the depth of flow collections
+// ([...] and {...}). Positions must be queried in increasing order, so each character is
+// classified once.
+type syntaxScanner struct {
+	text  string
+	pos   int // Every character before pos has been classified.
+	depth int // Flow collection depth at pos.
+}
+
+// quotedAt reports whether text[i] lies inside a quoted scalar that opens before i, and returns the
+// indexes of its opening and closing quotes. A quote that is never closed is ignored, so a stray
+// quote cannot hide the rest of the text.
+func (s *syntaxScanner) quotedAt(i int) (open, closing int, ok bool) {
+	for s.pos < i {
+		if open, closing, ok = s.step(i); ok {
+			return open, closing, true
+		}
+	}
+	return 0, 0, false
+}
+
+// depthAt returns the flow collection depth at text[i]: zero in YAML block context, and one or
+// more inside a JSON document or a YAML flow collection.
+func (s *syntaxScanner) depthAt(i int) int {
+	s.quotedAt(i)
+	return s.depth
+}
+
+// skipTo moves the scanner to pos without classifying the text in between. Callers use it to jump
+// over a collection that was already masked through its closing bracket.
+func (s *syntaxScanner) skipTo(pos int) {
+	s.pos = max(s.pos, pos)
+}
+
+// step classifies the character at s.pos and moves past it. When that character opens a quoted
+// scalar that is still open at target, the scanner stays at the opening quote and reports it.
+func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
+	i := s.pos
+	switch {
+	case startsComment(s.text, i):
+		s.pos = lineEnd(s.text, i)
+	case isQuote(s.text[i]) && startsValue(s.text, i):
+		return s.stepQuoted(target)
+	case opensFlowCollection(s.text, i):
+		s.depth++
+		s.pos++
+	case s.depth > 0 && (s.text[i] == ']' || s.text[i] == '}'):
+		s.depth--
+		s.pos++
+	default:
+		s.pos++
+	}
+	return 0, 0, false
+}
+
+// stepQuoted moves past the quoted scalar that opens at s.pos. When the scalar is still open at
+// target, the scanner stays at the opening quote and reports the scalar. An unclosed quote is
+// treated as an ordinary character.
+func (s *syntaxScanner) stepQuoted(target int) (open, closing int, ok bool) {
+	i := s.pos
+	end := closingQuote(s.text, i)
+	switch {
+	case end == len(s.text):
+		s.pos = i + 1
+	case end >= target:
+		return i, end, true
+	default:
+		s.pos = end + 1
+	}
+	return 0, 0, false
+}
+
+// startsComment reports whether text[i] starts a comment: a # at the start of the text or after
+// whitespace.
+func startsComment(text string, i int) bool {
+	return text[i] == '#' && (i == 0 || isBlank(text[i-1]))
+}
+
+// opensFlowCollection reports whether text[i] is a [ or { that starts a value, which opens a JSON
+// array or object or a YAML flow collection. A bracket inside a plain scalar does not.
+func opensFlowCollection(text string, i int) bool {
+	return (text[i] == '[' || text[i] == '{') && startsValue(text, i)
+}
+
+// startsValue reports whether text[i] begins a value rather than sitting inside a plain scalar: it
+// is the first character on its line, or it follows a key or flow separator (: = [ { ,), a sequence
+// or explicit key indicator (- ?), or a tag or anchor (such as !!str or &name) that starts a value.
+func startsValue(text string, i int) bool {
+	j := lastNonBlank(text, i)
+	for j >= 0 && text[j] != '\n' {
+		if strings.IndexByte(":=[{,-?", text[j]) >= 0 {
+			return true
+		}
+		k := tokenStart(text, j)
+		if text[k] != '!' && text[k] != '&' {
+			return false
+		}
+		j = lastNonBlank(text, k)
+	}
+	return true
+}
+
+// lastNonBlank returns the index of the last character before i that is not a space or a tab, or
+// -1 when there is none.
+func lastNonBlank(text string, i int) int {
+	j := i - 1
+	for j >= 0 && (text[j] == ' ' || text[j] == '\t') {
+		j--
+	}
+	return j
+}
+
+// tokenStart returns the index where the run of non-blank characters that ends at text[j] begins.
+func tokenStart(text string, j int) int {
+	for j > 0 && !isBlank(text[j-1]) {
+		j--
+	}
+	return j
+}
+
+// lineEnd returns the index of the line break at or after i, or len(text) when there is none.
+func lineEnd(text string, i int) int {
+	if n := strings.IndexByte(text[i:], '\n'); n >= 0 {
+		return i + n
+	}
+	return len(text)
+}
+
+// isBlank reports whether c is a space, a tab, or a line break.
+func isBlank(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}

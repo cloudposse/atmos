@@ -1,0 +1,141 @@
+package ai
+
+import (
+	"regexp"
+	"strings"
+)
+
+// secretBracketKey matches a key that holds a secret and opens a JSON or flow collection ([ or {).
+// The match includes any quotes around the key and ends right after the opening bracket.
+// Group 1 is the key.
+var secretBracketKey = regexp.MustCompile(`(?i)(["']?[A-Za-z0-9_.-]*(?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)[ \t]*[:=][ \t\r\n]*[\[{]`)
+
+// secretFlowMember matches a JSON null, number, or boolean member whose key holds a secret: a
+// double-quoted key, a colon, and the value up to the JSON value boundary (a comma that ends the
+// member, or a closing bracket followed by another boundary or the end of the line). Group 1 is
+// the key and group 2 the boundary.
+var secretFlowMember = regexp.MustCompile(`(?im)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*")[ \t]*:[ \t]*(?:null|true|false|-?[0-9][0-9.eE+-]*)([ \t]*(?:,[ \t]*(?:\r?$|")|[}\]][ \t]*(?:[,}\]]|\r?$)))`)
+
+// redactBracketedCollections replaces a JSON or flow collection ([...] or {...}) that is the value
+// of a secret key, through its matching closing bracket, even when it spans several lines. An
+// unterminated collection is masked to the end of the text.
+func redactBracketedCollections(text string) string {
+	var out strings.Builder
+	scan := &syntaxScanner{text: text}
+	pos := 0
+	for {
+		start, open, ok := nextSecretCollection(scan, pos)
+		if !ok {
+			break
+		}
+		key := strings.TrimRight(text[start:open], " \t\r\n:=")
+		out.WriteString(text[pos:start])
+		out.WriteString(key + ": " + maskedValue)
+		pos = matchingBracketEnd(text, open)
+		scan.skipTo(pos)
+	}
+	out.WriteString(text[pos:])
+	return out.String()
+}
+
+// nextSecretCollection finds the next secret key at or after pos whose value is a bracketed
+// collection. It returns the start of the key and the index of the opening bracket. Text inside a
+// quoted scalar, such as a password that contains "token: [", is not a key and is skipped, so the
+// scalar patterns can mask the whole value. The quoted scalar may span several lines.
+func nextSecretCollection(scan *syntaxScanner, pos int) (start, open int, ok bool) {
+	for {
+		loc := secretBracketKey.FindStringSubmatchIndex(scan.text[pos:])
+		if loc == nil {
+			return 0, 0, false
+		}
+		keyEnd := pos + loc[3]
+		start, open = pos+loc[0], pos+loc[1]-1
+		quoteOpen, quoteClose, inside := scan.quotedAt(start)
+		if !inside {
+			return start, open, true
+		}
+		// The match is the end of a quoted key that contains a space, such as "db password".
+		if quoteClose == keyEnd-1 {
+			return quoteOpen, open, true
+		}
+		pos = quoteClose + 1
+	}
+}
+
+// redactFlowMembers masks JSON null, number, and boolean members whose key holds a secret, and
+// keeps the sibling fields that follow them on the same line. It applies only inside a flow
+// collection ([...] or {...}), such as a JSON document or a YAML flow mapping. In YAML block
+// context a comma or bracket is part of a plain scalar, so values such as "123, tail" are left to
+// secretAssignment, which masks them whole.
+func redactFlowMembers(text string) string {
+	matches := secretFlowMember.FindAllStringSubmatchIndex(text, -1)
+	var out strings.Builder
+	scan := &syntaxScanner{text: text}
+	last := 0
+	for _, m := range matches {
+		if scan.depthAt(m[0]) == 0 {
+			continue
+		}
+		out.WriteString(text[last:m[0]])
+		out.WriteString(text[m[2]:m[3]] + ": " + maskedValue + text[m[4]:m[5]])
+		last = m[1]
+	}
+	out.WriteString(text[last:])
+	return out.String()
+}
+
+// matchingBracketEnd returns the index just past the bracket that closes the one at text[open].
+// Brackets inside double- or single-quoted scalars are ignored. It returns len(text) when nothing
+// closes it.
+func matchingBracketEnd(text string, open int) int {
+	depth := 0
+	for i := open; i < len(text); i++ {
+		switch {
+		case opensQuotedScalar(text, i):
+			i = closingQuote(text, i)
+		case text[i] == '[' || text[i] == '{':
+			depth++
+		case text[i] == ']' || text[i] == '}':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(text)
+}
+
+// opensQuotedScalar reports whether text[i] is a quote that starts a quoted scalar inside a flow
+// collection: a double or single quote at the start of the text or after whitespace or one of
+// [ { , :. A quote inside a word, such as the apostrophe in "it's", is part of a plain scalar.
+// The rule is loose on purpose: a quote taken for an opener can only make the masked range longer.
+func opensQuotedScalar(text string, i int) bool {
+	if !isQuote(text[i]) {
+		return false
+	}
+	return i == 0 || strings.IndexByte(" \t\r\n[{,:", text[i-1]) >= 0
+}
+
+// closingQuote returns the index of the quote that closes the scalar opened at text[open]. In a
+// double-quoted scalar a backslash escapes the next character. In a single-quoted scalar two
+// single quotes (”) stand for one quote. It returns len(text) when the scalar is not closed.
+func closingQuote(text string, open int) int {
+	quote := text[open]
+	for i := open + 1; i < len(text); i++ {
+		switch {
+		case quote == '"' && text[i] == '\\':
+			i++
+		case text[i] != quote:
+		case quote == '\'' && i+1 < len(text) && text[i+1] == '\'':
+			i++
+		default:
+			return i
+		}
+	}
+	return len(text)
+}
+
+// isQuote reports whether c is a double or single quote.
+func isQuote(c byte) bool {
+	return c == '"' || c == '\''
+}

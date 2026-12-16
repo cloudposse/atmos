@@ -1,9 +1,14 @@
 package ai
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 // The secret key name is split so secret scanners do not flag the test inputs.
@@ -156,4 +161,110 @@ func TestRedactSecrets_CollectionKeyInsideQuotedScalar(t *testing.T) {
 			notContains: []string{"sentinel-one"},
 		},
 	})
+}
+
+func TestRedactSecrets_MultilineQuotedValueWithCollectionKey(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name:        "double-quoted value continues on the next line",
+			input:       redactionTestKey + ": \"sentinel-head token: [x\n  sentinel-tail\"\nregion: us-east-2",
+			contains:    []string{redactionTestKey + `: "***MASKED***"` + "\nregion: us-east-2"},
+			notContains: []string{"sentinel-head", "sentinel-tail"},
+		},
+		{
+			name:        "double-quoted value opens on an earlier line",
+			input:       redactionTestKey + ": \"sentinel-head\n  token: [x\n  sentinel-tail\"\nregion: us-east-2",
+			contains:    []string{redactionTestKey + `: "***MASKED***"` + "\nregion: us-east-2"},
+			notContains: []string{"sentinel-head", "sentinel-tail"},
+		},
+		{
+			name:        "tagged double-quoted value continues on the next line",
+			input:       redactionTestKey + ": !!str \"sentinel-head token: [x\n  sentinel-tail\"\nregion: us-east-2",
+			contains:    []string{"region: us-east-2"},
+			notContains: []string{"sentinel-head", "sentinel-tail"},
+		},
+		{
+			name: "apostrophes in plain text and comments do not hide a collection",
+			input: "description: it is 'odd\n# a 'comment\napi_keys: [\n  \"sentinel-one\"\n]\n" +
+				"note: closing ' quote\nregion: us-east-2",
+			contains:    []string{`api_keys: "***MASKED***"`, "note: closing ' quote", "region: us-east-2"},
+			notContains: []string{"sentinel-one"},
+		},
+	})
+}
+
+func TestRedactSecrets_JSONBoundaryNeedsFlowCollection(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name:        "quoted YAML key in block context with a comma in the value",
+			input:       "vars:\n  \"" + redactionTestKey + "\": 123, \"sentinel-tail\"\n  region: us-east-2",
+			contains:    []string{`"` + redactionTestKey + `": "***MASKED***"` + "\n  region: us-east-2"},
+			notContains: []string{"sentinel-tail"},
+		},
+		{
+			name:        "quoted YAML key in block context with a bracket in the value",
+			input:       "vars:\n  \"" + redactionTestKey + "\": 123], \"sentinel-tail\"\n  region: us-east-2",
+			contains:    []string{`"` + redactionTestKey + `": "***MASKED***"` + "\n  region: us-east-2"},
+			notContains: []string{"sentinel-tail"},
+		},
+		{
+			name:        "JSON flow mapping inside YAML keeps sibling fields",
+			input:       "vars:\n  db: {\"" + redactionTestKey + "\": 123, \"region\": \"us-east-2\"}\n  name: vpc",
+			contains:    []string{`{"` + redactionTestKey + `": "***MASKED***", "region": "us-east-2"}`, "  name: vpc"},
+			notContains: []string{"123"},
+		},
+		{
+			name:        "flow collection that closed earlier does not cover later block lines",
+			input:       "db: {\"region\": \"us-east-2\"}\n\"" + redactionTestKey + "\": 123, \"sentinel-tail\"",
+			contains:    []string{`db: {"region": "us-east-2"}`, `"` + redactionTestKey + `": "***MASKED***"`},
+			notContains: []string{"sentinel-tail"},
+		},
+		{
+			name:        "secret member in a trailing comment is masked whole",
+			input:       "region: us-east-2\n# {\"" + redactionTestKey + "\": 918273645}",
+			contains:    []string{"region: us-east-2", `# {"` + redactionTestKey + `": "***MASKED***"`},
+			notContains: []string{"918273645"},
+		},
+		{
+			name:        "comment brackets do not open a flow collection",
+			input:       "# see [docs\nvars:\n  \"" + redactionTestKey + "\": 123, \"sentinel-tail\"",
+			contains:    []string{"# see [docs", `"` + redactionTestKey + `": "***MASKED***"`},
+			notContains: []string{"sentinel-tail"},
+		},
+	})
+}
+
+func TestGatherStackContext_RedactsEachDiscoveredFileSeparately(t *testing.T) {
+	tmpDir := t.TempDir()
+	files := map[string]string{
+		// A stray quote in one file must not pair with a quote in another file and hide the collection between them.
+		"a-notes.md":   "Status: \"draft\n",
+		"b-prod.yaml":  "api_keys: [\n  sentinel-one,\n  sentinel-two\n]\nregion: us-east-2\n",
+		"c-notes.md":   "Closing quote\" here\n",
+		"d-other.yaml": "name: vpc\n",
+	}
+	for name, content := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, name), []byte(content), 0o600))
+	}
+
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePath: tmpDir,
+		Stacks:   schema.Stacks{BasePath: "stacks"},
+		AI: schema.AISettings{
+			Context: schema.AIContextSettings{
+				Enabled:     true,
+				AutoInclude: []string{"a-*", "b-*", "c-*", "d-*"},
+				MaxFiles:    10,
+				MaxSizeMB:   1,
+			},
+		},
+	}
+
+	gathered, err := GatherStackContext(atmosConfig)
+
+	require.NoError(t, err)
+	assert.Contains(t, gathered, `api_keys: "***MASKED***"`)
+	assert.Contains(t, gathered, "region: us-east-2")
+	assert.NotContains(t, gathered, "sentinel-one")
+	assert.NotContains(t, gathered, "sentinel-two")
 }
