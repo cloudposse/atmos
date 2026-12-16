@@ -6,8 +6,16 @@ import (
 
 // Position represents a line and column position in a YAML file.
 type Position struct {
-	Line   int // 1-indexed line number.
-	Column int // 1-indexed column number.
+	Line        int                  // 1-indexed line number.
+	Column      int                  // 1-indexed column number.
+	Declaration *DeclarationPosition `json:"-" yaml:"-"`
+}
+
+// DeclarationPosition identifies the constructor behind a computed call site.
+// File is relative to the containing manifest.
+type DeclarationPosition struct {
+	File         string
+	Line, Column int
 }
 
 // PositionMap maps JSONPath-style paths to their positions in a YAML file.

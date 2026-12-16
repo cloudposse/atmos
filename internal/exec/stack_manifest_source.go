@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -31,7 +32,7 @@ func (input stackManifestInput) key(base string) string {
 		base = filepath.Dir(input.path)
 	}
 	relative := u.TrimBasePathFromPath(base+"/", input.path)
-	key := trimStackSuffix(relative, u.DefaultStackConfigFileExtension, u.YmlFileExtension, manifest.HCLExtension)
+	key := trimStackSuffix(relative, u.DefaultStackConfigFileExtension, u.YmlFileExtension, manifest.HCLExtension, manifest.StarExtension)
 	if input.multiple {
 		key += "#" + input.document.Name
 	}
@@ -67,7 +68,7 @@ func expandManifestInputs(paths []string, uncached, ignoreMissing bool, options 
 	inputs := make([]stackManifestInput, 0, len(paths))
 	for _, path := range paths {
 		input := stackManifestInput{path: path}
-		if !manifest.IsHCL(path) {
+		if !manifest.IsNative(path) {
 			inputs = append(inputs, input)
 			continue
 		}
@@ -79,7 +80,7 @@ func expandManifestInputs(paths []string, uncached, ignoreMissing bool, options 
 			}
 			return nil, err
 		}
-		docs, err := manifest.DecodeHCL(path, source)
+		docs, err := decodeNativeSource(path, source, uncached, options)
 		if err != nil {
 			return nil, err
 		}
@@ -190,10 +191,10 @@ func manifestSource(path string, uncached bool, options *StackLoadOptions) (stri
 		return string(text), doc.Positions, err
 	}
 	source, err := readManifestSource(path, uncached, options)
-	if err != nil || !manifest.IsHCL(path) {
+	if err != nil || !manifest.IsNative(path) {
 		return source, nil, err
 	}
-	docs, err := manifest.DecodeHCL(path, source)
+	docs, err := decodeNativeSource(path, source, uncached, options)
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: %w", errUtils.ErrInvalidStackManifest, err)
 	}
@@ -222,4 +223,12 @@ func localStackImportMatches(pattern string) ([]string, error) {
 // also produce the same logical stack through its per-component name pattern.
 func shadowedScriptComponent(config *schema.AtmosConfiguration, logical, explicit string) bool {
 	return explicit == "" && config != nil && config.ScriptStacks[logical] != nil
+}
+
+func decodeNativeSource(path, source string, uncached bool, options *StackLoadOptions) ([]manifest.Document, error) {
+	ctx := context.Background()
+	if options != nil && options.Context != nil {
+		ctx = options.Context
+	}
+	return manifest.DecodeNative(ctx, path, source, func(module string) (string, error) { return readManifestSource(module, uncached, options) })
 }

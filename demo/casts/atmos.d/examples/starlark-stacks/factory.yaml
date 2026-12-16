@@ -1,0 +1,96 @@
+commands:
+  - name: casts generate examples starlark-stacks factory
+    description: Record the storefront factory and its local Terraform lifecycle
+    env:
+      ATMOS_SETTINGS_METRICS_ENABLED: 'false'
+    steps:
+      - type: workdir
+        name: sandbox
+        source:
+          uri: ../../examples/starlark-stacks
+          included_paths:
+            - atmos.yaml
+            - storefront
+            - stacks/catalog/apps.star
+            - stacks/deploy/dev.atmos.star
+            - stacks/deploy/prod.atmos.star
+            - components/terraform/site/main.tf
+        path: &sandbox ../../.context/cast-fixtures/starlark-stacks
+        reset: true
+      - type: cast
+        name: factory
+        working_directory: *sandbox
+        title: "Declare two components with one Starlark factory"
+        mode: steps
+        defaults:
+          cast: !include cast-defaults.yaml .cast
+          simulate: !include cast-defaults.yaml .simulate
+        env: !include cast-defaults.yaml .env.recording
+        show:
+          labels: false
+        output:
+          mode: raw
+          cast: "../../website/static/casts/examples/starlark-stacks/factory.cast"
+        steps:
+          - type: simulate
+            text: &catalog cat stacks/catalog/apps.star
+          - type: shell
+            command: *catalog
+            interval: 4s
+          - type: simulate
+            text: &caller cat stacks/deploy/dev.atmos.star
+          - type: shell
+            command: *caller
+            interval: 2s
+          - type: simulate
+            text: &instances atmos list instances
+          - type: shell
+            command: *instances
+            interval: 3s
+          - type: simulate
+            text: &export atmos stack export -s dev
+          - type: shell
+            command: *export
+            interval: 4s
+          - type: simulate
+            text: &up ./storefront up dev
+          - type: shell
+            command: *up
+            duration: 2s
+            interval: 4s
+          - type: simulate
+            text: &shop atmos terraform output shop -s dev
+          - type: shell
+            command: *shop
+            interval: 2s
+          - type: simulate
+            text: &admin atmos terraform output admin -s dev
+          - type: shell
+            command: *admin
+            interval: 2s
+          - type: simulate
+            text: &down ./storefront down dev
+          - type: shell
+            command: *down
+            duration: 2s
+            interval: 4s
+          - type: simulate
+            text: &after_shop atmos terraform output shop -s dev -json
+          - type: shell
+            command: *after_shop
+            interval: 2s
+          - type: simulate
+            text: &after_admin atmos terraform output admin -s dev -json
+          - type: shell
+            command: *after_admin
+            interval: 4s
+      - type: shell
+        name: validate
+        command: atmos casts validate examples starlark-stacks factory
+  - name: casts validate examples starlark-stacks factory
+    description: Verify the storefront table, both outputs and their removal
+    steps:
+      - type: script
+        name: validate
+        interpreter: starlark
+        script: !include scripts/validate-starlark-stacks.star
