@@ -7,10 +7,10 @@ def main(args, flags):
     if args["environment"] not in ["dev", "prod"]:
         fail("Choose dev or prod")
     # A logical PWD can name the same directory through a symlink.
-    if os.getcwd() != ctx.script.directory and exec.run(
-        ["/bin/test", ".", "-ef", ctx.script.directory], check=False,
-    ).exit_code != 0:
-        fail("Run ./storefront from the example directory")
+    if os.getcwd() != ctx.script.directory:
+        test = exec.which("test")
+        if not test or exec.run([test, ".", "-ef", ctx.script.directory], check=False).exit_code != 0:
+            fail("Run ./storefront from the example directory")
     # This output-only example has no resources. Keep approval scoped to its two instances.
     atmos.stack(operations[verb], flags={
         "stack": args["environment"],

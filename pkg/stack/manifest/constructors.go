@@ -99,12 +99,15 @@ func (d *declarations) newComponent(t *starlark.Thread, b *starlark.Builtin, arg
 	var owner *stackHandle
 	var vars, settings, provision *starlark.Dict
 	var source starlark.Value
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
+	var native fieldArgs
+	params := native.parameters(
 		nameKey, &name, "stack", &owner, "kind?", &kind, "component?", &impl,
-		"vars?", &vars, "settings?", &settings, "source?", &source, "provision?", &provision); err != nil {
+		"vars?", &vars, "settings?", &settings, "source?", &source, "provision?", &provision,
+	)
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, params...); err != nil {
 		return nil, err
 	}
-	if !identifier.MatchString(name) || !identifier.MatchString(kind) {
+	if !identifier.MatchString(name) || (kind != cloudFormationKind && !identifier.MatchString(kind)) {
 		return nil, fmt.Errorf("%w: invalid component %q of kind %q", errUtils.ErrInvalidStackManifest, name, kind)
 	}
 	group := section(section(owner.doc.Config, "components"), kind)
@@ -122,10 +125,11 @@ func (d *declarations) newComponent(t *starlark.Thread, b *starlark.Builtin, arg
 	if err := c.captureSections(path, vars, settings, provision); err != nil {
 		return nil, err
 	}
-	if source != nil {
-		if err := c.captureSource(path+".source", source); err != nil {
-			return nil, err
-		}
+	if err := native.capture(&c, path); err != nil {
+		return nil, err
+	}
+	if err := c.captureSource(path+".source", source); err != nil {
+		return nil, err
 	}
 	return componentHandle(owner, kind, name), nil
 }
@@ -150,6 +154,9 @@ func (c *capture) captureSections(path string, vars, settings, provision *starla
 // Keep source in its authored form. The provisioner resolves paths and versions
 // when an operation needs files, never while evaluating the catalog.
 func (c *capture) captureSource(path string, source starlark.Value) error {
+	if source == nil {
+		return nil
+	}
 	value, err := c.copy(path, source, 0)
 	if err != nil {
 		return err

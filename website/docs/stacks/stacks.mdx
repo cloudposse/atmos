@@ -76,6 +76,8 @@ component.new("shop", stack=dev, component="site", vars={"vpc_id": network.outpu
 
 `stack.new` takes a unique name within the entry and optional `vars`. Pass its handle and a component instance name to `component.new`. The optional `kind` defaults to `terraform`. Use `component` to select a different implementation, and `vars` and `settings` for per-instance dictionaries. The constructor copies these values when called.
 
+Use kind-specific arguments directly on `component.new`. For example, `component.new("web", stack=dev, kind="helm", chart=".", values={"replicaCount": 3})` selects a local chart. Kubernetes accepts `paths` and `manifests`, containers accept `image` and `build`, and emulators accept `driver`. Use the exact kind `aws/cloudformation` with `path` and `stack_name` for a CloudFormation template.
+
 For [source provisioning](/cli/commands/terraform/source), use a URI string or a `source` dictionary with `uri` and an optional `version`. Omit the URI's `ref` parameter when specifying a Git version. Set `provision={"workdir": {"enabled": True}}` for [isolated workdirs](/stacks/components/provision/workdir). Declaration does not fetch code or run deployments.
 
 A handle's `output("id")` refers to a Terraform producer in the same stack. Using it in another component records a dependency and a deferred `!terraform.state` lookup. To inspect the declaration without reading state, use `atmos describe component shop -s dev --process-functions=false` or [export the stack](/cli/commands/stack/stack-export).

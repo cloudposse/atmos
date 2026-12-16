@@ -75,3 +75,18 @@ func TestComposePreservesResolverErrorsAndAuthoredFields(t *testing.T) {
 	require.ErrorContains(t, err, "parent.yaml: terraform/web:")
 	require.ErrorContains(t, err, "unsupported shared component field hooks")
 }
+
+func TestMaterializeSourcePrecedence(t *testing.T) {
+	t.Parallel()
+	authored := map[string]any{"source": "git::file:///module?ref=old", "provision": map[string]any{"workdir": map[string]any{"enabled": true}}}
+	got, err := materialize("ansible", authored, map[string]any{"source": map[string]any{}, "provision": nil})
+	require.NoError(t, err)
+	require.Equal(t, authored, got)
+
+	resolved := map[string]any{"source": map[string]any{"uri": "git::file:///module", "version": "new"}, "provision": map[string]any{"workdir": map[string]any{"enabled": false}}}
+	got, err = materialize("terraform", authored, resolved)
+	require.NoError(t, err)
+	require.Equal(t, resolved, got)
+	_, err = materialize("terraform", map[string]any{"chart": "."}, resolved)
+	require.ErrorContains(t, err, "unsupported shared component field chart")
+}

@@ -98,14 +98,16 @@ func (state composition) addInstance(path, kind, name string, instance, processe
 	return nil
 }
 
-// Emit the effective fields only. Reapplying inherits on reload would append
+// Emit effective values once. Reapplying inherits on reload would append
 // lists a second time. Never silently omit an unsupported authored section.
 func materialize(kind string, instance, processed map[string]any) (map[string]any, error) {
 	for _, key := range slices.Sorted(maps.Keys(instance)) {
 		switch key {
 		case "vars", "settings", cfg.MetadataSectionName, "dependencies", cfg.ComponentSectionName, cfg.SourceSectionName, cfg.ProvisionSectionName:
 		default:
-			return nil, fmt.Errorf("%w: unsupported shared component field %s", errUtils.ErrInvalidStackManifest, key)
+			if !manifest.IsComponentField(kind, key) {
+				return nil, fmt.Errorf("%w: unsupported shared component field %s", errUtils.ErrInvalidStackManifest, key)
+			}
 		}
 	}
 	value := map[string]any{}
@@ -115,14 +117,33 @@ func materialize(kind string, instance, processed map[string]any) (map[string]an
 			value[key] = section
 		}
 	}
-	// Custom kinds retain URI shorthand instead of normalizing it to a map.
-	if uri, ok := processed[cfg.SourceSectionName].(string); ok {
-		value[cfg.SourceSectionName] = uri
+	preserveSource(value, instance, processed)
+	for key, resolved := range processed {
+		if manifest.IsComponentField(kind, key) {
+			value[key] = resolved
+		}
 	}
 	if metadata := effectiveMetadata(kind, processed); len(metadata) > 0 {
 		value[cfg.MetadataSectionName] = metadata
 	}
 	return value, nil
+}
+
+// Some processors omit source and provision even when explicitly authored.
+// An unrelated parent must not erase a pin or workdir.
+func preserveSource(value, instance, processed map[string]any) {
+	// Custom kinds retain URI shorthand instead of normalizing it to a map.
+	if uri, ok := processed[cfg.SourceSectionName].(string); ok {
+		value[cfg.SourceSectionName] = uri
+	}
+	for _, key := range []string{cfg.SourceSectionName, cfg.ProvisionSectionName} {
+		if _, resolved := value[key]; resolved {
+			continue
+		}
+		if authored, ok := instance[key]; ok {
+			value[key] = authored
+		}
+	}
 }
 
 func effectiveMetadata(kind string, processed map[string]any) map[string]any {

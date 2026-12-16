@@ -541,3 +541,49 @@ component.new("other", stack=s, kind="custom", source={"uri": "../other"})`)
 		require.Equal(t, map[string]any{"uri": "../other"}, group["other"].(map[string]any)["source"], format)
 	}
 }
+
+func TestSharedNativeKeywordExport(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("ATMOS_BASE_PATH", dir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", dir)
+	writeIncidentFile(t, dir, "atmos.yaml", "base_path: .\nstacks:\n  base_path: stacks\n  included_paths: [\"deploy/**/*\"]\n")
+	writeIncidentFile(t, dir, "stacks/deploy/other.yaml", "name: dev\ncomponents:\n  terraform:\n    sibling: {}\n")
+	for kind, fields := range map[string]string{
+		"ansible":            "",
+		"aws/cloudformation": `, path="template.yaml", stack_name="dev-app"`,
+		"helm":               `, chart=".", values={"label":"shop"}`,
+		"kubernetes":         `, paths=["files"], manifests=[{"kind":"Namespace"}]`,
+		"emulator":           `, driver="k3s"`,
+		"container":          `, image="app:local", build={"context":"."}`,
+	} {
+		t.Run(kind, func(t *testing.T) {
+			entry := fmt.Sprintf(`component.new("demo", stack=stack.new("dev"), kind=%q, source={"uri":"git::file:///unavailable", "version":"older"}, provision={"workdir":{"enabled":True}}%s)`, kind, fields)
+			writeIncidentFile(t, dir, "stacks/deploy/dev.atmos.star", entry)
+			config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+			require.NoError(t, err)
+			authored, err := manifest.DecodeNative(t.Context(), "dev.atmos.star", entry, nil)
+			require.NoError(t, err)
+			want := authored[0].Config["components"].(map[string]any)[kind].(map[string]any)["demo"].(map[string]any)
+			for _, format := range []string{"yaml", "hcl"} {
+				t.Run(format, func(t *testing.T) {
+					data, err := ExportStack(t.Context(), &config, "dev", format)
+					require.NoError(t, err)
+					var reloaded map[string]any
+					if format == "hcl" {
+						docs, err := manifest.DecodeHCL("export.atmos.hcl", string(data))
+						require.NoError(t, err)
+						reloaded = docs[0].Config
+					} else {
+						require.NoError(t, yaml.Unmarshal(data, &reloaded))
+					}
+					groups := reloaded["components"].(map[string]any)
+					require.Contains(t, groups["terraform"], "sibling")
+					got := groups[kind].(map[string]any)["demo"].(map[string]any)
+					require.Subset(t, got, want)
+				})
+			}
+		})
+	}
+	require.NoDirExists(t, filepath.Join(dir, ".workdir"))
+}

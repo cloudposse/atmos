@@ -43,4 +43,4 @@ atmos stack export --stack prod --format hcl
 
 ## Stacks defined in multiple files
 
-When several files contribute, each parent must explicitly name the stack. Atmos resolves each parent's settings separately and rejects conflicting components. Shared export accepts component variables, settings, dependencies, implementation metadata, source and provision settings. An unsupported field such as `env` or `backend` stops export with an error.
+When several files contribute, each parent must explicitly name the stack. Atmos resolves each parent's settings separately and rejects conflicting components. Shared export accepts component variables, settings, dependencies, implementation metadata, source and provision settings, and the [kind-specific component arguments](/stacks#component-declarations). An unsupported field such as `env` or `backend` stops export with an error.

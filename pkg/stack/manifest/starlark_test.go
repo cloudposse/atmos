@@ -258,3 +258,51 @@ component.new("two", stack=s, source="../other", provision=opts, settings={"work
 	}, group["two"])
 	require.Equal(t, 4, docs[0].Positions["components.terraform.one.source.uri"].Line)
 }
+
+func TestNativeComponentKeywords(t *testing.T) {
+	t.Parallel()
+	const src = `s = stack.new("dev")
+values = {"labels": ["one"]}
+component.new("ui", stack=s, kind="helm", chart=".", values=values)
+values["labels"].append("two")
+component.new("policy", stack=s, kind="kubernetes", paths=["files"], manifests=[{"kind":"Namespace"}, "kind: Service"])
+component.new("app", stack=s, kind="container", image="app:local", build={"context":"."})
+component.new("cluster", stack=s, kind="emulator", driver="k3s")
+component.new("infra", stack=s, kind="aws/cloudformation", path="template.yaml", stack_name="dev-infra")`
+	docs, err := DecodeNative(t.Context(), "dev.atmos.star", src, nil)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{
+		"helm":               map[string]any{"ui": map[string]any{"chart": ".", "values": map[string]any{"labels": []any{"one"}}}},
+		"kubernetes":         map[string]any{"policy": map[string]any{"paths": []any{"files"}, "manifests": []any{map[string]any{"kind": "Namespace"}, "kind: Service"}}},
+		"container":          map[string]any{"app": map[string]any{"image": "app:local", "build": map[string]any{"context": "."}}},
+		"emulator":           map[string]any{"cluster": map[string]any{"driver": "k3s"}},
+		"aws/cloudformation": map[string]any{"infra": map[string]any{"path": "template.yaml", "stack_name": "dev-infra"}},
+	}, docs[0].Config["components"])
+}
+
+func TestNativeComponentKeywordErrors(t *testing.T) {
+	t.Parallel()
+	for args, message := range map[string]string{
+		`kind="helm", values={"invalid": len}`:       "unsupported",
+		`kind="container", image=0`:                  "demo.image must be",
+		`kind="aws/other"`:                           "invalid component",
+		`kind="../aws/cloudformation"`:               "invalid component",
+		`kind="aws/cloudformation/"`:                 "invalid component",
+		`kind="terraform", chart="."`:                "demo.chart requires kind",
+		`kind="helm", chart=""`:                      "demo.chart must be",
+		`kind="helm", values=[]`:                     "demo.values must be",
+		`kind="container", build=False`:              "demo.build must be",
+		`kind="kubernetes", paths="files"`:           "demo.paths must be",
+		`kind="kubernetes", paths=[1]`:               "demo.paths must be",
+		`kind="kubernetes", manifests=[True]`:        "demo.manifests must be",
+		`kind="emulator", driver=1`:                  "demo.driver must be",
+		`kind="aws/cloudformation", stack_name=None`: "demo.stack_name must be",
+		`kind="aws/cloudformation", path=[]`:         "demo.path must be",
+	} {
+		t.Run(args, func(t *testing.T) {
+			t.Parallel()
+			_, err := DecodeNative(t.Context(), "dev.atmos.star", `component.new("demo", stack=stack.new("dev"), `+args+")", nil)
+			require.ErrorContains(t, err, message)
+		})
+	}
+}

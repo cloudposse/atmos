@@ -102,4 +102,14 @@ Set `repo_uri` to a Git URI without a `ref` query parameter and `revision` to th
 
 `component.new` accepts `name`, `stack`, `kind`, `component`, `vars`, `settings`, `source` and `provision`. Use `component` for the implementation name, `settings.working_directory` for a directory override and `output()` on a Terraform producer to infer a dependency. Other manifest fields such as `env`, `backend` and `hooks` are not constructor keywords.
 
+Use the native keywords for each component kind. Pass a string for each name or path, a dictionary for Helm values or container build options, and lists for Kubernetes paths and inline manifests.
+
+| Kind | Additional keywords |
+| --- | --- |
+| `helm` | `chart`, `values` |
+| `kubernetes` | `paths`, `manifests` (objects or YAML strings) |
+| `container` | `image`, `build` |
+| `emulator` | `driver` |
+| `aws/cloudformation` | `path`, `stack_name` |
+
 Atmos can discover YAML, native HCL and Starlark together. When several files declare the same stack, standalone export preserves supported fields such as `source` and `provision`. It stops with a field-specific error for unsupported sections such as `env` or `backend`. Keep those definitions in their original manifests. `atmos stack convert` translates between YAML and HCL. Neither command generates Starlark code.
