@@ -400,7 +400,8 @@ func requestPRArtifact(ctx context.Context, token, downloadURL string, watchdog 
 }
 
 // installArtifactBinaryToDir extracts the binary from the artifact and installs it to the specified version directory.
-// VersionDir is the directory name under ~/.atmos/bin/cloudposse/atmos/ (e.g., "pr-2040" or "sha-ceb7526").
+// VersionDir is the directory name under <install path>/bin/cloudposse/atmos/ (e.g., "pr-2040" or "sha-ceb7526"),
+// where the install path is GetInstallPath() (toolchain.install_path, else the XDG cache toolchain directory).
 //
 //nolint:revive // Function length is acceptable for this self-contained installation logic.
 func installArtifactBinaryToDir(versionDir, artifactPath string) (string, error) {
@@ -446,7 +447,7 @@ func installArtifactBinaryToDir(versionDir, artifactPath string) (string, error)
 		return "", fmt.Errorf("%w: binary '%s' not found in artifact", ErrPRArtifactExtractFailed, binaryName)
 	}
 
-	// Determine install path: ~/.atmos/bin/cloudposse/atmos/{versionDir}/atmos.
+	// Determine install path: <GetInstallPath()>/bin/cloudposse/atmos/{versionDir}/atmos.
 	installDir := filepath.Join(GetInstallPath(), "bin", atmosOwner, atmosRepo, versionDir)
 	if err := os.MkdirAll(installDir, dirPermissions); err != nil {
 		return "", fmt.Errorf("%w: failed to create install dir: %w", ErrPRArtifactExtractFailed, err)
@@ -470,7 +471,8 @@ func installArtifactBinaryToDir(versionDir, artifactPath string) (string, error)
 }
 
 // downloadAndInstallArtifactToDir handles the download and installation to a specific version directory.
-// VersionDir is the directory name under ~/.atmos/bin/cloudposse/atmos/ (e.g., "pr-2040" or "sha-ceb7526").
+// VersionDir is the directory name under <install path>/bin/cloudposse/atmos/ (e.g., "pr-2040" or "sha-ceb7526"),
+// where the install path is GetInstallPath() (toolchain.install_path, else the XDG cache toolchain directory).
 func downloadAndInstallArtifactToDir(
 	ctx context.Context,
 	token string,

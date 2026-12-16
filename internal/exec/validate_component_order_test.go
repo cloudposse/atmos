@@ -102,8 +102,10 @@ func TestProcessValidateComponentStacks(t *testing.T) {
 			return info, notFound(info.ComponentType)
 		})
 		require.ErrorIs(t, err, errUtils.ErrInvalidComponent)
-		assert.Contains(t, err.Error(), cfg.PackerComponentType)
-		assert.Equal(t, []string{cfg.TerraformComponentType, cfg.HelmfileComponentType, cfg.PackerComponentType}, tried)
+		assert.Contains(t, err.Error(), cfg.CloudFormationComponentType)
+		assert.Equal(t, validateComponentTypes, tried)
+		assert.Equal(t, cfg.TerraformComponentType, tried[0])
+		assert.Equal(t, cfg.CloudFormationComponentType, tried[len(tried)-1])
 	})
 }
 

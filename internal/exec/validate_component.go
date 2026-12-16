@@ -166,8 +166,16 @@ func ExecuteValidateComponent(
 	return ValidateComponent(atmosConfig, componentName, componentSection, schemaPath, schemaType, modulePaths, timeoutSeconds)
 }
 
-// validateComponentTypes is the order in which `validate component` looks a component up.
-var validateComponentTypes = []string{cfg.TerraformComponentType, cfg.HelmfileComponentType, cfg.PackerComponentType}
+// validateComponentTypes are the native component types `validate component`
+// looks the component up in, in order.
+var validateComponentTypes = []string{
+	cfg.TerraformComponentType,
+	cfg.HelmfileComponentType,
+	cfg.PackerComponentType,
+	cfg.HelmComponentType,
+	cfg.KubernetesComponentType,
+	cfg.CloudFormationComponentType,
+}
 
 // processValidateComponentStacks processes the component under each type in
 // validateComponentTypes until one defines it. "Component not found for this type"
@@ -176,6 +184,7 @@ var validateComponentTypes = []string{cfg.TerraformComponentType, cfg.HelmfileCo
 // another type, so it is returned only when no type finds the component. Any other error, such
 // as a policy denial or an invalid stack manifest, is returned at once so it is not hidden
 // behind a misleading "component not found" error from a later type.
+// The caller's info is not modified; the lookup works on a copy.
 func processValidateComponentStacks(
 	atmosConfig *schema.AtmosConfiguration,
 	info *schema.ConfigAndStacksInfo,
@@ -186,6 +195,8 @@ func processValidateComponentStacks(
 	var result schema.ConfigAndStacksInfo
 	var err, identityErr error
 	for _, componentType := range validateComponentTypes {
+		// Each attempt starts from the original input, so a component name rewritten by a
+		// failed attempt (for example a path reduced to its name) never leaks into the next type.
 		current := *info
 		current.ComponentType = componentType
 		result, err = process(current)

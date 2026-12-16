@@ -4,14 +4,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"time"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/condition"
 	"github.com/cloudposse/atmos/pkg/hashfile"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -187,6 +192,36 @@ func MentionsAnyFreshnessFact(when schema.Condition) bool {
 	return false
 }
 
+// RenderTiming says when a step's freshness declarations render relative to its `when:` check.
+type RenderTiming int
+
+const (
+	// RenderNever means the step declares no inputs, artifacts, or preconditions.
+	RenderNever RenderTiming = iota
+	// RenderBeforeWhen means the condition reads freshness facts, so the declarations render and the
+	// facts are computed before the condition is evaluated.
+	RenderBeforeWhen
+	// RenderAfterWhen means the condition decides without freshness facts. It is evaluated first,
+	// so a step it skips never renders its environment or patterns; a step that runs renders its
+	// declarations afterwards, so its rendered inputs record the sources checksum once it succeeds.
+	RenderAfterWhen
+)
+
+// PlanRender returns when a step's freshness declarations render, given the step's effective
+// condition (see EffectiveWhen). Workflow steps and custom command steps share this decision.
+func PlanRender(effectiveWhen schema.Condition, declared StepDeclarations) RenderTiming {
+	defer perf.Track(nil, "freshness.PlanRender")()
+
+	switch {
+	case declared.Inputs == nil && declared.Artifacts == nil && declared.Preconditions == nil:
+		return RenderNever
+	case MentionsAnyFreshnessFact(effectiveWhen):
+		return RenderBeforeWhen
+	default:
+		return RenderAfterWhen
+	}
+}
+
 // freshnessNeeds records which facts a step's effective `when:` actually references, so Compute
 // only does the expensive work (hashing, statting, building per-file records) for what's needed.
 type freshnessNeeds struct {
@@ -256,18 +291,71 @@ func (c *Checker) globSourcesAndArtifacts(baseDir string, sourcePatterns, artifa
 		result.sourceMatches = matches
 	}
 	if needs.artifactGlob() && len(artifactPatterns) > 0 {
-		for _, pattern := range artifactPatterns {
-			matches, globErr := c.globber.Glob(baseDir, pattern)
-			if globErr != nil {
-				return globResult{}, globErr
-			}
-			if len(matches) == 0 {
-				result.artifactsAllExist = false
-			}
-			result.artifactMatches = append(result.artifactMatches, matches...)
+		matches, allExist, err := c.globArtifacts(baseDir, artifactPatterns)
+		if err != nil {
+			return globResult{}, err
 		}
+		result.artifactMatches, result.artifactsAllExist = matches, allExist
 	}
 	return result, nil
+}
+
+// globArtifacts resolves the artifacts patterns against baseDir. The allExist result is false when any
+// pattern matches nothing.
+func (c *Checker) globArtifacts(baseDir string, patterns []string) (matches []string, allExist bool, err error) {
+	allExist = true
+	for _, pattern := range patterns {
+		found, globErr := c.globber.Glob(baseDir, pattern)
+		if globErr != nil {
+			return nil, false, globErr
+		}
+		if len(found) == 0 {
+			allExist = false
+		}
+		matches = append(matches, found...)
+	}
+	return matches, allExist, nil
+}
+
+// artifactsHash hashes the regular artifact files among matches. A directory match contributes
+// the regular files under it (see directoryFiles), so `artifacts.paths: [dist]` tracks the content
+// of dist the way `dist/**` does, while the directory itself still counts as an existing artifact.
+// FIFOs, sockets, and devices are left out, since opening one to read it can block. A match that
+// no longer exists (for example a link whose
+// target was removed), or that the hasher can no longer open, fails with
+// ErrFreshnessArtifactMissing, and a match that cannot be inspected
+// fails with ErrFreshnessArtifactInspect: hashing the remaining files would describe a different
+// set of artifacts than the one the step produced.
+func (c *Checker) artifactsHash(matches []string) (string, error) {
+	files := make([]string, 0, len(matches))
+	seen := make(map[string]struct{}, len(matches))
+	for _, m := range matches {
+		if _, ok := seen[m]; ok {
+			continue
+		}
+		seen[m] = struct{}{}
+		info, err := os.Stat(m)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return "", fmt.Errorf("%w: %s", errUtils.ErrFreshnessArtifactMissing, m)
+		case err != nil:
+			return "", fmt.Errorf("%w: %s: %w", errUtils.ErrFreshnessArtifactInspect, m, err)
+		case info.Mode().IsRegular():
+			files = append(files, m)
+		case info.IsDir():
+			inner, walkErr := directoryFiles(m, seen)
+			if walkErr != nil {
+				return "", fmt.Errorf("%w: %s: %w", errUtils.ErrFreshnessArtifactInspect, m, walkErr)
+			}
+			files = append(files, inner...)
+		}
+	}
+	hash, err := c.hasher(files)
+	if errors.Is(err, fs.ErrNotExist) {
+		// A file removed between the stat above and the hasher's open is missing too.
+		return "", errors.Join(errUtils.ErrFreshnessArtifactMissing, err)
+	}
+	return hash, err
 }
 
 // buildStructuredRecords builds the per-file {path, mtime, checksum} records exposed as the bare
@@ -295,11 +383,15 @@ func (c *Checker) computeChangedFacts(needs freshnessNeeds, result globResult, i
 	}
 	if needs.checksum && result.existenceOnly {
 		// Images are remote state and a fresh CI runner has no local record, so existence alone
-		// decides; see probeImages.
-		checksumChangedVal = !result.artifactsAllExist
+		// decides for them; see probeImages. Local artifact paths declared next to the images
+		// still have to be the files a recorded run produced.
+		key := c.stateKey(id.Scope, id.StepName, id.BaseDir, sourcePatterns)
+		if checksumChangedVal, err = c.existenceOnlyChanged(&result, id.StateDir, key); err != nil {
+			return false, false, err
+		}
 	} else if needs.checksum {
 		key := c.stateKey(id.Scope, id.StepName, id.BaseDir, sourcePatterns)
-		if checksumChangedVal, err = c.checksumChanged(result.sourceMatches, result.artifactsAllExist, id.StateDir, key); err != nil {
+		if checksumChangedVal, err = c.checksumChanged(&result, id.StateDir, key); err != nil {
 			return false, false, err
 		}
 	}
@@ -355,7 +447,23 @@ func (c *Checker) ComputeWithContext(ctx context.Context, effectiveWhen schema.C
 		return Facts{}, err
 	}
 
+	if sourcesMatchNothing(needs, sourcePatterns, result) {
+		// A sources checksum over zero files never changes, so trusting it would skip the step
+		// forever, even after the file the author meant to track is edited. Run the step instead.
+		log.Warn("Step inputs.sources match no files, so the step runs instead of being skipped",
+			"step", id.StepName, "sources", sourcePatterns)
+		facts.ChecksumChanged = true
+		facts.TimestampChanged = true
+	}
+
 	return facts, nil
+}
+
+// sourcesMatchNothing reports whether the step declares inputs.sources patterns that together
+// match zero files while its `when:` reads checksum.changed or timestamp.changed. A step without
+// inputs.sources (artifacts-only) is never reported.
+func sourcesMatchNothing(needs freshnessNeeds, sourcePatterns []string, result globResult) bool {
+	return (needs.checksum || needs.timestamp) && len(sourcePatterns) > 0 && len(result.sourceMatches) == 0
 }
 
 // RecordSuccess persists the current sources checksum for the next run's comparison. Call ONLY
@@ -368,11 +476,22 @@ func (c *Checker) ComputeWithContext(ctx context.Context, effectiveWhen schema.C
 func (c *Checker) RecordSuccess(inputs *schema.Inputs, baseDir, stateDir, scope, stepName string) error {
 	defer perf.Track(nil, "freshness.Checker.RecordSuccess")()
 
+	return c.RecordStepSuccess(StepDeclarations{Inputs: inputs}, StepIdentity{BaseDir: baseDir, StateDir: stateDir, Scope: scope, StepName: stepName})
+}
+
+// RecordStepSuccess records a step's success like RecordSuccess, and also the hash of the files
+// declared.Artifacts matches, so a later check skips the step only while its artifacts are still
+// the ones this run produced. Pass the same rendered declarations and identity the check uses.
+// When an artifact match cannot be hashed (it disappeared, or it cannot be inspected), no record is
+// saved and the error is returned, so a later check never compares against a partial digest.
+func (c *Checker) RecordStepSuccess(declared StepDeclarations, id StepIdentity) error {
+	defer perf.Track(nil, "freshness.Checker.RecordStepSuccess")()
+
 	var sourcePatterns []string
-	if inputs != nil {
-		sourcePatterns = inputs.Sources
+	if declared.Inputs != nil {
+		sourcePatterns = declared.Inputs.Sources
 	}
-	sources, err := globAll(c.globber, baseDir, sourcePatterns)
+	sources, err := globAll(c.globber, id.BaseDir, sourcePatterns)
 	if err != nil {
 		return err
 	}
@@ -380,8 +499,18 @@ func (c *Checker) RecordSuccess(inputs *schema.Inputs, baseDir, stateDir, scope,
 	if err != nil {
 		return err
 	}
-	key := c.stateKey(scope, stepName, baseDir, sourcePatterns)
-	return c.store.Save(stateDir, key, Record{SourcesHash: hash})
+	record := Record{SourcesHash: hash}
+	if declared.Artifacts != nil && len(declared.Artifacts.Paths) > 0 {
+		matches, _, err := c.globArtifacts(id.BaseDir, declared.Artifacts.Paths)
+		if err != nil {
+			return err
+		}
+		if record.ArtifactsHash, err = c.artifactsHash(matches); err != nil {
+			return err
+		}
+	}
+	key := c.stateKey(id.Scope, id.StepName, id.BaseDir, sourcePatterns)
+	return c.store.Save(id.StateDir, key, record)
 }
 
 // resolvePreconditions reports whether every declared tool resolves on PATH. An empty Tools list
@@ -419,11 +548,11 @@ func (c *Checker) buildFileFacts(paths []string) ([]condition.FileFact, error) {
 	return facts, nil
 }
 
-func (c *Checker) checksumChanged(sources []string, artifactsAllExist bool, stateDir, key string) (bool, error) {
-	if !artifactsAllExist {
+func (c *Checker) checksumChanged(result *globResult, stateDir, key string) (bool, error) {
+	if !result.artifactsAllExist {
 		return true, nil
 	}
-	hash, err := c.hasher(sources)
+	hash, err := c.hasher(result.sourceMatches)
 	if err != nil {
 		return false, err
 	}
@@ -431,10 +560,28 @@ func (c *Checker) checksumChanged(sources []string, artifactsAllExist bool, stat
 	if err != nil {
 		return false, err
 	}
-	if !found {
+	if !found || record.SourcesHash != hash {
 		return true, nil
 	}
-	return record.SourcesHash != hash, nil
+	if record.ArtifactsHash == "" {
+		// Migration rule: a record without an artifacts hash comes from RecordSuccess or from an
+		// Atmos release that did not record one, and keeps the sources-only comparison. Running
+		// every such step once after an upgrade would rebuild work whose sources did not change.
+		// The step's next successful run, after a sources change or a missing artifact, saves a
+		// record with the hash. Every such record has a hash, even for zero artifact files.
+		return false, nil
+	}
+	// The artifacts must still be the ones this record's run produced. Another run (for example
+	// the same step for another target) may have rewritten them since.
+	artifacts, err := c.artifactsHash(result.artifactMatches)
+	if errors.Is(err, errUtils.ErrFreshnessArtifactMissing) {
+		// An artifact that disappeared after the glob is missing, as one the glob never matched is.
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return record.ArtifactsHash != artifacts, nil
 }
 
 // timestampChanged compares the newest source mtime against the oldest artifact mtime,
@@ -491,4 +638,66 @@ func (c *Checker) stateKey(scope, stepName, baseDir string, sourcesPatterns []st
 		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// existenceOnlyChanged decides checksum.changed for a step whose `artifacts.images` make existence
+// the deciding signal (see probeImages). A missing image or local artifact reports a change. When
+// local artifact paths are declared too and a record of an earlier successful run holds their
+// digest, the files must still match it; without such a record (a fresh CI runner, for example)
+// existence alone decides, as it does for an image-only step.
+func (c *Checker) existenceOnlyChanged(result *globResult, stateDir, key string) (bool, error) {
+	if !result.artifactsAllExist {
+		return true, nil
+	}
+	if len(result.artifactMatches) == 0 {
+		return false, nil
+	}
+	record, found, err := c.store.Load(stateDir, key)
+	if err != nil {
+		return false, err
+	}
+	if !found || record.ArtifactsHash == "" {
+		return false, nil
+	}
+	artifacts, err := c.artifactsHash(result.artifactMatches)
+	if errors.Is(err, errUtils.ErrFreshnessArtifactMissing) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return record.ArtifactsHash != artifacts, nil
+}
+
+// directoryFiles returns the regular files under dir in lexical order, following no symbolic link
+// to a directory. A file already in seen is skipped, and every returned file is added to seen, so
+// a file matched both directly and through its directory is hashed once.
+func directoryFiles(dir string, seen map[string]struct{}) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		// A dangling link or a FIFO, socket, or device is not file content the step produced. Any
+		// other failure to inspect the entry, such as a link into an unreadable directory, fails the
+		// walk, so the digest never leaves out a file it could not read.
+		info, statErr := os.Stat(path)
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return nil
+		}
+		if statErr != nil {
+			return statErr
+		}
+		if info.Mode().IsRegular() {
+			if _, ok := seen[path]; !ok {
+				seen[path] = struct{}{}
+				files = append(files, path)
+			}
+		}
+		return nil
+	})
+	return files, err
 }

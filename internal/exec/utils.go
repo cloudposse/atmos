@@ -153,11 +153,11 @@ func processComponentConfig(
 	}
 
 	if componentTypeSection, ok = componentsSection[componentType].(map[string]any); !ok {
-		return fmt.Errorf("%w: 'components.%s' section is missing in the stack manifest '%s'", errUtils.ErrInvalidComponent, componentType, stack)
+		return componentLookupMissError{fmt.Sprintf("%q section is missing in the stack manifest %q", "components."+componentType, stack)}
 	}
 
 	if componentSection, ok = componentTypeSection[component].(map[string]any); !ok {
-		return fmt.Errorf("%w: no config found for the component '%s' in the stack manifest '%s'", errUtils.ErrInvalidComponent, component, stack)
+		return componentLookupMissError{fmt.Sprintf("no config found for the component %q in the stack manifest %q", component, stack)}
 	}
 
 	// Shallow-clone the component section so top-level mutations by downstream code

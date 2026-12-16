@@ -52,11 +52,17 @@ func stackMatrixEntries(stackName string, stackData any, componentTypes []string
 }
 
 // componentTypeEntries extracts matrix entries for all components of a single type within a stack.
+// Abstract components and components disabled with `metadata.enabled: false` are skipped: they are
+// never deployed, so a matrix that drives deploy jobs must not schedule them (the same rule
+// `describe affected --format=matrix` applies).
 func componentTypeEntries(stackName, componentType string, typeComponents map[string]any) []matrix.Entry {
 	entries := make([]matrix.Entry, 0, len(typeComponents))
 	for _, componentName := range sortedKeys(typeComponents) {
 		componentData, ok := typeComponents[componentName].(map[string]any)
 		if !ok {
+			continue
+		}
+		if !isDeployableComponent(componentData) {
 			continue
 		}
 		entries = append(entries, matrix.Entry{
@@ -67,6 +73,22 @@ func componentTypeEntries(stackName, componentType string, typeComponents map[st
 		})
 	}
 	return entries
+}
+
+// isDeployableComponent reports whether a component is neither abstract (`metadata.type: abstract`)
+// nor disabled (`metadata.enabled: false`). A component is enabled unless explicitly disabled.
+func isDeployableComponent(componentData map[string]any) bool {
+	metadata, ok := componentData["metadata"].(map[string]any)
+	if !ok {
+		return true
+	}
+	if componentKind, ok := metadata["type"].(string); ok && componentKind == "abstract" {
+		return false
+	}
+	if enabled, ok := metadata["enabled"].(bool); ok && !enabled {
+		return false
+	}
+	return true
 }
 
 // extractComponentPath reads component_info.component_path from a component data map.

@@ -11,7 +11,7 @@ import Intro from '@site/src/components/Intro'
 import Experimental from '@site/src/components/Experimental'
 
 <Intro>
-Use this command to list affected Atmos components and stacks between Git commits. View results in multiple formats including tables, JSON, YAML, CSV, or hierarchical trees with custom column selection, filtering, and sorting.
+Use this command to list affected Atmos components and stacks between Git commits. View results as a table, JSON, YAML, CSV, or TSV with custom column selection, filtering, and sorting.
 </Intro>
 
 <Experimental />
@@ -88,6 +88,9 @@ Filter and sort results:
 # Filter by specific stack
 atmos list affected --stack prod-us-east-1
 
+# Filter by stack pattern (glob)
+atmos list affected --stack 'plat-*-prod'
+
 # Sort by component name
 atmos list affected --sort component:asc
 
@@ -141,7 +144,7 @@ atmos list affected --repo-path /tmp/target-repo
   <dd>Output format: `table`, `json`, `yaml`, `csv`, `tsv` (default: `table`).<br/>Environment variable: `ATMOS_LIST_FORMAT`</dd>
 
   <dt>`--columns`</dt>
-  <dd>Columns to display. Supports simple field names (e.g., `component,stack`), named columns with templates (e.g., `"Name={{ .component }}"`), or field references (e.g., `"MyStack=stack"`).<br/>Environment variable: `ATMOS_LIST_COLUMNS`</dd>
+  <dd>Columns to display. Supports simple field names (e.g., `component,stack`), named columns with templates (e.g., `"Name={{ .component }}"`), or field references (e.g., `"MyStack=stack"`). A bare word after `=` is a field reference only when it names an affected field (see below); otherwise it is literal text (e.g., `"Reason=manual"` renders `manual`).<br/>Environment variable: `ATMOS_LIST_COLUMNS`</dd>
 
   <dt>`--sort`</dt>
   <dd>Sort by column:order (e.g., `stack:asc,component:desc`). Multiple sort columns separated by comma.<br/>Environment variable: `ATMOS_LIST_SORT`</dd>
@@ -150,7 +153,7 @@ atmos list affected --repo-path /tmp/target-repo
   <dd>Delimiter for CSV/TSV output (default: `,` for CSV, `\t` for TSV).<br/>Environment variable: `ATMOS_LIST_DELIMITER`</dd>
 
   <dt>`--stack`</dt>
-  <dd>Filter results to a specific stack.<br/>Environment variable: `ATMOS_STACK`</dd>
+  <dd>Filter results by stack name or glob pattern (e.g., `plat-*-prod`). With `--include-dependents`, dependents in stacks that do not match are left out too.<br/>Environment variable: `ATMOS_STACK`</dd>
 
   <dt>`--include-dependents`</dt>
   <dd>Include dependents as separate rows with depth indicators and reason `dependent`. Tags and labels filter these rows while retaining matching descendants of excluded components; see [dependent filtering](/cli/commands/describe/affected#filtering-and-flattening-dependents).<br/>Environment variable: `ATMOS_AFFECTED_INCLUDE_DEPENDENTS`</dd>

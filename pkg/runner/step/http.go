@@ -4,14 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -36,10 +33,6 @@ const (
 	httpServerErrorMin = 500
 	httpSuccessMin     = 200
 	httpSuccessMax     = 299
-
-	// Bound how much of a response body is read into memory to protect against
-	// large/error endpoint responses spiking memory.
-	httpMaxResponseBodyBytes int64 = 4 << 20 // 4 MiB.
 )
 
 // HTTP step result metadata keys.
@@ -91,37 +84,6 @@ type httpExpect struct {
 	responses []*regexp.Regexp
 }
 
-// failureReason distinguishes why a response was rejected, to pick the right error.
-type failureReason int
-
-const (
-	reasonNone failureReason = iota
-	reasonStatus
-	reasonResponse
-)
-
-// httpError carries the outcome of a single attempt so the retry predicate and
-// the final error builder can classify it.
-type httpError struct {
-	transport  bool // True when no response was received (network/transport failure).
-	statusCode int
-	status     string
-	body       string
-	reason     failureReason
-	cause      error
-}
-
-func (e *httpError) Error() string { //nolint:lintroller // Trivial error-interface method; perf.Track overhead is unwarranted.
-	if e.transport {
-		return fmt.Sprintf("http transport error: %v", e.cause)
-	}
-	return fmt.Sprintf("http request returned %s", e.status)
-}
-
-func (e *httpError) Unwrap() error { //nolint:lintroller // Trivial error-interface method; perf.Track overhead is unwarranted.
-	return e.cause
-}
-
 // Validate checks the http step configuration before execution.
 func (h *HTTPHandler) Validate(step *schema.WorkflowStep) error {
 	defer perf.Track(nil, "step.HTTPHandler.Validate")()
@@ -151,6 +113,18 @@ func (h *HTTPHandler) Validate(step *schema.WorkflowStep) error {
 			Err()
 	}
 
+	if step.Expect.HasCommandCriteria() {
+		return errUtils.Build(errUtils.ErrExpectFieldUnsupported).
+			WithExplanation("`expect.stdout`, `expect.stderr`, and `expect.output` apply to commands; an http step matches `expect.status` and `expect.response`.").
+			WithContext("step", step.Name).
+			WithHint("Use `expect.response` to match the response body, or use a shell step to match command output").
+			Err()
+	}
+
+	if err := validateHTTPResponseFile(step); err != nil {
+		return err
+	}
+
 	if step.Expect != nil {
 		for _, pattern := range step.Expect.Response {
 			if _, err := regexp.Compile(stripRegexSlashes(pattern)); err != nil {
@@ -167,10 +141,57 @@ func (h *HTTPHandler) Validate(step *schema.WorkflowStep) error {
 	return nil
 }
 
+// httpPlan is the resolved configuration of one http step execution.
+type httpPlan struct {
+	req        *httpRequest
+	expect     *httpExpect
+	perAttempt time.Duration
+	sink       *httpResponseFile
+	limit      int64
+}
+
+// httpOutcome is what the retry loop produced: the last attempt's result and error.
+type httpOutcome struct {
+	result   *StepResult
+	err      error
+	attempts int
+	duration time.Duration
+}
+
 // Execute performs the HTTP request, applying per-attempt timeouts and retry.
 func (h *HTTPHandler) Execute(ctx context.Context, step *schema.WorkflowStep, vars *Variables) (*StepResult, error) {
 	defer perf.Track(nil, "step.HTTPHandler.Execute")()
 
+	plan, err := h.prepareHTTP(step, vars)
+	if err != nil {
+		return nil, err
+	}
+
+	outcome := runHTTPAttempts(ctx, step, plan)
+	if outcome.err != nil {
+		if !httpCheckEnabled(step) && ctx.Err() == nil {
+			if probe := httpProbeResult(outcome); probe != nil {
+				return probe, nil
+			}
+		}
+		return outcome.result, buildHTTPError(step, plan.req, outcome.err, outcome.attempts)
+	}
+
+	if outcome.result != nil {
+		vars.UI().Infof(
+			"Webhook %q sent %s request to %s and received HTTP %v",
+			step.Name,
+			plan.req.method,
+			sanitizeHTTPDestination(plan.req.url),
+			outcome.result.Metadata[metaStatusCode],
+		)
+	}
+
+	return outcome.result, nil
+}
+
+// prepareHTTP resolves the request, success criteria, timeout, and response file.
+func (h *HTTPHandler) prepareHTTP(step *schema.WorkflowStep, vars *Variables) (*httpPlan, error) {
 	req, err := buildHTTPRequest(step, vars)
 	if err != nil {
 		return nil, err
@@ -186,52 +207,49 @@ func (h *HTTPHandler) Execute(ctx context.Context, step *schema.WorkflowStep, va
 		return nil, err
 	}
 
+	sink, err := h.prepareHTTPResponseFile(step, vars)
+	if err != nil {
+		return nil, err
+	}
+
+	return &httpPlan{req: req, expect: expect, perAttempt: perAttempt, sink: sink, limit: httpMaxResponseBodyBytes}, nil
+}
+
+// runHTTPAttempts runs the request under the step's retry policy.
+func runHTTPAttempts(ctx context.Context, step *schema.WorkflowStep, plan *httpPlan) httpOutcome {
 	client := newHTTPClient()
 
-	var lastResult *StepResult
-	attempts := 0
+	var outcome httpOutcome
 	start := time.Now()
 
 	doRequest := func() error {
-		attempts++
-		attemptCtx, cancel := context.WithTimeout(ctx, perAttempt)
+		outcome.attempts++
+		attemptCtx, cancel := context.WithTimeout(ctx, plan.perAttempt)
 		defer cancel()
 
-		log.Debug("Executing http step", "step", step.Name, "method", req.method, "url", req.url, "attempt", attempts)
+		log.Debug("Executing http step", "step", step.Name, "method", plan.req.method, "url", plan.req.url, "attempt", outcome.attempts)
 
-		result, reqErr := performHTTPRequest(attemptCtx, client, req, expect)
+		result, reqErr := performHTTPRequest(attemptCtx, client, plan)
 		if result != nil {
-			lastResult = result
+			outcome.result = result
 		}
 		return reqErr
 	}
 
-	retryErr := retry.WithPredicate(ctx, step.Retry, doRequest, shouldRetryHTTP(step.Retry, expect, req.method))
+	outcome.err = retry.WithPredicate(ctx, step.Retry, doRequest, shouldRetryHTTP(step.Retry, plan.expect, plan.req.method))
+	outcome.duration = time.Since(start)
 
-	if lastResult != nil {
-		lastResult.WithMetadata(metaAttempts, attempts).
-			WithMetadata(metaDuration, time.Since(start).String())
+	if outcome.result != nil {
+		outcome.result.WithMetadata(metaAttempts, outcome.attempts).
+			WithMetadata(metaDuration, outcome.duration.String())
 	}
-
-	if retryErr != nil {
-		return lastResult, buildHTTPError(step, req, retryErr, attempts)
-	}
-
-	if lastResult != nil {
-		vars.UI().Infof(
-			"Webhook %q sent %s request to %s and received HTTP %v",
-			step.Name,
-			req.method,
-			sanitizeHTTPDestination(req.url),
-			lastResult.Metadata[metaStatusCode],
-		)
-	}
-
-	return lastResult, nil
+	return outcome
 }
 
-// performHTTPRequest executes a single attempt and evaluates success criteria.
-func performHTTPRequest(ctx context.Context, client *http.Client, req *httpRequest, expect *httpExpect) (*StepResult, error) {
+// performHTTPRequest executes a single attempt and evaluates success criteria. The body is held in
+// memory up to plan.limit, or streamed to plan.sink when the step sets `response_file`.
+func performHTTPRequest(ctx context.Context, client *http.Client, plan *httpPlan) (*StepResult, error) {
+	req := plan.req
 	var bodyReader io.Reader
 	if len(req.body) > 0 {
 		bodyReader = bytes.NewReader(req.body)
@@ -251,30 +269,32 @@ func performHTTPRequest(ctx context.Context, client *http.Client, req *httpReque
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, httpMaxResponseBodyBytes))
-	if err != nil {
-		return nil, &httpError{transport: true, cause: err}
+	if plan.sink != nil {
+		return streamHTTPResponse(resp, plan.expect, plan.sink)
 	}
-
-	result := NewStepResult(string(respBody)).
-		WithMetadata(metaStatusCode, resp.StatusCode).
-		WithMetadata(metaStatus, resp.Status).
-		WithMetadata(metaResponseHeaders, flattenHeaders(resp.Header))
-
-	if reason := expect.check(resp.StatusCode, string(respBody)); reason != reasonNone {
-		return result, &httpError{
-			statusCode: resp.StatusCode,
-			status:     resp.Status,
-			body:       string(respBody),
-			reason:     reason,
-		}
-	}
-
-	return result, nil
+	return bufferHTTPResponse(resp, plan.expect, plan.limit)
 }
 
 // check returns the reason a response failed the success criteria, or reasonNone on success.
 func (e *httpExpect) check(statusCode int, body string) failureReason {
+	if reason := e.checkStatus(statusCode); reason != reasonNone {
+		return reason
+	}
+
+	if len(e.responses) > 0 {
+		for _, re := range e.responses {
+			if re.MatchString(body) {
+				return reasonNone
+			}
+		}
+		return reasonResponse
+	}
+
+	return reasonNone
+}
+
+// checkStatus returns reasonStatus when the status is not accepted: one of expect.status, or 2xx.
+func (e *httpExpect) checkStatus(statusCode int) failureReason {
 	statusOK := statusCode >= httpSuccessMin && statusCode <= httpSuccessMax
 	if len(e.statuses) > 0 {
 		statusOK = false
@@ -288,16 +308,6 @@ func (e *httpExpect) check(statusCode int, body string) failureReason {
 	if !statusOK {
 		return reasonStatus
 	}
-
-	if len(e.responses) > 0 {
-		for _, re := range e.responses {
-			if re.MatchString(body) {
-				return reasonNone
-			}
-		}
-		return reasonResponse
-	}
-
 	return reasonNone
 }
 
@@ -319,6 +329,14 @@ func shouldRetryHTTP(cfg *schema.RetryConfig, expect *httpExpect, method string)
 		}
 		if httpErr.transport {
 			return true
+		}
+		switch httpErr.reason {
+		case reasonTooLarge:
+			// The same endpoint returns the same body again; only response_file helps.
+			return false
+		case reasonChecksum:
+			// A corrupted or truncated download is polled like an expectation failure.
+			return safeMethod
 		}
 		if httpErr.statusCode >= httpServerErrorMin || httpErr.statusCode == http.StatusTooManyRequests {
 			return true
@@ -342,88 +360,9 @@ func (e *httpExpect) explicit() bool {
 	return e != nil && (len(e.statuses) > 0 || len(e.responses) > 0)
 }
 
-// expectedStatusText renders the statuses the step expects, for error messages.
-func expectedStatusText(step *schema.WorkflowStep) string {
-	if step.Expect != nil && len(step.Expect.Status) > 0 {
-		parts := make([]string, 0, len(step.Expect.Status))
-		for _, code := range step.Expect.Status {
-			parts = append(parts, strconv.Itoa(code))
-		}
-		return strings.Join(parts, ", ")
-	}
-	return "2xx"
-}
-
-// matchesRetryConditions reports whether the response matches any retry.conditions regex.
-// The patterns are matched against "<status-code> <body>".
-func matchesRetryConditions(cfg *schema.RetryConfig, httpErr *httpError) bool {
-	if cfg == nil || len(cfg.Conditions) == 0 {
-		return false
-	}
-	text := strconv.Itoa(httpErr.statusCode) + " " + httpErr.body
-	for _, condition := range cfg.Conditions {
-		re, err := regexp.Compile(condition)
-		if err != nil {
-			continue
-		}
-		if re.MatchString(text) {
-			return true
-		}
-	}
-	return false
-}
-
-// buildHTTPError converts the retry loop's final error into a user-facing error
-// that states what the endpoint actually returned and how many attempts were made.
-func buildHTTPError(step *schema.WorkflowStep, req *httpRequest, retryErr error, attempts int) error {
-	var httpErr *httpError
-	if !errors.As(retryErr, &httpErr) {
-		return retryErr
-	}
-
-	if httpErr.transport {
-		return errUtils.Build(errUtils.ErrHTTPStepRequestFailed).
-			WithCause(httpErr.cause).
-			WithExplanationf("No response was received after %d attempt(s).", attempts).
-			WithContext("step", step.Name).
-			WithContext("url", sanitizeHTTPDestination(req.url)).
-			WithContext("attempts", strconv.Itoa(attempts)).
-			WithHint("Verify the URL is reachable and the timeout is large enough").
-			Err()
-	}
-
-	if httpErr.reason == reasonResponse {
-		return errUtils.Build(errUtils.ErrHTTPStepUnexpectedResponse).
-			WithExplanationf("The endpoint returned %s, but the body did not match expect.response after %d attempt(s).", httpErr.status, attempts).
-			WithContext("step", step.Name).
-			WithContext("url", sanitizeHTTPDestination(req.url)).
-			WithContext("status", httpErr.status).
-			WithContext("attempts", strconv.Itoa(attempts)).
-			WithHint("Adjust 'expect.response' or fix the endpoint so the body matches; GET, HEAD, and OPTIONS can poll with a retry policy").
-			Err()
-	}
-
-	return errUtils.Build(errUtils.ErrHTTPStepUnexpectedStatus).
-		WithExplanationf("The endpoint returned %s after %d attempt(s); expected status %s.", httpErr.status, attempts, expectedStatusText(step)).
-		WithContext("step", step.Name).
-		WithContext("url", sanitizeHTTPDestination(req.url)).
-		WithContext("status", httpErr.status).
-		WithContext("attempts", strconv.Itoa(attempts)).
-		WithHint("Set 'expect.status' to the codes the endpoint returns; GET, HEAD, and OPTIONS can poll with a retry policy").
-		Err()
-}
-
-func sanitizeHTTPDestination(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Host == "" {
-		return rawURL
-	}
-	return parsed.Host
-}
-
 // compileHTTPExpect compiles the success criteria. Patterns are validated in Validate,
 // so a compile error here is unexpected but still surfaced.
-func compileHTTPExpect(expect *schema.HTTPExpect) (*httpExpect, error) {
+func compileHTTPExpect(expect *schema.Expect) (*httpExpect, error) {
 	compiled := &httpExpect{}
 	if expect == nil {
 		return compiled, nil

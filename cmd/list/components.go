@@ -3,7 +3,6 @@ package list
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -575,54 +574,14 @@ func buildComponentSorters(sortSpec string) ([]*listSort.Sorter, error) {
 //	--columns component,stack,type
 //	--columns "Component={{ .component }},Stack={{ .stack }}"
 //	--columns component --columns stack
+//
+// Parsing is shared with other list commands through column.ParseSpecs.
 func parseColumnsFlag(columnsFlag []string) []column.Config {
-	defer perf.Track(nil, "list.components.parseColumnsFlag")()
-
-	var configs []column.Config
-
-	for _, spec := range columnsFlag {
-		cfg := parseColumnSpec(spec)
-		if cfg.Name != "" {
-			configs = append(configs, cfg)
-		}
-	}
-
-	return configs
+	return column.ParseSpecs(columnsFlag)
 }
 
 // parseColumnSpec parses a single column specification.
-// Format: "name" or "Name=template".
+// Format: "name" or "Name=template". See column.ParseSpec.
 func parseColumnSpec(spec string) column.Config {
-	defer perf.Track(nil, "list.components.parseColumnSpec")()
-
-	spec = strings.TrimSpace(spec)
-	if spec == "" {
-		return column.Config{}
-	}
-
-	// Check for Name=template format.
-	if idx := strings.Index(spec, "="); idx > 0 {
-		name := strings.TrimSpace(spec[:idx])
-		value := strings.TrimSpace(spec[idx+1:])
-
-		// If value doesn't contain template syntax, wrap it.
-		if !strings.Contains(value, "{{") {
-			value = "{{ ." + value + " }}"
-		}
-
-		return column.Config{
-			Name:  name,
-			Value: value,
-		}
-	}
-
-	// Simple field name: auto-generate template.
-	// Use title case for display name.
-	name := strings.Title(spec) //nolint:staticcheck // strings.Title is deprecated but works for simple ASCII column names
-	value := "{{ ." + spec + " }}"
-
-	return column.Config{
-		Name:  name,
-		Value: value,
-	}
+	return column.ParseSpec(spec)
 }

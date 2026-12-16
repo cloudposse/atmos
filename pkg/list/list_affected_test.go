@@ -56,8 +56,26 @@ func TestParseAffectedColumnsFlag(t *testing.T) {
 			},
 		},
 		{
-			name:           "invalid spec without equals sign is skipped",
-			columnsFlag:    []string{"InvalidSpec"},
+			name:        "simple field name becomes a field column",
+			columnsFlag: []string{"component"},
+			expectedLen: 1,
+			expectedFirst: &column.Config{
+				Name:  "Component",
+				Value: "{{ .component }}",
+			},
+		},
+		{
+			name:        "named column with bare field name wraps it in a template",
+			columnsFlag: []string{"Where=stack"},
+			expectedLen: 1,
+			expectedFirst: &column.Config{
+				Name:  "Where",
+				Value: "{{ .stack }}",
+			},
+		},
+		{
+			name:           "blank spec is skipped",
+			columnsFlag:    []string{"   "},
 			expectedLen:    len(tableAffectedColumns),
 			expectDefaults: true,
 		},
@@ -68,14 +86,17 @@ func TestParseAffectedColumnsFlag(t *testing.T) {
 			expectDefaults: true,
 		},
 		{
-			name:           "empty value is skipped",
-			columnsFlag:    []string{"Name="},
-			expectedLen:    len(tableAffectedColumns),
-			expectDefaults: true,
+			name:        "empty value renders the whole row",
+			columnsFlag: []string{"Name="},
+			expectedLen: 1,
+			expectedFirst: &column.Config{
+				Name:  "Name",
+				Value: "{{ . }}",
+			},
 		},
 		{
 			name:        "mixed valid and invalid specs",
-			columnsFlag: []string{"Valid={{ .val }}", "Invalid", "Also Valid={{ .also }}"},
+			columnsFlag: []string{"Valid={{ .val }}", "={{ .invalid }}", "Also Valid={{ .also }}"},
 			expectedLen: 2,
 			expectedFirst: &column.Config{
 				Name:  "Valid",
@@ -84,11 +105,11 @@ func TestParseAffectedColumnsFlag(t *testing.T) {
 		},
 		{
 			name:        "spec with multiple equals signs uses first",
-			columnsFlag: []string{"Name=value=with=equals"},
+			columnsFlag: []string{"Name={{ .value }}=with=equals"},
 			expectedLen: 1,
 			expectedFirst: &column.Config{
 				Name:  "Name",
-				Value: "value=with=equals",
+				Value: "{{ .value }}=with=equals",
 			},
 		},
 	}
@@ -398,9 +419,18 @@ func TestGetAffectedColumns(t *testing.T) {
 		},
 		{
 			name:        "invalid columnsFlag falls back to table defaults from parseAffectedColumnsFlag",
-			columnsFlag: []string{"InvalidNoEquals"},
+			columnsFlag: []string{"={{ .no_name }}"},
 			formatFlag:  string(format.FormatJSON),
 			expected:    tableAffectedColumns, // parseAffectedColumnsFlag returns defaults when parsing fails
+		},
+		{
+			name:        "simple field names are honored",
+			columnsFlag: []string{"component", "stack"},
+			formatFlag:  string(format.FormatJSON),
+			expected: []column.Config{
+				{Name: "Component", Value: "{{ .component }}"},
+				{Name: "Stack", Value: "{{ .stack }}"},
+			},
 		},
 	}
 
@@ -581,7 +611,7 @@ func TestParseAffectedColumnsFlag_EdgeCases(t *testing.T) {
 		},
 		{
 			name:        "all invalid columns return defaults",
-			columnsFlag: []string{"invalid1", "invalid2", "invalid3"},
+			columnsFlag: []string{"=invalid1", "=invalid2", ""},
 			expectedLen: len(tableAffectedColumns),
 		},
 	}
@@ -1101,4 +1131,72 @@ func TestResolveAffectedDependents(t *testing.T) {
 		err := resolveAffectedDependents(&schema.AtmosConfiguration{}, &AffectedCommandOptions{IncludeDependents: true, LabelsRaw: "no-separator"}, &affected, &dependentsRunContext{})
 		require.ErrorIs(t, err, errUtils.ErrInvalidFlag)
 	})
+}
+
+// TestScopeAffectedToStackPattern verifies that a dependent promoted to a root entry while the
+// dependents are resolved is dropped when its stack does not match the --stack pattern.
+func TestScopeAffectedToStackPattern(t *testing.T) {
+	original := finalizeAffectedDependents
+	t.Cleanup(func() { finalizeAffectedDependents = original })
+	finalizeAffectedDependents = func(_ *schema.AtmosConfiguration, affected *[]schema.Affected, _ *e.AffectedDependentsOptions) error {
+		// Mimic the selector finalization: the root fails the deferred selectors, so its
+		// dependents are promoted to root entries.
+		*affected = []schema.Affected{
+			{Component: "app", Stack: "plat-ue2-dev"},
+			{Component: "worker", Stack: "plat-ue2-prod"},
+		}
+		return nil
+	}
+
+	affected := []schema.Affected{{Component: "vpc", Stack: "plat-ue2-prod"}}
+	opts := &AffectedCommandOptions{IncludeDependents: true, Tags: []string{"deploy"}}
+
+	got, err := scopeAffectedToStackPattern(&schema.AtmosConfiguration{}, opts, affected, "plat-*-prod", &dependentsRunContext{})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "worker", got[0].Component)
+	assert.Equal(t, "plat-ue2-prod", got[0].Stack)
+
+	t.Run("an empty pattern keeps every promoted root", func(t *testing.T) {
+		got, err := scopeAffectedToStackPattern(&schema.AtmosConfiguration{}, opts, affected, "", &dependentsRunContext{})
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.Equal(t, "app", got[0].Component)
+		assert.Equal(t, "worker", got[1].Component)
+	})
+}
+
+func TestParseAffectedColumnsFlag_LiteralVersusField(t *testing.T) {
+	result, err := parseAffectedColumnsFlag([]string{"Reason=manual", "Where=stack", "Dep=settings.depends_on"})
+	require.NoError(t, err)
+	assert.Equal(t, []column.Config{
+		{Name: "Reason", Value: "manual"},
+		{Name: "Where", Value: "{{ .stack }}"},
+		{Name: "Dep", Value: "{{ .settings.depends_on }}"},
+	}, result)
+}
+
+// TestAffectedRowFieldsMatchExtractedRows guards the hand-maintained affectedRowFields list: it must
+// name exactly the keys of the rows extract.Affected produces (affected and dependent rows), so a
+// bare word in a named --columns spec resolves as a field whenever the row has it.
+func TestAffectedRowFieldsMatchExtractedRows(t *testing.T) {
+	rows := extract.Affected([]schema.Affected{{
+		Component:  "vpc",
+		Stack:      "dev",
+		Dependents: []schema.Dependent{{Component: "eks", Stack: "dev"}},
+	}}, true)
+	require.Len(t, rows, 2, "one affected row and one flattened dependent row")
+
+	keys := map[string]bool{}
+	for _, row := range rows {
+		for key := range row {
+			keys[key] = true
+		}
+	}
+	want := make([]string, 0, len(keys))
+	for key := range keys {
+		want = append(want, key)
+	}
+
+	assert.ElementsMatch(t, want, affectedRowFields)
 }
