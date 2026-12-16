@@ -52,7 +52,7 @@ var authEnvCmd = &cobra.Command{
 	Short: "Export temporary cloud credentials as environment variables",
 	Long:  "Outputs environment variables for the assumed identity, suitable for use by external tools such as Terraform or Helm.",
 
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE:               executeAuthEnvCommand,
 }
 

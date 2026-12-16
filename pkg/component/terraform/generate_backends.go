@@ -180,7 +180,7 @@ func (s *Operations) resolveGeneratorStackName(
 	var stackName string
 	var err error
 	if atmosConfig.Stacks.NameTemplate != "" {
-		stackName, err = s.host.ProcessTmpl(atmosConfig, templateName, atmosConfig.Stacks.NameTemplate, info.ComponentSection, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
+		stackName, err = s.host.ProcessStackNameTmpl(atmosConfig, templateName, atmosConfig.Stacks.NameTemplate, info.ComponentSection, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
 	} else {
 		stackName, err = cfg.GetContextPrefix(stackFileName, &info.Context, atmosConfig.Stacks.NamePattern, stackFileName)
 	}

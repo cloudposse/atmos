@@ -19,7 +19,7 @@ var helmfileDestroyCmd = &cobra.Command{
 	Aliases:            []string{},
 	Short:              helmfileDestroyShort,
 	Long:               helmfileDestroyLong,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return helmfileRun(cmd, "destroy", args)
 	},

@@ -19,7 +19,7 @@ var listCmd = &cobra.Command{
 	Use:                listCommandName,
 	Short:              "List available stacks and components",
 	Long:               `Display a list of all available stacks and components defined in your project.`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 }
 
 func init() {

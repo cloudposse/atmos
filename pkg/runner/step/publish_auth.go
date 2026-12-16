@@ -31,7 +31,7 @@ func publishAuthOptions(step *schema.WorkflowStep, vars *Variables, name string,
 	if config == nil {
 		config = &schema.AtmosConfiguration{}
 	}
-	return &auth.TargetAuthOptions{AtmosConfig: config, Info: info, TargetName: name, TargetConfig: block, RequestedIdentity: requested}
+	return &auth.TargetAuthOptions{AtmosConfig: config, Info: info, TargetName: name, TargetConfig: block, RequestedIdentity: requested, DryRun: step.DryRun}
 }
 
 func authenticatePublish(in *target.PublishInput, options *auth.TargetAuthOptions) error {

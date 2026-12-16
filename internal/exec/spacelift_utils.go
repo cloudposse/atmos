@@ -259,7 +259,7 @@ func BuildSpaceliftStackNameFromComponentConfig(
 
 	// Spacelift stack
 	if spaceliftWorkspaceEnabled, ok := spaceliftSettingsSection["workspace_enabled"].(bool); ok && spaceliftWorkspaceEnabled {
-		context := cfg.GetContextFromVars(configAndStacksInfo.ComponentVarsSection)
+		context := cfg.IntegrationNameContext(configAndStacksInfo.ComponentVarsSection)
 		context.Component = strings.ReplaceAll(configAndStacksInfo.ComponentFromArg, "/", spaceliftNameSeparator)
 
 		if atmosConfig.Stacks.NameTemplate != "" {
@@ -283,5 +283,5 @@ func BuildSpaceliftStackNameFromComponentConfig(
 		}
 	}
 
-	return spaceliftStackName, nil
+	return cfg.ResolvedIntegrationName(spaceliftStackName), nil
 }

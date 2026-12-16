@@ -16,12 +16,19 @@ import (
 )
 
 // DetectRuntime detects the container runtime based on settings.
-// If runtimeSetting is specified ("auto", "docker", or "podman"), it uses that.
-// Otherwise, it auto-detects the runtime.
+// The ATMOS_CONTAINER_RUNTIME environment variable, when set, overrides the
+// devcontainer's `settings.runtime` (environment variables take precedence over
+// configuration). Otherwise, if runtimeSetting is specified ("auto", "docker", or
+// "podman"), it uses that, and when neither is set it auto-detects the runtime.
 func DetectRuntime(runtimeSetting string) (container.Runtime, error) {
 	defer perf.Track(nil, "devcontainer.DetectRuntime")()
 
 	ctx := context.Background()
+
+	runtimeSetting, fromEnv := effectiveRuntimeSetting(runtimeSetting)
+	if fromEnv {
+		log.Debug("Using container runtime from ATMOS_CONTAINER_RUNTIME (overrides devcontainer settings.runtime)", "runtime", runtimeSetting)
+	}
 
 	// Config loading promotes the default container.runtime.auto_start setting to
 	// the runtime detector, so devcontainers share the same Podman recovery path
@@ -32,10 +39,14 @@ func DetectRuntime(runtimeSetting string) (container.Runtime, error) {
 	}
 
 	if runtimeSetting != "" && runtimeSetting != string(container.TypeAuto) && runtimeSetting != string(container.TypeDocker) && runtimeSetting != string(container.TypePodman) {
+		source := "Update the devcontainer configuration in `atmos.yaml` to use a valid runtime"
+		if fromEnv {
+			source = "Set `ATMOS_CONTAINER_RUNTIME` to a valid runtime or unset it (it overrides the devcontainer `settings.runtime`)"
+		}
 		return nil, errUtils.Build(errUtils.ErrInvalidDevcontainerConfig).
 			WithExplanationf("Invalid runtime setting `%s`", runtimeSetting).
 			WithHint("Runtime must be `auto`, `docker`, or `podman`").
-			WithHint("Update the devcontainer configuration in `atmos.yaml` to use a valid runtime").
+			WithHint(source).
 			WithHint("See Atmos docs: https://atmos.tools/cli/commands/devcontainer/configuration/").
 			WithExample(`components:
   devcontainer:
@@ -48,6 +59,16 @@ func DetectRuntime(runtimeSetting string) (container.Runtime, error) {
 	}
 
 	return nil, err
+}
+
+// effectiveRuntimeSetting returns the runtime to request, preferring the
+// ATMOS_CONTAINER_RUNTIME environment variable over the devcontainer's
+// `settings.runtime`. The boolean reports whether the environment won.
+func effectiveRuntimeSetting(runtimeSetting string) (string, bool) {
+	if envRuntime := container.RuntimeFromEnv(); envRuntime != "" {
+		return envRuntime, true
+	}
+	return runtimeSetting, false
 }
 
 // ToCreateConfig converts a devcontainer config to container.CreateConfig.

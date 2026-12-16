@@ -46,6 +46,8 @@ jobs:
           persist-credentials: false
 
       - name: Get Atmos version
+        # Only the manually dispatched update PR uses the release tag.
+        if: github.event_name == 'workflow_dispatch'
         id: get-version
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

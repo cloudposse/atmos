@@ -156,6 +156,9 @@ func TestExclusiveLockContendsAcrossProcesses(t *testing.T) {
 	defer cancel()
 	err := New(path).WithExclusive(ctx, func() error { return errors.New("must not run") })
 	require.ErrorIs(t, err, ErrAcquire)
+	_, acquired, tryErr := New(path).TryExclusive()
+	require.NoError(t, tryErr)
+	require.False(t, acquired, "a lock held by another process must not be acquired")
 	require.NoError(t, os.WriteFile(releasePath, []byte("release"), 0o600))
 
 	wait := make(chan error, 1)

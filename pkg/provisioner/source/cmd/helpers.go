@@ -35,16 +35,34 @@ func executeDescribeComponentDefault(component, stack string) (map[string]any, e
 }
 
 // executeDescribeTypedComponentDefault restricts lookup to the source command's provider.
+// Go templates are rendered so a source URI or version built from stack variables
+// resolves to its real value; YAML functions are not evaluated. Only the sections the
+// source commands read (and the values they reference) are rendered, so an unrelated
+// deployment input cannot block source discovery.
 func executeDescribeTypedComponentDefault(componentType, component, stack string) (map[string]any, error) {
 	return e.ExecuteDescribeComponent(&e.ExecuteDescribeComponentParams{
 		Component:            component,
 		ComponentType:        componentType,
 		Stack:                stack,
-		ProcessTemplates:     false,
+		ProcessTemplates:     true,
 		ProcessYamlFunctions: false,
 		Skip:                 nil,
 		AuthManager:          nil,
+		ErrorOptions:         e.DescribeStacksErrorOptions{EvaluationPaths: sourceEvaluationPaths()},
 	})
+}
+
+// sourceEvaluationPaths returns the component sections the source commands read.
+// Values referenced from these sections (for example `{{ .vars.version }}`) are
+// rendered as dependencies of the section that uses them.
+func sourceEvaluationPaths() [][]string {
+	return [][]string{
+		{cfg.SourceSectionName},
+		{cfg.MetadataSectionName},
+		{cfg.AuthSectionName},
+		{cfg.ProvisionSectionName},
+		{cfg.BackendSectionName},
+	}
 }
 
 // CommonOptions contains the standard flags shared by all source commands.

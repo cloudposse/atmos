@@ -1,6 +1,6 @@
 ---
 name: atmos-starlark
-description: "Write Atmos Automation Language scripts (Python-like, embedded Starlark): standalone executable tools (`atmos ./deploy.star`, `#!/usr/bin/env atmos`, typed flags via `cli.command`), `type: script` steps in workflows, custom commands, and hooks, parallel tasks, retries, and migration of Bash/Python glue. Reach for it when a task needs Atmos capabilities (deploy components, build and push containers, pin tools with dependencies.tools, use atmos.yaml auth identities, read resolved stack config with components.get) instead of Bash or Python. Use atmos-steps for the YAML step catalog and atmos-custom-commands for YAML command declarations."
+description: "Write Atmos Automation Language scripts (Python-like, embedded Starlark): standalone executable tools (`atmos ./deploy.star`, `#!/usr/bin/env atmos`, typed flags via `cli.command`, computed stacks via `stack.new`), `type: script` steps in workflows, custom commands, and hooks, parallel tasks, retries, and migration of Bash/Python glue. Reach for it when a task needs Atmos capabilities (deploy components, build and push containers, pin tools with dependencies.tools, use atmos.yaml auth identities, read resolved stack config with components.get) instead of Bash or Python. Use atmos-steps for the YAML step catalog and atmos-custom-commands for YAML command declarations."
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
   version: "1.1.0"
@@ -135,7 +135,7 @@ workflows:
 - `steps.run(type, **fields)` and the `steps.<type>(...)` library call any registered step
   handler (see [steps.run](https://atmos.tools/functions/automation/steps.run)); they exist,
   and `steps.input` and `steps.choose` prompt. Also available: `fs.read_file`, `fs.write_file(path, content, overwrite=False, mode=0o600)`, `fs.glob`,
-  `fs.stat`, `fs.exists`, `fs.readlink`, `fs.resolve` (absolute path; every `fs.*` call accepts a leading `~`), `exec.which` (path or `None`), `defer(fn, *args)` (cleanup that runs when the script or task finishes, even after `fail()`; there is no `try`/`finally`),
+  `fs.stat`, `fs.exists`, `fs.mkdir(path, parents=False, mode=0o700)` (`parents=True` is `mkdir -p`), `fs.mkdtemp(prefix=, dir=)`, `fs.remove(path, recursive=False)` (`recursive=True` is `rm -rf`), `fs.readlink`, `fs.resolve` (absolute path; every `fs.*` call accepts a leading `~`), `fs.digest(path, algorithm="sha256")` (streams a file; prefer it over `digest.sha256(fs.read_file(path))` for large files), `fs.lock(paths, function, args=, kwargs=, wait=False, timeout="")` (exclusive advisory lock while `function` runs), `exec.pipeline(stages, ...)` (OS pipes between programs), `exec.which(name, path=None)` (path or `None`; `path=` searches a given PATH list, so never loop over `PATH` with `test -x`), `defer(fn, *args)` (cleanup that runs when the script or task finishes, even after `fail()`; there is no `try`/`finally`),
   `digest.sha256`/`digest.sha512`/`digest.sha1`/`digest.md5` (hex digest of a string or file contents), `errors.build(...)` (a builder ending in `.fail()`),
   `json.indent`, `json.encode_indent`, and the `ci` module (`ci.context`, `ci.summary`,
   `ci.comment`, `ci.annotate`, `ci.output`, `ci.env`, `ci.path`, `ci.mask`, `ci.check`,
@@ -149,6 +149,28 @@ workflows:
   services.
 - Starlark-specific failures include the traceback; unhandled script errors propagate to
   Atmos's configured error reporting.
+
+## Computed stacks in standalone scripts
+
+Declare a stack at module scope and run its lifecycle methods inside the selected
+`cli.command` callback. This example imports the project's API catalog and plans
+only the API component:
+
+```python
+prod = stack.new("prod", config = {"import": ["catalog/api"]}, vars = {"replicas": 3})
+
+def main(args, flags):
+    return prod.plan(flags = {"component": "api"})
+
+cli.command(run = main)
+```
+
+The handle exposes `plan`, `test`, `deploy`, and `destroy`. It supplies its own
+stack selector. The equivalent named call is
+`atmos.stack("plan", flags = {"stack": "prod", "component": "api"})`.
+Use `atmos.describe("component", "api", flags = {"stack": "prod"}).data` to inspect
+what the plan will use. See [computed stacks](references/api-reference.md#computed-stacks)
+for supported inventory reads, selectors, and execution scope.
 
 ## Calling Atmos from a script
 
@@ -212,10 +234,33 @@ Spell tools `owner/name`; ambiguous short names fail. There is no
 
 ## Process input and file output
 
+Start a long-running program with `background=True` and wait for its output with `ready=`:
+
+```python
+pf = exec.run(["kubectl", "port-forward", "svc/api", "8080:80"], background=True, ready="^Forwarding from")
+pf.wait_ready(timeout="30s")
+exec.run(["curl", "--fail", "http://localhost:8080/healthz"])
+pf.cancel()  # Optional: Atmos also stops it when the script or task ends.
+```
+
+The call returns a handle with `wait_ready(timeout=)`, `wait()`, `cancel()`, and `name`, `argv`, `running`, `ready`.
+`background=True` rejects `timeout=`, `retry=`, `expect=`, and `output="viewport"`; bound readiness with
+`wait_ready(timeout=)` instead. `component.exec` takes the same arguments.
+
 Pass `stdin=value` to `exec.run`, `component.exec`, or any `atmos.*` wrapper to send exact bytes without
 putting them in command arguments; omit it or pass `None` for EOF. Atmos excludes the input from command
 diagnostics, while subprocess output still follows the configured output policy. Supply CLI flags such as
 `--stdin` separately; the wrapper does not add them.
+
+`exec.run` and `component.exec` also take `stdout_file=` (stdout goes straight to a file, never memory;
+`result.stdout` is empty), `stdin_file=` (stdin from a file; exclusive with `stdin=`), and `mode=` (permissions of the
+`stdout_file`, default `0o600`). An `env` value of `None` removes an inherited variable, such as `PGPASSWORD`.
+Pass `expect={"stdout": [...], "stderr": [...], "output": [...]}` (regex patterns, optionally `/.../`) to require
+output after a zero exit; a mismatch fails, and is retried only when `retry=` is set. `expect.stdout`/`expect.output`
+cannot combine with `stdout_file`. Chain programs without a shell using
+`exec.pipeline([["pg_dumpall"], ["gzip", "-9"]], stdout_file="backup.sql.gz")`; the result has `stdout`, `stderr`,
+`exit_code` (pipefail), `exit_codes`, and `data`, and it takes no `retry` or `expect`. Serialize runs on one host with
+`fs.lock("backup.lock", fn, wait=True, timeout="10m")`.
 
 Use `fs.write_file(path, content)` to create a file with mode `0o600`; existing destinations fail unless
 `overwrite=True`. Retry, permission, and path details are in

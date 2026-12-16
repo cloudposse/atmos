@@ -230,6 +230,20 @@ jobs:
           CGO_ENABLED: '0'
         run: go test ./pkg/component/terraform -run '^TestPlanBindingPrivateACLUnderPermissiveParent$' -count=1 -v
 
+      - name: Verify Windows atomic file replacement
+        if: matrix.target == 'windows' && ! github.event.pull_request.draft
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: go test -p 1 -count=1 -timeout=5m -v ./pkg/filesystem -run '^Test(WindowsReplacementPreservesLivePointer|WriteFileAtomicWindows.*)$'
+
+      - name: Verify Windows system executable exposure
+        if: matrix.target == 'windows' && ! github.event.pull_request.draft
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: go test -p 1 -count=1 -timeout=5m -v ./pkg/toolchain -run '^TestWindows(IsolatedExecutableWithoutSymlinkPrivilege|ExposureCacheBoundaries)$'
+
       # Mage keeps the cross-platform acceptance orchestration in typed,
       # unit-tested Go code while the workflow remains a one-command dispatch.
       # Reuse this job's warm Go cache to compile the large test binaries once.

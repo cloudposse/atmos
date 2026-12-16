@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // controlBridgeFakeChildEnv gates a fake child process used by
@@ -24,9 +25,18 @@ const (
 	controlBridgeFakeChildCwdMarkerFile = "fake-child-cwd-marker"
 )
 
+// backgroundServeEnv makes the test binary a long-running background service: it prints
+// "ready" and then sleeps until it is killed, a cross-platform stand-in for a server.
+const backgroundServeEnv = "_ATMOS_WORKFLOW_BACKGROUND_SERVE"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(controlBridgeFakeChildEnv) == "1" {
 		runControlBridgeFakeChild()
+	}
+	if os.Getenv(backgroundServeEnv) == "1" {
+		fmt.Fprintln(os.Stdout, "ready")
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }

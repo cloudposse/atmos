@@ -2,7 +2,6 @@ package installer
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -278,7 +277,7 @@ func TestDownloadAsset_CacheBehavior(t *testing.T) {
 			},
 		}
 
-		result, err := installer.downloadAsset(context.Background(), url)
+		result, err := installer.downloadAsset(t.Context(), url)
 		assert.NoError(t, err)
 		assert.Equal(t, cachedPath, result)
 		assert.Equal(t, [][2]int64{{int64(len("cached content")), int64(len("cached content"))}}, progress)
@@ -310,7 +309,7 @@ func TestDownloadAsset_CacheBehavior(t *testing.T) {
 		}
 
 		url := ts.URL + "/" + cachedFilename
-		result, err := installer.downloadAsset(context.Background(), url)
+		result, err := installer.downloadAsset(t.Context(), url)
 		require.NoError(t, err)
 		assert.Equal(t, cachedPath, result)
 
@@ -343,7 +342,7 @@ func TestDownloadAsset_CacheBehavior(t *testing.T) {
 		}
 
 		url := ts.URL + "/" + cachedFilename
-		result, err := installer.downloadAsset(context.Background(), url)
+		result, err := installer.downloadAsset(t.Context(), url)
 		require.NoError(t, err)
 		assert.Equal(t, cachedPath, result)
 
@@ -363,7 +362,7 @@ func TestDownloadAsset_CacheBehavior(t *testing.T) {
 
 		// This will fail on the download (no server), but should create the dir.
 		url := "://invalid/asset.tar.gz"
-		_, _ = installer.downloadAsset(context.Background(), url)
+		_, _ = installer.downloadAsset(t.Context(), url)
 
 		// Cache directory should have been created.
 		info, err := os.Stat(cacheDir)
@@ -483,7 +482,7 @@ func TestDownloadAsset_FilenameExtraction(t *testing.T) {
 				cacheDir: cacheDir,
 			}
 
-			result, err := installer.downloadAsset(context.Background(), tt.url)
+			result, err := installer.downloadAsset(t.Context(), tt.url)
 			assert.NoError(t, err)
 			assert.Equal(t, cachedPath, result)
 		})
@@ -548,7 +547,8 @@ func TestTryFallbackVersion_ReturnsEffectiveVersion(t *testing.T) {
 		}
 
 		result, err := inst.tryFallbackVersion(
-			context.Background(), tool, "1.0.0", ts.URL+"/tool-1.0.0.tar.gz", ErrHTTP404,
+			t.Context(),
+			tool, "1.0.0", ts.URL+"/tool-1.0.0.tar.gz", ErrHTTP404,
 		)
 		require.NoError(t, err)
 		assert.NotEmpty(t, result.assetPath)
@@ -700,7 +700,7 @@ func TestDownloadAssetWithVersionFallback(t *testing.T) {
 			VersionPrefix: "v",
 		}
 
-		result, err := installer.downloadAssetWithVersionFallback(context.Background(), tool, "1.0.0", url)
+		result, err := installer.downloadAssetWithVersionFallback(t.Context(), tool, "1.0.0", url)
 		assert.NoError(t, err)
 		assert.Equal(t, assetFile, result.assetPath)
 		assert.Equal(t, url, result.effectiveURL)
@@ -731,7 +731,7 @@ func TestDownloadAssetWithVersionFallback(t *testing.T) {
 			VersionPrefix: "v",
 		}
 
-		_, err := installer.downloadAssetWithVersionFallback(context.Background(), tool, "1.0.0", ts.URL+"/asset.tar.gz")
+		_, err := installer.downloadAssetWithVersionFallback(t.Context(), tool, "1.0.0", ts.URL+"/asset.tar.gz")
 		assert.Error(t, err)
 		// Non-404 error should be returned directly, not trigger fallback.
 		assert.NotErrorIs(t, err, ErrHTTP404)
@@ -763,7 +763,7 @@ func TestDownloadAssetWithVersionFallback(t *testing.T) {
 			VersionPrefix: "v",
 		}
 
-		_, err := installer.downloadAssetWithVersionFallback(context.Background(), tool, "1.0.0", ts.URL+"/tool-1.0.0.tar.gz")
+		_, err := installer.downloadAssetWithVersionFallback(t.Context(), tool, "1.0.0", ts.URL+"/tool-1.0.0.tar.gz")
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, ErrHTTP404)
 		assert.ErrorIs(t, err, errUtils.ErrDownloadFailed)
@@ -800,7 +800,7 @@ func TestDownloadAssetWithVersionFallback(t *testing.T) {
 			VersionPrefix: "v",
 		}
 
-		result, err := installer.downloadAssetWithVersionFallback(context.Background(), tool, "1.0.0", ts.URL+"/tool-1.0.0.tar.gz")
+		result, err := installer.downloadAssetWithVersionFallback(t.Context(), tool, "1.0.0", ts.URL+"/tool-1.0.0.tar.gz")
 		require.NoError(t, err)
 		assert.Equal(t, "v1.0.0", result.effectiveVersion)
 		assert.Contains(t, result.effectiveURL, "v1.0.0")
@@ -839,7 +839,7 @@ func TestTryFallbackVersion(t *testing.T) {
 
 		// Version "1.0.0" without prefix → fallback adds "v" → "v1.0.0".
 		// BuildAssetURL with "v1.0.0" and prefix "v" → Version="v1.0.0" → /tool-v1.0.0.tar.gz.
-		_, err := inst.tryFallbackVersion(context.Background(), tool, "1.0.0", ts.URL+"/tool-1.0.0.tar.gz", ErrHTTP404)
+		_, err := inst.tryFallbackVersion(t.Context(), tool, "1.0.0", ts.URL+"/tool-1.0.0.tar.gz", ErrHTTP404)
 		assert.Error(t, err)
 		// Verify the fallback URL was actually requested.
 		assert.Contains(t, requestedPaths, "/tool-v1.0.0.tar.gz",
@@ -871,7 +871,7 @@ func TestTryFallbackVersion(t *testing.T) {
 		// Version "v1.0.0" with prefix → fallback strips to "1.0.0".
 		// Both produce SemVer="1.0.0", but the fallback IS attempted because
 		// the version strings differ ("v1.0.0" != "1.0.0").
-		_, err := inst.tryFallbackVersion(context.Background(), tool, "v1.0.0", ts.URL+"/tool-v1.0.0.tar.gz", ErrHTTP404)
+		_, err := inst.tryFallbackVersion(t.Context(), tool, "v1.0.0", ts.URL+"/tool-v1.0.0.tar.gz", ErrHTTP404)
 		assert.Error(t, err)
 		// Verify the fallback attempted the request (SemVer is "1.0.0" for both).
 		assert.Contains(t, requestedPaths, "/tool-1.0.0.tar.gz",

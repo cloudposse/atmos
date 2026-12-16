@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -155,7 +156,12 @@ func providerInputVars(config *schema.AtmosConfiguration, opts *ComponentProcess
 	if err != nil {
 		return boundInputs{}, err
 	}
-	inputs := boundInputs{explicitTags: explicitTags, values: make(map[string]any, len(bindings)), conversions: make(map[string]func(any, bool) (any, error)), delims: delims}
+	inputs := boundInputs{
+		values:       make(map[string]any, len(bindings)),
+		conversions:  make(map[string]func(any, bool) (any, error)),
+		delims:       delims,
+		explicitTags: explicitTags,
+	}
 	for key, raw := range bindings {
 		binding, ok := raw.(map[string]any)
 		if !ok {
@@ -243,10 +249,46 @@ func (bound stackInputType) afterEvaluation(source any, delims delimiters.Delimi
 			return value, nil
 		}
 		if secretsMaskOnly && mayMask {
-			return bound.convert(value, source)
+			return bound.convert(value, bound.alignSecretSource(source, value))
 		}
 		return bound.convert(value, nil)
 	}
+}
+
+// Match authored secret paths to evaluated values after edition-aware !unset
+// compaction. A list with an unexplained length change has no reliable paths.
+func (bound stackInputType) alignSecretSource(source, value any) any {
+	switch src := source.(type) {
+	case map[string]any:
+		obj, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		aligned := make(map[string]any, len(obj))
+		for key, item := range obj {
+			aligned[key] = bound.alignSecretSource(src[key], item)
+		}
+		return aligned
+	case []any:
+		list, ok := value.([]any)
+		if !ok {
+			return nil
+		}
+		if len(src) != len(list) {
+			src = slices.DeleteFunc(slices.Clone(src), func(item any) bool {
+				return configurationListItemUnset(item, nil, bound.explicitTags)
+			})
+		}
+		if len(src) != len(list) {
+			return nil
+		}
+		aligned := make([]any, len(list))
+		for i, item := range list {
+			aligned[i] = bound.alignSecretSource(src[i], item)
+		}
+		return aligned
+	}
+	return source
 }
 
 func isSecretInput(text string) bool {

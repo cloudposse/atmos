@@ -24,7 +24,7 @@ var backendsCmd = &cobra.Command{
 	Short:              "Generate backend configurations for all Terraform components",
 	Long:               "This command generates the backend configuration files for all Terraform components in the Atmos environment.",
 	Args:               cobra.NoArgs,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Use Viper to respect precedence (flag > env > config > default)
 		v := viper.GetViper()

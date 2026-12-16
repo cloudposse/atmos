@@ -25,6 +25,10 @@ type Options struct {
 	Runner     atmosgit.Runner
 	Stderr     io.Writer
 	OnProgress func(Progress)
+	// OnStagedSelection receives the selected staged paths before checkout preparation.
+	OnStagedSelection func([]string)
+	// MeasureStagedCheckout enables incremental progress for an interactive renderer.
+	MeasureStagedCheckout bool
 }
 
 // Sandbox owns a temporary repository. Call Close even if checks or reconciliation
@@ -54,7 +58,10 @@ func Open(ctx context.Context, opts Options) (_ *Sandbox, err error) {
 	if err := normalizeOptions(&opts); err != nil {
 		return nil, err
 	}
-	ctx = context.WithValue(ctx, servicesKey{}, gitServices{runner: opts.Runner, env: opts.Env, stderr: opts.Stderr, progress: opts.OnProgress})
+	ctx = context.WithValue(ctx, servicesKey{}, gitServices{
+		runner: opts.Runner, env: opts.Env, stderr: opts.Stderr, progress: opts.OnProgress,
+		measureStagedCheckout: opts.MeasureStagedCheckout,
+	})
 	reportProgress(ctx, "Selecting files for isolated checks", 0, 0)
 	root, err := sourceGitOutput(ctx, opts.Directory, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -63,6 +70,9 @@ func Open(ctx context.Context, opts Options) (_ *Sandbox, err error) {
 	s := &Sandbox{ctx: ctx, Root: strings.TrimSuffix(root, "\n"), Scope: opts.Scope, Base: "HEAD", original: map[string]fileState{}, before: map[string]fileState{}}
 	if err := s.selectFiles(opts.BaseRef); err != nil {
 		return nil, err
+	}
+	if opts.Scope == "staged" && opts.OnStagedSelection != nil {
+		opts.OnStagedSelection(slices.Clone(s.Files))
 	}
 	s.Path, err = os.MkdirTemp("", "atmos-git-sandbox-*")
 	if err != nil {

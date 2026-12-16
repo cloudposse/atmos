@@ -1,7 +1,6 @@
 package installer
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -44,7 +43,7 @@ func TestInstallFromTool_VerifiesChecksumBeforeExtraction(t *testing.T) {
 		lockFilePath:       filepath.Join(t.TempDir(), "toolchain.lock.yaml"),
 		verificationPolicy: verification.Policy{Checksums: verification.PolicyWhenAvailable, Signatures: verification.PolicyDisabled},
 	}
-	binaryPath, err := installer.installFromTool(context.Background(), &registry.Tool{
+	binaryPath, err := installer.installFromTool(t.Context(), &registry.Tool{
 		Type:      "http",
 		RepoOwner: "owner",
 		RepoName:  "tool",
@@ -109,7 +108,7 @@ func TestInstallFromTool_DetectsTamperedLockFileChecksum(t *testing.T) {
 		lockFilePath:       lockFilePath,
 		verificationPolicy: verification.Policy{Checksums: verification.PolicyWhenAvailable, Signatures: verification.PolicyDisabled},
 	}
-	_, err := installer.installFromTool(context.Background(), &registry.Tool{
+	_, err := installer.installFromTool(t.Context(), &registry.Tool{
 		Type:      "http",
 		RepoOwner: "owner",
 		RepoName:  "tool",
@@ -160,7 +159,7 @@ func TestInstallFromTool_DoesNotUpdateLockFileWhenExtractionFails(t *testing.T) 
 		lockFilePath:       filepath.Join(t.TempDir(), "toolchain.lock.yaml"),
 		verificationPolicy: verification.Policy{Checksums: verification.PolicyWhenAvailable, Signatures: verification.PolicyDisabled},
 	}
-	_, err := installer.installFromTool(context.Background(), &registry.Tool{
+	_, err := installer.installFromTool(t.Context(), &registry.Tool{
 		Type:      "http",
 		RepoOwner: "owner",
 		RepoName:  "tool",
@@ -201,7 +200,7 @@ func TestInstallFromTool_RemovesTamperedCachedAsset(t *testing.T) {
 		binDir:             t.TempDir(),
 		verificationPolicy: verification.Policy{Checksums: verification.PolicyWhenAvailable, Signatures: verification.PolicyDisabled},
 	}
-	_, err := installer.installFromTool(context.Background(), &registry.Tool{
+	_, err := installer.installFromTool(t.Context(), &registry.Tool{
 		Type:      "http",
 		RepoOwner: "owner",
 		RepoName:  "tool",

@@ -203,7 +203,7 @@ func mergeVendorConfigFiles(configFiles []string) (schema.AtmosVendorConfig, err
 			}
 			// Record which manifest declared this source before it's merged into the flat list, so a
 			// relative local `source` can be anchored to that manifest's directory. Set here rather
-			// than in processVendorImports because a single import can name a directory of
+			// than in ProcessVendorImports because a single import can name a directory of
 			// manifests, and each file in it anchors its own sources.
 			source.BasePath = filepath.Dir(configFile)
 			if source.File == "" {
@@ -242,7 +242,7 @@ func ExecuteAtmosVendorInternal(params *executeVendorOptions) error {
 	}
 	// Process imports and return all sources from all the imports and from `vendor.yaml`. Root
 	// sources keep the root anchor; only imported sources carry their declaring manifest's directory.
-	sources, _, err := processVendorImports(
+	sources, _, err := ProcessVendorImports(
 		params.atmosConfig,
 		params.vendorConfigFileName,
 		params.atmosVendorSpec.Imports,
@@ -608,14 +608,19 @@ func processTargets(params *processTargetsParams) ([]install.VendorPackage, erro
 	return packages, nil
 }
 
-// processVendorImports processes all imports recursively and returns a list of sources.
-func processVendorImports(
+// ProcessVendorImports processes all imports recursively and returns a list of sources: every
+// source declared in the imported manifests (in import order), followed by sources. The allImports argument is
+// the import chain seen so far (start it with the root manifest path), used to reject cycles.
+// Both `atmos vendor pull` and `atmos list vendor` resolve manifest imports through it.
+func ProcessVendorImports(
 	atmosConfig *schema.AtmosConfiguration,
 	vendorConfigFile string,
 	imports []string,
 	sources []schema.AtmosVendorSource,
 	allImports []string,
 ) ([]schema.AtmosVendorSource, []string, error) {
+	defer perf.Track(atmosConfig, "exec.ProcessVendorImports")()
+
 	var mergedSources []schema.AtmosVendorSource
 	for _, imp := range imports {
 		if slices.Contains(allImports, imp) {
@@ -642,7 +647,7 @@ func processVendorImports(
 			return nil, nil, fmt.Errorf("%w '%s'", ErrMissingVendorConfigDefinition, displayPath(imp))
 		}
 
-		mergedSources, allImports, err = processVendorImports(atmosConfig, imp, vendorConfig.Spec.Imports, mergedSources, allImports)
+		mergedSources, allImports, err = ProcessVendorImports(atmosConfig, imp, vendorConfig.Spec.Imports, mergedSources, allImports)
 		if err != nil {
 			return nil, nil, err
 		}

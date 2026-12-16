@@ -78,7 +78,7 @@ If --stack is specified, limits to that stack.
 If neither specified, lists all components with source across all stacks.
 
 This shows which components can be vendored using the source provisioner.
-Lists sources for all component types (terraform, helmfile, packer).`,
+Lists sources for all component types (terraform, helmfile, packer, aws/cloudformation).`,
 	Example: `  # List all sources across all stacks
   atmos list sources
 
@@ -413,6 +413,14 @@ func extractAllSourcesFromAllStacks(stacksMap map[string]any) []map[string]any {
 	return sources
 }
 
+// sourceComponentTypes are the component types whose components can declare a source.
+var sourceComponentTypes = []string{
+	config.TerraformComponentType,
+	config.HelmfileComponentType,
+	config.PackerComponentType,
+	config.CloudFormationComponentType,
+}
+
 // extractSourcesFromStackData extracts sources from a single stack's data.
 func extractSourcesFromStackData(stackName string, stackData any) []map[string]any {
 	stackMap, ok := stackData.(map[string]any)
@@ -426,7 +434,7 @@ func extractSourcesFromStackData(stackName string, stackData any) []map[string]a
 	}
 
 	var sources []map[string]any
-	componentTypes := []string{"terraform", "helmfile", "packer"}
+	componentTypes := sourceComponentTypes
 
 	for _, componentType := range componentTypes {
 		typeSources := extractSourcesFromComponentType(stackName, componentType, components)
@@ -460,6 +468,12 @@ func extractSourceEntry(stackName, componentType, componentName string, componen
 	}
 
 	if !source.HasSource(componentMap) {
+		return nil
+	}
+
+	// Abstract components are blueprints that are never deployed, so their sources are never
+	// provisioned; skip them like `atmos <type> source list` does.
+	if metadata, ok := componentMap["metadata"].(map[string]any); ok && e.IsComponentAbstract(metadata) {
 		return nil
 	}
 

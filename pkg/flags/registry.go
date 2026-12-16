@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/viper"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/flags/preprocess"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -69,6 +70,22 @@ func (r *FlagRegistry) All() []Flag {
 		result = append(result, flag)
 	}
 	return result
+}
+
+// ValuePreprocessor folds space-separated optional and boolean flag values.
+// A command matcher preserves a leading bare optional flag before a command or alias.
+// Extra options (for example preprocess.WithCommandValueMatcher) refine that decision.
+func (r *FlagRegistry) ValuePreprocessor(isCommand func(string) bool, opts ...preprocess.NoOptDefValOption) *preprocess.Pipeline {
+	defer perf.Track(nil, "flags.FlagRegistry.ValuePreprocessor")()
+
+	infos := make([]preprocess.FlagInfo, 0, len(r.flags))
+	for _, flag := range r.flags {
+		infos = append(infos, flag)
+	}
+	return preprocess.NewPipeline(
+		preprocess.NewNoOptDefValPreprocessor(infos, append([]preprocess.NoOptDefValOption{preprocess.WithCommandMatcher(isCommand)}, opts...)...),
+		preprocess.NewBoolValuePreprocessor(infos),
+	)
 }
 
 // Count returns the number of registered flags.

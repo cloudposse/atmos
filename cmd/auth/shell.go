@@ -39,11 +39,11 @@ var authShellCmd = &cobra.Command{
 	Short: "Launch an interactive shell with authentication environment variables.",
 	Long: `The 'atmos auth shell' command authenticates with the specified identity and launches an interactive shell with the authentication environment variables configured.
 
-In this shell, you can execute commands that require cloud credentials without needing to manually configure authentication. The shell will have all necessary environment variables (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, etc.) pre-configured based on your authenticated identity.
+In this shell, you can execute commands that require cloud credentials without needing to manually configure authentication. The shell's environment is configured for your authenticated identity. For file-backed AWS identities, AWS_SHARED_CREDENTIALS_FILE, AWS_CONFIG_FILE and AWS_PROFILE point at Atmos-managed credential files; the access keys stay in those files and are not exported as environment variables. The aws/ambient identity is the exception: it keeps its inherited credential environment (such as AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY) and sets no Atmos-managed credential files or AWS_PROFILE.
 
 Use "--" to separate Atmos flags from shell arguments that should be passed through.`,
 	Example:            authShellUsageMarkdown,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	ValidArgsFunction:  cobra.NoFileCompletions,
 	RunE:               executeAuthShellCommand,
 }

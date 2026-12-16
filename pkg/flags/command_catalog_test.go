@@ -93,3 +93,23 @@ func TestCommandCatalogFindsSubcommandThroughRegisteredFlags(t *testing.T) {
 		assert.Equal(t, "--s", catalog.FlagName(args, "s"), args)
 	}
 }
+
+// TestCommandCatalogProfileNamedLikeCommandGroup verifies that a profile value spelled like a
+// command group (one without its own run function) is not read as the command, while a group
+// that does contain the next token keeps the command reading.
+func TestCommandCatalogProfileNamedLikeCommandGroup(t *testing.T) {
+	t.Parallel()
+	root := &cobra.Command{Use: "atmos"}
+	root.PersistentFlags().String("profile", "", "")
+	root.PersistentFlags().Lookup("profile").NoOptDefVal = "select"
+	root.PersistentFlags().String("stack", "", "")
+	group := &cobra.Command{Use: "ci"}
+	group.AddCommand(&cobra.Command{Use: "cache", Run: func(*cobra.Command, []string) {}})
+	stack := &cobra.Command{Use: "stack"}
+	stack.AddCommand(&cobra.Command{Use: "plan", Run: func(*cobra.Command, []string) {}})
+	root.AddCommand(group, stack)
+	catalog := NewCommandCatalog(root, nil)
+
+	assert.Equal(t, []string{"stack", "plan"}, catalog.CommandPath([]string{"--profile", "ci", "stack", "plan", "--stack=dev"}))
+	assert.Equal(t, []string{"ci", "cache"}, catalog.CommandPath([]string{"ci", "cache"}))
+}
