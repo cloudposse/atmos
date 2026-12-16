@@ -258,7 +258,7 @@ func TestFillMissingLayerValues(t *testing.T) {
 	})
 }
 
-// TestProcessDeferredField tests the processDeferredField function.
+// TestProcessDeferredField tests deferredResolver.processField.
 func TestProcessDeferredField(t *testing.T) {
 	t.Run("processes field with yaml functions", func(t *testing.T) {
 		result := map[string]interface{}{}
@@ -291,7 +291,7 @@ func TestProcessDeferredField(t *testing.T) {
 			},
 		}
 
-		err := processDeferredField("config", deferredValues, result, cfg, processor)
+		err := (&deferredResolver{result: result, cfg: cfg, processor: processor}).processField("config", deferredValues)
 
 		assert.NoError(t, err)
 		assert.Equal(t, "processed2", result["config"]) // Higher precedence wins.
@@ -319,7 +319,7 @@ func TestProcessDeferredField(t *testing.T) {
 			},
 		}
 
-		err := processDeferredField("config", deferredValues, result, cfg, nil)
+		err := (&deferredResolver{result: result, cfg: cfg, processor: nil}).processField("config", deferredValues)
 
 		assert.NoError(t, err)
 		assert.Equal(t, "value2", result["config"]) // Higher precedence wins.
@@ -327,7 +327,7 @@ func TestProcessDeferredField(t *testing.T) {
 
 	t.Run("higher-precedence concrete value in deferredValues wins over a lower-precedence function", func(t *testing.T) {
 		// Discovering a competing concrete value from another layer is MergeWithDeferred's job
-		// (via fillMissingLayerValues, tested separately) — by the time processDeferredField runs,
+		// (via fillMissingLayerValues, tested separately) — by the time processField runs,
 		// every layer's contribution, concrete or function, is already present in deferredValues.
 		result := map[string]interface{}{}
 		deferredValues := []*DeferredValue{
@@ -350,7 +350,7 @@ func TestProcessDeferredField(t *testing.T) {
 			},
 		}
 
-		err := processDeferredField("config", deferredValues, result, cfg, nil)
+		err := (&deferredResolver{result: result, cfg: cfg, processor: nil}).processField("config", deferredValues)
 
 		assert.NoError(t, err)
 		// Higher-precedence concrete value wins over the (unresolved, since processor is nil)
@@ -379,7 +379,7 @@ func TestProcessDeferredField(t *testing.T) {
 			},
 		}
 
-		err := processDeferredField("config", deferredValues, result, cfg, processor)
+		err := (&deferredResolver{result: result, cfg: cfg, processor: processor}).processField("config", deferredValues)
 
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "template processing failed")
@@ -404,7 +404,7 @@ func TestProcessDeferredField(t *testing.T) {
 			},
 		}
 
-		err := processDeferredField("level1.level2.key", deferredValues, result, cfg, nil)
+		err := (&deferredResolver{result: result, cfg: cfg, processor: nil}).processField("level1.level2.key", deferredValues)
 
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to set value at level1.level2.key")

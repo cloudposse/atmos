@@ -148,7 +148,7 @@ func loadConfigFromCLIArgs(v *viper.Viper, configAndStacksInfo *schema.ConfigAnd
 func trackConfigDirs(content []byte, configPath, configDir, basePathConfigDir, profilesBasePathConfigDir string) (string, string, error) {
 	declaresBasePath, _, err := importBasePathDeclaration(content)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: %s: %w", errUtils.ErrMergeConfiguration, configPath, err)
+		return "", "", fmt.Errorf(errWrapPathFormat, errUtils.ErrMergeConfiguration, configPath, err)
 	}
 	if declaresBasePath || basePathConfigDir == "" {
 		basePathConfigDir = configDir
@@ -156,7 +156,7 @@ func trackConfigDirs(content []byte, configPath, configDir, basePathConfigDir, p
 
 	declaresProfilesPath, err := declaresProfilesBasePath(content)
 	if err != nil {
-		return "", "", fmt.Errorf("%w: %s: %w", errUtils.ErrMergeConfiguration, configPath, err)
+		return "", "", fmt.Errorf(errWrapPathFormat, errUtils.ErrMergeConfiguration, configPath, err)
 	}
 	if declaresProfilesPath {
 		profilesBasePathConfigDir = configDir
@@ -178,37 +178,76 @@ func mergeFiles(v *viper.Viper, configFilePaths []string) (configSourceDirs, err
 	}
 	var dirs configSourceDirs
 	for _, configPath := range configFilePaths {
-		configDir := filepath.Dir(configPath)
-		content, readErr := os.ReadFile(configPath)
-		if readErr != nil {
-			return configSourceDirs{}, fmt.Errorf("%w: %s: %w", errUtils.ErrReadConfig, configPath, readErr)
-		}
-		dirs.basePath, dirs.profilesBasePath, err = trackConfigDirs(content, configPath, configDir, dirs.basePath, dirs.profilesBasePath)
+		dirs, err = mergeOneConfigFile(v, configPath, dirs)
 		if err != nil {
 			return configSourceDirs{}, err
-		}
-		err := mergeConfigFile(configPath, v)
-		if err != nil {
-			log.Debug("error loading config file", "path", configPath, "error", err)
-			return configSourceDirs{}, err
-		}
-		log.Debug("config file merged", "path", configPath)
-		if err := mergeDefaultImports(configPath, v); err != nil {
-			log.Debug("error process imports", "path", configPath, "error", err)
-		}
-		importConfigDir := dirs.basePath
-		if v.GetString("base_path") == "" {
-			importConfigDir = configDir
-		}
-		importBasePathDir, importErr := mergeImports(v, importConfigDir, "", v.GetString(runtimeBasePathOverrideKey))
-		if importErr != nil {
-			log.Debug("error process imports", "file", configPath, "error", importErr)
-		}
-		if importBasePathDir != "" {
-			dirs.basePath = importBasePathDir
 		}
 	}
 	return dirs, nil
+}
+
+// mergeOneConfigFile merges one --config file, its atmos.d/.atmos.d fragments and its imports into
+// v, and returns the configSourceDirs fold updated with the directories that file contributed.
+func mergeOneConfigFile(v *viper.Viper, configPath string, dirs configSourceDirs) (configSourceDirs, error) {
+	configDir := filepath.Dir(configPath)
+	content, readErr := os.ReadFile(configPath)
+	if readErr != nil {
+		return dirs, fmt.Errorf(errWrapPathFormat, errUtils.ErrReadConfig, configPath, readErr)
+	}
+	// The atmos.d/.atmos.d fragments next to the file merge first, so the file wins over them.
+	fragmentPaths, err := mergeConfigFileFragments(configPath, content, v)
+	if err != nil {
+		return dirs, err
+	}
+	dirs = applyFragmentPathDirs(dirs, fragmentPaths, configDir)
+	dirs.basePath, dirs.profilesBasePath, err = trackConfigDirs(content, configPath, configDir, dirs.basePath, dirs.profilesBasePath)
+	if err != nil {
+		return dirs, err
+	}
+	err = mergeConfigFile(configPath, v)
+	if err != nil {
+		log.Debug("error loading config file", "path", configPath, "error", err)
+		return dirs, err
+	}
+	log.Debug("config file merged", "path", configPath)
+	importConfigDir := dirs.basePath
+	if v.GetString("base_path") == "" {
+		importConfigDir = configDir
+	}
+	importBasePathDir, importErr := mergeImports(v, importConfigDir, "", v.GetString(runtimeBasePathOverrideKey))
+	if importErr != nil {
+		log.Debug("error process imports", "file", configPath, "error", importErr)
+		if isFatalConfigImportError(importErr) {
+			return dirs, fmt.Errorf(errWrapPathFormat, errUtils.ErrMergeConfiguration, configPath, importErr)
+		}
+	}
+	if importBasePathDir != "" {
+		dirs.basePath = importBasePathDir
+	}
+	return dirs, nil
+}
+
+// applyFragmentPathDirs anchors relative path settings a fragment declares to the directory of the
+// config file next to it. The file's own declarations are applied after them, so they keep
+// precedence with their anchors.
+func applyFragmentPathDirs(dirs configSourceDirs, fragmentPaths fragmentPathDeclarations, configDir string) configSourceDirs {
+	if fragmentPaths.basePath {
+		dirs.basePath = configDir
+	}
+	if fragmentPaths.profilesBasePath {
+		dirs.profilesBasePath = configDir
+	}
+	return dirs
+}
+
+// isFatalConfigImportError reports whether an import failure in a --config file must abort the
+// load, as it does for a --config-path directory: a required import that cannot be loaded, a
+// malformed import entry, or a policy denial. An optional import that cannot be resolved is
+// already skipped with a warning by the import resolver and never reaches this check.
+func isFatalConfigImportError(err error) bool {
+	return errors.Is(err, errUtils.ErrRequiredImportFailed) ||
+		errors.Is(err, errUtils.ErrInvalidConfigImport) ||
+		isPolicyError(err)
 }
 
 // mergeConfigFromDirectories merges config files from the provided directories, continuing the

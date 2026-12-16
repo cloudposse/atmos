@@ -357,6 +357,10 @@ func findComponentMatches(
 		}
 	}
 
+	// Abstract components are blueprints that cannot be deployed, so they are not candidates
+	// when a deployable component references the same folder.
+	matches = withoutAbstractMatches(typeComponentsMap, matches)
+
 	// Sort matches for deterministic ordering.
 	// This ensures consistent error messages and selector order.
 	sort.Strings(matches)

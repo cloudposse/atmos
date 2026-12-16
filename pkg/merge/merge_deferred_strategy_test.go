@@ -70,7 +70,7 @@ func TestMergeSlices(t *testing.T) {
 		assert.Equal(t, 3, secondItem["c"])
 	})
 
-	t.Run("merge strategy with non-map items replaces by index", func(t *testing.T) {
+	t.Run("merge strategy with non-map items keeps the existing items", func(t *testing.T) {
 		values := []*DeferredValue{
 			{Value: []interface{}{"a", "b", "c"}, Precedence: 0},
 			{Value: []interface{}{"x", "y"}, Precedence: 1},
@@ -79,7 +79,8 @@ func TestMergeSlices(t *testing.T) {
 		result, err := mergeSlices(values, ListMergeStrategyMerge)
 
 		require.NoError(t, err)
-		assert.Equal(t, []interface{}{"x", "y", "c"}, result)
+		// Native merging changes an overlapping item only when both items are maps.
+		assert.Equal(t, []interface{}{"a", "b", "c"}, result)
 	})
 
 	t.Run("handles empty values slice", func(t *testing.T) {
@@ -91,7 +92,7 @@ func TestMergeSlices(t *testing.T) {
 		assert.Nil(t, result)
 	})
 
-	t.Run("skips non-slice values in append", func(t *testing.T) {
+	t.Run("a non-slice value in append replaces the lists below it", func(t *testing.T) {
 		values := []*DeferredValue{
 			{Value: []interface{}{1, 2}, Precedence: 0},
 			{Value: "not a slice", Precedence: 1},
@@ -101,7 +102,8 @@ func TestMergeSlices(t *testing.T) {
 		result, err := mergeSlices(values, ListMergeStrategyAppend)
 
 		require.NoError(t, err)
-		assert.Equal(t, []interface{}{1, 2, 3, 4}, result)
+		// As in native merging, the scalar replaces [1, 2] and the last list replaces the scalar.
+		assert.Equal(t, []interface{}{3, 4}, result)
 	})
 
 	t.Run("returns error for unknown strategy", func(t *testing.T) {

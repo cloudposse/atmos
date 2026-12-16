@@ -6,9 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"dario.cat/mergo"
-
 	errUtils "github.com/cloudposse/atmos/errors"
+	fntag "github.com/cloudposse/atmos/pkg/function/tag"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -36,6 +35,7 @@ func isAtmosYAMLFunction(s string) bool {
 		u.AtmosYamlFuncTemplate,
 		u.AtmosYamlFuncTerraformOutput,
 		u.AtmosYamlFuncTerraformState,
+		u.AtmosYamlFuncAwsCloudFormationOutput,
 		u.AtmosYamlFuncStoreGet,
 		u.AtmosYamlFuncStore,
 		u.AtmosYamlFuncExec,
@@ -46,8 +46,11 @@ func isAtmosYAMLFunction(s string) bool {
 		u.AtmosYamlFuncTags,
 	}
 
+	// The evaluator recognizes a function only when its tag is complete, so a string such as
+	// "!aws.cloudformation.output-suffix" stays a literal and must not be deferred as a function.
+	// The cheap prefix test runs first because this check runs for every string in the stacks.
 	for _, fn := range postMergeFunctions {
-		if strings.HasPrefix(s, fn) {
+		if strings.HasPrefix(s, fn) && fntag.MatchesTag(s, fn) {
 			return true
 		}
 	}
@@ -205,128 +208,17 @@ func GetValueAtPath(data map[string]interface{}, path []string) (interface{}, bo
 	return val, exists
 }
 
-// mergeSlicesAppendStrategy concatenates all slice values in precedence order.
-// Non-slice values are silently skipped to handle type mismatches gracefully.
-func mergeSlicesAppendStrategy(values []*DeferredValue) []interface{} {
-	var result []interface{}
-	for _, dv := range values {
-		if slice, ok := dv.Value.([]interface{}); ok {
-			result = append(result, slice...)
-		}
-		// Skip non-slice values in append mode.
+// mergeAboveLastScalar returns the last value when no container follows the last non-container value.
+// Otherwise it merges the containers that follow it, which the scalar cannot replace.
+func mergeAboveLastScalar(values []*DeferredValue, atmosConfig *schema.AtmosConfiguration) (interface{}, error) {
+	last := len(values) - 1
+	for last > 0 && (isMap(values[last].Value) || isSlice(values[last].Value)) {
+		last--
 	}
-	return result
-}
-
-// mergeSliceItems merges two slice items, deep-merging if both are maps.
-func mergeSliceItems(dst, src interface{}) (interface{}, error) {
-	srcMap, srcIsMap := src.(map[string]interface{})
-	dstMap, dstIsMap := dst.(map[string]interface{})
-
-	if srcIsMap && dstIsMap {
-		mergedMap := make(map[string]interface{})
-		// Copy destination first.
-		for k, v := range dstMap {
-			mergedMap[k] = v
-		}
-		// NOTE: This still uses mergo (not the native merge) because YAML function
-		// slice merging has different semantics — it operates on individual slice
-		// elements during !include/!merge resolution, not on full stack configs.
-		// The hot-path merge (MergeWithOptions, ~118k calls/run) uses native merge.
-		// TODO: migrate to native merge to eliminate the mergo dependency entirely.
-		if err := mergo.Merge(&mergedMap, srcMap, mergo.WithOverride); err != nil {
-			return nil, fmt.Errorf("%w: merge slice items: %w", errUtils.ErrMerge, err)
-		}
-		return mergedMap, nil
+	if last == len(values)-1 {
+		return values[last].Value, nil
 	}
-
-	// Override with source value if not both maps.
-	return src, nil
-}
-
-// mergeSlicesMergeStrategy deep-merges slice items by index position.
-func mergeSlicesMergeStrategy(values []*DeferredValue) (interface{}, error) {
-	// Start with first value.
-	firstSlice, ok := values[0].Value.([]interface{})
-	if !ok {
-		return values[0].Value, nil
-	}
-
-	// Make a copy to avoid modifying the original.
-	result := make([]interface{}, len(firstSlice))
-	copy(result, firstSlice)
-
-	// Merge each subsequent value.
-	for i := 1; i < len(values); i++ {
-		sourceSlice, ok := values[i].Value.([]interface{})
-		if !ok {
-			// Type mismatch - use source value.
-			return values[i].Value, nil
-		}
-
-		// Merge items up to length of source slice.
-		for idx := 0; idx < len(sourceSlice) && idx < len(result); idx++ {
-			merged, err := mergeSliceItems(result[idx], sourceSlice[idx])
-			if err != nil {
-				return nil, err
-			}
-			result[idx] = merged
-		}
-
-		// Append remaining source items if source is longer.
-		if len(sourceSlice) > len(result) {
-			result = append(result, sourceSlice[len(result):]...)
-		}
-	}
-	return result, nil
-}
-
-// mergeSlices merges slice values according to the configured list merge strategy.
-func mergeSlices(values []*DeferredValue, strategy string) (interface{}, error) {
-	if len(values) == 0 {
-		return nil, nil
-	}
-
-	switch strategy {
-	case ListMergeStrategyReplace:
-		// Default: latest value wins.
-		return values[len(values)-1].Value, nil
-	case ListMergeStrategyAppend:
-		return mergeSlicesAppendStrategy(values), nil
-	case ListMergeStrategyMerge:
-		return mergeSlicesMergeStrategy(values)
-	default:
-		return nil, fmt.Errorf("%w: %s", errUtils.ErrUnknownListMergeStrategy, strategy)
-	}
-}
-
-// mergeDeferredMaps deep-merges map values.
-func mergeDeferredMaps(values []*DeferredValue) (interface{}, error) {
-	resultMap, ok := values[0].Value.(map[string]interface{})
-	if !ok {
-		return values[len(values)-1].Value, nil
-	}
-
-	// Make a copy to avoid modifying the original.
-	mergedMap := make(map[string]interface{})
-	for k, v := range resultMap {
-		mergedMap[k] = v
-	}
-
-	for i := 1; i < len(values); i++ {
-		valueMap, ok := values[i].Value.(map[string]interface{})
-		if !ok {
-			// Type changed - override completely.
-			return values[i].Value, nil
-		}
-
-		// NOTE: Uses mergo (not native merge) — see comment in mergeSliceItems above.
-		if err := mergo.Merge(&mergedMap, valueMap, mergo.WithOverride); err != nil {
-			return nil, fmt.Errorf("%w: merge deferred maps: %w", errUtils.ErrMerge, err)
-		}
-	}
-
-	return mergedMap, nil
+	return MergeDeferredValues(values[last+1:], atmosConfig)
 }
 
 // MergeDeferredValues merges all values for a single field path.
@@ -339,9 +231,9 @@ func MergeDeferredValues(values []*DeferredValue, atmosConfig *schema.AtmosConfi
 
 	result := values[0].Value
 
-	// For simple types: override with highest precedence.
+	// For simple types: the highest-precedence one wins. Containers above it still merge with each other.
 	if !isMap(result) && !isSlice(result) {
-		return values[len(values)-1].Value, nil
+		return mergeAboveLastScalar(values, atmosConfig)
 	}
 
 	// For slices: respect list_merge_strategy.
@@ -354,7 +246,7 @@ func MergeDeferredValues(values []*DeferredValue, atmosConfig *schema.AtmosConfi
 	}
 
 	// For maps: deep-merge all values.
-	return mergeDeferredMaps(values)
+	return mergeDeferredMaps(values, atmosConfig.Settings.ListMergeStrategy)
 }
 
 // MergeWithDeferred performs a merge operation with YAML function deferral.
@@ -451,6 +343,8 @@ func MergeWithDeferred(
 	// function string — its own DeferredValue entry (recorded above, at the deeper path) is what
 	// resolves it later.
 	fillMissingLayerValues(dctx, processedInputs)
+	fillExplicitNulls(dctx, inputs)
+	dropReplacedDescendants(dctx, inputs)
 
 	// Perform normal merge (no type conflicts now that YAML functions are deferred).
 	result, err := Merge(atmosConfig, processedInputs)
@@ -493,6 +387,62 @@ func fillMissingLayerValues(dctx *DeferredMergeContext, processedInputs []map[st
 	}
 }
 
+// fillExplicitNulls adds a null contribution, at that layer's own precedence, for every layer of the raw
+// inputs that writes null at a deferred path. A nil in the processed inputs cannot tell such a null from the
+// placeholder of a function, so the raw inputs decide. The null replaces the layers below it, as it does in
+// ordinary merging, so their functions are never evaluated.
+func fillExplicitNulls(dctx *DeferredMergeContext, rawInputs []map[string]any) {
+	for pathKey, values := range dctx.deferredValues {
+		if len(values) == 0 {
+			continue
+		}
+		path := values[0].Path
+		covered := make(map[int]bool, len(values))
+		for _, dv := range values {
+			covered[dv.Precedence] = true
+		}
+		for i, input := range rawInputs {
+			if covered[i] {
+				continue
+			}
+			if v, ok := GetValueAtPath(input, path); ok && v == nil {
+				dctx.deferredValues[pathKey] = append(dctx.deferredValues[pathKey], &DeferredValue{
+					Path:       slices.Clone(path),
+					Precedence: i,
+				})
+			}
+		}
+	}
+}
+
+// dropReplacedDescendants removes the contributions below a parent that a higher layer replaced with a
+// concrete value that is not a map, such as a scalar, a list or null. Ordinary merging discards everything
+// below such a parent, so it must not be written back or evaluated. A contribution that a higher layer
+// makes under a map that survives is kept. A contribution below a parent that only functions replace is kept
+// and marked as shadowed: it survives only if those functions return maps, which is known after evaluation.
+func dropReplacedDescendants(dctx *DeferredMergeContext, rawInputs []map[string]any) {
+	for pathKey, values := range dctx.deferredValues {
+		kept := values[:0:0]
+		for _, dv := range values {
+			switch classifyAncestors(rawInputs, dv.Path, dv.Precedence, dctx.explicitTags) {
+			case ancestorReplacedByValue:
+				continue
+			case ancestorReplacedByFunction:
+				dv.shadowed = true
+			}
+			kept = append(kept, dv)
+		}
+		if len(kept) == len(values) {
+			continue
+		}
+		if len(kept) == 0 {
+			delete(dctx.deferredValues, pathKey)
+			continue
+		}
+		dctx.deferredValues[pathKey] = kept
+	}
+}
+
 // processYAMLFunctions processes YAML functions in deferred values using the provided processor.
 func processYAMLFunctions(deferredValues []*DeferredValue, processor YAMLFunctionProcessor, pathKey string) error {
 	for _, dv := range deferredValues {
@@ -515,6 +465,7 @@ func processYAMLFunctions(deferredValues []*DeferredValue, processor YAMLFunctio
 		// Update the deferred value with the processed result.
 		dv.Value = processedValue
 		dv.IsFunction = false
+		dv.evaluated = true
 	}
 
 	return nil
@@ -528,8 +479,41 @@ func getConfigOrDefault(atmosConfig *schema.AtmosConfiguration) *schema.AtmosCon
 	return atmosConfig
 }
 
-// processDeferredField processes a single deferred field and applies it to the result.
-func processDeferredField(pathKey string, deferredValues []*DeferredValue, result map[string]interface{}, cfgPtr *schema.AtmosConfiguration, processor YAMLFunctionProcessor) error {
+// withoutReplacedContributions drops the contributions below the highest-precedence concrete scalar. Values
+// are sorted by precedence, lowest first. A map or a list is not a replacement, because a lower contribution
+// can still merge into it, and neither is a function, whose result is not known until it is evaluated.
+func withoutReplacedContributions(values []*DeferredValue) []*DeferredValue {
+	last := -1
+	for i, dv := range values {
+		if !dv.IsFunction && isConcreteScalar(dv.Value) {
+			last = i
+		}
+	}
+	if last <= 0 {
+		return values
+	}
+	return values[last:]
+}
+
+// isConcreteScalar reports whether v is a value that is neither a map nor a list. A nil among the
+// non-function contributions is an explicit null, which replaces the layers below it.
+func isConcreteScalar(v interface{}) bool {
+	return !isMap(v) && !isSlice(v)
+}
+
+// deferredResolver holds what every deferred path of one merge is resolved with: the result the paths are
+// written to, the configuration, the processor that evaluates functions (nil for a structural write-back),
+// and whether only explicitly tagged strings are functions.
+type deferredResolver struct {
+	result    map[string]interface{}
+	cfg       *schema.AtmosConfiguration
+	processor YAMLFunctionProcessor
+	strict    bool
+}
+
+// processField processes a single deferred field and applies it to the result.
+func (r *deferredResolver) processField(pathKey string, deferredValues []*DeferredValue) error {
+	processor := r.processor
 	// Every layer's contribution at this path — deferred function or concrete value — was already
 	// collected into deferredValues by MergeWithDeferred (see fillMissingLayerValues), each at its
 	// own layer's precedence. Sort by precedence (lower first, so higher precedence wins in merge).
@@ -541,11 +525,14 @@ func processDeferredField(pathKey string, deferredValues []*DeferredValue, resul
 	concreteProcessor, resolveConcrete := processor.(ConcreteValueProcessor)
 	if resolveConcrete {
 		for _, dv := range deferredValues {
-			if !dv.IsFunction {
+			if !dv.IsFunction && !dv.resolved {
 				dv.Value = concreteProcessor.DeferConcreteValue(dv.Value)
 			}
 		}
 	}
+	// A function that a higher-precedence concrete scalar replaces completely cannot affect the result, so
+	// it is not evaluated: a lookup that would fail must not abort a path that its replacement settles.
+	deferredValues = withoutReplacedContributions(deferredValues)
 	if processor != nil {
 		if err := processYAMLFunctions(deferredValues, processor, pathKey); err != nil {
 			return err
@@ -553,7 +540,7 @@ func processDeferredField(pathKey string, deferredValues []*DeferredValue, resul
 	}
 
 	// Merge all values for this path (respects list_merge_strategy).
-	merged, err := MergeDeferredValues(deferredValues, cfgPtr)
+	merged, err := MergeDeferredValues(deferredValues, r.cfg)
 	if err != nil {
 		return fmt.Errorf("failed to merge deferred values at %s: %w", pathKey, err)
 	}
@@ -564,11 +551,28 @@ func processDeferredField(pathKey string, deferredValues []*DeferredValue, resul
 		}
 	}
 
-	// Apply to result at the correct path.
-	if err := SetValueAtPath(result, deferredValues[0].Path, merged); err != nil {
+	return r.apply(pathKey, deferredValues, merged)
+}
+
+// apply writes the merged value of a path into the result. After evaluation, an !unset that
+// wins the path removes the key, and the !unset entries nested in the value are removed, as the document pass
+// removes them; without a processor the marker is written back for that later pass. A path whose surviving
+// contributions are shadowed by an ancestor function is written only where its parent is still a map.
+func (r *deferredResolver) apply(pathKey string, values []*DeferredValue, merged any) error {
+	path := values[0].Path
+	if slices.ContainsFunc(values, func(dv *DeferredValue) bool { return dv.shadowed }) && !hasNavigableParent(r.result, path) {
+		return nil
+	}
+	if r.processor != nil {
+		if isRemoval(merged, r.strict) {
+			deleteValueAtPath(r.result, path)
+			return nil
+		}
+		merged = withoutRemovals(merged, r.strict)
+	}
+	if err := SetValueAtPath(r.result, path, merged); err != nil {
 		return fmt.Errorf("failed to set value at %s: %w", pathKey, err)
 	}
-
 	return nil
 }
 
@@ -596,7 +600,7 @@ func ApplyDeferredMerges(dctx *DeferredMergeContext, result map[string]interface
 		dctx = dctx.Clone()
 	}
 
-	cfgPtr := getConfigOrDefault(atmosConfig)
+	resolver := &deferredResolver{result: result, cfg: getConfigOrDefault(atmosConfig), processor: processor, strict: dctx.explicitTags}
 
 	// Process ancestor paths before descendant paths (e.g. "vars.combo" before
 	// "vars.combo.nested"). Each pathKey's resolution ends in an unconditional
@@ -621,41 +625,86 @@ func ApplyDeferredMerges(dctx *DeferredMergeContext, result map[string]interface
 
 	// Process each deferred field.
 	for _, pathKey := range pathKeys {
-		deferredValues := allDeferred[pathKey]
-
-		// Single-contribution reuse: when a deferred path has exactly one contributing layer
-		// (no concrete override and no competing deferred function to deep-merge against) and
-		// `result` already holds a fully resolved value at that path, re-resolving here would
-		// execute the same function a SECOND time. In Atmos, exec.processStacks runs a
-		// document-wide YAML-function pass (ProcessCustomYamlTags) before this Stage 3 resolver,
-		// so the surviving (highest-precedence) function at a no-collision path is already
-		// resolved in `result` by the time we get here. Re-running it is a harmless no-op for
-		// pure/cached functions (!template, !terraform.output/state, !labels, !tags, !env), but
-		// doubles the side effects and cost of UNCACHED functions such as !exec (runs the shell
-		// again) and !store (an extra backend read). Reuse the value the earlier pass produced.
-		// See docs/fixes/2026-08-13-deferred-merge-double-execution.md.
-		//
-		// Scope of the guard:
-		//   - processor != nil restricts this to the Stage 3 resolution pass; the nil-processor
-		//     structural-writeback callers never resolve functions and must keep placing the raw
-		//     string, so they must not skip.
-		//   - len == 1 restricts this to no-collision paths; a genuine collision (concrete
-		//     override, or multiple competing functions) still needs the full resolve-and-merge.
-		//   - isResolvedNonFunctionValue guards a real-processor caller that has NOT had a prior
-		//     resolution pass (result still holds a nil placeholder or the raw function string):
-		//     that caller must still resolve the function here rather than skip it.
-		if processor != nil && len(deferredValues) == 1 {
-			if existing, ok := GetValueAtPath(result, deferredValues[0].Path); ok && isResolvedNonFunctionValue(existing, dctx.explicitTags) {
-				continue
-			}
-		}
-
-		if err := processDeferredField(pathKey, deferredValues, result, cfgPtr, processor); err != nil {
+		if err := resolver.resolvePath(dctx, pathKey, allDeferred[pathKey]); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// resolvePath resolves the contributions of one deferred path and writes the result.
+func (r *deferredResolver) resolvePath(dctx *DeferredMergeContext, pathKey string, values []*DeferredValue) error {
+	// Functions that replace an ancestor decide, once evaluated, which shadowed contributions survive.
+	deferredValues := withAncestorFunctionResults(dctx, values)
+	if len(deferredValues) == 0 {
+		return nil
+	}
+
+	// Single-contribution reuse: when a deferred path has exactly one contributing layer
+	// (no concrete override and no competing deferred function to deep-merge against) and
+	// `result` already holds a fully resolved value at that path, re-resolving here would
+	// execute the same function a SECOND time. In Atmos, exec.processStacks runs a
+	// document-wide YAML-function pass (ProcessCustomYamlTags) before this Stage 3 resolver,
+	// so the surviving (highest-precedence) function at a no-collision path is already
+	// resolved in `result` by the time we get here. Re-running it is a harmless no-op for
+	// pure/cached functions (!template, !terraform.output/state, !labels, !tags, !env), but
+	// doubles the side effects and cost of UNCACHED functions such as !exec (runs the shell
+	// again) and !store (an extra backend read). Reuse the value the earlier pass produced.
+	// See docs/fixes/2026-08-13-deferred-merge-double-execution.md.
+	//
+	// Scope of the guard:
+	//   - processor != nil restricts this to the Stage 3 resolution pass; the nil-processor
+	//     structural-writeback callers never resolve functions and must keep placing the raw
+	//     string, so they must not skip.
+	//   - len == 1 restricts this to no-collision paths; a genuine collision (concrete
+	//     override, or multiple competing functions) still needs the full resolve-and-merge.
+	//   - isResolvedNonFunctionValue guards a real-processor caller that has NOT had a prior
+	//     resolution pass (result still holds a nil placeholder or the raw function string):
+	//     that caller must still resolve the function here rather than skip it.
+	if sole := soleEffectiveFunction(deferredValues); r.processor != nil && sole != nil {
+		if existing, ok := GetValueAtPath(r.result, sole.Path); ok && isResolvedNonFunctionValue(existing, dctx.explicitTags) {
+			return nil
+		}
+	}
+
+	return r.processField(pathKey, deferredValues)
+}
+
+// soleEffectiveFunction returns the only contribution that decides a path's value, or nil when several do.
+// A single contribution is that, and so is a function above explicit nulls that merely sit below it, because
+// the function replaces them. A null above the function, or any other concrete value, keeps the full merge.
+func soleEffectiveFunction(values []*DeferredValue) *DeferredValue {
+	if len(values) == 1 {
+		return values[0]
+	}
+	top := highestPrecedence(values)
+	if top == nil || !top.IsFunction || contributesBelow(values, top) {
+		return nil
+	}
+	return top
+}
+
+// highestPrecedence returns the contribution of the highest-precedence layer, or nil when there is none.
+func highestPrecedence(values []*DeferredValue) *DeferredValue {
+	var top *DeferredValue
+	for _, dv := range values {
+		if top == nil || dv.Precedence > top.Precedence {
+			top = dv
+		}
+	}
+	return top
+}
+
+// contributesBelow reports whether a contribution other than top is a function or a concrete value, which an
+// explicit null is not.
+func contributesBelow(values []*DeferredValue, top *DeferredValue) bool {
+	for _, dv := range values {
+		if dv != top && (dv.IsFunction || dv.Value != nil) {
+			return true
+		}
+	}
+	return false
 }
 
 // isResolvedNonFunctionValue reports whether v is a concrete, already-resolved value — i.e. neither

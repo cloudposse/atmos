@@ -68,7 +68,13 @@ JSON Schema — the same one ` + "`atmos stack schema`" + ` prints. This is an a
 		}
 		if format == "rich" {
 			stackConfig := withExcludedStackPaths(atmosConfigPtr, excludes)
-			err := exec.ValidateStacks(stackConfig)
+			// Required dependency targets are checked only when every manifest is validated:
+			// a target defined in an excluded manifest would look missing.
+			var options []exec.ValidateStacksOption
+			if len(excludes) == 0 {
+				options = append(options, exec.WithDependencyValidation())
+			}
+			err := exec.ValidateStacksWithOptions(stackConfig, options...)
 			if err == nil {
 				message := "All stacks validated successfully"
 				if len(stackConfig.StackConfigFilesAbsolutePaths) == 0 {

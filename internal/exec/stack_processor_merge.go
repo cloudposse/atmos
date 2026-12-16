@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/auth"
 	cfnmanifest "github.com/cloudposse/atmos/pkg/component/aws/cloudformation/manifest"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	m "github.com/cloudposse/atmos/pkg/merge"
@@ -177,18 +176,19 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 	}
 	deferredContexts[cfg.EnvSectionName] = envCtx
 
-	// Merge auth using deferred merge to handle YAML functions. The atmos.yaml auth config is the
-	// lowest layer, merged in the same pass as the stack layers so a YAML function inherited from any
-	// layer stays deferred for Stage 3 (a later pass over the flattened result would lose it).
-	// A more specific layer that marks a default identity supersedes less specific defaults, so a
-	// stack-level default and a component-level default never both survive the merge.
+	// Merge auth using deferred merge to handle YAML functions. The `auth` section of atmos.yaml is merged
+	// into the component's auth for every component type, so describe output shows the same identities
+	// and providers that authentication uses at runtime. It is the lowest layer of a single merge with the
+	// stack layers, so the deferred contributions of every layer are kept for the function-evaluation stage.
 	finalComponentAuth, authCtx, err := processAuthConfig(
 		mergeConfig,
 		opts.AtmosGlobalAuthMap,
-		opts.GlobalAuth,
-		result.BaseComponentAuth,
-		result.ComponentAuth,
-		result.ComponentOverridesAuth,
+		[]map[string]any{
+			opts.GlobalAuth,
+			result.BaseComponentAuth,
+			result.ComponentAuth,
+			result.ComponentOverridesAuth,
+		},
 	)
 	if err != nil {
 		return nil, nil, err
@@ -820,33 +820,4 @@ func mergeComponentAnySection(atmosConfig *schema.AtmosConfiguration, key string
 		return nil, err
 	}
 	return merged[key], nil
-}
-
-// processAuthConfig merges global and component-level auth configurations.
-//
-// Returns the merge's *merge.DeferredMergeContext alongside the merged map: for Terraform
-// components this is a second, later auth-merge pass, and its context supersedes the first-pass
-// one collected earlier in mergeComponentConfigurations (this is the context that must be used to
-// resolve deferred YAML functions embedded in `auth:` blocks, since this pass's merged map — not
-// the first pass's — is what ends up in the final component's auth section).
-func processAuthConfig(atmosConfig *schema.AtmosConfiguration, globalAuthConfig map[string]any, authLayers ...map[string]any) (map[string]any, *m.DeferredMergeContext, error) {
-	// Use the pre-converted global auth config to avoid race conditions.
-	// The globalAuthConfig parameter is pre-converted from atmosConfig.Auth before parallel processing starts.
-	mergedAuthConfig, mergeCtx, err := m.MergeWithDeferred(
-		atmosConfig,
-		auth.ClearSupersededAuthDefaults(append([]map[string]any{globalAuthConfig}, authLayers...)),
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: merge auth config: %w", errUtils.ErrInvalidAuthConfig, err)
-	}
-
-	// Write back unresolved function strings for callers that skip Stage 3; mergeCtx is also
-	// returned to the caller so Stage 3 can resolve and deep-merge properly. See vars' comment in
-	// mergeComponentConfigurations for why the nil-processor call and the returned context can
-	// safely coexist.
-	if err := m.ApplyDeferredMerges(mergeCtx, mergedAuthConfig, atmosConfig, nil); err != nil {
-		return nil, nil, fmt.Errorf("%w: apply deferred merges for auth config: %w", errUtils.ErrInvalidAuthConfig, err)
-	}
-
-	return mergedAuthConfig, mergeCtx, nil
 }

@@ -158,8 +158,8 @@ func defaultIdentities(t *testing.T, section map[string]any) []string {
 
 // TestStackAuthDoesNotReachContainerComponents pins the documented scope of stack-level `auth`: it is merged into the
 // built-in component types only. `container` components go through the custom-type pass-through, which merges global
-// vars, settings and env but not `auth`, so stack-level `auth` never reaches them. They use their own `auth` block and
-// any `auth` inherited from a base component through `metadata.inherits`.
+// vars, settings and env but not stack-level `auth`, so it never reaches them. They use their own `auth` block, any
+// `auth` inherited from a base component through `metadata.inherits`, and the `auth` section of atmos.yaml.
 func TestStackAuthDoesNotReachContainerComponents(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "stacks"), 0o755))
@@ -234,8 +234,8 @@ components:
 
 	db, ok := containerComponents["db"].(map[string]any)
 	require.True(t, ok)
-	_, hasAuth := db[cfg.AuthSectionName]
-	assert.False(t, hasAuth, "a container component must not inherit stack-level auth")
+	// The container shows the identities of atmos.yaml, as every component type does, but not the stack default.
+	assert.Empty(t, defaultIdentities(t, db), "a container component must not inherit stack-level auth")
 
 	cache, ok := containerComponents["cache"].(map[string]any)
 	require.True(t, ok)

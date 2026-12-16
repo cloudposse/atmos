@@ -60,6 +60,12 @@ Global locals → Component-type locals (terraform/helmfile/packer) → Componen
 
 When the same key exists at multiple levels, the most specific scope wins.
 
+Each scope is visible only where it applies:
+
+- Root-level locals are visible everywhere in the file.
+- The locals of a component type section (`terraform.locals`, `helmfile.locals`, `packer.locals`) are visible in that section and in the components of that type defined in the file. A Helmfile component cannot read `terraform.locals`.
+- A component's own `locals` are visible only in that component. A single template can combine locals from all three levels, and a component local can reference root-level and component type locals.
+
 ```yaml
 locals:
   namespace: acme
@@ -81,6 +87,12 @@ components:
         name: "{{ .locals.name_prefix }}-{{ .locals.vpc_type }}-vpc"
         bucket: "{{ .locals.backend_bucket }}"
 ```
+
+The same scope applies to a template that also reads the component's own context, such as `{{ .locals.name_prefix }}-{{ .atmos_component }}`. Atmos renders that template later, with the component, and it still sees the root-level and component type section locals, whether or not the component declares `locals` of its own.
+
+:::note Editions
+Projects that pin an [edition](/cli/configuration/edition) dated before 2026-12-14 keep the earlier behavior: the whole file is rendered with one map that merges the root-level and every component type section's locals, so a component type section's local takes precedence over a component's own local of the same name, any component can read another type's section locals, and a template that combines a component local with a root-level local does not see the root-level local. A template that also reads the component's own context sees only the component's own locals, so in a component without `locals` it renders every local as `<no value>`.
+:::
 
 ## File-Scoped Isolation
 

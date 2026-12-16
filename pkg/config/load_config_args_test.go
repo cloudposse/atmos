@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/edition"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -435,4 +436,94 @@ func TestConnectPaths_WithEmptyPaths(t *testing.T) {
 func TestConnectPaths_AllEmpty(t *testing.T) {
 	result := connectPaths([]string{"", "", ""})
 	assert.Equal(t, "", result)
+}
+
+// TestMergeConfigFromCLIArgs_ConfigFileImports verifies that a config file selected with
+// --config handles a failing import the same way a directory selected with --config-path
+// does: a required import fails the load, while an optional one is skipped with a warning.
+func TestMergeConfigFromCLIArgs_ConfigFileImports(t *testing.T) {
+	tests := []struct {
+		name      string
+		imports   string
+		selectDir bool
+		wantErr   error
+		wantWidth int
+	}{
+		{
+			name:    "config file with missing required import fails",
+			imports: "import:\n  - path: missing.yaml\n    skip_if_missing: false\n",
+			wantErr: errUtils.ErrRequiredImportFailed,
+		},
+		{
+			name:      "config path with missing required import fails",
+			imports:   "import:\n  - path: missing.yaml\n    skip_if_missing: false\n",
+			selectDir: true,
+			wantErr:   errUtils.ErrRequiredImportFailed,
+		},
+		{
+			name:    "config file with malformed import entry fails",
+			imports: "import:\n  - path: [a, b]\n",
+			wantErr: errUtils.ErrInvalidConfigImport,
+		},
+		{
+			name:      "config file with missing optional import loads",
+			imports:   "import:\n  - missing.yaml\n",
+			wantWidth: 0,
+		},
+		{
+			name:      "config file with present required import merges it",
+			imports:   "import:\n  - path: extra.yaml\n    skip_if_missing: false\n",
+			wantWidth: 141,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupTestAdapters()
+			t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "false")
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(
+				filepath.Join(dir, "extra.yaml"),
+				[]byte("settings:\n  terminal:\n    max_width: 141\n"),
+				0o644,
+			))
+			configFile := filepath.Join(dir, "atmos.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte("base_path: \".\"\n"+tt.imports), 0o644))
+
+			info := &schema.ConfigAndStacksInfo{AtmosConfigFilesFromArg: []string{configFile}}
+			if tt.selectDir {
+				info = &schema.ConfigAndStacksInfo{AtmosConfigDirsFromArg: []string{dir}}
+			}
+
+			v := viper.New()
+			v.SetConfigType("yaml")
+			_, _, err := mergeConfigFromCLIArgs(v, info)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantWidth, v.GetInt("settings.terminal.max_width"))
+		})
+	}
+}
+
+// TestIsFatalConfigImportError verifies which import failures abort a --config load and which
+// leave the remaining configuration usable.
+func TestIsFatalConfigImportError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "required import", err: fmt.Errorf("wrap: %w", errUtils.ErrRequiredImportFailed), want: true},
+		{name: "malformed import entry", err: fmt.Errorf("wrap: %w", errUtils.ErrInvalidConfigImport), want: true},
+		{name: "policy denial", err: fmt.Errorf("wrap: %w", errUtils.ErrPolicyDenied), want: true},
+		{name: "unrelated decode error", err: fmt.Errorf("wrap: %w", errUtils.ErrMergeConfiguration), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isFatalConfigImportError(tt.err))
+		})
+	}
 }

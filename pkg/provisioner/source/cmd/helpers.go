@@ -22,7 +22,7 @@ import (
 // Package-level function variables for testing (can be replaced in tests).
 var (
 	initCliConfigFunc          = cfg.InitCliConfig
-	mergeAuthFunc              = auth.MergeComponentAuthFromConfig
+	mergeAuthFunc              = auth.MergeStoredComponentAuthFromConfig
 	createAuthFunc             = auth.CreateAndAuthenticateManager
 	describeComponentFunc      = executeDescribeComponentDefault
 	describeTypedComponentFunc = executeDescribeTypedComponentDefault

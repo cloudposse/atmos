@@ -62,7 +62,7 @@ func ExecuteValidateStacksCmd(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	err = ValidateStacks(&atmosConfig)
+	err = ValidateStacksWithOptions(&atmosConfig, WithDependencyValidation())
 	if err != nil {
 		s.Error("Stack validation failed")
 		return err
@@ -74,163 +74,42 @@ func ExecuteValidateStacksCmd(cmd *cobra.Command, args []string) error {
 
 // ValidateStacks validates Atmos stack configuration.
 func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
-	defer perf.Track(atmosConfig, "exec.ValidateStacks")()
-	// A project can use Atmos strictly for CLI configuration, components, or
-	// workflows and legitimately have no stacks directory. Validation is a
-	// no-op in that case; a missing imported manifest is still reported later
-	// once a stack base directory exists and manifests are discovered.
-	// Discovered components are still validated without a stacks directory.
-	stacksDirMissing := false
-	if atmosConfig.StacksBaseAbsolutePath != "" {
-		if _, err := os.Stat(atmosConfig.StacksBaseAbsolutePath); os.IsNotExist(err) {
-			if !atmosConfig.HasComponentDiscovery() {
-				return nil
-			}
-			stacksDirMissing = true
-		} else if err != nil {
-			return err
-		}
-	}
+	return ValidateStacksWithOptions(atmosConfig)
+}
 
-	var validationErrorMessages []string
+// ValidateStacksWithOptions validates Atmos stack configuration with the selected optional checks.
+func ValidateStacksWithOptions(atmosConfig *schema.AtmosConfiguration, opts ...ValidateStacksOption) error {
+	defer perf.Track(atmosConfig, "exec.ValidateStacksWithOptions")()
+
+	options := newValidateStacksOptions(opts)
+	stacksDirMissing, skip, err := stacksDirectoryState(atmosConfig)
+	if err != nil || skip {
+		return err
+	}
 
 	// 1. Process top-level stack manifests and detect duplicate components in the same stack
 	stacksMap, _, _, err := FindStacksMap(atmosConfig, false)
 	if err != nil {
 		return err
 	}
-
-	terraformComponentStackMap, err := createComponentStackMap(atmosConfig, stacksMap, cfg.TerraformSectionName)
+	validationErrorMessages, err := componentStackMessages(atmosConfig, stacksMap, &options)
 	if err != nil {
 		return err
 	}
 
-	errorList, err := checkComponentStackMap(stacksMap, cfg.TerraformSectionName, terraformComponentStackMap)
-	if err != nil {
-		return err
-	}
-	validationErrorMessages = append(validationErrorMessages, errorList...)
-
-	helmfileComponentStackMap, err := createComponentStackMap(atmosConfig, stacksMap, cfg.HelmfileSectionName)
-	if err != nil {
-		return err
-	}
-
-	errorList, err = checkComponentStackMap(stacksMap, cfg.HelmfileSectionName, helmfileComponentStackMap)
-	if err != nil {
-		return err
-	}
-	validationErrorMessages = append(validationErrorMessages, errorList...)
-
-	// Additional manifests may contain imports absent from the selected stacks. Give
-	// those reads a validation view so they cannot alter the discovered inventory.
-	if runtime, ok := atmosConfig.ComponentConfigurations.(schema.ComponentConfigurationValidationRuntime); ok {
-		validationConfig := *atmosConfig
-		validationConfig.ComponentConfigurations = runtime.ForValidation()
-		atmosConfig = &validationConfig
-	}
+	atmosConfig = validationView(atmosConfig)
 
 	// 2. Check all YAML stack manifests defined in the infrastructure
 	// It will check YAML syntax and all the Atmos sections defined in the manifests
-
-	// Check if the Atmos manifest JSON Schema is configured and the file exists
-	// The path to the Atmos manifest JSON Schema can be absolute path or a path relative to the `base_path` setting in `atmos.yaml`
-	var atmosManifestJsonSchemaFilePath string
-	manifestSchema := atmosConfig.GetSchemaRegistry("atmos")
-	atmosManifestJsonSchemaFileAbsPath := filepath.Join(atmosConfig.BasePath, manifestSchema.Manifest)
-
-	switch {
-	case manifestSchema.Manifest == "":
-		// If the validation schema location is not specified, use the embedded one
-		f, err := getEmbeddedSchemaPath(atmosConfig)
-		if err != nil {
-			return err
-		}
-		atmosManifestJsonSchemaFilePath = f
-		log.Debug("Atmos JSON Schema is not configured. Using the default embedded schema")
-	case u.FileExists(manifestSchema.Manifest):
-		atmosManifestJsonSchemaFilePath = manifestSchema.Manifest
-	case u.FileExists(atmosManifestJsonSchemaFileAbsPath):
-		atmosManifestJsonSchemaFilePath = atmosManifestJsonSchemaFileAbsPath
-	case u.IsURL(manifestSchema.Manifest):
-		atmosManifestJsonSchemaFilePath, err = downloadSchemaFromURL(atmosConfig)
-		if err != nil {
-			return err
-		}
-	default:
-		//nolint:err113 // we should update this later currently it is used as error to be sent to TUI
-		return fmt.Errorf("Schema file '%s' not found. Configure via:\n"+
-			"1. 'schemas.atmos.manifest' in atmos.yaml\n"+
-			"2. ATMOS_SCHEMAS_ATMOS_MANIFEST env var\n"+
-			"3. --schemas-atmos-manifest flag\n\n"+
-			"Accepts: absolute path, path relative to base_path, or URL",
-			manifestSchema.Manifest)
-	}
-
-	stackConfigFilesAbsolutePaths, err := stackManifestsToValidate(atmosConfig, stacksDirMissing)
+	atmosManifestJsonSchemaFilePath, err := resolveManifestSchemaPath(atmosConfig)
 	if err != nil {
 		return err
 	}
-	inputs, err := expandManifestInputs(stackConfigFilesAbsolutePaths, atmosConfig.TrackProvenance, false, nil)
+	manifestErrors, err := manifestValidationMessages(atmosConfig, stacksDirMissing, atmosManifestJsonSchemaFilePath)
 	if err != nil {
 		return err
 	}
-	warnDeprecatedStackFields(atmosConfig, atmosManifestJsonSchemaFilePath, inputs)
-
-	log.Debug("Validating all YAML files in the folder and all subfolders (excluding template files)",
-		"folder", filepath.Join(atmosConfig.BasePath, atmosConfig.Stacks.BasePath))
-
-	// Track imported files to avoid processing them at the top level
-	// This ensures we see the full import chain in error messages
-	importedFiles := make(map[string]bool)
-	allImportsConfig := make(map[string]map[string]any)
-
-	// First pass: identify all imported files
-	for _, input := range inputs {
-		firstPassResult, err := validateManifestInput(atmosConfig, input, true, atmosManifestJsonSchemaFilePath)
-		// The first pass is best-effort import discovery; processing errors are
-		// reported by the second pass.
-		if err != nil {
-			continue
-		}
-
-		// Track all imported files
-		for importPath := range firstPassResult.ImportsConfig {
-			importedFiles[importPath] = true
-			allImportsConfig[importPath] = firstPassResult.ImportsConfig[importPath]
-		}
-	}
-
-	// Second pass: process every top-level file for schema validation. The
-	// earlier FindStacksMap call resolves component inheritance as logical groups.
-	for _, input := range inputs {
-		filePath := input.path
-		relativeFilePath := u.TrimBasePathFromPath(atmosConfig.StacksBaseAbsolutePath+"/", filePath)
-
-		// Normalize the path to match how imports are stored (without extension)
-		relativeFilePathNoExt := relativeFilePath
-		ext := filepath.Ext(relativeFilePath)
-		if ext != "" {
-			relativeFilePathNoExt = strings.TrimSuffix(relativeFilePath, ext)
-		}
-
-		// Skip if this file is imported by another file
-		if importedFiles[relativeFilePathNoExt] {
-			log.Debug("Skipping imported file (will be processed via parent)", "file", relativeFilePath)
-			continue
-		}
-		_, err := validateManifestInput(atmosConfig, input, false, atmosManifestJsonSchemaFilePath)
-		if err != nil {
-			// Collect the error from ProcessYAMLConfigFile
-			validationErrorMessages = append(validationErrorMessages, err.Error())
-		}
-	}
-
-	discoveredErrors, err := validateDiscoveredManifests(atmosConfig, atmosManifestJsonSchemaFilePath)
-	if err != nil {
-		return err
-	}
-	validationErrorMessages = append(validationErrorMessages, discoveredErrors...)
+	validationErrorMessages = append(validationErrorMessages, manifestErrors...)
 
 	if len(validationErrorMessages) > 0 {
 		return errors.New(strings.Join(dedupeStrings(validationErrorMessages), "\n\n"))

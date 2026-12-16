@@ -49,6 +49,7 @@ type extractLocalsResult struct {
 	env          map[string]any // Env section (for template context).
 	versionTrack string         // Stack-asserted version track.
 	hasLocals    bool           // Whether any locals section exists in the file (including empty locals).
+	scopes       *LocalsContext // Resolved locals per scope (global and each component type section).
 }
 
 // localsExtractionCache memoizes extractLocalsFromRawYAML results keyed by a
@@ -101,6 +102,7 @@ func cloneExtractLocalsResult(src *extractLocalsResult) *extractLocalsResult {
 	dst := &extractLocalsResult{
 		hasLocals:    src.hasLocals,
 		versionTrack: src.versionTrack,
+		scopes:       cloneLocalsContext(src.scopes),
 	}
 	if src.locals != nil {
 		if cloned, err := m.DeepCopyMap(src.locals); err == nil {
@@ -290,6 +292,7 @@ func computeStackFileName(atmosConfig *schema.AtmosConfiguration, filePath strin
 func buildLocalsResult(rawConfig map[string]any, localsCtx *LocalsContext) *extractLocalsResult {
 	result := &extractLocalsResult{
 		locals: localsCtx.MergeForTemplateContext(),
+		scopes: localsCtx,
 	}
 
 	// Detect locals section presence (including empty locals).
@@ -494,6 +497,15 @@ func extractAndAddLocalsToContext(
 
 	// Add resolved locals to the template context first.
 	// This allows settings/vars/env templates to reference locals.
+	// With scoped locals, the file-wide context holds only the global locals: the locals of a
+	// component type section are applied to that section and its components by scopeManifestLocals.
+	scoped, err := localsScopesEnabled(atmosConfig)
+	if err != nil {
+		return context, err
+	}
+	if scoped {
+		extractResult.locals = fileWideLocals(extractResult.scopes)
+	}
 	context[cfg.LocalsSectionName] = extractResult.locals
 	var versionContextErr error
 	context, versionContextErr = manager.AddTemplateContext(atmosConfig, yamlContent, context, extractResult.versionTrack)
@@ -711,6 +723,7 @@ func processYAMLConfigFilesWithOptions(
 				map[string]any{},
 				map[string]any{},
 				map[string]any{},
+				overridesChain{},
 				"",
 				mergeContext,
 				loadOptions,
@@ -942,6 +955,7 @@ func processManifestWithOptions(atmosConfig *schema.AtmosConfiguration, basePath
 		map[string]any{},
 		map[string]any{},
 		map[string]any{},
+		overridesChain{},
 		schemaPath,
 		nil,
 		options,
@@ -991,6 +1005,7 @@ func ProcessYAMLConfigFileWithContext(
 		parentTerraformOverridesImports,
 		parentHelmfileOverridesInline,
 		parentHelmfileOverridesImports,
+		overridesChain{},
 		atmosManifestJsonSchemaFilePath,
 		mergeContext,
 		nil,
@@ -1011,6 +1026,7 @@ type importFileResult struct {
 	terraformOverridesImports    map[string]any
 	helmfileOverridesInline      map[string]any
 	helmfileOverridesImports     map[string]any
+	globalOverrides              overridesChain
 	importRelativePathWithoutExt string
 	mergeContext                 *m.MergeContext
 	err                          error
@@ -1261,6 +1277,7 @@ func processYAMLConfigFileWithContextInternal(
 	parentTerraformOverridesImports map[string]any,
 	parentHelmfileOverridesInline map[string]any,
 	parentHelmfileOverridesImports map[string]any,
+	parentGlobalOverrides overridesChain,
 	atmosManifestJsonSchemaFilePath string,
 	mergeContext *m.MergeContext,
 	loadOptions *StackLoadOptions,
@@ -1291,7 +1308,21 @@ func processYAMLConfigFileWithContextInternal(
 			mergeContext.EnableProvenance()
 		}
 	}
-	mergeContext = mergeContext.WithFile(relativeFilePath)
+	// An import that leads back to a manifest that is still being processed would recurse without end.
+	// A document selected from a multi-stack file is a different manifest from the whole file,
+	// which is what an import of the same path loads.
+	// The key is the real path, so the same manifest reached through a directory symlink is the same manifest.
+	sourceFile := filepath.Clean(filePath)
+	if resolved, err := filepath.EvalSymlinks(sourceFile); err == nil {
+		sourceFile = resolved
+	}
+	if loadOptions != nil && loadOptions.input.document != nil && loadOptions.input.path == filePath {
+		sourceFile += "#" + loadOptions.input.document.Name
+	}
+	if mergeContext.HasSourceFile(sourceFile) {
+		return nil, nil, stackImportCycleError(mergeContext, relativeFilePath)
+	}
+	mergeContext = mergeContext.WithSourceFile(relativeFilePath, sourceFile)
 	log.Trace("Merge context updated with file", "file", relativeFilePath, "import_chain_length", len(mergeContext.ImportChain), "track_provenance", atmosConfig != nil && atmosConfig.TrackProvenance)
 
 	globalTerraformSection := map[string]any{}
@@ -1364,6 +1395,7 @@ func processYAMLConfigFileWithContextInternal(
 	// https://atmos.tools/core-concepts/stacks/imports#go-templates-in-imports
 	if !skipTemplatesProcessingInImports && (u.IsTemplateFile(filePath) || len(context) > 0) { //nolint:nestif // Template processing error handling requires conditional formatting based on context
 		stackManifestTemplateInput := stackYamlConfig
+		var manifestInput *manifestLocalsInput
 		if len(context) > 0 {
 			// Preserve explicit YAML function tags while evaluating structured template references.
 			// A plain yaml.Unmarshal drops a scalar's custom tag and leaves only its arguments,
@@ -1372,12 +1404,12 @@ func processYAMLConfigFileWithContextInternal(
 			if err != nil {
 				return nil, nil, err
 			}
-			if rawStackConfig, err := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, stackYamlConfig, filePath); err == nil {
-				if processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, context, delims).(map[string]any); ok {
-					if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
-						stackManifestTemplateInput = renderedStructured
-					}
-				}
+			manifestInput = &manifestLocalsInput{
+				yamlContent: stackYamlConfig, filePath: filePath, relativeFilePath: relativeFilePath,
+				context: context, delims: delims,
+			}
+			if stackManifestTemplateInput, err = manifestTemplateInput(atmosConfig, manifestInput); err != nil {
+				return nil, nil, err
 			}
 		}
 
@@ -1395,7 +1427,7 @@ func processYAMLConfigFileWithContextInternal(
 			if canDeferManifestTemplateError(originalContextProvided, filePath, tmplErr) {
 				log.Debug("Template processing deferred for file with file-extracted context only",
 					"file", relativeFilePath, "error", tmplErr)
-				stackManifestTemplatesProcessed = stackManifestTemplateInput
+				stackManifestTemplatesProcessed = deferredManifestTemplateInput(atmosConfig, manifestInput, stackManifestTemplateInput)
 			} else {
 				if atmosConfig.Logs.Level == u.LogLevelTrace || atmosConfig.Logs.Level == u.LogLevelDebug {
 					stackManifestTemplatesErrorMessage = fmt.Sprintf("\n\n%s", stackYamlConfig)
@@ -1604,6 +1636,19 @@ func processYAMLConfigFileWithContextInternal(
 		return nil, nil, err
 	}
 
+	// The root-level `overrides` declarations alone, for the component types that have no type-level overrides
+	// section. Each declaration keeps its identity, so it is applied once to a component however many
+	// manifests declare the component.
+	ownGlobalOverrides := rootOverridesDeclaration(parentGlobalOverrides.position, relativeFilePath, globalOverrides)
+	parentGlobalOverrides.inline = unionRootOverrides(parentGlobalOverrides.inline, ownGlobalOverrides)
+
+	// Overrides received from the importer's earlier imports. With scoped import overrides, only these
+	// (not the overrides of this manifest's own imports) apply to the components defined inline here.
+	importOverrides, err := newImportOverridesScope(atmosConfig, parentTerraformOverridesImports, parentHelmfileOverridesImports, parentGlobalOverrides.imports)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// Find and process all imports
 	importStructs, err := ProcessImportSection(stackConfigMap, relativeFilePath)
 	if err != nil {
@@ -1627,6 +1672,8 @@ func processYAMLConfigFileWithContextInternal(
 		accumulatedImportContext = map[string]any{}
 	}
 
+	// The ordinal of the next import in this manifest, across its import entries, gives each import its position.
+	importOrdinal := 0
 	log.Trace("Processing import structs", "count", len(importStructs), "file", relativeFilePath, "track_provenance", atmosConfig != nil && atmosConfig.TrackProvenance)
 	for _, importStruct := range importStructs {
 		if importStruct.When.MentionsCELIdentifier("labels") || importStruct.When.MentionsCELIdentifier("tags") {
@@ -1828,6 +1875,8 @@ func processYAMLConfigFileWithContextInternal(
 		// the merge operations must be sequential to preserve Atmos inheritance order.
 		results := make([]importFileResult, len(importMatches))
 		var wg sync.WaitGroup
+		firstOrdinal := importOrdinal
+		importOrdinal += len(importMatches)
 
 		for i, importMatch := range importMatches {
 			wg.Add(1)
@@ -1861,6 +1910,7 @@ func processYAMLConfigFileWithContextInternal(
 					parentTerraformOverridesImports,
 					parentHelmfileOverridesInline,
 					parentHelmfileOverridesImports,
+					parentGlobalOverrides.forImport(firstOrdinal+index),
 					// Forward the schema path (empty unless the caller, e.g. `atmos validate
 					// stacks`, explicitly requested schema validation) so imported files are
 					// schema-checked too, not just the top-level entry file. Without this, a
@@ -1905,6 +1955,7 @@ func processYAMLConfigFileWithContextInternal(
 					terraformOverridesImports:    importResult.TerraformOverridesImports,
 					helmfileOverridesInline:      importResult.HelmfileOverridesInline,
 					helmfileOverridesImports:     importResult.HelmfileOverridesImports,
+					globalOverrides:              overridesChain{inline: importResult.GlobalOverridesInline, imports: importResult.GlobalOverridesImports},
 					importRelativePathWithoutExt: importRelativePathWithoutExt,
 					mergeContext:                 importMergeContext,
 					err:                          nil,
@@ -1955,6 +2006,8 @@ func processYAMLConfigFileWithContextInternal(
 			if err != nil {
 				return nil, nil, err
 			}
+
+			parentGlobalOverrides.imports = unionRootOverrides(parentGlobalOverrides.imports, result.globalOverrides.imports, result.globalOverrides.inline)
 
 			// Keep provider defaults below all YAML layers, even when a unit arrives
 			// through a nested mixin after an earlier catalog override.
@@ -2012,7 +2065,7 @@ func processYAMLConfigFileWithContextInternal(
 	// Terraform `overrides`
 	finalTerraformOverrides, err = m.MergeWithContext(
 		atmosConfig,
-		[]map[string]any{parentTerraformOverridesImports, parentTerraformOverridesInline},
+		[]map[string]any{importOverrides.forInlineComponents(importOverrides.terraform, parentTerraformOverridesImports), parentTerraformOverridesInline},
 		mergeContext,
 	)
 	if err != nil {
@@ -2022,10 +2075,16 @@ func processYAMLConfigFileWithContextInternal(
 	// Helmfile `overrides`
 	finalHelmfileOverrides, err = m.MergeWithContext(
 		atmosConfig,
-		[]map[string]any{parentHelmfileOverridesImports, parentHelmfileOverridesInline},
+		[]map[string]any{importOverrides.forInlineComponents(importOverrides.helmfile, parentHelmfileOverridesImports), parentHelmfileOverridesInline},
 		mergeContext,
 	)
 	if err != nil {
+		return nil, nil, err
+	}
+
+	// The root-level `overrides` declarations for the components of the other types in this stack manifest.
+	finalGlobalOverrides := unionRootOverrides(importOverrides.forInlineComponents(importOverrides.global, parentGlobalOverrides.imports), parentGlobalOverrides.inline)
+	if err := applyGlobalOverridesToOtherTypes(atmosConfig, stackConfigMap, finalGlobalOverrides, relativeFilePath); err != nil {
 		return nil, nil, err
 	}
 
@@ -2070,7 +2129,7 @@ func processYAMLConfigFileWithContextInternal(
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := applyHelmTypeOverrides(atmosConfig, yamlConfig, relativeFilePath); err != nil {
+		if err := applyTypeOverrides(atmosConfig, parentGlobalOverrides, yamlConfig, relativeFilePath); err != nil {
 			return nil, nil, err
 		}
 		configurationadapter.ApplyUnitOverrides(unitFragments, finalTerraformOverrides)
@@ -2083,7 +2142,7 @@ func processYAMLConfigFileWithContextInternal(
 		// The error already contains context information from MergeWithContext
 		return nil, nil, err
 	}
-	if err := applyHelmTypeOverrides(atmosConfig, stackConfigsDeepMerged, relativeFilePath); err != nil {
+	if err := applyTypeOverrides(atmosConfig, parentGlobalOverrides, stackConfigsDeepMerged, relativeFilePath); err != nil {
 		return nil, nil, err
 	}
 	if len(unitFragments) == 0 {
@@ -2107,9 +2166,13 @@ func processYAMLConfigFileWithContextInternal(
 		ImportsConfig:             importsConfig,
 		StackConfig:               stackConfigMap,
 		TerraformOverridesInline:  parentTerraformOverridesInline,
-		TerraformOverridesImports: parentTerraformOverridesImports,
+		TerraformOverridesImports: importOverrides.forImporter(parentTerraformOverridesImports),
 		HelmfileOverridesInline:   parentHelmfileOverridesInline,
-		HelmfileOverridesImports:  parentHelmfileOverridesImports,
+		HelmfileOverridesImports:  importOverrides.forImporter(parentHelmfileOverridesImports),
+		// Only the manifest's own root-level overrides go back to the importer: the importer's overrides, which
+		// the inline chain also holds, already reach the importer's later imports through its own inline chain.
+		GlobalOverridesInline:  ownGlobalOverrides,
+		GlobalOverridesImports: importOverrides.forImporter(parentGlobalOverrides.imports),
 	}, mergeContext, nil
 }
 
@@ -2192,6 +2255,8 @@ func emptyStackManifestProcessingResult() *schema.StackManifestProcessingResult 
 		TerraformOverridesImports: map[string]any{},
 		HelmfileOverridesInline:   map[string]any{},
 		HelmfileOverridesImports:  map[string]any{},
+		GlobalOverridesInline:     map[string]any{},
+		GlobalOverridesImports:    map[string]any{},
 	}
 }
 

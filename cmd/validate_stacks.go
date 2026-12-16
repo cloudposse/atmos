@@ -70,7 +70,7 @@ func runValidateStacksForFiles(cmd *cobra.Command, args []string, affectedFiles 
 // source-context report when it fails.
 func writeValidateStacksRichReport(cmd *cobra.Command, excludes []string) error {
 	stackConfig := withValidationExcludedStackPaths(&atmosConfig, excludes)
-	err := exec.ValidateStacks(stackConfig)
+	err := exec.ValidateStacksWithOptions(stackConfig, validateStacksOptions(excludes)...)
 	if err == nil {
 		message := "✓ All stacks validated successfully"
 		if len(stackConfig.StackConfigFilesAbsolutePaths) == 0 {
@@ -94,6 +94,15 @@ func writeValidateStacksRichReport(cmd *cobra.Command, excludes []string) error 
 		}
 	}
 	return errUtils.ExitCodeError{Code: 1, Silent: true}
+}
+
+// validateStacksOptions selects the checks of a stack validation. Required dependency targets are checked
+// only when every manifest is validated: a target defined in an excluded manifest would look missing.
+func validateStacksOptions(excludes []string) []exec.ValidateStacksOption {
+	if len(excludes) > 0 {
+		return nil
+	}
+	return []exec.ValidateStacksOption{exec.WithDependencyValidation()}
 }
 
 func withValidationExcludedStackPaths(config *schema.AtmosConfiguration, excludes []string) *schema.AtmosConfiguration {

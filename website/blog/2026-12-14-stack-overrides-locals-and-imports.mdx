@@ -1,0 +1,59 @@
+---
+slug: stack-overrides-locals-and-imports
+title: "Stack overrides, locals, and imports: scoped the way the docs describe"
+authors: [aknysh]
+tags: [enhancement, bugfix]
+---
+
+[Overrides](/stacks/overrides) from an imported manifest could change components defined directly in the manifest that imported it. Starting with [edition `2026-12-14`](/cli/configuration/edition), those overrides still apply to later imports in the same manifest, but they leave its own components alone and stop there.
+
+The same edition expands root overrides to all component types, scopes [locals](/stacks/locals), validates [required Terraform dependencies](/stacks/dependencies/components), and loads configuration folders beside a file selected with [`--config`](/cli/global-flags). Earlier pins keep the previous behavior for these changes.
+
+On every edition, Atmos now reports the import chain when it detects a [circular import](/stacks/imports#circular-imports).
+
+<!--truncate-->
+
+## The Problem
+
+- Overrides from an imported manifest, and from everything it imported, were applied to the components defined inline in the importing manifest and traveled further up the import chain.
+- Root-level `overrides` applied only to Terraform and Helmfile components. Native Helm, Kubernetes, Packer, Ansible, and custom component types ignored them.
+- All locals in a manifest were merged into one flat map. A component's own locals did not win over section locals of the same name, and a Terraform component could read the Helmfile section's locals.
+- A circular stack import recursed until Atmos ran out of memory.
+- [`atmos validate stacks`](/cli/commands/validate/stacks) did not check the targets of required Terraform dependencies. A missing, abstract, or disabled target only failed a command that built the dependency graph.
+- A [`--config`](/cli/global-flags) file whose required import failed was loaded anyway, and the `atmos.d` and `.atmos.d` folders next to a `--config` file were ignored.
+- Two `env` entries that read each other with [`!env`](/functions/yaml/env) (`A: !env B` and `B: !env A`) crashed Atmos.
+- [`describe component`](/cli/commands/describe/component) did not show the global `auth` section for non-Terraform components, and `describe component .` reported an abstract base component as an ambiguous match.
+
+## The Fix
+
+- An imported manifest's overrides reach the manifests imported after it by the same importer, as documented, but no longer reach the importer's own inline components or travel up the import chain.
+- Root-level `overrides` apply to components of every type in the manifest and its imports. Type-level sections such as `helm.overrides` still take precedence.
+- A component's locals take precedence over its type section's locals, which in turn take precedence over root locals. The rest of the manifest sees root locals only. A template that also reads the component's context, such as `{{ .locals.name_prefix }}-{{ .atmos_component }}`, sees the same locals, even in a component without `locals` of its own.
+- Without `--exclude`, `atmos validate stacks` reports required Terraform dependencies whose targets are missing, abstract, or disabled. It skips declarations that still contain unevaluated templates.
+- Circular imports fail with an error that lists the import chain. Importing the same file from two places is still allowed.
+- A `--config` file fails on a failed required import, a malformed import entry, or a policy denial.
+- A `--config` file loads the `atmos.d` and `.atmos.d` folders in its own directory, as it does when Atmos discovers it. The file's own settings still take precedence.
+- A cycle of `!env` references fails with an error that names the chain, such as `A -> B -> A`.
+- [`!aws.cloudformation.output`](/reference/yaml-function-merging#supported-functions) values merge like the other post-merge YAML functions.
+
+## How to Use It
+
+Check the stack configuration, including required Terraform dependency targets.
+
+```shell
+atmos validate stacks
+```
+
+Inspect the overrides and locals a component ends up with. The default output keeps a fixed set of sections that does not include `locals`, while a query always runs against the full section, so query it with `.`:
+
+```shell
+atmos describe component vpc -s plat-ue2-dev --query .
+```
+
+A component stores its resolved locals only when it declares `locals` of its own or still has a template that reads them after the manifest loads. For other components, check the rendered values, such as `vars`, instead.
+
+See [Circular Imports](/stacks/imports#circular-imports) and [component dependencies](/stacks/dependencies/components) for details.
+
+## Get Involved
+
+Questions or ideas? Join the conversation in the [Cloud Posse community Slack](https://cloudposse.com/slack) or open an issue on [GitHub](https://github.com/cloudposse/atmos/issues).

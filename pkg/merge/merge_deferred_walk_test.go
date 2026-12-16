@@ -70,6 +70,21 @@ func TestIsAtmosYAMLFunction(t *testing.T) {
 			expected: true,
 		},
 		{
+			name:     "detects !aws.cloudformation.output function",
+			input:    "!aws.cloudformation.output network VpcId",
+			expected: true,
+		},
+		{
+			name:     "detects !ci.labels function",
+			input:    "!ci.labels",
+			expected: true,
+		},
+		{
+			name:     "returns false for a function outside the deferred list",
+			input:    "!aws.region",
+			expected: false,
+		},
+		{
 			name:     "returns false for regular string",
 			input:    "regular string",
 			expected: false,

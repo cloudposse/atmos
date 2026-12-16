@@ -2300,21 +2300,19 @@ func TestProcessStackConfig_HooksWrongScopeNotInherited(t *testing.T) {
 	}
 }
 
-// TestProcessStackConfig_ComponentMergeErrorPropagates verifies that a per-component merge
-// failure inside mergeComponentConfigurations (here: a deferred vars value at a nested path whose
-// parent segment is then overridden by a higher-precedence scalar, so the nil-processor
-// ApplyDeferredMerges write-back can no longer navigate to it — see
-// TestMergeComponentConfigurations_AuthDeferredWriteBackError for the same technique applied
-// directly) propagates all the way out through processComponentsInParallel and ProcessStackConfig,
-// for every component type that runs its own parallel processing pass.
-func TestProcessStackConfig_ComponentMergeErrorPropagates(t *testing.T) {
+// TestProcessStackConfig_FunctionParentReplacesDeferredChildForEveryType verifies that a deferred vars value at
+// a nested path whose parent segment is then overridden by a higher-precedence function is dropped, as it is for a
+// literal, so processing succeeds for every component type that runs its own parallel processing pass, and the
+// component's vars hold the higher layer's tagged function, not a map with the lower child.
+func TestProcessStackConfig_FunctionParentReplacesDeferredChildForEveryType(t *testing.T) {
 	atmosConfig := &schema.AtmosConfiguration{}
 
 	deferredVars := map[string]any{
 		"nested": map[string]any{"field": taggedFunctionForTest("!template 'deferred-value'")},
 	}
+	parent := taggedFunctionForTest("!template 'deferred-parent'")
 	overrideVars := map[string]any{
-		cfg.VarsSectionName: map[string]any{"nested": "concrete-scalar"},
+		cfg.VarsSectionName: map[string]any{"nested": parent},
 	}
 
 	tests := []struct {
@@ -2342,7 +2340,7 @@ func TestProcessStackConfig_ComponentMergeErrorPropagates(t *testing.T) {
 				},
 			}
 
-			_, _, err := ProcessStackConfig(
+			result, _, err := ProcessStackConfig(
 				atmosConfig,
 				"/test/stacks",
 				"/test/terraform",
@@ -2358,8 +2356,17 @@ func TestProcessStackConfig_ComponentMergeErrorPropagates(t *testing.T) {
 				map[string]map[string]any{},
 				false,
 			)
-			require.Error(t, err)
-			assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+			require.NoError(t, err)
+
+			components, ok := result[cfg.ComponentsSectionName].(map[string]any)
+			require.True(t, ok, "result must contain a components section")
+			typed, ok := components[tt.componentType].(map[string]any)
+			require.True(t, ok, "result must contain the %s components", tt.componentType)
+			component, ok := typed["my-component"].(map[string]any)
+			require.True(t, ok, "my-component must exist")
+			vars, ok := component[cfg.VarsSectionName].(map[string]any)
+			require.True(t, ok, "my-component must have vars")
+			assert.Equal(t, parent, vars["nested"], "the higher layer's tagged function replaces the lower child")
 		})
 	}
 }

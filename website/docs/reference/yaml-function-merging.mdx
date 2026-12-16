@@ -47,10 +47,16 @@ This approach ensures that YAML functions can override static values throughout 
 
 The following YAML functions support type-aware merging:
 
+- [`!aws.cloudformation.output`](/functions/yaml/aws.cloudformation.output) - CloudFormation stack output values
+- [`!ci.labels`](/functions/yaml/ci.labels) - CI review labels
 - [`!env`](/functions/yaml/env) - Environment variables
 - [`!exec`](/functions/yaml/exec) - External command execution
+- [`!labels`](/functions/yaml/labels) - Component labels
+- [`!labels.keys`](/functions/yaml/labels.keys) - Component label keys
+- [`!labels.values`](/functions/yaml/labels.values) - Component label values
 - [`!store`](/functions/yaml/store) - Store value retrieval
 - [`!store.get`](/functions/yaml/store.get) - Store value retrieval (alias)
+- [`!tags`](/functions/yaml/tags) - Component tags
 - [`!template`](/functions/yaml/template) - Template rendering
 - [`!terraform.output`](/functions/yaml/terraform.output) - Terraform output values
 - [`!terraform.state`](/functions/yaml/terraform.state) - Terraform state values

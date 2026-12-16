@@ -3,6 +3,7 @@ package exec
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -1477,17 +1478,8 @@ func ProcessStackConfig(
 	// Custom components don't need the same processing as built-in types - they just
 	// pass through with global vars/settings merged. This enables custom commands to
 	// access component configuration via {{ .Component.* }} templates.
-	builtInTypes := map[string]bool{
-		cfg.TerraformComponentType:      true,
-		cfg.HelmfileComponentType:       true,
-		cfg.PackerComponentType:         true,
-		cfg.AnsibleComponentType:        true,
-		cfg.KubernetesComponentType:     true,
-		cfg.HelmComponentType:           true,
-		cfg.CloudFormationComponentType: true,
-	}
 	for componentType, components := range globalComponentsSection {
-		if builtInTypes[componentType] {
+		if builtInComponentTypes[componentType] {
 			continue // Already processed above.
 		}
 		// Skip if filter is set and doesn't match this custom type.
@@ -1514,7 +1506,9 @@ func ProcessStackConfig(
 			if inheritErr != nil {
 				return nil, nil, inheritErr
 			}
-			componentMap = resolvedMap
+			// Work on a copy: without inheritance the resolved map is the stored declaration, which other
+			// components may still inherit from.
+			componentMap = maps.Clone(resolvedMap)
 			// Merge global vars into component vars.
 			componentVars := map[string]any{}
 			for k, v := range globalVarsSection {
@@ -1552,6 +1546,12 @@ func ProcessStackConfig(
 			if len(componentEnv) > 0 {
 				componentMap[cfg.EnvSectionName] = componentEnv
 			}
+			// Apply the component's effective overrides (its own plus the root-level `overrides`
+			// recorded by applyGlobalOverridesToOtherTypes) over the merged sections.
+			if overridesErr := applyOverridesToCustomComponent(atmosConfig, componentMap); overridesErr != nil {
+				return nil, nil, overridesErr
+			}
+			componentSettings, _ = componentMap[cfg.SettingsSectionName].(map[string]any)
 			// Deep-merge global metadata into component metadata (component-local wins),
 			// consistent with how built-in component types merge metadata in
 			// mergeComponentConfigurations, so nested maps like `labels`/`custom`
@@ -1579,6 +1579,14 @@ func ProcessStackConfig(
 			}
 			if len(componentRetry) > 0 {
 				componentMap[cfg.RetrySectionName] = componentRetry
+			}
+			// Merge the `auth` section of atmos.yaml beneath the component's own auth, as the built-in
+			// types do, keeping the merge's deferred context for the function-evaluation stage.
+			if authErr := mergeCustomComponentAuth(effectiveCfg, componentMap, &customComponentAuth{
+				componentType: componentType, componentName: componentName,
+				atmosAuthConfig: atmosAuthConfig, deferredContexts: allDeferredContexts,
+			}); authErr != nil {
+				return nil, nil, authErr
 			}
 			// Add metadata fields expected by the template system.
 			componentMap["component"] = componentName
@@ -1705,6 +1713,8 @@ func sanitizeBaseForInheritance(base map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The base's own root-level overrides are applied to the base itself, not inherited with it.
+	delete(clone, rootOverridesKey)
 	if metadata, ok := clone[cfg.MetadataSectionName].(map[string]any); ok {
 		delete(metadata, "type")
 		delete(metadata, cfg.InheritsSectionName)

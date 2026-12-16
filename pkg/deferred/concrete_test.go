@@ -199,3 +199,25 @@ func TestWithConcreteResolution_NilArguments(t *testing.T) {
 	processor := NewMockYAMLFunctionProcessor(gomock.NewController(t))
 	assert.Same(t, processor, WithConcreteResolution(processor, nil))
 }
+
+// removalResult is what a processor returns for !unset: a marker that removes the key holding it.
+type removalResult struct{}
+
+func (removalResult) RemovesKey() bool { return true }
+
+// TestConcreteResolution_NestedUnsetRemovesTheKey verifies that an inherited !unset, wrapped and resolved after
+// merging, removes its key from the merged map instead of writing the processor's marker back.
+func TestConcreteResolution_NestedUnsetRemovesTheKey(t *testing.T) {
+	filter := ConcreteStringFilter(nil, true)
+	labels := (yamlsource.Source{Tag: "!labels"}).Encode()
+	unset := (yamlsource.Source{Tag: "!unset"}).Encode()
+	processor := NewMockYAMLFunctionProcessor(gomock.NewController(t))
+	processor.EXPECT().ProcessYAMLFunctionString(labels).Return(map[string]any{"owner": "platform", "team": "a"}, nil)
+	processor.EXPECT().ProcessYAMLFunctionString(unset).Return(removalResult{}, nil)
+	result, err := mergeConcrete(t, []map[string]any{
+		{"tags": labels},
+		{"tags": map[string]any{"team": unset}},
+	}, "", processor, filter)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"owner": "platform"}, result["tags"])
+}

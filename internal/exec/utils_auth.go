@@ -198,7 +198,7 @@ func getMergedAuthConfigWithFetcher(
 	}
 
 	// Merge component-specific auth with global auth.
-	return auth.MergeComponentAuthFromConfig(&atmosConfig.Auth, componentConfig, atmosConfig, cfg.AuthSectionName)
+	return auth.MergeStoredComponentAuthFromConfig(&atmosConfig.Auth, componentConfig, atmosConfig, cfg.AuthSectionName)
 }
 
 // storeAutoDetectedIdentity stores the authenticated identity from AuthManager back into

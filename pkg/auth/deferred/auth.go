@@ -87,7 +87,7 @@ func (r *Manager) Resolve(ac *schema.AtmosConfiguration, info *schema.ConfigAndS
 		info.AuthContext = nil
 		return nil
 	}
-	config, err := auth.MergeComponentAuthFromConfig(&ac.Auth, info.ComponentSection, ac, cfg.AuthSectionName)
+	config, err := auth.MergeStoredComponentAuthFromConfig(&ac.Auth, info.ComponentSection, ac, cfg.AuthSectionName)
 	if err != nil {
 		return err
 	}

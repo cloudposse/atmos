@@ -39,7 +39,7 @@ func Credentials(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo
 
 // DefaultIdentity selects a backend's default without authenticating it.
 func DefaultIdentity(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (string, error) {
-	merged, err := auth.MergeComponentAuthFromConfig(&ac.Auth, info.ComponentSection, ac, cfg.AuthSectionName)
+	merged, err := auth.MergeStoredComponentAuthFromConfig(&ac.Auth, info.ComponentSection, ac, cfg.AuthSectionName)
 	if err != nil {
 		return "", err
 	}
@@ -56,7 +56,7 @@ func DefaultIdentity(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacks
 }
 
 func identityConfig(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, identity string) (*schema.AuthConfig, error) {
-	merged, err := auth.MergeComponentAuthFromConfig(&ac.Auth, info.ComponentSection, ac, cfg.AuthSectionName)
+	merged, err := auth.MergeStoredComponentAuthFromConfig(&ac.Auth, info.ComponentSection, ac, cfg.AuthSectionName)
 	if err != nil {
 		return nil, err
 	}

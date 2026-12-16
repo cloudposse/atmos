@@ -13,6 +13,9 @@ type DeferredValue struct {
 	Value      interface{} // The YAML function string or the final processed value.
 	Precedence int         // Merge precedence (higher = later in import chain = higher priority).
 	IsFunction bool        // True if Value is still a YAML function string, false if processed.
+	evaluated  bool        // True if Value is the result of evaluating a function.
+	resolved   bool        // True if Value comes from a function result and must not be prepared again.
+	shadowed   bool        // True if only functions replace an ancestor, so survival depends on their results.
 }
 
 // DeferredMergeContext tracks all deferred values during the merge process.
@@ -20,6 +23,9 @@ type DeferredMergeContext struct {
 	// FieldConversions are applied by the consumer after deferred evaluation, once the
 	// final field values are available. The map is immutable after structural merging.
 	FieldConversions map[string]func(value any, secretsMaskOnly bool) (any, error)
+	// InheritedMarkers is set by a consumer to record names whose value came only from a lower layer, so it can
+	// tell them from a value that a higher layer declared once evaluation is done. The merge itself ignores it.
+	InheritedMarkers map[string]bool
 	deferredValues   map[string][]*DeferredValue // Key is path joined with ".".
 	explicitTags     bool
 	precedence       int // Current precedence counter.
@@ -81,6 +87,7 @@ func (dmc *DeferredMergeContext) Clone() *DeferredMergeContext {
 		precedence:       dmc.precedence,
 		explicitTags:     dmc.explicitTags,
 		FieldConversions: dmc.FieldConversions,
+		InheritedMarkers: dmc.InheritedMarkers,
 	}
 
 	for key, values := range dmc.deferredValues {
@@ -93,6 +100,9 @@ func (dmc *DeferredMergeContext) Clone() *DeferredMergeContext {
 				Value:      dv.Value,
 				Precedence: dv.Precedence,
 				IsFunction: dv.IsFunction,
+				evaluated:  dv.evaluated,
+				resolved:   dv.resolved,
+				shadowed:   dv.shadowed,
 			}
 		}
 		newDmc.deferredValues[key] = clonedValues

@@ -3,6 +3,7 @@ package exec
 import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 // clearSupersededInheritedAuthDefaults applies the "more specific default wins" rule to custom-type inheritance
@@ -49,4 +50,43 @@ func alignBaseAuthSpellings(inherited, base map[string]any) {
 	}
 	inheritedAuth, _ := inherited[cfg.AuthSectionName].(map[string]any)
 	base[cfg.AuthSectionName] = auth.AlignIdentitySpellings(inheritedAuth, baseAuth)
+}
+
+// customComponentAuth identifies a custom-type component whose `auth` is merged with the `auth` of atmos.yaml.
+type customComponentAuth struct {
+	componentType string
+	componentName string
+	// atmosAuthConfig is the `auth` section of atmos.yaml, converted once per stack.
+	atmosAuthConfig map[string]any
+	// deferredContexts receives the deferred context of the merge, by component type and name.
+	deferredContexts StackComponentDeferredContexts
+}
+
+// mergeCustomComponentAuth merges the `auth` section of atmos.yaml beneath the auth of a custom-type component
+// (container and emulator components), as mergeComponentConfigurations does for the built-in types, so describe
+// output shows the identities and providers that authentication uses at runtime. Stack-level `auth` is still not
+// merged into custom types. The merge's deferred context is recorded when it has functions to resolve or default
+// markers inherited from atmos.yaml, so the function-evaluation stage settles them as it does for the built-in
+// types. An `auth` that is not a map is left as written.
+func mergeCustomComponentAuth(atmosConfig *schema.AtmosConfiguration, component map[string]any, target *customComponentAuth) error {
+	raw, declared := component[cfg.AuthSectionName]
+	componentAuth, isMap := raw.(map[string]any)
+	if (declared && !isMap) || (len(target.atmosAuthConfig) == 0 && !declared) {
+		return nil
+	}
+	merged, authCtx, err := processAuthConfig(atmosConfig, target.atmosAuthConfig, []map[string]any{componentAuth})
+	if err != nil {
+		return err
+	}
+	component[cfg.AuthSectionName] = merged
+	if !authCtx.HasDeferredValues() && len(authCtx.InheritedMarkers) == 0 {
+		return nil
+	}
+	typeContexts := target.deferredContexts[target.componentType]
+	if typeContexts == nil {
+		typeContexts = map[string]ComponentDeferredContexts{}
+		target.deferredContexts[target.componentType] = typeContexts
+	}
+	typeContexts[target.componentName] = ComponentDeferredContexts{cfg.AuthSectionName: authCtx}
+	return nil
 }

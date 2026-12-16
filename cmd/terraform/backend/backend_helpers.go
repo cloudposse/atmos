@@ -158,7 +158,7 @@ func InitConfigAndAuth(component, stack, identity string, componentPrompted, sta
 	}
 
 	// Merge component auth with global auth (component auth takes precedence).
-	mergedAuthConfig, err := auth.MergeComponentAuthFromConfig(&atmosConfig.Auth, componentConfig, &atmosConfig, cfg.AuthSectionName)
+	mergedAuthConfig, err := auth.MergeStoredComponentAuthFromConfig(&atmosConfig.Auth, componentConfig, &atmosConfig, cfg.AuthSectionName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to merge component auth: %w", err)
 	}

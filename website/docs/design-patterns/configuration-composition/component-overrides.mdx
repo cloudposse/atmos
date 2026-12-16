@@ -34,7 +34,7 @@ But what if the Platform team and Security team each want their own `Team` tag? 
 
 ## The Solution: Overrides
 
-The `overrides` section is **scoped to the current file** and its imports. It doesn't leak into sibling imports or get inherited by files that import this one.
+The `overrides` section is **scoped to the current file** and its imports. It is not inherited by the file that imports this one: the importing file's own components and the files further up the import chain do not receive it. Within the importing file, import order still applies: a manifest's overrides also reach the manifests imported after it, for the keys those manifests do not set in their own `overrides`, so give each team's manifest its own value for every key the teams share, as below. See [Importing the Overrides](/stacks/overrides#importing-the-overrides).
 
 :::tip Key Insight
 **Overrides are file-scoped and don't get inherited.** They only apply to components visible from that file's import tree.

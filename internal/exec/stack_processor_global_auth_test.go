@@ -10,11 +10,11 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-// TestMergeComponentConfigurations_GlobalAuthForEveryComponentType checks that the atmos.yaml
+// TestMergeComponentConfigurations_GlobalAuthWithStackLayerForEveryComponentType checks that the atmos.yaml
 // auth config is merged under the auth section of every component type, not only Terraform, so
 // `describe component` shows the same identities for a Helmfile or Packer component as for a
 // Terraform one. The component's own auth still overrides the global config.
-func TestMergeComponentConfigurations_GlobalAuthForEveryComponentType(t *testing.T) {
+func TestMergeComponentConfigurations_GlobalAuthWithStackLayerForEveryComponentType(t *testing.T) {
 	componentTypes := []string{
 		cfg.TerraformComponentType,
 		cfg.HelmfileComponentType,
@@ -69,9 +69,9 @@ func TestMergeComponentConfigurations_GlobalAuthForEveryComponentType(t *testing
 	}
 }
 
-// TestMergeComponentConfigurations_NoGlobalAuth is the negative path: without atmos.yaml auth the
+// TestMergeComponentConfigurations_NoGlobalAuthHelmfile is the negative path: without atmos.yaml auth the
 // auth section holds only the stack and component config.
-func TestMergeComponentConfigurations_NoGlobalAuth(t *testing.T) {
+func TestMergeComponentConfigurations_NoGlobalAuthHelmfile(t *testing.T) {
 	atmosCfg := &schema.AtmosConfiguration{}
 	opts := ComponentProcessorOptions{
 		ComponentType:      cfg.HelmfileComponentType,

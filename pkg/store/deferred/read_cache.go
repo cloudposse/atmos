@@ -140,7 +140,7 @@ func effectiveReadAuth(ac *schema.AtmosConfiguration, info *schema.ConfigAndStac
 	if len(componentAuth) == 0 {
 		return &ac.Auth, true
 	}
-	merged, err := auth.MergeComponentAuthFromConfig(&ac.Auth, info.ComponentSection, ac, cfg.AuthSectionName)
+	merged, err := auth.MergeStoredComponentAuthFromConfig(&ac.Auth, info.ComponentSection, ac, cfg.AuthSectionName)
 	return merged, err == nil
 }
 

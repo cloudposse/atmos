@@ -56,7 +56,7 @@ func deferredStoreCacheKey(ac *schema.AtmosConfiguration, info *schema.ConfigAnd
 	effectiveAuth := &ac.Auth
 	if componentAuth, _ := section[cfg.AuthSectionName].(map[string]any); len(componentAuth) > 0 {
 		var err error
-		effectiveAuth, err = auth.MergeComponentAuthFromConfig(&ac.Auth, section, ac, cfg.AuthSectionName)
+		effectiveAuth, err = auth.MergeStoredComponentAuthFromConfig(&ac.Auth, section, ac, cfg.AuthSectionName)
 		if err != nil {
 			return "", false
 		}

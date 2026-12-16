@@ -10,6 +10,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -2034,7 +2035,7 @@ func TestProcessAuthConfig(t *testing.T) {
 				globalAuthConfig = map[string]any{}
 			}
 
-			result, _, err := processAuthConfig(atmosConfig, globalAuthConfig, tt.authConfig)
+			result, _, err := processAuthConfig(atmosConfig, globalAuthConfig, []map[string]any{tt.authConfig})
 
 			if tt.expectError {
 				require.Error(t, err)
@@ -2176,7 +2177,8 @@ func TestMergeComponentConfigurations_Locals(t *testing.T) {
 // string back into the raw-merged result, see mergeComponentConfigurations' doc comment) surfaces
 // a real error rather than swallowing it: a deferred value recorded at a nested path
 // (auth.nested.field) whose parent segment is then overwritten by a higher-precedence, non-map
-// concrete value can no longer be navigated to, and SetValueAtPath must fail loudly.
+// function can no longer be navigated to, and SetValueAtPath must fail loudly. A concrete scalar parent
+// is different: it discards the deferred child, see TestMergeComponentConfigurations_ReplacedParentDiscardsDeferredChildren.
 func TestMergeComponentConfigurations_AuthDeferredWriteBackError(t *testing.T) {
 	atmosCfg := &schema.AtmosConfiguration{}
 
@@ -2191,15 +2193,15 @@ func TestMergeComponentConfigurations_AuthDeferredWriteBackError(t *testing.T) {
 		},
 	}
 	res := minimalComponentResult()
-	// Higher precedence than GlobalAuth: overrides "nested" with a scalar, so by the time the
+	// Higher precedence than GlobalAuth: overrides "nested" with a function, so by the time the
 	// write-back tries to navigate auth.nested.field, auth.nested is no longer a map.
 	res.ComponentOverridesAuth = map[string]any{
-		"nested": "concrete-scalar",
+		"nested": taggedFunctionForTest("!template 'deferred-parent'"),
 	}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["auth"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestMergeComponentConfigurations_ProvidersDeferredWriteBackError mirrors
@@ -2217,11 +2219,11 @@ func TestMergeComponentConfigurations_ProvidersDeferredWriteBackError(t *testing
 		},
 	}
 	res := minimalComponentResult()
-	res.ComponentOverridesProviders = map[string]any{"nested": "concrete-scalar"}
+	res.ComponentOverridesProviders = map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["providers"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestMergeComponentConfigurations_RequiredProvidersDeferredWriteBackError mirrors
@@ -2239,11 +2241,11 @@ func TestMergeComponentConfigurations_RequiredProvidersDeferredWriteBackError(t 
 		},
 	}
 	res := minimalComponentResult()
-	res.ComponentOverridesRequiredProviders = map[string]any{"nested": "concrete-scalar"}
+	res.ComponentOverridesRequiredProviders = map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["required_providers"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestMergeComponentConfigurations_HooksDeferredWriteBackError mirrors
@@ -2261,11 +2263,11 @@ func TestMergeComponentConfigurations_HooksDeferredWriteBackError(t *testing.T) 
 		},
 	}
 	res := minimalComponentResult()
-	res.ComponentOverridesHooks = map[string]any{"nested": "concrete-scalar"}
+	res.ComponentOverridesHooks = map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["hooks"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestMergeComponentConfigurations_GenerateDeferredWriteBackError mirrors
@@ -2283,11 +2285,11 @@ func TestMergeComponentConfigurations_GenerateDeferredWriteBackError(t *testing.
 		},
 	}
 	res := minimalComponentResult()
-	res.ComponentOverridesGenerate = map[string]any{"nested": "concrete-scalar"}
+	res.ComponentOverridesGenerate = map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["generate"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestMergeComponentConfigurations_TestDeferredWriteBackError mirrors
@@ -2306,29 +2308,48 @@ func TestMergeComponentConfigurations_TestDeferredWriteBackError(t *testing.T) {
 	res.BaseComponentTest = map[string]any{
 		"nested": map[string]any{"field": taggedFunctionForTest("!template 'deferred-value'")},
 	}
-	res.ComponentTest = map[string]any{"nested": "concrete-scalar"}
+	res.ComponentTest = map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, comp["test"], taggedFunctionForTest("!template 'deferred-parent'"))
 }
 
 // TestProcessAuthConfig_DeferredWriteBackError verifies that processAuthConfig's own nil-processor
-// ApplyDeferredMerges write-back (the second, Terraform-specific auth-merge pass) surfaces a real
+// ApplyDeferredMerges write-back (the auth merge) surfaces a real
 // error rather than swallowing it, using the same nested-path-collides-with-a-scalar-override
-// technique as TestMergeComponentConfigurations_AuthDeferredWriteBackError.
+// technique as TestMergeComponentConfigurations_AuthDeferredWriteBackError (a function parent).
 func TestProcessAuthConfig_DeferredWriteBackError(t *testing.T) {
 	atmosCfg := &schema.AtmosConfiguration{}
 
 	globalAuthConfig := map[string]any{
 		"nested": map[string]any{"field": taggedFunctionForTest("!template 'deferred-value'")},
 	}
-	authConfig := map[string]any{"nested": "concrete-scalar"}
+	authConfig := map[string]any{"nested": taggedFunctionForTest("!template 'deferred-parent'")}
 
-	_, _, err := processAuthConfig(atmosCfg, globalAuthConfig, authConfig)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrInvalidAuthConfig)
-	assert.ErrorIs(t, err, errUtils.ErrCannotNavigatePath)
+	merged, _, err := processAuthConfig(atmosCfg, globalAuthConfig, []map[string]any{authConfig})
+	require.NoError(t, err)
+	assertParentFunctionReplacesDeferredChild(t, merged, taggedFunctionForTest("!template 'deferred-parent'"))
+}
+
+// assertParentFunctionReplacesDeferredChild checks a merged section in which a higher layer replaced the parent
+// of a lower layer's deferred function with a function: the higher layer wins, so the lower child is dropped
+// and only the parent's function is written back. The written-back value must be the parent exactly as
+// declared, with its YAML tag, so a write-back that strips the tag or keeps only the argument fails.
+func assertParentFunctionReplacesDeferredChild(t *testing.T, section any, wantParent string) {
+	t.Helper()
+	sectionMap, ok := section.(map[string]any)
+	require.True(t, ok)
+	nested, ok := sectionMap["nested"].(string)
+	require.True(t, ok, "the parent is the higher layer's function, not a map holding the lower child")
+
+	want, wantTagged := yamlsource.Decode(wantParent)
+	require.True(t, wantTagged, "the expected parent must be a tagged value")
+	got, tagged := yamlsource.Decode(nested)
+	require.True(t, tagged, "the written-back parent must keep its YAML tag")
+	assert.Equal(t, want.Tag, got.Tag)
+	assert.Equal(t, want.Argument, got.Argument)
+	assert.Equal(t, wantParent, nested)
 }
 
 // TestMergeComponentConfigurations_RemoteStateBackendError verifies that
@@ -2353,6 +2374,66 @@ func TestMergeComponentConfigurations_RemoteStateBackendError(t *testing.T) {
 	_, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrInvalidTerraformRemoteStateBackend)
+}
+
+// TestMergeComponentConfigurations_ReplacedParentDiscardsDeferredChildren verifies that a deferred function in
+// a nested child is dropped when a higher layer replaces its parent with a concrete scalar, so the section
+// holds the scalar, as ordinary merging gives, instead of failing the write-back.
+func TestMergeComponentConfigurations_ReplacedParentDiscardsDeferredChildren(t *testing.T) {
+	deferredChild := func() map[string]any {
+		return map[string]any{"nested": map[string]any{"field": taggedFunctionForTest("!template 'deferred-value'")}}
+	}
+	tests := []struct {
+		name    string
+		section string
+		mutate  func(opts *ComponentProcessorOptions, res *ComponentProcessorResult)
+	}{
+		{"auth", cfg.AuthSectionName, func(o *ComponentProcessorOptions, r *ComponentProcessorResult) {
+			o.GlobalAuth = deferredChild()
+			r.ComponentOverridesAuth = map[string]any{"nested": "concrete-scalar"}
+		}},
+		{"providers", cfg.ProvidersSectionName, func(o *ComponentProcessorOptions, r *ComponentProcessorResult) {
+			o.TerraformProviders = deferredChild()
+			r.ComponentOverridesProviders = map[string]any{"nested": "concrete-scalar"}
+		}},
+		{"required_providers", cfg.RequiredProvidersSectionName, func(o *ComponentProcessorOptions, r *ComponentProcessorResult) {
+			o.TerraformRequiredProviders = deferredChild()
+			r.ComponentOverridesRequiredProviders = map[string]any{"nested": "concrete-scalar"}
+		}},
+		{"hooks", cfg.HooksSectionName, func(o *ComponentProcessorOptions, r *ComponentProcessorResult) {
+			o.GlobalAndTerraformHooks = deferredChild()
+			r.ComponentOverridesHooks = map[string]any{"nested": "concrete-scalar"}
+		}},
+		{"generate", cfg.GenerateSectionName, func(o *ComponentProcessorOptions, r *ComponentProcessorResult) {
+			o.GlobalAndTerraformGenerate = deferredChild()
+			r.ComponentOverridesGenerate = map[string]any{"nested": "concrete-scalar"}
+		}},
+		{"test", cfg.TestSectionName, func(_ *ComponentProcessorOptions, r *ComponentProcessorResult) {
+			r.BaseComponentTest = deferredChild()
+			r.ComponentTest = map[string]any{"nested": "concrete-scalar"}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			atmosCfg := &schema.AtmosConfiguration{}
+			opts := ComponentProcessorOptions{ComponentType: cfg.TerraformComponentType, Component: "vpc", AtmosConfig: atmosCfg}
+			res := minimalComponentResult()
+			tt.mutate(&opts, res)
+
+			comp, _, err := mergeComponentConfigurations(atmosCfg, &opts, res)
+
+			require.NoError(t, err)
+			section, ok := comp[tt.section].(map[string]any)
+			require.True(t, ok, tt.section)
+			assert.Equal(t, "concrete-scalar", section["nested"])
+		})
+	}
+
+	t.Run("auth layers", func(t *testing.T) {
+		merged, _, err := processAuthConfig(&schema.AtmosConfiguration{}, deferredChild(), []map[string]any{{"nested": "concrete-scalar"}})
+		require.NoError(t, err)
+		assert.Equal(t, "concrete-scalar", merged["nested"])
+	})
 }
 
 // TestMergeComponentConfigurations_NonTerraformAuthKeepsInheritedFunction verifies that a YAML
