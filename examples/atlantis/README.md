@@ -90,6 +90,9 @@ atmos lab validate
 The lab creates a disposable Gitea repository, author, reviewer and bot. Only gitea/author/hello
 may run custom workflows. The server receives signed pull request and issue comment events.
 The seed is a fresh Git root with both generated projects and local backends under /state.
+A project-specific Docker volume keeps state private to the non-root Atlantis UID (mode 0700).
+The lab initializes ownership before registering the webhook and reads state through Atlantis.
+Run `atmos lab test-permissions` while the lab is up to check access with two Linux UIDs.
 Validation changes only the demo greeting. Inspect the planned output, revision and SHA-256 digest.
 If the change is correct, substitute the printed full SHA below.
 
@@ -103,6 +106,8 @@ Approval checks the checkout, changed files and saved plan again, submits a Gite
 commit and comments `atlantis apply -p demo-hello`. Expect `Reviewed locally (demo)` in demo state
 and no QA state. State survives checkout changes until teardown. Always run `atmos lab down`
 after failures too. It removes this run’s containers, network, credentials, seed and state.
+Startup and teardown share a lock. A queued teardown skips a replacement project. Run
+`atmos lab test-lifecycle` to exercise that interleaving without Docker.
 Keep the ignored ../../.context/atlantis-lab directory private. Never publish container inspection output.
 
 To try another configuration, change stack settings, run `atmos atlantis generate repo-config`,

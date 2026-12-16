@@ -1,4 +1,5 @@
 load("gitea.star", "account", "compose", "repo", "request", "root", "run", "seed", "stack")
+load("lifecycle.star", "current", "start", "stop")
 
 recording = "../../.context/atlantis-recording/"
 
@@ -42,11 +43,13 @@ def encode(value):
 def up():
     if not fs.exists(root + "atmos"):
         fail("Run atmos lab setup")
+    start(root, _up)
+
+def _up():
     project = "hello" + run(["openssl", "rand", "-hex", "8"])
     if any(resources(project).values()):
         fail("Docker project already exists")
     fs.write_file(root + "project", project)
-    fs.mkdir(root + "state")
     compose(["up", "-d", "--pull", "never", "gitea"])
     compose(["exec", "-T", "gitea", "curl", "-q", "-fsS", "--retry", "20", "--retry-connrefused", "--retry-delay", "1", "http://gitea:3000/api/v1/version"])
     for user in ["author", "reviewer", "robot"]:
@@ -65,6 +68,15 @@ def up():
     request(repo + "/contents", "author", {"files":files, "message":"Seed both stacks"})
     secret = run(["openssl", "rand", "-hex", "32"])
     compose(["up", "-d", "--pull", "never", "atlantis"], env = {"HOOK_SECRET":secret, "BOT_TOKEN":fs.read_file(root + "robot")})
+    # Initialize the private volume before registering the webhook. Only
+    # these two filesystem operations need root, never the Atlantis server.
+    uid = server(["id", "-u"])
+    if uid == "0":
+        fail("Atlantis must run as a non-root user")
+    for command in [["chmod", "0700"], ["chown", uid]]:
+        compose(["exec", "-T", "--user", "0", "atlantis"] + command + ["/state"])
+    if server(["stat", "-c", "%u:%a", "/state"]) != uid + ":700":
+        fail("Expected private state owned by Atlantis")
     compose(["exec", "-T", "gitea", "curl", "-q", "-fsS", "--retry", "15", "--retry-connrefused", "--retry-delay", "1", "http://atlantis:4141/healthz"])
     request(repo + "/hooks", "author", {"type":"gitea", "active":True, "events":["pull_request","issue_comment"], "config":{"url":"http://atlantis:4141/events", "content_type":"json", "secret":secret}})
     services = sorted(compose(["ps", "--services", "--status", "running"]).splitlines())
@@ -83,16 +95,15 @@ def logs():
                 print(message)
 
 def down():
-    if fs.exists(root + "project"):
-        compose(["down", "-v"])
-        remaining = resources(fs.read_file(root + "project"))
-        for kind, ids in remaining.items():
-            if ids:
-                fail("Lab " + kind + " remains after teardown")
-        for path in ["seed","state","author","reviewer","robot","revision","digest","project"]:
-            if fs.exists(root + path):
-                fs.remove(root + path, recursive = True)
-        report("down", ["Remaining lab resources: " + ", ".join(["{} {}s".format(len(ids), kind) for kind, ids in remaining.items()])])
+    stop(root, current(root), _destroy)
+
+def _destroy(project):
+    compose(["down", "-v"])
+    remaining = resources(project)
+    for kind, ids in remaining.items():
+        if ids:
+            fail("Lab " + kind + " remains after teardown")
+    report("down", ["Remaining lab resources: " + ", ".join(["{} {}s".format(len(ids), kind) for kind, ids in remaining.items()])])
 
 def validate():
     source = request(repo + "/contents/" + stack, "author")
@@ -141,8 +152,8 @@ def approve(revision):
         fail("Review does not match PR head")
     comment = request(repo + "/issues/1/comments", "reviewer", {"body":"atlantis apply -p demo-hello"})
     applied = feedback("Ran Apply")
-    state = json.decode(fs.read_file(root + "state/demo-hello.tfstate"))
-    if state["outputs"]["message"]["value"] != "Reviewed locally (demo)" or fs.exists(root + "state/qa-hello.tfstate"):
+    state = json.decode(server(["cat", "/state/demo-hello.tfstate"]))
+    if state["outputs"]["message"]["value"] != "Reviewed locally (demo)" or server(["ls", "-A", "/state"]) != "demo-hello.tfstate":
         fail("Unexpected Terraform state")
     if plan_digest() != fs.read_file(root + "digest"):
         fail("Plan changed during apply")

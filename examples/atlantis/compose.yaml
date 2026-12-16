@@ -40,8 +40,10 @@ services:
     volumes:
       - ../../.context/atlantis-lab/atmos:/usr/local/bin/atmos:ro
       - ./repos.yaml:/repos.yaml:ro
-      - ../../.context/atlantis-lab/state:/state
+      - state:/state
     ports: ["127.0.0.1::4141"]
+volumes:
+  state: {}
 networks:
   default:
     internal: true

@@ -21,6 +21,16 @@ commands:
   - name: lab
     description: Local Atlantis and Gitea
     commands:
+      - name: test-lifecycle
+        description: Exercise overlapping teardowns without Docker
+        steps:
+          - type: script
+            source: scripts/lifecycle-test.star
+      - name: test-permissions
+        description: Verify Linux state isolation in the running lab
+        steps:
+          - type: script
+            source: scripts/permissions-test.star
       - name: setup
         description: Atlantis lab setup
         steps:
