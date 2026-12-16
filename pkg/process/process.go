@@ -151,30 +151,37 @@ func (r DefaultRunner) run(ctx context.Context, spec TaskSpec, wait func(*exec.C
 	result.ShutdownForwarded = group.shutdownForwarded.Load()
 	leaveGracefulStop()
 	group.finished()
+	recordStreamErrors(&result, inputErrors, outputErrors)
+	outcomeCtx, err := reconcileWaitOutcome(ctx, executionCtx, cmd, &result, err)
+	recordWaitOutcome(outcomeCtx, cmd, &result, err, !spec.SkipMetrics)
+	return result
+}
+
+// recordStreamErrors collects I/O failures after the child and its stream copies finish.
+func recordStreamErrors(result *Result, inputErrors, outputErrors *streamErrors) {
 	if inputErrors != nil {
 		result.InputErr = inputErrors.err()
 	}
 	if outputErrors != nil {
 		result.OutputErr = outputErrors.err()
 	}
+}
+
+// reconcileWaitOutcome preserves independent stream failures and a handled shutdown's exit status.
+func reconcileWaitOutcome(ctx, executionCtx context.Context, cmd *exec.Cmd, result *Result, err error) (context.Context, error) {
 	// CommandContext may report cancellation after a signal handler exits zero.
 	// Report independent I/O failures even when Wait preferred cancellation.
-	outcomeCtx := ctx
 	if result.ShutdownForwarded &&
 		errors.Is(err, executionCtx.Err()) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
-		err = errors.Join(result.InputErr, result.OutputErr)
-		outcomeCtx = context.WithoutCancel(ctx)
 		result.Canceled = ctx.Err() != nil
-	} else {
-		if result.InputErr != nil && !errors.Is(err, result.InputErr) {
-			err = errors.Join(err, result.InputErr)
-		}
-		if result.OutputErr != nil && !errors.Is(err, result.OutputErr) {
-			err = errors.Join(err, result.OutputErr)
+		return context.WithoutCancel(ctx), errors.Join(result.InputErr, result.OutputErr)
+	}
+	for _, streamErr := range []error{result.InputErr, result.OutputErr} {
+		if streamErr != nil && !errors.Is(err, streamErr) {
+			err = errors.Join(err, streamErr)
 		}
 	}
-	recordWaitOutcome(outcomeCtx, cmd, &result, err, !spec.SkipMetrics)
-	return result
+	return ctx, err
 }
 
 // buildCommand prepares the exec.Cmd for spec under the execution context.

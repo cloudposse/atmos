@@ -46,11 +46,11 @@ func prepareGitLabAuthExec(execCtx *authExecContext, config *schema.AtmosConfigu
 
 	basePath, err := filepath.Abs(os.TempDir())
 	if err != nil {
-		return fmt.Errorf("failed to resolve GitLab OIDC credential directory: %w", err)
+		return fmt.Errorf("%w: GitLab OIDC credential directory: %w", errUtils.ErrPathResolution, err)
 	}
 	execCtx.credentialDir, err = os.MkdirTemp(basePath, "atmos-auth-exec-")
 	if err != nil {
-		return fmt.Errorf("failed to create GitLab OIDC credential directory: %w", err)
+		return fmt.Errorf("%w: GitLab OIDC credential directory: %w", errUtils.ErrCreateTempDir, err)
 	}
 	execCtx.authManager, err = auth.NewDefaultManagerWithOptions(&config.Auth, config.CliConfigPath,
 		auth.WithCredentialFilesBasePath(execCtx.credentialDir))
@@ -72,7 +72,7 @@ func cleanupGitLabAuthExec(execCtx *authExecContext) error {
 		return nil
 	}
 	if err := os.RemoveAll(execCtx.credentialDir); err != nil {
-		return fmt.Errorf("failed to clean up GitLab OIDC credential directory: %w", err)
+		return fmt.Errorf("%w: GitLab OIDC credential directory: %w", errUtils.ErrRemoveDirectory, err)
 	}
 	return nil
 }

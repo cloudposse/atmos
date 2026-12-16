@@ -144,10 +144,13 @@ func TestRun_OwnedTerminalShutdown(t *testing.T) {
 			killAtCleanup(t, dir, "child")
 			binary, err := os.Executable()
 			require.NoError(t, err)
+			stdin, err := os.CreateTemp(dir, "stdin-")
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, stdin.Close()) })
 			done := runAsync(ctx, &TaskSpec{
 				Command: binary, Args: []string{"-test.run=^TestOwnedShutdownHelper$"},
 				Env:     append(os.Environ(), shutdownHelperDirEnv+"="+dir),
-				Streams: Streams{Stdin: os.Stdin}, ForwardSignals: true,
+				Streams: Streams{Stdin: stdin}, ForwardSignals: true,
 			})
 			pid := waitForPID(t, dir, "child")
 			// A terminal-like stdin without a shared foreground terminal group

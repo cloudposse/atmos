@@ -67,13 +67,17 @@ func TestCleanupGitLabAuthExecReportsFailure(t *testing.T) {
 	invalidPath := file + "\x00"
 	err := cleanupGitLabAuthExec(&authExecContext{credentialDir: invalidPath})
 
-	require.ErrorContains(t, err, "failed to clean up GitLab OIDC credential directory")
+	require.ErrorIs(t, err, errUtils.ErrRemoveDirectory)
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
+	assert.Equal(t, invalidPath, pathErr.Path)
 	assert.FileExists(t, file)
 
 	resultErr := errUtils.ErrAuthenticationFailed
 	cleanupFailedGitLabAuthExec(&authExecContext{credentialDir: invalidPath}, &resultErr)
 	assert.ErrorIs(t, resultErr, errUtils.ErrAuthenticationFailed, "cleanup failure must preserve the original setup error")
-	assert.ErrorContains(t, resultErr, "failed to clean up GitLab OIDC credential directory")
+	assert.ErrorIs(t, resultErr, errUtils.ErrRemoveDirectory)
+	assert.ErrorAs(t, resultErr, &pathErr)
 }
 
 func TestCleanupFailedGitLabAuthExecAfterShutdown(t *testing.T) {
@@ -91,7 +95,7 @@ func TestCleanupFailedGitLabAuthExecAfterShutdown(t *testing.T) {
 
 	assert.Equal(t, 143, errUtils.GetExitCode(resultErr))
 	assert.ErrorIs(t, resultErr, errUtils.ErrAuthenticationFailed)
-	assert.ErrorContains(t, resultErr, "failed to clean up GitLab OIDC credential directory")
+	assert.ErrorIs(t, resultErr, errUtils.ErrRemoveDirectory)
 	assert.True(t, released, "cleanup failure must still release signal ownership")
 	assert.Equal(t, syscall.SIGTERM, signals.CancellationSignal(ctx), "release must preserve the recorded shutdown cause")
 }
@@ -120,7 +124,7 @@ func TestCleanupFailedGitLabAuthExecSignalDuringCleanup(t *testing.T) {
 			assert.ErrorIs(t, resultErr, errUtils.ErrAuthenticationFailed)
 			assert.Equal(t, syscall.SIGTERM, signals.CancellationSignal(ctx))
 			if failCleanup {
-				assert.ErrorContains(t, resultErr, "failed to clean up GitLab OIDC credential directory")
+				assert.ErrorIs(t, resultErr, errUtils.ErrRemoveDirectory)
 			} else {
 				assert.NoDirExists(t, directory)
 			}
@@ -168,7 +172,8 @@ func TestPrepareGitLabAuthExecSetupErrors(t *testing.T) {
 			if lookupFailure {
 				assert.ErrorIs(t, err, lookupErr)
 			} else {
-				assert.ErrorContains(t, err, "failed to create GitLab OIDC credential directory")
+				assert.ErrorIs(t, err, errUtils.ErrCreateTempDir)
+				assert.ErrorIs(t, err, os.ErrNotExist)
 			}
 		})
 	}
