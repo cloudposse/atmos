@@ -26,7 +26,7 @@ from all available workflow files. If multiple files contain a workflow with the
 name, an interactive selector will prompt you to choose which one to run.`,
 
 	Args:               cobra.MaximumNArgs(1), // Allow optional workflow name.
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Handle "atmos workflow help" - show help and return.
 		// Note: Cobra already handles -h/--help flags before RunE executes.

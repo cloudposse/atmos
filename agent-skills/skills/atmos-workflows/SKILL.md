@@ -60,7 +60,7 @@ Use native step types when they express the intent directly:
 | Run Atmos | `type: atmos` |
 | Shell/process execution | `shell` or `exec` |
 | Concurrent execution | `parallel`, `matrix` |
-| Background services and waits | `background: true`, `wait`, `wait-all` |
+| Background services, port-forwards, and waits | `background: true` (container or shell, with `ready:` for shell), `wait`, `wait-all`, `cancel` |
 | Preconditions | `require` / `assert` |
 | Retry transient failures | `retry` |
 | Containers and emulators | `container`, `emulator` |

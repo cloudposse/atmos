@@ -27,7 +27,7 @@ var authUserConfigureCmd = &cobra.Command{
 	Use:                "configure",
 	Short:              "Configure static AWS user credentials (stored securely in keyring)",
 	Long:               `Configure static AWS user credentials (stored securely in keyring)`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE:               executeAuthUserConfigureCommand,
 }
 

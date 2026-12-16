@@ -134,7 +134,7 @@ A `secret: true` store:
 Some backends are secret managers by nature (1Password, the OS keychain, GitHub Actions) and default to `secret: true` even when you omit it. For declaring, provisioning, and reading secrets, see [Secrets Configuration](/cli/configuration/secrets).
 
 :::caution Only backends that encrypt at rest can be secret stores
-`secret: true` is rejected at startup for backends that store values in plaintext — currently **Redis** (an in-memory cache) and **Artifactory** (an artifact repository). Marking one of these sensitive would give a false sense of security, so Atmos fails fast with a clear error rather than writing secrets in the clear. Use an encrypted backend instead: AWS SSM (`SecureString`), AWS Secrets Manager, Azure Key Vault, Google Secret Manager, HashiCorp Vault, 1Password, the OS keychain, or GitHub Actions.
+`secret: true` is rejected for backends that store values in plaintext - currently **Redis** (an in-memory cache) and **Artifactory** (an artifact repository). Marking one of these sensitive would give a false sense of security, so Atmos never constructs such a store: it logs a warning naming the store and skips it, rather than writing secrets in the clear. Other stores keep working, and any `!secret`, `!store`, or `atmos secret` reference to the skipped store fails at the point of use because the store is not registered. Use an encrypted backend instead: AWS SSM (`SecureString`), AWS Secrets Manager, Azure Key Vault, Google Secret Manager, HashiCorp Vault, 1Password, the OS keychain, or GitHub Actions.
 :::
 
 ## Store Type Configuration
@@ -180,6 +180,8 @@ stores:
       # (`endpoint_url` is an accepted alias; `endpoint` wins if both are set)
       endpoint: http://localhost:4566
       # Optional: assume role for cross-account access
+      # (reads, listing, and existence checks assume read_role_arn;
+      # writes and deletes assume write_role_arn)
       read_role_arn: arn:aws:iam::123456789012:role/SecretsReader
       write_role_arn: arn:aws:iam::123456789012:role/SecretsWriter
 ```

@@ -515,12 +515,14 @@ func handleExistingVendorTarget(targetDir string, vendorOpts vendorSourceOptions
 	return nil
 }
 
-// resolveSourceURI resolves the source URI with version if specified.
+// resolveSourceURI resolves the source URI with version if specified. The version is appended as
+// a Git ref only for Git sources; for any other source (S3, GCS, HTTP downloads, OCI, local paths)
+// the version must already be part of the URI, so the URI is returned unchanged.
 func resolveSourceURI(sourceSpec *schema.VendorComponentSource) string {
 	uri := sourceSpec.Uri
 
-	// If version is specified separately, append it to the URI.
-	if sourceSpec.Version != "" && !strings.Contains(uri, "?ref=") && !strings.Contains(uri, "&ref=") {
+	// If version is specified separately, append it to the URI as the Git ref.
+	if sourceSpec.Version != "" && usesGitRef(uri) && !strings.Contains(uri, "?ref=") && !strings.Contains(uri, "&ref=") {
 		if strings.Contains(uri, "?") {
 			uri = uri + "&ref=" + sourceSpec.Version
 		} else {

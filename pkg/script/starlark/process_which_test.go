@@ -46,8 +46,33 @@ func TestExecWhichValidation(t *testing.T) {
 	t.Parallel()
 	_, err := runWhich(t, `exec.which("")`, nil)
 	require.ErrorIs(t, err, errUtils.ErrStarlarkInvalidArgument)
-	for _, source := range []string{`exec.which()`, `exec.which(1)`, `exec.which("a", "b")`} {
+	for _, source := range []string{`exec.which()`, `exec.which(1)`, `exec.which("a", "b", "c")`, `exec.which("a", path=1)`} {
 		_, err := runWhich(t, source, nil)
 		require.ErrorIs(t, err, errUtils.ErrStarlark, source)
 	}
+}
+
+func TestExecWhichSearchesAnExplicitPath(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	name := filepath.ToSlash(filepath.Base(exe))
+	// The script's own PATH lacks the test binary; the explicit path list supplies it.
+	env := []string{"PATH=" + t.TempDir(), "PATHEXT=" + os.Getenv("PATHEXT")}
+	list := filepath.ToSlash(t.TempDir() + string(os.PathListSeparator) + filepath.Dir(exe))
+
+	result, err := runWhich(t, `output = exec.which("`+name+`", path = "`+list+`")`, env)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Clean(exe), filepath.Clean(result.Value))
+
+	// An explicit path replaces the script's PATH instead of extending it.
+	result, err = runWhich(t, `output = exec.which("`+name+`", path = "`+filepath.ToSlash(t.TempDir())+`") == None`,
+		[]string{"PATH=" + filepath.Dir(exe), "PATHEXT=" + os.Getenv("PATHEXT")})
+	require.NoError(t, err)
+	assert.Equal(t, "true", result.Value)
+
+	// path=None keeps the script's own PATH.
+	result, err = runWhich(t, `output = exec.which("`+name+`", path = None)`, []string{"PATH=" + filepath.Dir(exe), "PATHEXT=" + os.Getenv("PATHEXT")})
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Clean(exe), filepath.Clean(result.Value))
 }

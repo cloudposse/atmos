@@ -105,7 +105,9 @@ type ExecuteDescribeComponentParams struct {
 	Skip                 []string
 	AuthManager          auth.AuthManager
 	AuthDisabled         bool
-	ErrorOptions         DescribeStacksErrorOptions
+	// StaticTemplatesOnly renders Go templates without template functions that read live data.
+	StaticTemplatesOnly bool
+	ErrorOptions        DescribeStacksErrorOptions
 	// CommandPath names the CLI command that needs the component, such as
 	// ["secret", "shell"], for component admission. Empty means `describe component`.
 	CommandPath []string

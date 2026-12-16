@@ -98,6 +98,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
 	"github.com/cloudposse/atmos/pkg/flags/osargs"
+	"github.com/cloudposse/atmos/pkg/flags/preprocess"
 	atmosGit "github.com/cloudposse/atmos/pkg/git"
 	// Import hook format handlers to register them with the hooks package.
 	_ "github.com/cloudposse/atmos/pkg/hooks/sarif"
@@ -1766,6 +1767,8 @@ func Execute() error {
 	// Dispatch before configuration, project init, authentication, or tool installation.
 	// Flag arity comes from the registered root flags, so any root flag may precede the command.
 	if index, ok := doctorcmd.InvocationIndex(os.Args[1:], RootCmd.PersistentFlags()); ok {
+		// Rewrite `--help=<topic>` before Cobra parses the boolean help flag, as for every other command.
+		preprocessHelpTopicArgs()
 		// Other commands get this folding in preprocessArgs, which runs after configuration
 		// loading; without it Cobra reads the value of "--no-color false doctor" as a command.
 		if args := preprocessDoctorArgs(os.Args[1:], index); !slicesEqual(args, os.Args[1:]) {
@@ -1776,6 +1779,8 @@ func Execute() error {
 	}
 	// Policy authoring commands deliberately do not load or execute project configuration.
 	if policycmd.IsInspection(RootCmd, os.Args[1:]) {
+		// Rewrite `--help=<topic>` before Cobra parses the boolean help flag, as for every other command.
+		preprocessHelpTopicArgs()
 		RootCmd.SilenceErrors = true
 		RootCmd.SilenceUsage = true
 		_, err := RootCmd.ExecuteC()
@@ -2141,12 +2146,7 @@ func preprocessDoctorArgs(args []string, doctorIndex int) []string {
 
 // isRootCommandToken reports whether token names a command registered on the root command, or one of its aliases.
 func isRootCommandToken(token string) bool {
-	for _, c := range RootCmd.Commands() {
-		if c.Name() == token || slices.Contains(c.Aliases, token) {
-			return true
-		}
-	}
-	return false
+	return findRootCommand(token) != nil
 }
 
 // preprocessNoOptDefValFlags rewrites space-separated NoOptDefVal flags to equals syntax.
@@ -2157,7 +2157,40 @@ func isRootCommandToken(token string) bool {
 // This function rewrites: --identity value → --identity=value
 // So that Cobra properly assigns "value" to the identity flag.
 func preprocessNoOptDefValFlags(args []string) []string {
-	return flags.GlobalFlagsRegistry().ValuePreprocessor(isRootCommandToken).Run(args)
+	return flags.GlobalFlagsRegistry().ValuePreprocessor(isRootCommandToken,
+		preprocess.WithCommandValueMatcher(rootCommandNameIsFlagValue)).Run(args)
+}
+
+// rootCommandNameIsFlagValue reports whether candidate, a root command name that follows a
+// leading optional-value flag, is that flag's value rather than the command. That is the case
+// when next names another root command that candidate cannot take: candidate is a command group
+// that does not run on its own and has no subcommand named next. For example, in
+// "--profile ci terraform plan" the profile is named "ci", because "atmos ci terraform" is not a
+// command. Commands that run with arguments (such as help) keep the command reading.
+func rootCommandNameIsFlagValue(candidate, next string) bool {
+	if !isRootCommandToken(next) {
+		return false
+	}
+	group := findRootCommand(candidate)
+	if group == nil || group.Runnable() || !group.HasSubCommands() {
+		return false
+	}
+	for _, sub := range group.Commands() {
+		if sub.Name() == next || slices.Contains(sub.Aliases, next) {
+			return false
+		}
+	}
+	return true
+}
+
+// findRootCommand returns the root command named token (or with token as an alias), or nil.
+func findRootCommand(token string) *cobra.Command {
+	for _, c := range RootCmd.Commands() {
+		if c.Name() == token || slices.Contains(c.Aliases, token) {
+			return c
+		}
+	}
+	return nil
 }
 
 // preprocessCommandBoolFlags rewrites "--flag true|false" to "--flag=true|false" for the

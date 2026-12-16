@@ -38,7 +38,7 @@ var terraformCmd = &cobra.Command{
 	Long:    `This command allows you to execute Terraform commands, such as plan, apply, and destroy, using Atmos stack configurations for consistent infrastructure management.`,
 	// FParseErrWhitelist allows unknown flags to pass through to Terraform/OpenTofu.
 	// Unlike DisableFlagParsing, this still allows Cobra to parse known Atmos flags.
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	// RunE handles the case when terraform is called without a subcommand.
 	// This allows global compat flags like -help and -version to be passed through
 	// to the underlying terraform/tofu command.

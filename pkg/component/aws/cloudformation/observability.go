@@ -352,10 +352,11 @@ func refreshFollowedStacks(ctx context.Context, client CloudFormationClient, roo
 
 // renderEventChart groups events by stack and logical resource ID and prints each
 // resource's status transitions on one line — a compact per-resource timeline
-// rather than a flat chronological event stream. Rows are labeled with the stack
-// name and logical ID; a stack ARN appears only when two different stacks share a
-// name (for example a deleted and re-created stack), where the name alone would
-// merge their rows.
+// rather than a flat chronological event stream. When the events span more than
+// one stack (nested stacks), rows are labeled with the stack name and logical ID;
+// a single stack's rows carry the logical ID alone. A stack ARN appears only when
+// two different stacks share a name (for example a deleted and re-created stack),
+// where the name alone would merge their rows.
 func renderEventChart(events []cfntypes.StackEvent) {
 	type resourceKey struct {
 		stackID   string
@@ -381,9 +382,10 @@ func renderEventChart(events []cfntypes.StackEvent) {
 	for i := range events {
 		names[stringValue(events[i].StackId)] = chartStackName(&events[i])
 	}
+	multipleStacks := len(names) > 1
 	for _, key := range order {
 		label := key.logicalID
-		if key.stackID != "" {
+		if multipleStacks && key.stackID != "" {
 			stack := names[key.stackID]
 			if len(stackIDsByName[stack]) > 1 {
 				stack = key.stackID

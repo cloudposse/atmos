@@ -1,7 +1,8 @@
 Generate compliance posture reports against specific frameworks.
 
-Retrieves compliance status from AWS Security Hub enabled standards, maps failing controls to
-Atmos components, and generates reports with remediation guidance.
+Retrieves compliance status from AWS Security Hub enabled standards and generates reports
+listing the failing controls with remediation guidance. The --stack flag labels the report;
+it does not filter the Security Hub results.
 
 ## Examples
 

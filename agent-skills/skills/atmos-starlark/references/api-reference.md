@@ -43,28 +43,8 @@ more depth. If a name is not listed here, check that page before concluding it d
 
 ## Processes
 
-- `exec.run(argv, working_directory=, env={...}, output="stream", check=True, timeout="", retry=None, stdin=None)`: argv-based
-  child process; returns a result with `.stdout`, `.stderr`, `.exit_code`, and `.data` (stdout
-  decoded as JSON on first access; reading it on non-JSON stdout fails). `timeout="30s"` bounds the
-  whole call, and `retry={"max_attempts": 3, "initial_delay": "1s", "conditions": [regex, ...]}`
-  retries ordinary nonzero exits (`conditions` match the failed attempt's output). It raises on
-  failure by default, with the last stderr lines in the error. Use `check=False` to assert
-  an expected nonzero exit. Start failures (command not found, bad directory), cancellation,
-  signals, and transport errors always raise. `output="stream"` (default) shows output live
-  and also captures it; `output="capture"` captures without showing; `output="viewport"` shows live output in a bounded
-  viewport (streams without a TTY or in parallel tasks). A `check=True` failure that reaches the top exits Atmos with
-  the child's exit code. It inherits the
-  effective execution environment without changing the global working directory or
-  environment. Relative `working_directory` resolves against the current script directory, including `os.chdir` changes.
-  `stdin` accepts a string or `None`: exact bytes, no added newline, replayed fully for each retry;
-  absent/`None` gives EOF. Input is not included in command diagnostics.
-- `exec.which(name)`: absolute path of the executable `exec.run` would start for `name`, or `None`.
-  Searches the same `PATH` as `exec.run` (including `dependencies.tools` directories); a name with a
-  path separator resolves relative to the working directory. Use it for prerequisite checks instead of
-  running a tool just to see whether it exists.
-- `component.exec(argv, working_directory=, env={...}, output=, check=, timeout="", retry=None, stdin=None)`: same, but runs in the
-  component's physical directory and uses the component env (then command, step, `os.setenv`, and per-call
-  overrides). `os.chdir` does not change its default directory. Use the handle rather than inferring a path from a logical name.
+`exec.run`, background process handles (`background=True`, `ready=`), `exec.pipeline`, `exec.which`,
+and `component.exec`: arguments, results, and failure rules are in [Processes](processes.md).
 
 ## Atmos commands
 
@@ -209,6 +189,21 @@ and dependencies.
   Paths resolve like `fs.read_file`; parent directories must exist. Default creation fails if the destination
   exists. Explicit overwrite atomically replaces contents and preserves existing permissions, rejecting symlink and nonregular destinations. Mode applies to new files,
   subject to operating system permission rules and umask.
+- `fs.mkdir(path, parents=False, mode=0o700)`: create a directory (the mode applies on Linux and macOS; on Windows access follows the parent directory's ACL). `parents=True` creates missing parents and
+  succeeds when the directory exists (`mkdir -p`); never shell out to `mkdir`.
+- `fs.mkdtemp(prefix="atmos-", dir="")`: create a uniquely named directory and return its absolute path. It is owner-only (`0o700`) on Linux and macOS; on Windows access follows the parent directory's ACL.
+- `fs.remove(path, recursive=False)`: delete a file, symlink, or empty directory; `recursive=True` deletes a tree
+  and succeeds when the path is missing (`rm -rf`). Empty paths and filesystem roots are rejected.
+- `fs.digest(path, algorithm="sha256")`: streams the file through `md5`, `sha1`, `sha256`, or `sha512` and returns
+  lowercase hex. Paths resolve like `fs.read_file`. Prefer it over
+  `digest.sha256(fs.read_file(path))` for large files.
+- `fs.lock(paths, function, args=None, kwargs=None, wait=False, timeout="")`: holds an exclusive advisory lock on
+  one lock file or a list of them (created `0o600` when missing; parent must exist) while `function` runs, and
+  returns its value. Locks are acquired in sorted canonical order, so scripts locking the same set never
+  deadlock, and a partial acquisition is released on failure. `wait=False` fails at once when another holder has
+  a lock; `wait=True` blocks, bounded by `timeout` (which requires `wait=True`). `function` has its own `defer`
+  stack, which runs while the locks are still held. Locks coordinate processes on one host and are
+  advisory: other programs must lock the same file too.
 - `yaml.decode(content)`: one YAML data document as dictionaries, lists, and scalars;
   empty input returns `None`. Mapping keys must be strings. Duplicate keys, multiple
   documents, non-finite numbers, and recursive aliases fail. Tags do not execute

@@ -21,7 +21,7 @@ var helmfileApplyCmd = &cobra.Command{
 	Aliases:            []string{"deploy"},
 	Short:              helmfileApplyShort,
 	Long:               helmfileApplyLong,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return helmfileRun(cmd, "apply", args)
 	},

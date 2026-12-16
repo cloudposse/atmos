@@ -1637,7 +1637,7 @@ type CIChecksStatusesConfig struct {
 // see `ci.CommentsEnabled`.
 type CICommentsConfig struct {
 	Enabled  *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
-	Behavior string `yaml:"behavior,omitempty" json:"behavior,omitempty" mapstructure:"behavior"` // create, update, upsert
+	Behavior string `yaml:"behavior,omitempty" json:"behavior,omitempty" mapstructure:"behavior" jsonschema:"enum=,enum=create,enum=update,enum=upsert"` // create, update, upsert
 }
 
 // CITemplatesConfig configures CI summary templates per component type.
@@ -2346,6 +2346,10 @@ type ConfigAndStacksInfo struct {
 	// UseMocks resolves Terraform state/output YAML functions from the referenced
 	// component's literal `mocks` map instead of remote Terraform state.
 	UseMocks bool
+	// StaticTemplatesOnly renders Go templates from the stack configuration alone: template
+	// functions that read live data (atmos.Component, atmos.Store, atmos.GomplateDatasource,
+	// atmos.Resolve) fail instead of calling out, so a dry run makes no network calls.
+	StaticTemplatesOnly bool
 	// MocksMode overrides components.terraform.mocks.mode from atmos.yaml (fallback, always)
 	// for this run; set by `--use-mocks=fallback|always`.
 	MocksMode  string

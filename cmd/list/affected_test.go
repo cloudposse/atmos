@@ -591,6 +591,21 @@ func TestAffectedFlagDefaults(t *testing.T) {
 		assert.Equal(t, "", flag.DefValue)
 	})
 
+	t.Run("format help lists only supported formats", func(t *testing.T) {
+		flag := affectedCmd.Flags().Lookup("format")
+		require.NotNil(t, flag)
+		assert.Equal(t, "Output format: table, json, yaml, csv, tsv", flag.Usage)
+		assert.NotContains(t, flag.Usage, "tree")
+		assert.NotContains(t, flag.Usage, "matrix")
+	})
+
+	t.Run("format completion offers only supported formats", func(t *testing.T) {
+		completionFunc, ok := affectedCmd.GetFlagCompletionFunc("format")
+		require.True(t, ok)
+		values, _ := completionFunc(affectedCmd, nil, "")
+		assert.Equal(t, []string{"table", "json", "yaml", "csv", "tsv"}, values)
+	})
+
 	t.Run("delimiter default is empty", func(t *testing.T) {
 		flag := affectedCmd.Flags().Lookup("delimiter")
 		require.NotNil(t, flag)

@@ -9,6 +9,7 @@ import (
 	"github.com/Masterminds/sprig/v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/templatefuncs"
 )
@@ -227,6 +228,9 @@ func validateSelectorString(field, value, leftDelim, rightDelim string) error {
 // value is an unprocessed custom-tagged scalar whose function requires
 // authentication or execution, or "" when the value is allowed.
 func forbiddenSelectorFunction(value string) string {
+	if fn := forbiddenTransportedFunction(value); fn != "" {
+		return fn
+	}
 	trimmed := strings.TrimSpace(value)
 	if !strings.HasPrefix(trimmed, yamlFunctionMarker) {
 		return ""
@@ -237,6 +241,28 @@ func forbiddenSelectorFunction(value string) string {
 	}
 	if _, forbidden := forbiddenSelectorFunctions[fields[0]]; forbidden {
 		return fields[0]
+	}
+	return ""
+}
+
+// forbiddenTransportedFunction returns the forbidden YAML function a loader-transported
+// value holds, or "". On editions with explicit YAML tags, an unevaluated function
+// reaches the selector check in the loader's internal form rather than as the
+// "!tag argument" text, including when a template interpolated it into a larger
+// string, so the plain-text check alone would let it through to evaluation.
+func forbiddenTransportedFunction(value string) string {
+	if !yamlsource.Contains(value) {
+		return ""
+	}
+	names := make([]string, 0, len(forbiddenSelectorFunctions))
+	for name := range forbiddenSelectorFunctions {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if yamlsource.ContainsTag(value, name) {
+			return name
+		}
 	}
 	return ""
 }

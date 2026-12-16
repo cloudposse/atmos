@@ -63,10 +63,13 @@ func deepMergeNative(dst, src map[string]any, appendSlice, sliceDeepCopy bool) e
 		return errUtils.ErrMergeNilDst
 	}
 	if source, ok := src[deferredMapDefault]; ok {
-		// An unseen include could replace even a nested inherited mapping.
-		// The ordinary merge below then applies the known later assignments.
+		// Only unassigned keys can still come from the include. Known later
+		// assignments participate in the ordinary merge, including recursion
+		// into inherited maps.
 		for key := range dst {
-			dst[key] = source
+			if _, assigned := src[key]; !assigned {
+				dst[key] = source
+			}
 		}
 	}
 	for k, srcVal := range src {

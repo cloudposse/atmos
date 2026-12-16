@@ -81,6 +81,7 @@ const (
 	affectedReasonStackDisableRollback       = "stack.disable_rollback"
 	affectedReasonStackTerminationProtection = "stack.termination_protection"
 	affectedReasonStackTimeoutInMinutes      = "stack.timeout_in_minutes"
+	affectedReasonStackTimeout               = "stack.timeout"
 )
 
 // Deletion type constants.
@@ -122,6 +123,7 @@ const (
 	sectionNameDisableRollback       = "disable_rollback"
 	sectionNameTerminationProtection = "termination_protection"
 	sectionNameTimeoutInMinutes      = "timeout_in_minutes"
+	sectionNameTimeout               = "timeout"
 )
 
 // AffectedFilter narrows which components `describe affected` reports.
@@ -950,7 +952,7 @@ func checkCloudFormationSettingsAffected(
 // sections together with aws/cloudformation-specific first-class sections
 // (stack_name, template, path, parameters, capabilities, tags,
 // stack_policy, role_arn, notification_arns, disable_rollback,
-// termination_protection, timeout_in_minutes) for inline config changes
+// termination_protection, timeout, timeout_in_minutes) for inline config changes
 // between the remote and current stacks, mirroring addHelmSectionAffected.
 func addCloudFormationSectionAffected(
 	affected *[]schema.Affected,
@@ -982,6 +984,7 @@ func addCloudFormationSectionAffected(
 		{sectionNameNotificationArns, affectedReasonStackNotificationArns},
 		{sectionNameDisableRollback, affectedReasonStackDisableRollback},
 		{sectionNameTerminationProtection, affectedReasonStackTerminationProtection},
+		{sectionNameTimeout, affectedReasonStackTimeout},
 		{sectionNameTimeoutInMinutes, affectedReasonStackTimeoutInMinutes},
 	}
 
