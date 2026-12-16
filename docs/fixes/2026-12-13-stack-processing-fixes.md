@@ -14,9 +14,32 @@ circular `!env` references that overflowed the stack. Documentation now matches 
 
 ## Context
 
-Each issue was reproduced on `main` before the fix. Changes that alter what existing configuration
-does for a project are gated by edition (behavior entries in `pkg/edition/journal.yaml`, all dated
-2026-12-14): projects pinned to an earlier edition keep the old behavior.
+Each issue was reproduced on `main` before the fix. Some changes are gated by edition (behavior
+entries in `pkg/edition/journal.yaml`, all dated 2026-12-14): a project pinned to an earlier edition,
+such as 2026-12-13, keeps the old behavior for them. The other changes apply to every project,
+whatever its edition pin.
+
+Gated by edition:
+
+- Import overrides stay in the importing manifest (`stacks.overrides_import_scope`).
+- Root-level `overrides` reach every component type, including custom types (`stacks.global_overrides_all_component_types`).
+- Locals are scoped per section and component, with the review follow-ups to scoped locals (`stacks.locals_scopes`).
+- `atmos validate stacks` reports broken required dependencies and a dependency graph that cannot be built
+  (`stacks.validate_required_dependencies`).
+- `--config` files load the `atmos.d` folders next to them, with the review follow-ups to fragments
+  (`config.config_file_fragments`).
+
+Not gated (they fix errors, crashes, or output that did not match the documented behavior):
+
+- `--config` files fail on a failed required import, a malformed import entry, or a policy denial, so a
+  missing required import now fails a command that used to continue.
+- Circular stack imports and circular `!env` references fail with a clear error instead of recursing.
+- `!aws.cloudformation.output` takes part in type-aware merging, and the deferred merging follow-ups
+  (type changes, explicit `null`, replaced parents, list merge strategies) apply to every deferred function.
+- Path-based component resolution ignores abstract components.
+- The `auth` section of atmos.yaml shows in the described `auth` of every component type, with the runtime
+  and default-identity follow-ups to auth.
+- The `!env` documentation fix.
 
 ## Changes
 
@@ -79,7 +102,9 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   `auth` section from `atmos.yaml` for every component type, but the stack processor's merge, which
   `atmos describe component` and `atmos describe stacks` show, did it only for Terraform. It now runs
   for every type, with a component-level default identity still overriding the global default.
-  `internal/exec/stack_processor_merge.go`.
+  Components of custom types, such as `container`, show it beneath their own `auth` too; stack-level
+  `auth` still does not reach them. `internal/exec/stack_processor_merge.go`,
+  `internal/exec/stack_processor_custom_auth.go`.
 - **`--config` files fail closed on a failed required import.** A config file selected with `--config`
   logged a failed required import (`skip_if_missing: false`), a malformed import entry, or a policy
   denial at debug level and carried on, so commands exited 0 without the required configuration.
@@ -154,8 +179,11 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
     under the edition with explicit YAML tags, so it replaces a parent like any other literal.
     `pkg/merge/merge_yaml_functions.go`.
   - Variable-based accesses such as `$scope.locals.name` still render with the scoped locals, and text inside a
-    string that merely looks like a locals access no longer does: accesses are read from the parsed template.
-    `internal/exec/stack_processor_locals_scopes.go`, `pkg/template/ast.go`.
+    string that merely looks like a locals access no longer does: accesses are read from the parsed template,
+    with the default or custom delimiters the manifest uses. The parser does not resolve functions, so a
+    template that calls one, such as `{{ upper .locals.name }}`, is inspected too, and a template whose only
+    locals access is through a variable, such as `{{ $.locals.name }}`, renders with the scoped locals.
+    `internal/exec/stack_processor_locals_scopes.go`, `pkg/template/field_access.go`.
   - The `auth` section of atmos.yaml is still merged into every component type's stored `auth`, so describe output
     shows it, but runtime authentication no longer applies it a second time. A stored section is merged with the
     global configuration so that its lists are authoritative (`auth.MergeStoredComponentAuthFromConfig`), which
@@ -171,7 +199,16 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   - A component identity whose `default` is a function that resolves to true clears a default identity that
     the component only inherits from atmos.yaml once the functions are evaluated, as a literal `true` does. A
     marker the component declares itself is never cleared, so two defaults declared at the same level stay a
-    visible conflict. `internal/exec/stack_processor_auth_defaults.go`.
+    visible conflict. A `default` returned by a function that sets a whole identity, or the whole `identities`
+    map, counts as declared by the component's layer; one that only atmos.yaml sets is still cleared. The auth
+    merge and default helpers live in `pkg/auth/component_auth_merge.go` and
+    `pkg/auth/component_auth_defaults.go`, with thin calls from `internal/exec`.
+  - A component whose own locals can only be resolved later, with its full context, keeps the root and type
+    section locals beneath its own, so that later render still sees every local in its scope. Circular locals
+    still fail. `internal/exec/stack_processor_locals_scopes.go`.
+  - Deferred merges combine the lists nested in maps and in list items according to the list merge strategy
+    (append appends, merge merges by index, replace replaces), as the stack merge does, instead of replacing them,
+    and maps that follow a list still merge with each other under every strategy. `pkg/merge/merge_yaml_functions.go`.
 
 ## Validation
 
@@ -196,7 +233,12 @@ does for a project are gated by edition (behavior entries in `pkg/edition/journa
   `TestResolveEnvChainAdmitsEveryNestedReference`, `TestMergeFiles_FragmentYAMLFunctionsStayBelowTheFile`,
   `TestConfigFileEditionPin_EnvTag`, `TestMergeFiles_FragmentPathSettingsAnchorToTheirFile`,
   `TestProcessYAMLConfigFile_ImportCycleThroughSymlink`, `TestApplyDeferredMerges_SkipsFunctionsReplacedByAConcreteScalar`,
-  `TestApplyDeferredMerges_LaterLayersWinAfterATypeChange`, new `mixed` cases in `TestScopedLocals_DescribeComponent`, and new
+  `TestApplyDeferredMerges_LaterLayersWinAfterATypeChange`, `TestInspectFieldAccess`,
+  `TestScopedLocals_DeferredComponentLocalsKeepParentLocals`, `TestScopedLocals_FunctionsAndVariablesSeeScopedLocals`,
+  `TestScopeComponentLocals_DeferredLocalsLayering`, `TestFunctionValuedIdentityDefaultProvenance`,
+  `TestMergeComponentAuth_InheritedMarkers`, `TestWatchDefaultDeclarations_RecordsWatchedResults`, `TestClearInheritedDefaults`,
+  `TestMergeDeferredValues_NestedListsFollowTheStrategy`, `TestMergeDeferredValues_MapsAboveAListMergeForEveryStrategy`,
+  `TestCustomComponentTypesShowGlobalAuth`, `TestMergeCustomComponentAuth`, new `mixed` cases in `TestScopedLocals_DescribeComponent`, and new
   cases in `TestIsAtmosYAMLFunction` and `TestMergeWithDeferred`. Each bug test was run and failed
   before its fix (the import cycle test timed out, and the `!env` cycle tests overflowed the stack).
 - The scoped locals and pinned-edition behavior were also checked with a built binary on a scratch

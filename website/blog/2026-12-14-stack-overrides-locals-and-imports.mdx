@@ -44,11 +44,13 @@ Check the stack configuration, including required Terraform dependency targets.
 atmos validate stacks
 ```
 
-Inspect the overrides and locals a component ends up with.
+Inspect the overrides and locals a component ends up with. The default output keeps a fixed set of sections that does not include `locals`, while a query always runs against the full section, so query it with `.`:
 
 ```shell
-atmos describe component vpc -s plat-ue2-dev
+atmos describe component vpc -s plat-ue2-dev --query .
 ```
+
+A component stores its resolved locals only when it declares `locals` of its own or still has a template that reads them after the manifest loads. For other components, check the rendered values, such as `vars`, instead.
 
 See [Circular Imports](/stacks/imports#circular-imports) and [component dependencies](/stacks/dependencies/components) for details.
 
