@@ -1,0 +1,78 @@
+package source
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/provisioner"
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+func TestPlaybookQueryFingerprint(t *testing.T) {
+	target := &Target{Dir: t.TempDir(), Component: "demo"}
+	refreshWrite(t, target.Dir, "site.yml", "old")
+	spec := &schema.VendorComponentSource{Uri: "git::https://user:password@example.org/repo.git?ref=v1&token=secret"}
+	require.NoError(t, recordProvenance(target, "dev", spec))
+	data, err := os.ReadFile(provenancePath(target.Dir))
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "password")
+	require.NotContains(t, string(data), "secret")
+	spec.Uri = "git::https://example.org/repo.git?ref=v1&token=secret"
+	require.NoError(t, validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, spec))
+	spec.Uri = "git::https://example.org/repo.git?ref=v2&token=secret"
+	require.ErrorIs(t, validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, spec), errUtils.ErrSourceProvision)
+	spec.Uri = "git::https://example.org/repo.git"
+	require.ErrorIs(t, validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, spec), errUtils.ErrSourceProvision)
+	require.NoError(t, WriteProvenance(target.Dir, &Provenance{Component: "demo", Source: spec.Uri, ProvisionedAt: time.Now()}))
+	require.ErrorIs(t, validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, spec), errUtils.ErrSourceProvision)
+}
+
+func TestPlaybookMarkerFailureLeavesNoCheckout(t *testing.T) {
+	src, base := t.TempDir(), t.TempDir()
+	refreshWrite(t, src, "site.yml", "first")
+	refreshWrite(t, src, ".atmos", "invalid")
+	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
+	section := map[string]any{"atmos_stack": "dev", "atmos_component": "demo", "source": src}
+	target := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
+	provision := func() error {
+		return AutoProvisionSource(t.Context(), config, cfg.AnsibleComponentType, section, nil, provisioner.OutputWriters{})
+	}
+	require.Error(t, provision())
+	require.NoDirExists(t, target)
+	require.NoError(t, os.Remove(filepath.Join(src, ".atmos")))
+	require.NoError(t, provision())
+	require.FileExists(t, provenancePath(target))
+	require.FileExists(t, filepath.Join(target, "site.yml"))
+}
+
+func TestPlaybookTargetWaitsForExecution(t *testing.T) {
+	src, base := t.TempDir(), t.TempDir()
+	refreshWrite(t, src, "site.yml", "first")
+	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
+	target := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
+	provision := func(ctx context.Context) error {
+		section := map[string]any{"atmos_stack": "dev", "atmos_component": "demo", "source": src}
+		return AutoProvisionSource(ctx, config, cfg.AnsibleComponentType, section, nil, provisioner.OutputWriters{})
+	}
+	err := WithPlaybookSourceLock(t.Context(), target, func(locked context.Context) error {
+		refreshWrite(t, target, "site.yml", "in progress")
+		wait, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		require.ErrorIs(t, provision(wait), context.DeadlineExceeded)
+		require.NoError(t, os.Remove(filepath.Join(target, "site.yml")))
+		require.NoError(t, provision(locked))
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, provision(t.Context()))
+	data, err := os.ReadFile(filepath.Join(target, "site.yml"))
+	require.NoError(t, err)
+	require.Equal(t, "first", string(data))
+}

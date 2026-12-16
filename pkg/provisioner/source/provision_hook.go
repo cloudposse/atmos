@@ -82,9 +82,8 @@ func AutoProvisionSource(
 	componentConfig map[string]any,
 	authContext *schema.AuthContext,
 	writers provisioner.OutputWriters,
-) (retErr error) {
+) error {
 	defer perf.Track(atmosConfig, "source.AutoProvisionSource")()
-	out := ui.New(writers.Stderr)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -107,18 +106,27 @@ func AutoProvisionSource(
 	if err != nil {
 		return wrapProvisionError(err, "Failed to determine target directory", component)
 	}
+	params := &ProvisionParams{
+		AtmosConfig: atmosConfig, ComponentType: componentType, Component: component,
+		Stack: stack, ComponentConfig: componentConfig, AuthContext: authContext,
+	}
+	return withTargetLock(ctx, componentType, target, func(locked context.Context) error {
+		return autoProvisionTarget(locked, params, target, sourceSpec, writers)
+	})
+}
+
+func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) (retErr error) {
+	componentType, componentConfig, stack := params.ComponentType, params.ComponentConfig, params.Stack
+	// The Ansible target lock covers the entire wait, publication and receipt check.
 	if err := validateProvisionTarget(target, stack, componentType, sourceSpec); err != nil {
 		return err
 	}
 	afterTargetOwnerCheck(target.Dir)
 	targetDir, isWorkdir := target.Dir, target.IsWorkdir
 
-	key := provisioningKey(target, componentType, componentConfig, sourceSpec, authContext)
+	key := provisioningKey(target, componentType, componentConfig, sourceSpec, params.AuthContext)
 	marker := provisionedMarker{key: key, invocation: currentInvocation.Load()}
-	if done, ok := componentConfig[invocationDoneKey].(provisionedMarker); ok && marker.invocation == nil && done == marker && isNonEmptyDir(targetDir) && markerTargetMatches(target, stack, sourceSpec) {
-		if isWorkdir {
-			setProvisionedWorkdir(componentConfig, targetDir)
-		}
+	if reuseProvisionMarker(componentConfig, marker, target, stack, sourceSpec) {
 		return nil
 	}
 	reused, finish, err := beginProvision(ctx, key, targetDir)
@@ -144,28 +152,34 @@ func AutoProvisionSource(
 		}
 	}()
 
-	// Check if provisioning is needed (version change, URI change, or fresh workdir).
 	needs, reason := needsProvisioning(targetDir, sourceSpec, isWorkdir)
 	if !needs {
-		// Another instance may have claimed an explicit target after the first owner check, so
-		// confirm ownership again before reporting the target as ready.
-		if err := validateProvisionTarget(target, stack, componentType, sourceSpec); err != nil {
-			return err
-		}
-		// No provisioning needed - touch LastAccessed and return.
-		logProvisionMessage(ctx, writers, out, floatingRefNotice(sourceSpec, componentType, component, stack))
-		if isWorkdir {
-			if err := workdir.UpdateLastAccessed(targetDir); err != nil {
-				// Non-critical error - log and continue.
-				out.Warningf("Failed to update workdir last accessed time: %s", err)
-			}
-			setProvisionedWorkdir(componentConfig, targetDir)
-		}
-		return nil
+		return reuseProvisionedSource(ctx, params, target, sourceSpec, writers)
 	}
+	logProvisionMessage(ctx, writers, ui.New(writers.Stderr), reason)
+	return publishProvisionedSource(ctx, params, target, sourceSpec, writers)
+}
 
-	// Log reason for re-provisioning.
-	logProvisionMessage(ctx, writers, out, reason)
+func reuseProvisionedSource(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) error {
+	if err := validateProvisionTarget(target, params.Stack, params.ComponentType, sourceSpec); err != nil {
+		return err
+	}
+	out := ui.New(writers.Stderr)
+	logProvisionMessage(ctx, writers, out, floatingRefNotice(sourceSpec, params.ComponentType, params.Component, params.Stack))
+	if target.IsWorkdir {
+		if err := workdir.UpdateLastAccessed(target.Dir); err != nil {
+			out.Warningf("Failed to update workdir last accessed time: %s", err)
+		}
+		setProvisionedWorkdir(params.ComponentConfig, target.Dir)
+	}
+	return nil
+}
+
+func publishProvisionedSource(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) error {
+	out := ui.New(writers.Stderr)
+	authContext, componentConfig := params.AuthContext, params.ComponentConfig
+	atmosConfig, component, stack := params.AtmosConfig, params.Component, params.Stack
+	targetDir, isWorkdir := target.Dir, target.IsWorkdir
 
 	if authContext != nil {
 		ctx = downloader.WithAWSAuthContext(ctx, authContext.AWS)
@@ -179,12 +193,9 @@ func AutoProvisionSource(
 	}
 	// Vendor the source to target directory.
 	var receipt downloader.ResolvedArtifact
-	options := []VendorSourceOption{WithArtifactReceipt(&receipt)}
-	if componentType == cfg.TerraformComponentType {
-		options = append(options, WithRuntimePreservation(componentConfig), withProvenance(target, stack, sourceSpec, &receipt))
-	}
+	options, staged := publicationOptions(params, target, sourceSpec, &receipt)
 	vendor := func(ctx context.Context) error {
-		return vendorToTarget(ctx, atmosConfig, sourceSpec, &vendorTarget{path: targetDir, component: component, writers: writers, options: options, preserveRuntime: componentType == cfg.TerraformComponentType})
+		return vendorToTarget(ctx, atmosConfig, sourceSpec, &vendorTarget{path: targetDir, component: component, writers: writers, options: options, staged: staged})
 	}
 	if err := provisionWithWrapper(ctx, target, vendor); err != nil {
 		return err
@@ -192,7 +203,7 @@ func AutoProvisionSource(
 
 	// Record provenance: workdir metadata for workdir targets, the `.atmos/source.json` marker for
 	// shared component directories. Non-critical: a failure only limits `source delete`.
-	if componentType != cfg.TerraformComponentType {
+	if !staged {
 		if err := recordProvenance(target, stack, sourceSpec, &receipt); err != nil {
 			out.Warningf("Failed to record source provenance: %s", err)
 		}
@@ -207,6 +218,17 @@ func AutoProvisionSource(
 		}
 	}
 	return nil
+}
+
+func reuseProvisionMarker(section map[string]any, marker provisionedMarker, target *Target, stack string, spec *schema.VendorComponentSource) bool {
+	done, ok := section[invocationDoneKey].(provisionedMarker)
+	if !ok || marker.invocation != nil || done != marker || !isNonEmptyDir(target.Dir) || !markerTargetMatches(target, stack, spec) {
+		return false
+	}
+	if target.IsWorkdir {
+		setProvisionedWorkdir(section, target.Dir)
+	}
+	return true
 }
 
 // markerTargetMatches reports whether a workdir target still holds what this selector provisioned.
@@ -282,11 +304,11 @@ func extractSourceAndComponent(componentConfig map[string]any) (*schema.VendorCo
 
 // vendorTarget identifies the provisioning destination and progress output streams.
 type vendorTarget struct {
-	path            string
-	component       string
-	writers         provisioner.OutputWriters
-	options         []VendorSourceOption
-	preserveRuntime bool
+	path      string
+	component string
+	writers   provisioner.OutputWriters
+	options   []VendorSourceOption
+	staged    bool
 }
 
 // vendorToTarget provisions with progress reporting and removes a newly created target when downloading fails.
@@ -296,9 +318,9 @@ func vendorToTarget(ctx context.Context, atmosConfig *schema.AtmosConfiguration,
 	out := ui.New(target.writers.Stderr)
 
 	operation := func() error {
-		// Transactional Terraform refresh owns creation/publication under its target lock.
+		// Staged refresh owns creation/publication under its target lock.
 		// An outer "created target" cleanup can otherwise delete a concurrent winner.
-		createdTarget, err := prepareAutoVendorTarget(target.path, target.preserveRuntime)
+		createdTarget, err := prepareAutoVendorTarget(target.path, target.staged)
 		if err != nil {
 			return err
 		}
@@ -684,8 +706,8 @@ func setProvisionedWorkdir(config map[string]any, target string) {
 	config[workdir.WorkdirPathKey] = target
 }
 
-func prepareAutoVendorTarget(path string, preserveRuntime bool) (bool, error) {
-	if preserveRuntime {
+func prepareAutoVendorTarget(path string, staged bool) (bool, error) {
+	if staged {
 		return false, nil
 	}
 	_, statErr := os.Stat(path)

@@ -118,12 +118,14 @@ func stageSourceRefresh(ctx context.Context, config *schema.AtmosConfiguration, 
 	}
 	defer os.RemoveAll(stage)
 	stagedOpts := opts
-	stagedOpts.preserveRuntime, stagedOpts.replaceTarget = false, true
+	stagedOpts.preserveRuntime, stagedOpts.replaceTarget, stagedOpts.metadata = false, true, nil
 	if err := vendorSource(ctx, config, spec, stage, stagedOpts); err != nil {
 		return err
 	}
-	if err := yieldGeneratedBackend(ctx, config, stage, target, opts.componentConfig); err != nil {
-		return err
+	if opts.preserveRuntime {
+		if err := yieldGeneratedBackend(ctx, config, stage, target, opts.componentConfig); err != nil {
+			return err
+		}
 	}
 	if opts.metadata != nil {
 		if err := opts.metadata(stage); err != nil {

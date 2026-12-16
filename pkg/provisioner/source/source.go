@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -77,6 +78,12 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 			WithContext("stack", params.Stack).
 			Err()
 	}
+	return withTargetLock(ctx, params.ComponentType, target, func(locked context.Context) error {
+		return provisionTarget(locked, params, target, sourceSpec)
+	})
+}
+
+func provisionTarget(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource) error {
 	if err := validateTargetOwner(target, params.Stack); err != nil {
 		return err
 	}
@@ -99,22 +106,19 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 	progressMsg := fmt.Sprintf("Vendoring `%s` from `%s`", componentID, sourceSpec.Uri)
 	completedMsg := fmt.Sprintf("Vendored `%s` to `%s`", componentID, targetDir)
 	var receipt downloader.ResolvedArtifact
-	options := []VendorSourceOption{WithArtifactReceipt(&receipt)}
-	if params.ComponentType == "terraform" {
-		options = append(options, WithRuntimePreservation(params.ComponentConfig), withProvenance(target, params.Stack, sourceSpec, &receipt))
-	}
+	options, staged := publicationOptions(params, target, sourceSpec, &receipt)
 	// Like automatic provisioning, take the stamp before copying, so an edit made during the
 	// copy refreshes the workdir on the next run.
 	stamp := ""
 	if target.IsWorkdir {
 		stamp = localSourceStamp(sourceSpec)
 	}
-	err = spinner.ExecWithSpinner(progressMsg, completedMsg, func() error {
+	err := spinner.ExecWithSpinner(progressMsg, completedMsg, func() error {
 		if err := VendorSource(ctx, params.AtmosConfig, sourceSpec, targetDir, options...); err != nil {
 			return err
 		}
 		// Record provenance so `source delete` can prove it owns this directory.
-		if params.ComponentType == "terraform" {
+		if staged {
 			return nil
 		}
 		return recordProvenance(target, params.Stack, sourceSpec, &receipt)
@@ -133,6 +137,20 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 
 	restoreInstanceLock(targetDir, params.ComponentConfig)
 	return nil
+}
+
+// publicationOptions keeps automatic provisioning and explicit pulls on the
+// same receipt and staging policy.
+func publicationOptions(params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, receipt *downloader.ResolvedArtifact) ([]VendorSourceOption, bool) {
+	options := []VendorSourceOption{WithArtifactReceipt(receipt)}
+	if params.ComponentType == cfg.TerraformComponentType {
+		options = append(options, WithRuntimePreservation(params.ComponentConfig))
+	}
+	staged := params.ComponentType == cfg.TerraformComponentType || params.ComponentType == cfg.AnsibleComponentType
+	if staged {
+		options = append(options, withProvenance(target, params.Stack, sourceSpec, receipt))
+	}
+	return options, staged
 }
 
 // localSourceFailure reports a failure that no source URI or credential change can fix: copying,

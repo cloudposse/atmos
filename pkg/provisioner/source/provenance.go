@@ -1,9 +1,12 @@
 package source
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -36,9 +39,10 @@ type Provenance struct {
 	// Source is the credential-free form of the source URI.
 	Source string `json:"source"`
 	// Version is the source version, when one was declared separately.
-	Version        string `json:"version,omitempty"`
-	SourceIdentity string `json:"source_identity,omitempty"`
-	SourceKind     string `json:"source_kind,omitempty"`
+	Version           string `json:"version,omitempty"`
+	SourceFingerprint string `json:"source_fingerprint,omitempty"`
+	SourceIdentity    string `json:"source_identity,omitempty"`
+	SourceKind        string `json:"source_kind,omitempty"`
 	// ProvisionedAt is the provisioning time.
 	ProvisionedAt time.Time `json:"provisioned_at"`
 }
@@ -116,11 +120,12 @@ func recordProvenance(target *Target, stack string, spec *schema.VendorComponent
 		return writeWorkdirMetadata(target.Dir, instance, stack, spec, receipts...)
 	}
 	p := &Provenance{
-		Component:     target.Component,
-		Stack:         stack,
-		Source:        downloader.RedactSource(spec.Uri),
-		Version:       spec.Version,
-		ProvisionedAt: time.Now().UTC(),
+		Component:         target.Component,
+		Stack:             stack,
+		Source:            downloader.RedactSource(spec.Uri),
+		SourceFingerprint: SourceFingerprint(spec.Uri),
+		Version:           spec.Version,
+		ProvisionedAt:     time.Now().UTC(),
 	}
 	if len(receipts) > 0 && receipts[0] != nil {
 		p.SourceIdentity, p.SourceKind = receipts[0].Identity, receipts[0].Kind
@@ -169,6 +174,15 @@ func validateTargetOwner(target *Target, stack string) error {
 	return nil
 }
 
+// SourceFingerprint binds query selectors such as Git refs without writing
+// credentials or query strings to the receipt. RedactSource removes userinfo.
+func SourceFingerprint(uri string) string {
+	defer perf.Track(nil, "source.SourceFingerprint")()
+	_, query, _ := strings.Cut(uri, "?")
+	sum := sha256.Sum256([]byte(downloader.RedactSource(uri) + "\x00" + query))
+	return hex.EncodeToString(sum[:])
+}
+
 // validateProvisionTarget checks ownership and protects shared playbooks from a mismatched source.
 // Never replace an unmarked directory or a different pin on the user's behalf.
 func validateProvisionTarget(target *Target, stack, componentType string, spec *schema.VendorComponentSource) error {
@@ -181,7 +195,7 @@ func validateProvisionTarget(target *Target, stack, componentType string, spec *
 	data, err := os.ReadFile(provenancePath(target.Dir))
 	var marker Provenance
 	if err == nil && json.Unmarshal(data, &marker) == nil && marker.Source == downloader.RedactSource(spec.Uri) &&
-		marker.Version == spec.Version && !marker.ProvisionedAt.IsZero() {
+		marker.SourceFingerprint == SourceFingerprint(spec.Uri) && marker.Version == spec.Version && !marker.ProvisionedAt.IsZero() {
 		return nil
 	}
 	return errUtils.Build(errUtils.ErrSourceProvision).

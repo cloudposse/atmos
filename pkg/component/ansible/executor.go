@@ -111,7 +111,21 @@ func ExecutePlaybook(
 		return nil
 	}
 
-	componentPath, err := preparePlaybookPath(&atmosConfig, info)
+	run := func(locked context.Context) error {
+		return runPlaybook(locked, &atmosConfig, info, flags)
+	}
+	if info.DryRun || !source.HasSource(info.ComponentSection) {
+		return run(ctx)
+	}
+	target, err := source.ResolveTarget(&atmosConfig, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
+	if err != nil {
+		return err
+	}
+	return source.WithPlaybookSourceLock(ctx, target.Dir, run)
+}
+
+func runPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, flags *Flags) error {
+	componentPath, err := preparePlaybookPath(ctx, atmosConfig, info)
 	if err != nil {
 		return err
 	}
@@ -136,15 +150,43 @@ func ExecutePlaybook(
 			return errors.Join(errUtils.ErrFileOperation, fmt.Errorf("failed to write varfile %s: %w", varFilePath, err))
 		}
 
-		// Defer cleanup of the variable file.
-		// Use a closure to capture varFilePath and ensure cleanup runs even on early errors.
-		defer func() {
-			if removeErr := os.Remove(varFilePath); removeErr != nil && !os.IsNotExist(removeErr) {
-				log.Trace("Failed to remove var file during cleanup", "error", removeErr, "file", varFilePath)
-			}
-		}()
+		defer removePlaybookVarfile(varFilePath)
 	}
 
+	logPlaybookContext(info, playbookConfig, componentPath)
+
+	// Build command arguments.
+	cmdArgs, err := buildCommandArgs(info, playbookConfig, varFilePath)
+	if err != nil {
+		return err
+	}
+
+	// Convert ComponentEnvSection to ComponentEnvList.
+	e.ConvertComponentEnvSectionToList(info)
+
+	// Prepare ENV vars.
+	envVars, err := prepareEnvVars(atmosConfig, info.ComponentEnvList)
+	if err != nil {
+		return err
+	}
+	log.Debug("Using ENV", "variables", envVars)
+
+	// In dry-run mode, print the command that would be executed.
+	if info.DryRun {
+		data.Writeln(strings.Join(append([]string{cmdArgs.Command}, cmdArgs.Args...), " "))
+		return nil
+	}
+
+	return executePlaybookCommandWithRetry(ctx, atmosConfig, info, cmdArgs, componentPath, envVars)
+}
+
+func removePlaybookVarfile(path string) {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		log.Trace("Failed to remove var file during cleanup", "error", err, "file", path)
+	}
+}
+
+func logPlaybookContext(info *schema.ConfigAndStacksInfo, playbookConfig *PlaybookConfig, componentPath string) {
 	// Log context for debugging.
 	var inheritance string
 	if len(info.ComponentInheritanceChain) > 0 {
@@ -164,30 +206,6 @@ func ExecutePlaybook(
 		"inheritance", inheritance,
 		"arguments and flags", info.AdditionalArgsAndFlags,
 	)
-
-	// Build command arguments.
-	cmdArgs, err := buildCommandArgs(info, playbookConfig, varFilePath)
-	if err != nil {
-		return err
-	}
-
-	// Convert ComponentEnvSection to ComponentEnvList.
-	e.ConvertComponentEnvSectionToList(info)
-
-	// Prepare ENV vars.
-	envVars, err := prepareEnvVars(&atmosConfig, info.ComponentEnvList)
-	if err != nil {
-		return err
-	}
-	log.Debug("Using ENV", "variables", envVars)
-
-	// In dry-run mode, print the command that would be executed.
-	if info.DryRun {
-		data.Writeln(strings.Join(append([]string{cmdArgs.Command}, cmdArgs.Args...), " "))
-		return nil
-	}
-
-	return executePlaybookCommandWithRetry(ctx, &atmosConfig, info, cmdArgs, componentPath, envVars)
 }
 
 // executePlaybookCommandWithRetry runs the resolved ansible-playbook command through
@@ -374,6 +392,7 @@ func maybeAutoGenerateFiles(
 // resolveComponentPath resolves the component path, handling JIT source provisioning if needed.
 // It returns the resolved component path or an error if the component cannot be found.
 func resolveComponentPath(
+	parent context.Context,
 	atmosConfig *schema.AtmosConfiguration,
 	info *schema.ConfigAndStacksInfo,
 	initialPath string,
@@ -388,7 +407,7 @@ func resolveComponentPath(
 			return "", err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
 	componentPath, componentPathExists, err := component.ProvisionAndResolveComponentPath(
 		ctx, provisioner.OutputWriters{}, atmosConfig, info, cfg.AnsibleComponentType, initialPath,
@@ -427,7 +446,7 @@ func resolveComponentPath(
 }
 
 // preparePlaybookPath checks authorization before generating or provisioning any files.
-func preparePlaybookPath(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (string, error) {
+func preparePlaybookPath(ctx context.Context, config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (string, error) {
 	defer perf.Track(config, "ansible.preparePlaybookPath")()
 
 	if err := validateComponentMetadata(info); err != nil {
@@ -448,7 +467,7 @@ func preparePlaybookPath(config *schema.AtmosConfiguration, info *schema.ConfigA
 	if err != nil {
 		return "", err
 	}
-	return resolveComponentPath(config, info, initialPath)
+	return resolveComponentPath(ctx, config, info, initialPath)
 }
 
 // validateComponentMetadata checks if the component can be provisioned based on metadata.

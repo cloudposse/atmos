@@ -1326,7 +1326,7 @@ func TestResolveComponentPathSourcedDryRun(t *testing.T) {
 		"atmos_stack": "dev", "atmos_component": "demo", "source": map[string]any{"uri": "./library", "version": "pin"},
 		"provision": map[string]any{"workdir": map[string]any{"enabled": true}},
 	}}
-	path, err := resolveComponentPath(config, info, local)
+	path, err := resolveComponentPath(t.Context(), config, info, local)
 	require.NoError(t, err)
 	assert.DirExists(t, local)
 	assert.NoDirExists(t, path)
@@ -1334,7 +1334,7 @@ func TestResolveComponentPathSourcedDryRun(t *testing.T) {
 	assert.Equal(t, path, filepath.Dir(constructVarfilePath(path, info)))
 	delete(info.ComponentSection, "provision")
 	delete(info.ComponentSection, "_workdir_path")
-	path, err = resolveComponentPath(config, info, local)
+	path, err = resolveComponentPath(t.Context(), config, info, local)
 	require.NoError(t, err)
 	assert.Equal(t, local, path)
 }
@@ -1359,14 +1359,14 @@ func TestDeniedPlaybookLeavesDestinationUnchanged(t *testing.T) {
 		ComponentSection: map[string]any{"source": library, "atmos_stack": "dev", "atmos_component": "demo"},
 	}
 	info.ComponentIsLocked = true
-	_, err := preparePlaybookPath(config, info)
+	_, err := preparePlaybookPath(t.Context(), config, info)
 	require.ErrorIs(t, err, errUtils.ErrLockedComponentCantBeProvisioned)
 	info.ComponentIsLocked, info.ComponentIsAbstract = false, true
-	_, err = preparePlaybookPath(config, info)
+	_, err = preparePlaybookPath(t.Context(), config, info)
 	require.ErrorIs(t, err, errUtils.ErrAbstractComponentCantBeProvisioned)
 	info.ComponentIsAbstract = false
 	info.ComponentSection["settings"] = map[string]any{"validation": map[string]any{"deny": "invalid policy"}}
-	_, err = preparePlaybookPath(config, info)
+	_, err = preparePlaybookPath(t.Context(), config, info)
 	require.Error(t, err)
 	entries, err := os.ReadDir(target)
 	require.NoError(t, err)
@@ -1384,19 +1384,19 @@ func TestSharedPlaybookRequiresMatchingSource(t *testing.T) {
 	info := &schema.ConfigAndStacksInfo{Stack: "dev", FinalComponent: "demo", ComponentSection: map[string]any{
 		"atmos_stack": "dev", "atmos_component": "demo", "source": spec,
 	}}
-	_, err := resolveComponentPath(config, info, target)
+	_, err := resolveComponentPath(t.Context(), config, info, target)
 	require.ErrorIs(t, err, errUtils.ErrSourceProvision)
 	require.NoError(t, source.WriteProvenance(target, &source.Provenance{
-		Component: "demo", Source: "./library", Version: "v1", ProvisionedAt: time.Now(),
+		Component: "demo", Source: "./library", SourceFingerprint: source.SourceFingerprint("./library"), Version: "v1", ProvisionedAt: time.Now(),
 	}))
-	path, err := resolveComponentPath(config, info, target)
+	path, err := resolveComponentPath(t.Context(), config, info, target)
 	require.NoError(t, err)
 	require.Equal(t, target, path)
 	spec["version"] = "v2"
-	_, err = resolveComponentPath(config, info, target)
+	_, err = resolveComponentPath(t.Context(), config, info, target)
 	require.ErrorIs(t, err, errUtils.ErrSourceProvision)
 	spec["version"], spec["uri"] = "v1", "./other"
-	_, err = resolveComponentPath(config, info, target)
+	_, err = resolveComponentPath(t.Context(), config, info, target)
 	require.ErrorIs(t, err, errUtils.ErrSourceProvision)
 	data, err := os.ReadFile(playbook)
 	require.NoError(t, err)

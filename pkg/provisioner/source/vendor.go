@@ -71,7 +71,7 @@ func VendorSource(
 		option(&vendorOpts)
 	}
 
-	if vendorOpts.preserveRuntime {
+	if vendorOpts.preserveRuntime || vendorOpts.metadata != nil {
 		return vendorSourcePreserving(ctx, atmosConfig, sourceSpec, targetDir, vendorOpts)
 	}
 	return vendorSource(ctx, atmosConfig, sourceSpec, targetDir, vendorOpts)

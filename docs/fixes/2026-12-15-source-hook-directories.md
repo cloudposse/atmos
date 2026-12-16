@@ -16,6 +16,8 @@ Use the shared source target and subdirectory resolver for sourced Helm, Kuberne
 
 Resolve the shared source target after provisioning when workdirs are disabled. This keeps the executor and hooks on the same metadata or settings override even when a local directory already exists.
 
+Apply the configured source subdirectory to shared destinations too. A missing subdirectory is allowed for a dry run and rejected during execution.
+
 ## Validation
 
 Regression coverage includes `TestComponentPathSelectedSource` and `TestApplyDefaultWorkingDirectory`.
@@ -25,6 +27,8 @@ The offline integration build with #3908 (Go 1.27.1) ran matched YAML and native
 Both hooks recorded the selected source on first and repeated runs with absent and stale local directories. With edition 2026-12-02 they recorded the explicit working directory.
 
 TestSharedSourceSelectsOverride covers both override locations for Helm and Kubernetes with stale local inputs.
+
+TestSharedSourceSelectsOverride verifies the selected module under both metadata and settings overrides, including missing and present subdirectories.
 
 ## Follow-ups
 

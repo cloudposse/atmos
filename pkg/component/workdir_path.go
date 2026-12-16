@@ -463,7 +463,14 @@ func resolveSourceTargetPath(config *schema.AtmosConfiguration, info *schema.Con
 	if err != nil {
 		return "", err
 	}
-	return target.Dir, nil
+	if target.IsWorkdir {
+		return target.Dir, nil
+	}
+	if info.DryRun {
+		selected, _, err := ResolvePendingSubpath(info, target.Dir)
+		return selected, err
+	}
+	return ResolveConfiguredSubpath(info, target.Dir)
 }
 
 // wrapWorkdirProvisionError classifies a workdir provisioning failure as ErrWorkdirProvision without

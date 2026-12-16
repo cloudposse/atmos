@@ -1031,6 +1031,27 @@ func TestSharedSourceSelectsOverride(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, exists)
 			require.Equal(t, selected, path)
+
+			metadata, _ := info.ComponentSection["metadata"].(map[string]any)
+			if metadata == nil {
+				metadata = map[string]any{}
+				info.ComponentSection["metadata"] = metadata
+			}
+			metadata["source_subdir"] = "module"
+			module := filepath.Join(selected, "module")
+			info.DryRun = true
+			path, exists, err = ProvisionAndResolveComponentPath(t.Context(), provisioner.OutputWriters{}, config, info, kind, local)
+			require.NoError(t, err)
+			require.False(t, exists)
+			require.Equal(t, module, path)
+			info.DryRun = false
+			_, _, err = ProvisionAndResolveComponentPath(t.Context(), provisioner.OutputWriters{}, config, info, kind, local)
+			require.Error(t, err)
+			require.NoError(t, os.Mkdir(module, 0o755))
+			path, exists, err = ProvisionAndResolveComponentPath(t.Context(), provisioner.OutputWriters{}, config, info, kind, local)
+			require.NoError(t, err)
+			require.True(t, exists)
+			require.Equal(t, module, path)
 		}
 	}
 }
