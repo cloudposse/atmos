@@ -75,11 +75,15 @@ func mergeFragmentsBelow(configDir string, v *viper.Viper) (fragmentPathDeclarat
 	fragments.SetConfigType(yamlType)
 	defer mergedFilesReg.attach(v, fragments)()
 
-	// The scratch configuration reads `commands: !unset` as an empty list, so the reset is noted here.
+	// The scratch configuration reads `commands: !unset` as an empty list, so the reset is noted here. The
+	// other keys the fragments unset are noted too: the scratch configuration does not hold the values of the
+	// files merged before the fragments, so removing a key there leaves those values in place.
 	commandsReset := false
+	var unsetPaths []string
 	trackReset := func(path string, v *viper.Viper) error {
-		if content, readErr := os.ReadFile(path); readErr == nil && commandsAreUnset(content) {
-			commandsReset = true
+		if content, readErr := os.ReadFile(path); readErr == nil {
+			commandsReset = commandsReset || commandsAreUnset(content)
+			unsetPaths = append(unsetPaths, unsetKeyPaths(content)...)
 		}
 		return mergeConfigFile(path, v)
 	}
@@ -96,11 +100,51 @@ func mergeFragmentsBelow(configDir string, v *viper.Viper) (fragmentPathDeclarat
 		basePath:         fragments.IsSet("base_path") && !overrideShadows(v, "base_path"),
 		profilesBasePath: fragments.IsSet("profiles.base_path") && !overrideShadows(v, "profiles.base_path"),
 	}
+	// A key the fragments unset is removed from the earlier files' values first. The scratch configuration
+	// holds the key again only when a later fragment set it, and the merge below then restores that value.
+	for _, path := range unsetPaths {
+		deleteViperKey(v, path)
+	}
 	if err := v.MergeConfig(bytes.NewReader(yamlBytes)); err != nil {
 		return fragmentPathDeclarations{}, errors.Join(errUtils.ErrMerge, err)
 	}
 	mergeFragmentCommands(v, fragments.Get(commandsKey), commandsReset)
 	return declarations, nil
+}
+
+// unsetKeyPaths returns the dotted, lower-case paths of the keys that content sets to !unset, in document order.
+// The top-level `commands` key is left out: the commands reset is handled separately. Content that is not a
+// YAML mapping unsets nothing here; its own merge reports a parse error.
+func unsetKeyPaths(content []byte) []string {
+	var root goyaml.Node
+	if goyaml.Unmarshal(content, &root) != nil || len(root.Content) == 0 {
+		return nil
+	}
+	var paths []string
+	collectUnsetPaths(root.Content[0], "", &paths)
+	return paths
+}
+
+// collectUnsetPaths appends the paths of the !unset values in a mapping node and the mappings nested in it.
+func collectUnsetPaths(node *goyaml.Node, prefix string, paths *[]string) {
+	if node.Kind != goyaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		path := strings.ToLower(node.Content[i].Value)
+		if prefix != "" {
+			path = prefix + "." + path
+		}
+		value := node.Content[i+1]
+		switch {
+		case path == commandsKey:
+			continue
+		case value.Tag == u.AtmosYamlFuncUnset:
+			*paths = append(*paths, path)
+		default:
+			collectUnsetPaths(value, path, paths)
+		}
+	}
 }
 
 // mergeFragmentCommands merges the commands the fragments define into v. Commands are arrays, which
@@ -136,7 +180,9 @@ func overrideShadows(v *viper.Viper, key string) bool {
 // configFileEditionPin returns the edition pin that applies to a --config file before it merges:
 // the --edition flag or ATMOS_EDITION, then the file's own edition, then the edition of the files
 // merged before it. A file that fails to parse here falls back to the earlier files' pin; the
-// file's own merge reports the parse error.
+// file's own merge reports the parse error. The file's own edition is the one its merge makes
+// effective: a literal pin does not replace an earlier file's YAML-function pin, which Viper keeps
+// as an override, so that earlier pin still applies.
 func configFileEditionPin(content []byte, v *viper.Viper) (string, error) {
 	fileConfig := viper.New()
 	fileConfig.SetConfigType(yamlType)
@@ -147,8 +193,19 @@ func configFileEditionPin(content []byte, v *viper.Viper) (string, error) {
 		return "", err
 	} else if ok {
 		fileConfig.Set(editionKey, resolved)
+	} else if isLiteralNode(topLevelEditionNode(content)) && overrideShadows(v, editionKey) {
+		fileConfig.Set(editionKey, v.GetString(editionKey))
 	}
 	return resolveEditionPin(fileConfig), nil
+}
+
+// isLiteralNode reports whether a YAML node is a non-null scalar written without a custom tag, which merges
+// as an ordinary value. A YAML function, such as `!env`, sets an override instead.
+func isLiteralNode(node *goyaml.Node) bool {
+	if node == nil || node.Kind != goyaml.ScalarNode || node.Tag == "!!null" {
+		return false
+	}
+	return node.Tag == "" || strings.HasPrefix(node.Tag, "!!")
 }
 
 // editionFromEnvTag returns the value of a top-level `edition: !env NAME [default]` entry. Viper reads
