@@ -209,7 +209,7 @@ func manifestFilesInDir(root string) ([]string, error) {
 		}
 		if entry.IsDir() {
 			// Nested workdirs can contain stale copies of the same manifests.
-			if path != root && (entry.Name() == ".git" || entry.Name() == ".workdir") {
+			if path != root && (entry.Name() == ".git" || entry.Name() == ".workdir" || entry.Name() == ".atmos") {
 				return filepath.SkipDir
 			}
 			return nil

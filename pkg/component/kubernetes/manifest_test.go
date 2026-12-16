@@ -269,3 +269,14 @@ func TestManifestRelativeWorkdir(t *testing.T) {
 		assert.Equal(t, "nested", objects[1].GetName())
 	}
 }
+
+func TestManifestDiscoveryExcludesAtmosMetadata(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{".atmos", "nested"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, dir, "metadata.json"), []byte("{}"), 0o600))
+	}
+	files, err := manifestFilesInDir(root)
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(root, "nested", "metadata.json")}, files)
+}
