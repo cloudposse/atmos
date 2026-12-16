@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
@@ -20,6 +21,8 @@ import (
 func setupAtlantisRepoConfig(t *testing.T) {
 	t.Helper()
 	NewTestKit(t)
+	// Merge persistent flags before setting them, even when this test runs alone.
+	require.NoError(t, atlantisGenerateRepoConfigCmd.ParseFlags(nil))
 	dir := t.TempDir()
 	require.NoError(t, os.CopyFS(dir, os.DirFS(filepath.Join("..", "examples", "demo-atlantis"))))
 	t.Chdir(dir)
@@ -35,7 +38,7 @@ func TestAtlantisGenerateRepoConfigCmd(t *testing.T) {
 		require.NoError(t, cmd.RunE(cmd, nil))
 	})
 	require.Empty(t, stdout)
-	require.Contains(t, stderr, "Generated atlantis.yaml with 2 projects.")
+	require.Contains(t, ansi.Strip(stderr), "Generated atlantis.yaml with 2 projects.")
 	original, err := os.ReadFile("atlantis.yaml")
 	require.NoError(t, err)
 	var config schema.AtlantisConfigOutput
@@ -90,7 +93,7 @@ func TestAtlantisRepoConfigOutput(t *testing.T) {
 				require.NoError(t, runErr)
 			}
 			if tc.message != "" {
-				require.Contains(t, stderr, tc.message)
+				require.Contains(t, ansi.Strip(stderr), tc.message)
 				require.FileExists(t, tc.output)
 			} else {
 				require.NotContains(t, stderr, "Generated ")
@@ -123,7 +126,7 @@ func TestAtlantisRepoConfigLiteralPath(t *testing.T) {
 				require.NoError(t, cmd.RunE(cmd, nil))
 			})
 			require.Empty(t, stdout)
-			require.Contains(t, stderr, "Generated "+path+" with 2 projects.")
+			require.Contains(t, ansi.Strip(stderr), "Generated "+path+" with 2 projects.")
 			require.FileExists(t, path)
 		})
 	}
