@@ -6,8 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"dario.cat/mergo"
-
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -206,36 +204,37 @@ func GetValueAtPath(data map[string]interface{}, path []string) (interface{}, bo
 	return val, exists
 }
 
-// mergeSlicesAppendStrategy concatenates all slice values in precedence order.
-// Non-slice values are silently skipped to handle type mismatches gracefully.
-func mergeSlicesAppendStrategy(values []*DeferredValue) []interface{} {
-	var result []interface{}
+// mergeSlicesAppendStrategy folds list and map values in precedence order: consecutive lists are
+// concatenated, maps deep-merge into maps, and a container of the other type replaces everything merged
+// before it, so maps that follow a list still merge with each other. Values that are neither lists nor maps
+// are silently skipped to handle type mismatches gracefully.
+func mergeSlicesAppendStrategy(values []*DeferredValue) (interface{}, error) {
+	containers := make([]*DeferredValue, 0, len(values))
 	for _, dv := range values {
-		if slice, ok := dv.Value.([]interface{}); ok {
-			result = append(result, slice...)
+		if isMap(dv.Value) || isSlice(dv.Value) {
+			containers = append(containers, dv)
 		}
-		// Skip non-slice values in append mode.
+		// Skip non-container values in append mode.
 	}
-	return result
+	if len(containers) == 0 {
+		return nil, nil
+	}
+	return foldContainers(containers, ListMergeStrategyAppend)
 }
 
-// mergeSliceItems merges two slice items, deep-merging if both are maps.
-func mergeSliceItems(dst, src interface{}) (interface{}, error) {
+// mergeSliceItems merges two slice items, deep-merging if both are maps. The lists nested in the items
+// combine according to the list merge strategy, as the stack merge combines them.
+func mergeSliceItems(dst, src interface{}, strategy string) (interface{}, error) {
 	srcMap, srcIsMap := src.(map[string]interface{})
 	dstMap, dstIsMap := dst.(map[string]interface{})
 
 	if srcIsMap && dstIsMap {
-		mergedMap := make(map[string]interface{})
+		mergedMap := make(map[string]interface{}, len(dstMap))
 		// Copy destination first.
 		for k, v := range dstMap {
 			mergedMap[k] = v
 		}
-		// NOTE: This still uses mergo (not the native merge) because YAML function
-		// slice merging has different semantics — it operates on individual slice
-		// elements during !include/!merge resolution, not on full stack configs.
-		// The hot-path merge (MergeWithOptions, ~118k calls/run) uses native merge.
-		// TODO: migrate to native merge to eliminate the mergo dependency entirely.
-		if err := mergo.Merge(&mergedMap, srcMap, mergo.WithOverride); err != nil {
+		if err := mergeMapInto(mergedMap, srcMap, strategy); err != nil {
 			return nil, fmt.Errorf("%w: merge slice items: %w", errUtils.ErrMerge, err)
 		}
 		return mergedMap, nil
@@ -243,6 +242,27 @@ func mergeSliceItems(dst, src interface{}) (interface{}, error) {
 
 	// Override with source value if not both maps.
 	return src, nil
+}
+
+// mergeMapInto deep-merges a copy of src into dst, which the caller owns, with the rules of the native merge:
+// maps merge into maps, the lists nested in them combine according to the list merge strategy (append appends,
+// merge merges by index, any other strategy replaces), and any other value replaces. Unlike the native merge,
+// a value that is neither a map nor a list is kept as is, so the opaque leaves a processor wraps concrete
+// strings in survive the merge.
+func mergeMapInto(dst, src map[string]interface{}, strategy string) error {
+	for key, value := range src {
+		current, exists := dst[key]
+		if !exists {
+			dst[key] = copyContainer(value)
+			continue
+		}
+		merged, err := mergeContainerPair(current, value, strategy)
+		if err != nil {
+			return err
+		}
+		dst[key] = merged
+	}
+	return nil
 }
 
 // copyContainer returns a copy of a map or list with every nested map and list copied too, and any other
@@ -298,9 +318,8 @@ func mergeContainerPair(current, value interface{}, strategy string) (interface{
 	switch dst := current.(type) {
 	case map[string]interface{}:
 		if src, ok := value.(map[string]interface{}); ok {
-			// NOTE: Uses mergo (not native merge) — see comment in mergeSliceItems above.
-			// Nested containers taken from the source are inserted by reference, so merge over a copy of it.
-			if err := mergo.Merge(&dst, copyContainer(src), mergo.WithOverride); err != nil {
+			// Every container taken from the source is copied, so no container of the source is shared.
+			if err := mergeMapInto(dst, src, strategy); err != nil {
 				return nil, fmt.Errorf("%w: merge deferred maps: %w", errUtils.ErrMerge, err)
 			}
 			return dst, nil
@@ -329,7 +348,7 @@ func mergeListPair(dst, src []interface{}, strategy string) (interface{}, error)
 // mergeListsByIndex deep-merges the items of src into dst by position and appends the items dst lacks.
 func mergeListsByIndex(dst, src []interface{}) (interface{}, error) {
 	for idx := 0; idx < len(src) && idx < len(dst); idx++ {
-		merged, err := mergeSliceItems(dst[idx], src[idx])
+		merged, err := mergeSliceItems(dst[idx], src[idx], ListMergeStrategyMerge)
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +360,9 @@ func mergeListsByIndex(dst, src []interface{}) (interface{}, error) {
 	return dst, nil
 }
 
-// mergeSlices merges slice values according to the configured list merge strategy.
+// mergeSlices merges slice values according to the configured list merge strategy. Under every strategy the
+// values fold in precedence order by type, so maps that follow a list still merge with each other; only
+// consecutive lists combine according to the strategy.
 func mergeSlices(values []*DeferredValue, strategy string) (interface{}, error) {
 	if len(values) == 0 {
 		return nil, nil
@@ -349,10 +370,10 @@ func mergeSlices(values []*DeferredValue, strategy string) (interface{}, error) 
 
 	switch strategy {
 	case ListMergeStrategyReplace:
-		// Default: latest value wins.
-		return values[len(values)-1].Value, nil
+		// Default: a later list replaces an earlier one, and any later value replaces a list.
+		return foldContainers(values, ListMergeStrategyReplace)
 	case ListMergeStrategyAppend:
-		return mergeSlicesAppendStrategy(values), nil
+		return mergeSlicesAppendStrategy(values)
 	case ListMergeStrategyMerge:
 		return mergeSlicesMergeStrategy(values)
 	default:
