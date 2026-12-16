@@ -74,6 +74,7 @@ func mergeFragmentsBelow(configDir string, v *viper.Viper) (fragmentPathDeclarat
 	fragments := viper.New()
 	fragments.SetConfigType(yamlType)
 	defer mergedFilesReg.attach(v, fragments)()
+	defer attachAppendParent(v, fragments)()
 
 	// The scratch configuration reads `commands: !unset` as an empty list, so the reset is noted here. The
 	// other keys the fragments unset are noted too: the scratch configuration does not hold the values of the
@@ -116,35 +117,7 @@ func mergeFragmentsBelow(configDir string, v *viper.Viper) (fragmentPathDeclarat
 // The top-level `commands` key is left out: the commands reset is handled separately. Content that is not a
 // YAML mapping unsets nothing here; its own merge reports a parse error.
 func unsetKeyPaths(content []byte) []string {
-	var root goyaml.Node
-	if goyaml.Unmarshal(content, &root) != nil || len(root.Content) == 0 {
-		return nil
-	}
-	var paths []string
-	collectUnsetPaths(root.Content[0], "", &paths)
-	return paths
-}
-
-// collectUnsetPaths appends the paths of the !unset values in a mapping node and the mappings nested in it.
-func collectUnsetPaths(node *goyaml.Node, prefix string, paths *[]string) {
-	if node.Kind != goyaml.MappingNode {
-		return
-	}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		path := strings.ToLower(node.Content[i].Value)
-		if prefix != "" {
-			path = prefix + "." + path
-		}
-		value := node.Content[i+1]
-		switch {
-		case path == commandsKey:
-			continue
-		case value.Tag == u.AtmosYamlFuncUnset:
-			*paths = append(*paths, path)
-		default:
-			collectUnsetPaths(value, path, paths)
-		}
-	}
+	return taggedKeyPaths(content, u.AtmosYamlFuncUnset)
 }
 
 // mergeFragmentCommands merges the commands the fragments define into v. Commands are arrays, which

@@ -29,6 +29,7 @@ func importContextYAML(content []byte) ([]byte, error) {
 	}
 	seen := make(map[*yaml.Node]bool)
 	root := doc.Content[0]
+	dropAppendValues(root)
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		switch root.Content[i].Value {
 		case AuthSectionName, "settings", "imports":

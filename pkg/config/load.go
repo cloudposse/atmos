@@ -1492,7 +1492,9 @@ func readConfigFileContent(configFilePath string) ([]byte, error) {
 }
 
 // processConfigImportsAndReapply processes imports and re-applies the original config for proper precedence.
-func processConfigImportsAndReapply(path string, tempViper *viper.Viper, content []byte, runtimeBasePath string) (interface{}, error) {
+// The file's !append lists are left out of tempViper until it is re-applied, so appendLayer records the values
+// that the defaults and imports set below them.
+func processConfigImportsAndReapply(path string, tempViper *viper.Viper, content []byte, runtimeBasePath string, appendLayer *appendLayer) (interface{}, error) {
 	configDir := path
 	configFileForIncludes := path
 	if info, err := os.Stat(path); err == nil && !info.IsDir() { // path is an Atmos config path selected by the loader or tests.
@@ -1513,6 +1515,8 @@ func processConfigImportsAndReapply(path string, tempViper *viper.Viper, content
 	if err != nil {
 		return nil, fmt.Errorf("%w: parse main config commands: %w", errUtils.ErrMergeConfiguration, err)
 	}
+
+	appendLayer.forget()
 
 	// Process default imports (e.g., .atmos.d) first.
 	// These don't need the main config to be loaded.
@@ -1550,6 +1554,8 @@ func processConfigImportsAndReapply(path string, tempViper *viper.Viper, content
 
 	// Get commands after defaults and explicit imports (without main commands).
 	importedCommands := tempViper.Get(commandsKey)
+
+	appendLayer.captureLower()
 
 	// Re-apply this config file's content after processing its imports.
 	// This ensures proper precedence: each config file's own settings override
@@ -1610,6 +1616,7 @@ func mergeConfig(v *viper.Viper, path string, fileName string, processImports bo
 
 	configFilePath := tempViper.ConfigFileUsed()
 	defer mergedFilesReg.attach(v, tempViper)()
+	defer attachAppendParent(v, tempViper)()
 
 	// Read the config file's content
 	content, err := readConfigFileContent(configFilePath)
@@ -1621,10 +1628,13 @@ func mergeConfig(v *viper.Viper, path string, fileName string, processImports bo
 		return err
 	}
 
+	// The file's !append lists extend its imports, or else the configuration it merges into.
+	appendLayer := newAppendLayer(tempViper, content)
+
 	// Process imports if requested
 	var processedCommands interface{}
 	if processImports {
-		processedCommands, err = processConfigImportsAndReapply(configFilePath, tempViper, content, v.GetString(runtimeBasePathOverrideKey))
+		processedCommands, err = processConfigImportsAndReapply(configFilePath, tempViper, content, v.GetString(runtimeBasePathOverrideKey), appendLayer)
 		if err != nil {
 			return err
 		}
@@ -1637,6 +1647,7 @@ func mergeConfig(v *viper.Viper, path string, fileName string, processImports bo
 	if err := preprocessAtmosYamlFuncExceptCommands(content, tempViper, configFilePath); err != nil {
 		return errors.Join(errUtils.ErrPreprocessYAMLFunctions, err)
 	}
+	appendLayer.resolve()
 	if processImports {
 		if err := mergeDeferredProvisionedIdentities(tempViper, providersBeforeEvaluation, configFilePath); err != nil {
 			return err
@@ -2063,6 +2074,9 @@ func mergeConfigFile(
 		return err
 	}
 
+	// The values below this file, which its !append lists extend.
+	appendLayer := captureAppendLayer(v, content)
+
 	// Do the normal merge for all other settings (non-array values).
 	// This preserves viper's merge behavior for nested maps.
 	err = v.MergeConfig(bytes.NewReader(content))
@@ -2074,6 +2088,7 @@ func mergeConfigFile(
 	if err != nil {
 		return err
 	}
+	appendLayer.resolve()
 
 	// Now handle command merging manually.
 	// Merge commands: when duplicates exist, the file being processed (new) takes precedence.
@@ -2267,6 +2282,8 @@ func mergeConfigFileWithImports(path string, v *viper.Viper) error {
 	if err = preprocessConfigYAML(content, tempViper, path, true); err != nil {
 		return err
 	}
+	// The file's !append lists were resolved when it merged into v; the overlay keeps those lists.
+	copyAppendResults(v, tempViper, content)
 	overlayProfileSettings(v, tempViper.AllSettings(), "")
 	return nil
 }
