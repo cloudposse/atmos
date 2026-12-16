@@ -18,39 +18,37 @@ func TestFoldRootOverrides_UsesTheOverrideListMergeStrategy(t *testing.T) {
 	replace := &schema.AtmosConfiguration{Settings: schema.AtmosSettings{ListMergeStrategy: "replace"}}
 	appendSettings := map[string]any{"list_merge_strategy": "append"}
 	tests := []struct {
-		name      string
-		component map[string]any
-		want      []any
+		name string
+		own  map[string]any
+		root map[string]any
+		want []any
 	}{
 		{
 			name: "own override settings",
-			component: map[string]any{
-				"overrides":      map[string]any{"settings": appendSettings, "vars": map[string]any{"items": []any{"own"}}},
-				rootOverridesKey: map[string]any{"vars": map[string]any{"items": []any{"root"}}},
-			},
+			own:  map[string]any{"settings": appendSettings, "vars": map[string]any{"items": []any{"own"}}},
+			root: map[string]any{"vars": map[string]any{"items": []any{"root"}}},
 			want: []any{"own", "root"},
 		},
 		{
 			name: "root override settings",
-			component: map[string]any{
-				"overrides":      map[string]any{"vars": map[string]any{"items": []any{"own"}}},
-				rootOverridesKey: map[string]any{"settings": appendSettings, "vars": map[string]any{"items": []any{"root"}}},
-			},
+			own:  map[string]any{"vars": map[string]any{"items": []any{"own"}}},
+			root: map[string]any{"settings": appendSettings, "vars": map[string]any{"items": []any{"root"}}},
 			want: []any{"own", "root"},
 		},
 		{
 			name: "global strategy is the fallback",
-			component: map[string]any{
-				"overrides":      map[string]any{"vars": map[string]any{"items": []any{"own"}}},
-				rootOverridesKey: map[string]any{"vars": map[string]any{"items": []any{"root"}}},
-			},
+			own:  map[string]any{"vars": map[string]any{"items": []any{"own"}}},
+			root: map[string]any{"vars": map[string]any{"items": []any{"root"}}},
 			want: []any{"root"},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			require.NoError(t, foldRootOverridesIntoComponent(replace, tc.component))
-			overrides := tc.component["overrides"].(map[string]any)
+			records, err := encodeRootOverrides(rootOverridesDeclaration("", "root.yaml", tc.root))
+			require.NoError(t, err)
+			component := map[string]any{"overrides": tc.own, rootOverridesKey: records}
+			require.NoError(t, foldRootOverridesIntoComponent(replace, component))
+			overrides := component["overrides"].(map[string]any)
 			assert.Equal(t, tc.want, overrides["vars"].(map[string]any)["items"])
 		})
 	}

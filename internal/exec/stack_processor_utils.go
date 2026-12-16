@@ -1636,15 +1636,11 @@ func processYAMLConfigFileWithContextInternal(
 		return nil, nil, err
 	}
 
-	// The root-level `overrides` alone, for the component types that have no type-level overrides section.
-	parentGlobalOverrides.inline, err = m.MergeWithContext(
-		atmosConfig,
-		[]map[string]any{globalOverrides, parentGlobalOverrides.inline},
-		mergeContext,
-	)
-	if err != nil {
-		return nil, nil, err
-	}
+	// The root-level `overrides` declarations alone, for the component types that have no type-level overrides
+	// section. Each declaration keeps its identity, so it is applied once to a component however many
+	// manifests declare the component.
+	ownGlobalOverrides := rootOverridesDeclaration(parentGlobalOverrides.position, relativeFilePath, globalOverrides)
+	parentGlobalOverrides.inline = unionRootOverrides(parentGlobalOverrides.inline, ownGlobalOverrides)
 
 	// Overrides received from the importer's earlier imports. With scoped import overrides, only these
 	// (not the overrides of this manifest's own imports) apply to the components defined inline here.
@@ -1676,6 +1672,8 @@ func processYAMLConfigFileWithContextInternal(
 		accumulatedImportContext = map[string]any{}
 	}
 
+	// The ordinal of the next import in this manifest, across its import entries, gives each import its position.
+	importOrdinal := 0
 	log.Trace("Processing import structs", "count", len(importStructs), "file", relativeFilePath, "track_provenance", atmosConfig != nil && atmosConfig.TrackProvenance)
 	for _, importStruct := range importStructs {
 		if importStruct.When.MentionsCELIdentifier("labels") || importStruct.When.MentionsCELIdentifier("tags") {
@@ -1877,6 +1875,8 @@ func processYAMLConfigFileWithContextInternal(
 		// the merge operations must be sequential to preserve Atmos inheritance order.
 		results := make([]importFileResult, len(importMatches))
 		var wg sync.WaitGroup
+		firstOrdinal := importOrdinal
+		importOrdinal += len(importMatches)
 
 		for i, importMatch := range importMatches {
 			wg.Add(1)
@@ -1910,7 +1910,7 @@ func processYAMLConfigFileWithContextInternal(
 					parentTerraformOverridesImports,
 					parentHelmfileOverridesInline,
 					parentHelmfileOverridesImports,
-					parentGlobalOverrides,
+					parentGlobalOverrides.forImport(firstOrdinal+index),
 					// Forward the schema path (empty unless the caller, e.g. `atmos validate
 					// stacks`, explicitly requested schema validation) so imported files are
 					// schema-checked too, not just the top-level entry file. Without this, a
@@ -2007,14 +2007,7 @@ func processYAMLConfigFileWithContextInternal(
 				return nil, nil, err
 			}
 
-			parentGlobalOverrides.imports, err = m.MergeWithContext(
-				atmosConfig,
-				[]map[string]any{parentGlobalOverrides.imports, result.globalOverrides.imports, result.globalOverrides.inline},
-				mergeContext,
-			)
-			if err != nil {
-				return nil, nil, err
-			}
+			parentGlobalOverrides.imports = unionRootOverrides(parentGlobalOverrides.imports, result.globalOverrides.imports, result.globalOverrides.inline)
 
 			// Keep provider defaults below all YAML layers, even when a unit arrives
 			// through a nested mixin after an earlier catalog override.
@@ -2089,15 +2082,8 @@ func processYAMLConfigFileWithContextInternal(
 		return nil, nil, err
 	}
 
-	// The root-level `overrides` for the components of the other types in this stack manifest.
-	finalGlobalOverrides, err := m.MergeWithContext(
-		atmosConfig,
-		[]map[string]any{importOverrides.forInlineComponents(importOverrides.global, parentGlobalOverrides.imports), parentGlobalOverrides.inline},
-		mergeContext,
-	)
-	if err != nil {
-		return nil, nil, err
-	}
+	// The root-level `overrides` declarations for the components of the other types in this stack manifest.
+	finalGlobalOverrides := unionRootOverrides(importOverrides.forInlineComponents(importOverrides.global, parentGlobalOverrides.imports), parentGlobalOverrides.inline)
 	if err := applyGlobalOverridesToOtherTypes(atmosConfig, stackConfigMap, finalGlobalOverrides, relativeFilePath); err != nil {
 		return nil, nil, err
 	}
@@ -2143,7 +2129,7 @@ func processYAMLConfigFileWithContextInternal(
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := applyHelmTypeOverrides(atmosConfig, yamlConfig, relativeFilePath); err != nil {
+		if err := applyTypeOverrides(atmosConfig, parentGlobalOverrides, yamlConfig, relativeFilePath); err != nil {
 			return nil, nil, err
 		}
 		configurationadapter.ApplyUnitOverrides(unitFragments, finalTerraformOverrides)
@@ -2156,7 +2142,7 @@ func processYAMLConfigFileWithContextInternal(
 		// The error already contains context information from MergeWithContext
 		return nil, nil, err
 	}
-	if err := applyHelmTypeOverrides(atmosConfig, stackConfigsDeepMerged, relativeFilePath); err != nil {
+	if err := applyTypeOverrides(atmosConfig, parentGlobalOverrides, stackConfigsDeepMerged, relativeFilePath); err != nil {
 		return nil, nil, err
 	}
 	if len(unitFragments) == 0 {
@@ -2185,7 +2171,7 @@ func processYAMLConfigFileWithContextInternal(
 		HelmfileOverridesImports:  importOverrides.forImporter(parentHelmfileOverridesImports),
 		// Only the manifest's own root-level overrides go back to the importer: the importer's overrides, which
 		// the inline chain also holds, already reach the importer's later imports through its own inline chain.
-		GlobalOverridesInline:  globalOverrides,
+		GlobalOverridesInline:  ownGlobalOverrides,
 		GlobalOverridesImports: importOverrides.forImporter(parentGlobalOverrides.imports),
 	}, mergeContext, nil
 }

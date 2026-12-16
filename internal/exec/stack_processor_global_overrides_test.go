@@ -112,7 +112,7 @@ func TestGlobalOverridesReachEveryComponentType(t *testing.T) {
 }
 
 func TestApplyGlobalOverridesToOtherTypes_Errors(t *testing.T) {
-	overrides := map[string]any{"vars": map[string]any{"a": 1}}
+	overrides := rootOverridesDeclaration("", "deploy/dev.yaml", map[string]any{"vars": map[string]any{"a": 1}})
 
 	t.Run("invalid component overrides", func(t *testing.T) {
 		stack := map[string]any{"components": map[string]any{"kubernetes": map[string]any{"app": map[string]any{"overrides": "bad"}}}}
@@ -160,7 +160,8 @@ func TestCustomComponentTypeAppliesEffectiveOverrides(t *testing.T) {
 		t.Helper()
 		config := &schema.AtmosConfiguration{Edition: edition}
 		stack := build()
-		require.NoError(t, applyGlobalOverridesToOtherTypes(config, stack, rootOverrides, "deploy/dev.yaml"))
+		declarations := rootOverridesDeclaration("", "deploy/dev.yaml", rootOverrides)
+		require.NoError(t, applyGlobalOverridesToOtherTypes(config, stack, declarations, "deploy/dev.yaml"))
 		result, _, err := ProcessStackConfig(config, "/s", "/t", "/h", "/p", "/a", "dev.yaml", stack, false, false, "",
 			map[string]map[string][]string{}, map[string]map[string]any{}, false)
 		require.NoError(t, err)
