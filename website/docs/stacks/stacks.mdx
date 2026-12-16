@@ -78,7 +78,7 @@ component.new("shop", stack=dev, component="site", vars={"vpc_id": network.outpu
 
 For [source provisioning](/cli/commands/terraform/source), use a URI string or a `source` dictionary with `uri` and an optional `version`. Omit the URI's `ref` parameter when specifying a Git version. Set `provision={"workdir": {"enabled": True}}` for [isolated workdirs](/stacks/components/provision/workdir). Declaration does not fetch code or run deployments.
 
-A handle's `output("id")` refers to a Terraform producer in the same stack. Using it in another component records a dependency and a deferred `!terraform.state` lookup. To inspect the declaration without reading state, use `atmos describe component shop -s dev --process-functions=false` or [export the stack](/cli/commands/stack/usage#export-a-starlark-stack).
+A handle's `output("id")` refers to a Terraform producer in the same stack. Using it in another component records a dependency and a deferred `!terraform.state` lookup. To inspect the declaration without reading state, use `atmos describe component shop -s dev --process-functions=false` or [export the stack](/cli/commands/stack/stack-export).
 
 See the [storefront example](/examples/starlark-stacks) for two entries that reuse one factory.
 

@@ -1,0 +1,46 @@
+---
+title: atmos stack export
+sidebar_label: export
+sidebar_class_name: command
+id: stack-export
+description: Print a discovered Starlark stack as YAML or native Atmos HCL while preserving deferred output references.
+---
+
+import Intro from '@site/src/components/Intro'
+import CastPlayer from '@site/src/components/CastPlayer'
+
+<Intro>
+Print a [Starlark stack](/stacks#native-starlark-declarations) to stdout as YAML or native Atmos HCL. Atmos keeps deferred output references without reading Terraform state.
+</Intro>
+
+<CastPlayer title="atmos stack export --help" src="/casts/screengrabs/atmos-stack-export--help.cast" static chrome />
+
+## Usage
+
+```shell
+atmos stack export --stack <name> [--format <yaml|hcl>]
+```
+
+The selected stack must have a Starlark declaration. To translate a single YAML or HCL manifest, use [`atmos stack convert`](/cli/commands/stack/stack-convert).
+
+## Examples
+
+From the [storefront example](/examples/starlark-stacks), print the production stack in each format.
+
+```shell
+atmos stack export -s prod
+atmos stack export --stack prod --format hcl
+```
+
+## Flags
+
+<dl>
+  <dt>`--stack`, `-s` (required)</dt>
+  <dd>Select the logical stack name declared with `stack.new`.</dd>
+  <dt>`--format`, `-f` (optional)</dt>
+  <dd>Choose `yaml` (the default) or `hcl`.</dd>
+</dl>
+
+## Stacks defined in multiple files
+
+When several files contribute, each parent must explicitly name the stack. Atmos resolves each parent's settings separately and rejects conflicting components. Shared export accepts component variables, settings, dependencies, implementation metadata, source and provision settings. An unsupported field such as `env` or `backend` stops export with an error.

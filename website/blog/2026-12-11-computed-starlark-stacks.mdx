@@ -91,7 +91,7 @@ prod:
   shop: 4
 ```
 
-Use [`atmos stack export -s prod`](/cli/commands/stack/usage#export-a-starlark-stack) for YAML or add `-f hcl` for native HCL. A factory can also combine Terraform, Packer and Helmfile. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
+Use [`atmos stack export -s prod`](/cli/commands/stack/stack-export) for YAML or add `-f hcl` for native HCL. A factory can also combine Terraform, Packer and Helmfile. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
 
 Some fields, including `env` and `backend`, work in YAML but aren't constructor keywords. If a shared stack uses them, standalone export stops and names the unsupported field. See [constructor and export limits](/examples/starlark-stacks#readme).
 
