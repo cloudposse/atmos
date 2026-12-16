@@ -209,6 +209,31 @@ Not gated (they fix errors, crashes, or output that did not match the documented
   - Deferred merges combine the lists nested in maps and in list items according to the list merge strategy
     (append appends, merge merges by index, replace replaces), as the stack merge does, instead of replacing them,
     and maps that follow a list still merge with each other under every strategy. `pkg/merge/merge_yaml_functions.go`.
+  - Deferred merges now follow ordinary merging in more cases. A literal that only starts with a function name
+    (such as `"!aws.cloudformation.output-suffix"`) is a literal, not a function, as it is to the evaluator. An `!append` value above a function result
+    appends to it. Under `append`, a scalar replaces the lists below it instead of being appended. Under `merge`,
+    an overlapping list item changes only when both items are maps. A higher-precedence function that returns a
+    map keeps the lower layers' values beneath it that the map does not set, with the function's own values
+    winning. A function that resolves to `!unset` removes its key instead of leaving an empty value.
+    `pkg/merge/merge_yaml_functions.go`, `pkg/merge/merge_deferred_fold.go`,
+    `pkg/merge/merge_deferred_ancestors.go`, `pkg/merge/merge_deferred_unset.go`.
+  - A template that cannot be parsed while looking for locals accesses fails with a `template parse failed`
+    error, and `index . "locals"` and `index $ "locals"` count as locals accesses. `pkg/template/field_access.go`.
+  - When a manifest's load-time render is deferred to each component, templates that read both locals and other
+    fields stay as written, so the other fields bind to the component's values. A component whose own locals
+    are deferred no longer renders templates that read one of its own locals with the section's value of the
+    same name. `internal/exec/stack_processor_locals_scopes.go`.
+  - The root-level `overrides` fold into a custom component's own overrides with the list merge strategy that
+    the overrides' `settings` select, and an imported manifest returns only its own root-level overrides to the
+    importer, so later imports of the importer receive them once. `internal/exec/stack_processor_global_overrides.go`,
+    `internal/exec/stack_processor_utils.go`.
+  - The import cycle error shows the chain of manifests that are being imported, not earlier sibling imports that
+    were recorded for provenance. `internal/exec/stack_processor_import_cycle.go`.
+  - A global `auth` section in atmos.yaml that only sets `integrations` is merged into the components' `auth`.
+    `pkg/auth/component_auth_section.go`.
+  - A fragment that sets a key to `!unset` removes the value that an earlier `--config` file set, and a literal
+    `edition` pin in a `--config` file that a YAML function value from an earlier file overrides selects the
+    fragment behavior by the effective edition. `pkg/config/config_file_fragments.go`.
 
 ## Validation
 
@@ -238,6 +263,17 @@ Not gated (they fix errors, crashes, or output that did not match the documented
   `TestScopeComponentLocals_DeferredLocalsLayering`, `TestFunctionValuedIdentityDefaultProvenance`,
   `TestMergeComponentAuth_InheritedMarkers`, `TestWatchDefaultDeclarations_RecordsWatchedResults`, `TestClearInheritedDefaults`,
   `TestMergeDeferredValues_NestedListsFollowTheStrategy`, `TestMergeDeferredValues_MapsAboveAListMergeForEveryStrategy`,
+  `TestIsAtmosYAMLFunction_UsesTheCompleteTagBoundary`, `TestApplyDeferredMerges_LiteralWithATagPrefixReplacesALookup`,
+  `TestApplyDeferredMerges_AppendAboveALookup`, `TestApplyDeferredMerges_AppendStrategyFoldsScalarResults`,
+  `TestApplyDeferredMerges_MergeStrategyKeepsNonMapListItems`,
+  `TestApplyDeferredMerges_FunctionParentReturningAMapKeepsALowerChild`, `TestApplyDeferredMerges_UnsetRemovesTheKey`,
+  `TestAppendToListAndDeleteValueAtPath`, `TestConcreteResolution_NestedUnsetRemovesTheKey`,
+  `TestDeferredUnsetStaysRemovedAfterResolution`, `TestScopedLocals_MixedTemplateFollowsTheManifestRender`,
+  `TestScopedLocals_DeferredComponentLocalsKeepSectionLocals`, `TestScopedLocals_DeferredLocalsAndInputs`,
+  `TestFoldRootOverrides_UsesTheOverrideListMergeStrategy`, `TestRootOverridesReachLaterImportsOnce`,
+  `TestProcessYAMLConfigFile_ImportCycleChainIsTheActiveAncestry`, `TestGlobalAuthSectionForComponents_IntegrationsOnly`,
+  `TestMergeFiles_FragmentUnsetRemovesAnEarlierFilesKey`, `TestMergeFiles_FragmentsFollowTheEffectiveEdition`,
+  `TestIsLiteralNode`, `TestUnsetKeyPaths`, root-map cases in `TestInspectFieldAccess`,
   `TestCustomComponentTypesShowGlobalAuth`, `TestMergeCustomComponentAuth`, new `mixed` cases in `TestScopedLocals_DescribeComponent`, and new
   cases in `TestIsAtmosYAMLFunction` and `TestMergeWithDeferred`. Each bug test was run and failed
   before its fix (the import cycle test timed out, and the `!env` cycle tests overflowed the stack).
