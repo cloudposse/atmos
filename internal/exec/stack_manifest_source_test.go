@@ -461,3 +461,57 @@ components:
 		})
 	}
 }
+
+func TestMixedStarlarkExportBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		field, declaration string
+		expected           map[string]any
+		exportable         bool
+	}{
+		{"source", "source: ./src", map[string]any{"uri": "./src"}, true},
+		{"provision", "provision: {workdir: {enabled: true}}", map[string]any{"workdir": map[string]any{"enabled": true}}, true},
+		{"env", "env: {MODE: demo}", map[string]any{"MODE": "demo"}, false},
+		{"backend", "backend: {local: {path: demo.tfstate}}\n      backend_type: local", map[string]any{"path": "demo.tfstate"}, false},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			t.Setenv("ATMOS_BASE_PATH", root)
+			t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
+			writeIncidentFile(t, root, "atmos.yaml", `base_path: .
+stacks:
+  base_path: stacks
+  included_paths: ["deploy/**/*"]
+components:
+  terraform:
+    base_path: components/terraform
+`)
+			writeIncidentFile(t, root, "stacks/deploy/worker.atmos.star", "s = stack.new('dev')\ncomponent.new('worker', stack=s)")
+			writeIncidentFile(t, root, "stacks/deploy/api.yaml", "name: dev\ncomponents:\n  terraform:\n    api:\n      "+tc.declaration+"\n")
+			config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+			require.NoError(t, err)
+			describe := func(config *schema.AtmosConfiguration) {
+				t.Helper()
+				got, err := ExecuteDescribeComponentWithContext(DescribeComponentContextParams{AtmosConfig: config, Component: "api", Stack: "dev"})
+				require.NoError(t, err)
+				require.Equal(t, tc.expected, got.ComponentSection[tc.field])
+			}
+			describe(&config)
+			for format, file := range map[string]string{"yaml": "result.yaml", "hcl": "result.atmos.hcl"} {
+				data, err := ExportStack(t.Context(), &config, "dev", format)
+				if !tc.exportable {
+					require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
+					require.ErrorContains(t, err, "api.yaml: terraform/api:")
+					require.ErrorContains(t, err, "unsupported shared component field "+tc.field)
+					require.Empty(t, data)
+					continue
+				}
+				require.NoError(t, err)
+				writeIncidentFile(t, root, "stacks/"+file, string(data))
+				reloaded := config
+				reloaded.StackConfigFilesAbsolutePaths = []string{filepath.Join(root, "stacks", file)}
+				describe(&reloaded)
+			}
+		})
+	}
+}

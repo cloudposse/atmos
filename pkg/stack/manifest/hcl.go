@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
 	ctyjson "github.com/zclconf/go-cty/cty/json"
 	"gopkg.in/yaml.v3"
 
@@ -56,7 +57,42 @@ func DecodeHCL(path, source string) ([]Document, error) {
 	if diags.HasErrors() {
 		return nil, fmt.Errorf("%w: %w", errUtils.ErrInvalidStackManifest, diags)
 	}
-	return decodeStackDocuments(file.Body.(*hclsyntax.Body))
+	body := file.Body.(*hclsyntax.Body)
+	if diags := hclsyntax.VisitAll(body, checkObjectKeys); diags.HasErrors() {
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrInvalidStackManifest, diags)
+	}
+	return decodeStackDocuments(body)
+}
+
+// Inspect each object before HCL evaluates it, including literals nested in
+// function calls. Merging two different objects may still override a key.
+func checkObjectKeys(node hclsyntax.Node) hcl.Diagnostics {
+	object, ok := node.(*hclsyntax.ObjectConsExpr)
+	if !ok {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(object.Items))
+	for _, item := range object.Items {
+		key, diags := item.KeyExpr.Value(pureContext)
+		if diags.HasErrors() || key.IsNull() || !key.IsKnown() {
+			// Leave invalid keys and expressions needing a loop variable to HCL.
+			continue
+		}
+		key, err := convert.Convert(key, cty.String)
+		if err != nil {
+			continue
+		}
+		name := key.AsString()
+		if _, exists := seen[name]; exists {
+			return hcl.Diagnostics{&hcl.Diagnostic{
+				Severity: hcl.DiagError,
+				Summary:  fmt.Sprintf("duplicate HCL object key %q", name),
+				Subject:  item.KeyExpr.Range().Ptr(),
+			}}
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
 }
 
 func decodeStackDocuments(body *hclsyntax.Body) ([]Document, error) {

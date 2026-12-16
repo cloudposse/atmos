@@ -79,3 +79,9 @@ component.new("shop", stack=app, source={"uri": repo_uri, "version": revision},
 ```
 
 Supply your Git URI and commit as `repo_uri` and `revision`. Discovery leaves the source untouched. An explicit source pull or the first plan fetches it into a separate workdir for each stack.
+
+### Constructor and export limits
+
+`component.new` accepts `name`, `stack`, `kind`, `component`, `vars`, `settings`, `source` and `provision`. Use `component` for the implementation name, `settings.working_directory` for a directory override and `output()` on a Terraform producer to infer a dependency. Other manifest fields such as `env`, `backend` and `hooks` are not constructor keywords.
+
+Atmos can discover YAML, native HCL and Starlark together. When several files declare the same stack, standalone export preserves supported fields such as `source` and `provision`. It stops with a field-specific error for unsupported sections such as `env` or `backend`. Keep those definitions in their original manifests. `atmos stack convert` translates between YAML and HCL. Neither command generates Starlark code.
