@@ -88,6 +88,9 @@ func regularUnit(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errUtils.ErrPathResolution, err)
 	}
+	if err := checkUnitPath(dir); err != nil {
+		return "", err
+	}
 	return filepath.Join(dir, filepath.Base(path)), nil
 }
 

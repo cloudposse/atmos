@@ -3,6 +3,7 @@ package adoption
 import (
 	"cmp"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -157,10 +158,28 @@ func effectiveWorkspace(config *schema.AtmosConfiguration, setting envSetting, f
 	if err != nil {
 		return "", err
 	}
-	if value := setting.value; value != "" && (!filepath.IsLocal(value) || value == "." || filepath.Base(value) != value) {
+	return validatedWorkspace(setting.value, fallback)
+}
+
+// An existing owner runs with the process environment unless the manifest or
+// project sets TF_WORKSPACE, including an explicitly empty override.
+func ownerWorkspace(config *schema.AtmosConfiguration, setting envSetting, fallback string) (string, error) {
+	setting, err := literalStateEnv(workspaceEnv, config, setting)
+	if err != nil {
+		return "", err
+	}
+	if setting.tag == "" {
+		//nolint:forbidigo // Match the environment inherited by the native Terraform process.
+		setting.value = os.Getenv(workspaceEnv)
+	}
+	return validatedWorkspace(setting.value, fallback)
+}
+
+func validatedWorkspace(value, fallback string) (string, error) {
+	if value != "" && (!filepath.IsLocal(value) || value == "." || filepath.Base(value) != value) {
 		return "", fmt.Errorf("%w: invalid workspace %q", errUtils.ErrInvalidStackConfig, value)
 	}
-	return cmp.Or(setting.value, fallback), nil
+	return cmp.Or(value, fallback), nil
 }
 
 func literalStateEnv(variable string, config *schema.AtmosConfiguration, setting envSetting) (envSetting, error) {

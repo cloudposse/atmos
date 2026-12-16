@@ -183,3 +183,24 @@ func TestRegistrationDetectsWorkspaceEnvOwner(t *testing.T) {
 	r.ShareState = true
 	require.NoError(t, r.Save(t.Context()))
 }
+
+func TestInheritedOwnerWorkspacePrecedence(t *testing.T) {
+	t.Setenv(workspaceEnv, "ambient")
+	for _, tc := range []struct {
+		name      string
+		project   map[string]string
+		component envSetting
+		want      string
+	}{
+		{"process", nil, envSetting{}, "ambient"},
+		{"project", map[string]string{workspaceEnv: "project"}, envSetting{}, "project"},
+		{"component", map[string]string{workspaceEnv: "project"}, envSetting{value: "component", tag: "!!str"}, "component"},
+		{"cleared", nil, envSetting{tag: "!!str"}, "metadata"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ownerWorkspace(&schema.AtmosConfiguration{Env: tc.project}, tc.component, "metadata")
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

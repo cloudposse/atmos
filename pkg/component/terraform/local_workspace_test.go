@@ -18,27 +18,27 @@ func TestScopeLocalPlanWorkspace(t *testing.T) {
 	config.Components.Terraform.Init.Reconfigure = schema.TerraformInitReconfigureAuto
 	config.Stacks.IncludedPaths = []string{"*.yaml"}
 	info := &schema.ConfigAndStacksInfo{SubCommand: "plan", TerraformWorkspace: "blue", ComponentMetadataSection: map[string]any{"component": "network", "terraform_workspace": "blue"}}
-	require.NoError(t, scopeLocalPlanWorkspace(t.Context(), config, info, root))
+	require.NoError(t, scopeLocalWorkspace(t.Context(), config, info, root))
 	require.False(t, hasScopedWorkspace(info))
 	require.Equal(t, schema.TerraformInitReconfigureAuto, config.Components.Terraform.Init.Reconfigure)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "terraform.tfstate.d", "blue"), 0o755))
-	require.NoError(t, scopeLocalPlanWorkspace(t.Context(), config, info, root))
+	require.NoError(t, scopeLocalWorkspace(t.Context(), config, info, root))
 	require.True(t, hasScopedWorkspace(info))
 	require.True(t, shouldSkipWorkspaceSetup(info))
 	info.ComponentEnvList = []string{"TF_WORKSPACE=other"}
-	require.ErrorContains(t, scopeLocalPlanWorkspace(t.Context(), config, info, root), "differs")
+	require.ErrorContains(t, scopeLocalWorkspace(t.Context(), config, info, root), "differs")
 	info.ComponentEnvList = nil
 	info.SubCommand = "workspace"
-	require.NoError(t, scopeLocalPlanWorkspace(t.Context(), config, info, root))
+	require.NoError(t, scopeLocalWorkspace(t.Context(), config, info, root))
 	require.False(t, hasScopedWorkspace(info))
 	info.SubCommand = "plan"
 	require.NoError(t, os.WriteFile(filepath.Join(root, "main.tf"), []byte("terraform {\n backend \"s3\" {}\n}"), 0o600))
-	require.NoError(t, scopeLocalPlanWorkspace(t.Context(), config, info, root))
+	require.NoError(t, scopeLocalWorkspace(t.Context(), config, info, root))
 	require.False(t, hasScopedWorkspace(info))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "main.tf"), []byte("terraform {"), 0o600))
-	require.Error(t, scopeLocalPlanWorkspace(t.Context(), config, info, root))
+	require.Error(t, scopeLocalWorkspace(t.Context(), config, info, root))
 	info.ComponentMetadataSection = nil
-	require.NoError(t, scopeLocalPlanWorkspace(t.Context(), config, info, root))
+	require.NoError(t, scopeLocalWorkspace(t.Context(), config, info, root))
 	require.False(t, hasScopedWorkspace(info))
 }
 
@@ -66,8 +66,34 @@ func TestScopeLocalPlanWorkspaceUsesEffectiveDataDir(t *testing.T) {
 			// Only the expected backend contains the named workspace.
 			require.NoError(t, os.MkdirAll(filepath.Join(root, tc.want+"-workspaces", "blue"), 0o700))
 			info := &schema.ConfigAndStacksInfo{SubCommand: "plan", TerraformWorkspace: "blue", ComponentEnvList: tc.env, ComponentMetadataSection: map[string]any{"component": "network", "terraform_workspace": "blue"}}
-			require.NoError(t, scopeLocalPlanWorkspace(t.Context(), config, info, root))
+			require.NoError(t, scopeLocalWorkspace(t.Context(), config, info, root))
 			require.Contains(t, info.ComponentEnvList, "TF_WORKSPACE=blue")
+		})
+	}
+}
+
+func TestLocalApplyScopesWorkspaceToProcess(t *testing.T) {
+	t.Setenv("TF_WORKSPACE", "")
+	t.Setenv("TF_DATA_DIR", "")
+	root := t.TempDir()
+	marker := filepath.Join(root, ".terraform", "environment")
+	require.NoError(t, os.MkdirAll(filepath.Dir(marker), 0o700))
+	require.NoError(t, os.WriteFile(marker, []byte("other"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "terraform.tfstate.d", "blue"), 0o700))
+	for _, command := range []string{subcommandApply, subcommandDeploy} {
+		t.Run(command, func(t *testing.T) {
+			config := &schema.AtmosConfiguration{}
+			config.Stacks.IncludedPaths = []string{"*.yaml"}
+			info := &schema.ConfigAndStacksInfo{
+				SubCommand: command, TerraformWorkspace: "blue",
+				ComponentMetadataSection: map[string]any{"component": "network", "terraform_workspace": "blue"},
+			}
+			require.NoError(t, scopeLocalWorkspace(t.Context(), config, info, root))
+			require.Contains(t, info.ComponentEnvList, "TF_WORKSPACE=blue")
+			require.True(t, shouldSkipWorkspaceSetup(info))
+			data, err := os.ReadFile(marker)
+			require.NoError(t, err)
+			require.Equal(t, "other", string(data))
 		})
 	}
 }
@@ -101,7 +127,7 @@ func TestStandalonePlanUsesNativeBackendCache(t *testing.T) {
 				SubCommand: "plan", TerraformWorkspace: "default",
 				ComponentMetadataSection: map[string]any{"component": "network", "terraform_workspace": "default"},
 			}
-			require.NoError(t, scopeLocalPlanWorkspace(t.Context(), config, info, root))
+			require.NoError(t, scopeLocalWorkspace(t.Context(), config, info, root))
 			in := newAutoInitInputs(config, info, root, "")
 			decision := decideAutoInit(config, info, in, false)
 			require.True(t, decision.RunInit)
@@ -139,6 +165,6 @@ func TestScopeLocalPlanWorkspaceWrapper(t *testing.T) {
 	config := &schema.AtmosConfiguration{}
 	config.Stacks.IncludedPaths = []string{"*.yaml"}
 	info := &schema.ConfigAndStacksInfo{Command: cmd, SubCommand: "plan", TerraformWorkspace: "default", ComponentMetadataSection: map[string]any{"component": "network", "terraform_workspace": "default"}}
-	require.NoError(t, scopeLocalPlanWorkspace(t.Context(), config, info, root))
+	require.NoError(t, scopeLocalWorkspace(t.Context(), config, info, root))
 	require.True(t, hasScopedWorkspace(info))
 }

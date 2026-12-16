@@ -50,11 +50,15 @@ func (r *request) registrationWorkspace(ctx context.Context, engine Engine, entr
 	if workspace != cfg.TerraformDefaultWorkspace && !localWorkspacesEnabled(r.Config) {
 		return "", fmt.Errorf("%w: workspace %q cannot be adopted when components.terraform.workspaces_enabled is false", errUtils.ErrInvalidStackConfig, workspace)
 	}
-	if r.ShareState || entry.Metadata.Component == relative {
-		_, err := filesystem.CanonicalPath(layout.Path(workspace))
-		return workspace, err
+	workspace, err = r.checkStateTarget(layout, workspace, entry.Metadata.Component == relative)
+	if err != nil {
+		return "", err
 	}
-	return r.checkStateTarget(layout, workspace)
+	state, err := filesystem.CanonicalPath(layout.Path(workspace))
+	if err != nil {
+		return "", err
+	}
+	return workspace, r.ReviewStateTarget(state)
 }
 
 // Adoption resolves only local backends; runtime naming owns the workspace policy.
@@ -62,7 +66,10 @@ func localWorkspacesEnabled(config *schema.AtmosConfiguration) bool {
 	return config == nil || naming.WorkspacesEnabled(config, &schema.ConfigAndStacksInfo{})
 }
 
-func (r *request) checkStateTarget(layout backend.LocalState, workspace string) (string, error) {
+func (r *request) checkStateTarget(layout backend.LocalState, workspace string, sameComponent bool) (string, error) {
+	if r.ShareState || sameComponent {
+		return workspace, nil
+	}
 	owners, err := r.registeredStateTargets()
 	if err != nil {
 		return "", err
@@ -191,7 +198,7 @@ func (inventory *stateInventory) indexOwners(stack, base string, config *schema.
 		if err != nil {
 			return fmt.Errorf("inspect environment for component %s in Atmos stack %s: %w", name, stack, err)
 		}
-		entry.Metadata.Workspace, err = effectiveWorkspace(config, inventory.workspaces.effective(name), entry.Metadata.Workspace)
+		entry.Metadata.Workspace, err = ownerWorkspace(config, inventory.workspaces.effective(name), entry.Metadata.Workspace)
 		if err != nil {
 			return fmt.Errorf("inspect workspace for component %s in Atmos stack %s: %w", name, stack, err)
 		}

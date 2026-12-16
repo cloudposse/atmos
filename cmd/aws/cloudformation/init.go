@@ -1,7 +1,6 @@
 package cloudformation
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,18 +17,16 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci"
 	cfg "github.com/cloudposse/atmos/pkg/config"
-	"github.com/cloudposse/atmos/pkg/filelock"
-	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/reexec"
 	"github.com/cloudposse/atmos/pkg/schema"
+	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 )
 
 const (
 	configFileMode        = 0o644
 	configDirMode         = 0o755
-	lockDirMode           = 0o700
 	runtimeBasePathSource = "runtime"
 )
 
@@ -265,21 +262,5 @@ func configureStarterPaths(config *schema.AtmosConfiguration) error {
 }
 
 func withInitLock(cmd *cobra.Command, config *schema.AtmosConfiguration, register func() error) error {
-	cacheDir, err := os.UserCacheDir()
-	if err != nil {
-		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCacheDir, err)
-	}
-	lockDir := filepath.Join(cacheDir, "atmos", "locks")
-	if err := os.MkdirAll(lockDir, lockDirMode); err != nil {
-		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCreateDirectory, err)
-	}
-	stackDir, err := filesystem.CanonicalPath(config.StacksBaseAbsolutePath)
-	if err != nil {
-		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
-	}
-	lock := filelock.New(filepath.Join(lockDir, fmt.Sprintf("cfn-init-%x.lock", sha256.Sum256([]byte(stackDir)))))
-	if err := lock.WithExclusive(cmd.Context(), register); err != nil {
-		return err
-	}
-	return nil
+	return stackadoption.WithManifestLock(cmd.Context(), config.StacksBaseAbsolutePath, register)
 }

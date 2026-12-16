@@ -46,7 +46,10 @@ func SelectPlanPath(cmd *cobra.Command, info *schema.ConfigAndStacksInfo) (strin
 	if err != nil {
 		return "", "", err
 	}
-	targets := matchingPlanTargets(&config, stacks, root)
+	targets, err := matchingPlanTargets(&config, stacks, root)
+	if err != nil {
+		return "", "", err
+	}
 	commands := slices.Sorted(maps.Keys(targets))
 	switch len(commands) {
 	case 0:
@@ -70,7 +73,7 @@ func SelectPlanPath(cmd *cobra.Command, info *schema.ConfigAndStacksInfo) (strin
 
 type planTarget struct{ component, stack string }
 
-func matchingPlanTargets(config *schema.AtmosConfiguration, stacks map[string]any, root os.FileInfo) map[string]planTarget {
+func matchingPlanTargets(config *schema.AtmosConfiguration, stacks map[string]any, root os.FileInfo) (map[string]planTarget, error) {
 	targets := make(map[string]planTarget)
 	for stack, raw := range stacks {
 		stackData, _ := raw.(map[string]any)
@@ -82,13 +85,20 @@ func matchingPlanTargets(config *schema.AtmosConfiguration, stacks map[string]an
 				continue
 			}
 			path := planSourcePath(config, name, entry, root.IsDir())
-			if dir, err := os.Stat(path); err == nil && os.SameFile(root, dir) {
+			dir, err := os.Stat(path)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("inspect component %s in stack %s: %w", name, stack, err)
+			}
+			if os.SameFile(root, dir) {
 				command := shellescape.QuoteCommand([]string{"atmos", "terraform", "plan", name, "-s", stack})
 				targets[command] = planTarget{name, stack}
 			}
 		}
 	}
-	return targets
+	return targets, nil
 }
 
 func planSourcePath(config *schema.AtmosConfiguration, name string, entry map[string]any, directory bool) string {

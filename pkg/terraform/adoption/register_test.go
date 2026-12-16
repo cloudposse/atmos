@@ -143,6 +143,9 @@ func TestRegistration(t *testing.T) {
 	t.Setenv("TF_WORKSPACE", "green")
 	r.Stack = "prod"
 	require.NoError(t, os.MkdirAll(filepath.Join(r.Dir, "terraform.tfstate.d", "green"), 0o700))
+	require.ErrorContains(t, r.Save(t.Context()), "component net in Atmos stack dev (workspace green)")
+	require.NoFileExists(t, filepath.Join(filepath.Dir(file), "prod.yaml"))
+	r.ShareState = true
 	require.NoError(t, r.Save(t.Context()))
 	prod, err := os.ReadFile(filepath.Join(filepath.Dir(file), "prod.yaml"))
 	require.NoError(t, err)
@@ -189,6 +192,19 @@ func TestRegistrationRefusesConflicts(t *testing.T) {
 	require.NoError(t, os.Remove(envFile))
 	require.NoError(t, os.Mkdir(envFile, 0o700))
 	require.Error(t, r.Save(t.Context()))
+}
+
+func TestReviewedSharedStateRejectsBackendPathChange(t *testing.T) {
+	r := registration(t)
+	r.DryRun, r.ShareState, r.Explicit = true, true, terraform
+	var reviewed stackadoption.Registration
+	r.OnPreview = func(proposal stackadoption.Registration) { reviewed = proposal }
+	require.NoError(t, r.Save(t.Context()))
+	write(t, filepath.Join(r.Dir, "main.tf"), "terraform {\n backend \"local\" { path = \"changed.tfstate\" }\n}")
+	reviewed.DryRun, reviewed.OnPreview = false, nil
+	require.ErrorIs(t, reviewed.Save(t.Context()), stackadoption.ErrPreviewChanged)
+	require.NoFileExists(t, filepath.Join(r.Project, "stacks", "dev.yaml"))
+	require.NoFileExists(t, filepath.Join(r.Project, "atmos.yaml"))
 }
 
 func TestConcurrentRegistration(t *testing.T) {

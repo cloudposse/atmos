@@ -15,9 +15,9 @@ import (
 )
 
 // A standalone adopted root already has a native workspace. Set it on the
-// plan process, including implicit init, so another terminal keeps its selection.
-func scopeLocalPlanWorkspace(ctx context.Context, config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, directory string) error {
-	workspace, ok := standalonePlanWorkspace(config, info)
+// plan or apply process, including implicit init, so another terminal keeps its selection.
+func scopeLocalWorkspace(ctx context.Context, config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, directory string) error {
+	workspace, ok := standaloneExecutionWorkspace(config, info)
 	if !ok {
 		return nil
 	}
@@ -35,13 +35,10 @@ func scopeLocalPlanWorkspace(ctx context.Context, config *schema.AtmosConfigurat
 	if err != nil {
 		return err
 	}
-	// Preserve normal implicit creation on a hand-authored first deployment.
-	if workspace != "default" {
-		if _, err := os.Stat(filepath.Join(layout.Workspaces, workspace)); os.IsNotExist(err) {
-			return nil
-		} else if err != nil {
-			return fmt.Errorf("%w: inspect workspace %q: %w", errUtils.ErrTerraformWorkspaceOp, workspace, err)
-		}
+	exists, err := localWorkspaceExists(layout.Workspaces, workspace)
+	if err != nil || !exists {
+		// Preserve normal implicit creation on a hand-authored first deployment.
+		return err
 	}
 	if err := checkConfigurationWorkspace(info); err != nil {
 		return err
@@ -50,17 +47,32 @@ func scopeLocalPlanWorkspace(ctx context.Context, config *schema.AtmosConfigurat
 	// A missing Atmos init marker says nothing about its native backend cache.
 	// Let the engine validate that cache on both the initial init and any retry.
 	// The executor loads config by value for this invocation.
-	if config.Components.Terraform.EffectiveInitReconfigure() == schema.TerraformInitReconfigureAuto {
+	if info.SubCommand == "plan" && config.Components.Terraform.EffectiveInitReconfigure() == schema.TerraformInitReconfigureAuto {
 		config.Components.Terraform.Init.Reconfigure = schema.TerraformInitReconfigureNever
 	}
 	info.ComponentEnvList = append(info.ComponentEnvList, "TF_WORKSPACE="+workspace)
 	return nil
 }
 
-func standalonePlanWorkspace(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (string, bool) {
+func localWorkspaceExists(workspacesDir, workspace string) (bool, error) {
+	if workspace == "default" {
+		return true, nil
+	}
+	_, err := os.Stat(filepath.Join(workspacesDir, workspace))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%w: inspect workspace %q: %w", errUtils.ErrTerraformWorkspaceOp, workspace, err)
+	}
+	return true, nil
+}
+
+func standaloneExecutionWorkspace(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (string, bool) {
 	workspace, _ := info.ComponentMetadataSection["terraform_workspace"].(string)
 	root, _ := info.ComponentMetadataSection["component"].(string)
-	return workspace, info.SubCommand == "plan" && !config.Components.Terraform.AutoGenerateBackendFile &&
+	scoped := info.SubCommand == "plan" || info.SubCommand == subcommandApply || info.SubCommand == subcommandDeploy
+	return workspace, scoped && !config.Components.Terraform.AutoGenerateBackendFile &&
 		stackadoption.StandaloneStacks(&config.Stacks) && !schema.ConfigurationOwned(info.ComponentSettingsSection) &&
 		root != "" && workspace != "" && workspace == info.TerraformWorkspace
 }

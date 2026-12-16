@@ -325,7 +325,7 @@ func (e *Executor) executeCommandPipeline(
 	opts ...component.ExecutionOption,
 ) error {
 	warnConfigurationDryRun(info)
-	if err := scopeLocalPlanWorkspace(component.ContextFromOptions(opts...), atmosConfig, info, execCtx.workingDir); err != nil {
+	if err := scopeLocalWorkspace(component.ContextFromOptions(opts...), atmosConfig, info, execCtx.workingDir); err != nil {
 		return err
 	}
 

@@ -89,6 +89,14 @@ func TestTerragruntRejectsLinkedGeneratedUnit(t *testing.T) {
 			require.NoError(t, os.Symlink(filepath.Join(generated, unitFile), filepath.Join(normal, unitFile)))
 			_, err := TerragruntUnit(normal)
 			require.ErrorContains(t, err, cache)
+			// Even a shared HCL outside the cache would execute in the generated directory.
+			shared := filepath.Join(root, "common.hcl")
+			require.NoError(t, os.Rename(filepath.Join(generated, unitFile), shared))
+			require.NoError(t, os.Symlink(shared, filepath.Join(generated, unitFile)))
+			for _, path := range []string{alias, filepath.Join(alias, unitFile)} {
+				_, err := TerragruntUnit(path)
+				require.ErrorContains(t, err, cache)
+			}
 		})
 	}
 }

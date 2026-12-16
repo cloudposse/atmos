@@ -59,6 +59,7 @@ type Registration struct {
 	ShareState, ReplaceVarFiles   bool
 	OnPreview                     func(Registration)
 	reviewed                      map[string]reviewedFile
+	reviewedState                 string
 	ReplayFlags                   []string // Explicit global options needed to reproduce a preview command.
 	VarFiles, Values              []string
 	Config                        *schema.AtmosConfiguration // Nil for an unconfigured project.
@@ -87,16 +88,51 @@ func (r *Registration) Save(ctx context.Context) error {
 		}
 		return request.adoptReviewed(ctx)
 	}
+	stacksDir := filepath.Join(project, "stacks")
+	if r.Config != nil && r.Config.StacksBaseAbsolutePath != "" {
+		stacksDir = r.Config.StacksBaseAbsolutePath
+	}
+	return withRegistrationLock(ctx, "stack-add", project, func() error {
+		return WithManifestLock(ctx, stacksDir, func() error { return request.adoptReviewed(ctx) })
+	})
+}
+
+// WithManifestLock serializes registration writers targeting the same stack directory.
+func WithManifestLock(ctx context.Context, stacksDir string, write func() error) error {
+	defer perf.Track(nil, "adoption.WithManifestLock")()
+	key, err := filesystem.CanonicalPath(stacksDir)
+	if err != nil {
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
+	}
+	// Retain the lock identity already used by CloudFormation init.
+	return withRegistrationLock(ctx, "cfn-init", key, write)
+}
+
+func withRegistrationLock(ctx context.Context, name, key string, write func() error) error {
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCacheDir, err)
 	}
-	locks := filepath.Join(cache, "atmos", "locks")
-	if err := os.MkdirAll(locks, lockDirMode); err != nil {
+	dir := filepath.Join(cache, "atmos", "locks")
+	if err := os.MkdirAll(dir, lockDirMode); err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCreateDirectory, err)
 	}
-	lock := filelock.New(filepath.Join(locks, fmt.Sprintf("stack-add-%x.lock", sha256.Sum256([]byte(project)))))
-	return lock.WithExclusive(ctx, func() error { return request.adoptReviewed(ctx) })
+	lock := filelock.New(filepath.Join(dir, fmt.Sprintf("%s-%x.lock", name, sha256.Sum256([]byte(key)))))
+	return lock.WithExclusive(ctx, write)
+}
+
+// ReviewStateTarget binds the canonical local state path to guided confirmation.
+func (r *Registration) ReviewStateTarget(path string) error {
+	defer perf.Track(r.Config, "adoption.Registration.ReviewStateTarget")()
+	if r.reviewed == nil {
+		return nil
+	}
+	if r.DryRun {
+		r.reviewedState = path
+	} else if r.reviewedState != path {
+		return fmt.Errorf("%w: local state target changed after preview: %w", errUtils.ErrInvalidStackConfig, ErrPreviewChanged)
+	}
+	return nil
 }
 
 // StandaloneStacks reports whether a filename identifies one independently writable stack.

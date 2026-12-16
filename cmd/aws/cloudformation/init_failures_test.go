@@ -2,16 +2,20 @@ package cloudformation
 
 import (
 	"bytes"
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/schema"
+	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 	y "github.com/cloudposse/atmos/pkg/yaml"
 )
 
@@ -163,4 +167,21 @@ func TestInitLockUsesCanonicalStackDirectory(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(base, "atmos", "locks"))
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
+}
+
+func TestStackAddWaitsForCloudFormationManifestWriter(t *testing.T) {
+	root := t.TempDir()
+	config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: filepath.Join(root, "stacks")}
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	require.NoError(t, withInitLock(cmd, config, func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		registration := stackadoption.Registration{Project: root, Stack: "dev", Dir: root}
+		err := registration.Save(ctx)
+		require.ErrorIs(t, err, filelock.ErrAcquire)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		return nil
+	}))
+	require.NoDirExists(t, config.StacksBaseAbsolutePath)
 }

@@ -73,6 +73,19 @@ func TestSelectRegisteredPlanPath(t *testing.T) {
 	delete(stacks, "dev")
 	_, _, err = SelectPlanPath(cmd, info)
 	require.ErrorIs(t, err, errUtils.ErrComponentNotInStack)
+	t.Run("uninspectable registered path", func(t *testing.T) {
+		loop := filepath.Join(config.TerraformDirAbsolutePath, "loop")
+		if err := os.Symlink("loop", loop); err != nil {
+			t.Skipf("cannot create symlink: %v", err)
+		}
+		stacks["broken"] = stack(map[string]any{"alias": map[string]any{"component": "loop"}})
+		defer delete(stacks, "broken")
+		_, _, err := SelectPlanPath(cmd, info)
+		var pathErr *os.PathError
+		require.ErrorAs(t, err, &pathErr)
+		require.Equal(t, loop, pathErr.Path)
+		require.NotErrorIs(t, err, errUtils.ErrComponentNotInStack)
+	})
 	stacks["stage"] = stack(map[string]any{"unit": map[string]any{"settings": map[string]any{"configuration": map[string]any{
 		"provider": "terragrunt", schema.ConfigurationOwnedKey: true, "source": "roots/network/terragrunt.hcl",
 	}}}})
