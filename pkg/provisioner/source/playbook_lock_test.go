@@ -79,3 +79,28 @@ func TestPlaybookTargetWaitsForExecution(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "first", string(data))
 }
+
+func TestSharedSelectorRejectedBeforePublication(t *testing.T) {
+	target, src := legacyCheckout(t)
+	parent := filepath.Dir(target.Dir)
+	config := &schema.AtmosConfiguration{BasePath: parent, AnsibleDirAbsolutePath: parent}
+	before, err := os.ReadFile(provenancePath(target.Dir))
+	require.NoError(t, err)
+	for _, component := range []string{"demo", "fresh"} {
+		section := map[string]any{"atmos_component": component, "atmos_stack": "dev", "source": src + "?custom=never-print-this"}
+		params := &ProvisionParams{AtmosConfig: config, ComponentType: cfg.AnsibleComponentType, Component: component, Stack: "dev", Force: true, ComponentConfig: section}
+		for _, failure := range []error{
+			Provision(t.Context(), params),
+			AutoProvisionSource(t.Context(), config, cfg.AnsibleComponentType, section, nil, provisioner.OutputWriters{}),
+		} {
+			require.ErrorIs(t, failure, errUtils.ErrSourceInvalidSpec)
+			require.NotContains(t, failure.Error(), "never-print-this")
+		}
+	}
+	require.NoDirExists(t, filepath.Join(parent, "fresh"))
+	requirePlaybookBytes(t, target.Dir, "site.yml", "edited\x00\r\n")
+	after, err := os.ReadFile(provenancePath(target.Dir))
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.NoFileExists(t, filepath.Join(target.Dir, sourceFilesManifest))
+}

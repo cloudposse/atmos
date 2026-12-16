@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -35,9 +36,16 @@ func WithPlaybookSourceLock(ctx context.Context, dir string, run func(context.Co
 	})
 }
 
-func withTargetLock(ctx context.Context, kind string, target *Target, run func(context.Context) error) error {
+func withTargetLock(ctx context.Context, kind string, target *Target, uri string, run func(context.Context) error) error {
 	if kind != cfg.AnsibleComponentType {
 		return run(ctx)
+	}
+	// A receipt with no verifiable identity could never authorize reuse.
+	// Reject it before either automatic provisioning or an explicit forced pull.
+	if !target.IsWorkdir && SourceFingerprint(uri) == "" {
+		return errUtils.Build(errUtils.ErrSourceInvalidSpec).
+			WithExplanation("Shared Ansible sources require recognized, well-formed query parameters").
+			WithHint("Check the source selectors or enable provision.workdir.enabled for a fresh isolated workdir").Err()
 	}
 	return WithPlaybookSourceLock(ctx, target.Dir, run)
 }

@@ -20,9 +20,11 @@ Compare the redacted address separately and fingerprint only public revision sel
 
 Register the shared pull command under Ansible. For an explicit `atmos ansible source pull demo -s dev --force` on a matching legacy shared checkout, retain the private rollback directory beside the checkout and report its path. Move colliding files there before installing replacements. Preserve unrelated files and exclude them from the new inventory. On failure restore originals and remove only empty directories created by the transaction.
 
-Treat unrecognized query fields as unverifiable for shared reuse. Compare file selectors and omit credential parameters. Move the old shared marker or isolated workdir metadata out before changing code and install its replacement last. The shared runner checks the selected playbook against the downloaded file inventory so a removed playbook cannot run from leftover local content.
+Reject unknown or malformed query fields before shared publication and reuse. Compare file selectors and omit credential parameters. Move the old shared marker or isolated workdir metadata out before changing code and install its replacement last. The shared runner checks the selected playbook against the downloaded file inventory so a removed playbook cannot run from leftover local content.
 
 ## Validation
+
+`TestSharedSelectorRejectedBeforePublication` checks automatic and forced pulls against fresh and existing destinations, including marker preservation and diagnostic redaction.
 
 `TestPlaybookWorkdirReceiptInvalidDuringRefresh` verifies that interrupted workdir publication cannot reuse the previous marker and a handled failure restores it. `TestPlaybookPublicationErrors` checks filesystem error classification.
 

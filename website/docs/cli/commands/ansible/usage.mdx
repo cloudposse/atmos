@@ -185,6 +185,29 @@ components:
 
 Variables defined in `vars` are passed to Ansible as extra variables via a generated YAML file.
 
+## Shared source checkouts
+
+When you use a shared source checkout (`provision.workdir.enabled: false`), **trust the entire checkout before running a playbook**.
+Atmos checks that the selected entry playbook is listed in the downloaded source inventory.
+Ansible still resolves roles, variables and imported files normally, including local files that Atmos preserved during a refresh.
+A pinned source therefore does not guarantee that every dependency came from that revision.
+
+For a clean source tree, enable `provision.workdir.enabled` and start with a fresh, isolated workdir.
+This separates the checkout from previous local edits. It does not sandbox Ansible or restrict which hosts it can reach.
+Shared checkouts reject malformed or unrecognized source query parameters before publishing files because Atmos cannot verify their identity on reuse.
+
+### Recover a legacy checkout
+
+If an older Atmos checkout has a matching source marker but no file inventory, inspect it before running
+`atmos ansible source pull demo -s dev --force`. Replace `demo` and `dev` with your component and stack.
+Atmos reports the private backup directory beside the checkout and leaves unrelated local files in place.
+
+If migration stops before the new marker is installed, keep the recovery copies intact.
+
+1. Set aside the entire checkout and its sibling backup directory. Keep both copies and do not create a replacement marker.
+2. Pull into the clean destination with `atmos ansible source pull demo -s dev`.
+3. Compare the fresh checkout with both saved copies. Deliberately restore only the local edits you trust before running the playbook.
+
 ## Subcommands
 
 <DocCardList />

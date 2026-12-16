@@ -110,7 +110,7 @@ func AutoProvisionSource(
 		AtmosConfig: atmosConfig, ComponentType: componentType, Component: component,
 		Stack: stack, ComponentConfig: componentConfig, AuthContext: authContext,
 	}
-	return withTargetLock(ctx, componentType, target, func(locked context.Context) error {
+	return withTargetLock(ctx, componentType, target, sourceSpec.Uri, func(locked context.Context) error {
 		return autoProvisionTarget(locked, params, target, sourceSpec, writers)
 	})
 }
@@ -333,7 +333,7 @@ func vendorToTarget(ctx context.Context, atmosConfig *schema.AtmosConfiguration,
 			}
 			return provisionFailure(err, "Failed to auto-provision component source", map[string]string{
 				"component": target.component,
-				"source":    sourceSpec.Uri,
+				"source":    downloader.RedactSource(sourceSpec.Uri),
 				"target":    target.path,
 			}, "Verify source URI is accessible and credentials are valid")
 		}

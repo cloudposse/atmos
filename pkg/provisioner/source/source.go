@@ -78,7 +78,7 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 			WithContext("stack", params.Stack).
 			Err()
 	}
-	return withTargetLock(ctx, params.ComponentType, target, func(locked context.Context) error {
+	return withTargetLock(ctx, params.ComponentType, target, sourceSpec.Uri, func(locked context.Context) error {
 		return provisionTarget(locked, params, target, sourceSpec)
 	})
 }
@@ -103,7 +103,7 @@ func provisionTarget(ctx context.Context, params *ProvisionParams, target *Targe
 	}
 
 	// Vendor the source with spinner feedback.
-	progressMsg := fmt.Sprintf("Vendoring `%s` from `%s`", componentID, sourceSpec.Uri)
+	progressMsg := fmt.Sprintf("Vendoring `%s` from `%s`", componentID, downloader.RedactSource(sourceSpec.Uri))
 	completedMsg := fmt.Sprintf("Vendored `%s` to `%s`", componentID, targetDir)
 	var receipt downloader.ResolvedArtifact
 	options, staged := publicationOptions(params, target, sourceSpec, &receipt)
@@ -125,7 +125,7 @@ func provisionTarget(ctx context.Context, params *ProvisionParams, target *Targe
 	})
 	if err != nil {
 		return provisionFailure(err, "Failed to vendor component source", map[string]string{
-			"source":    sourceSpec.Uri,
+			"source":    downloader.RedactSource(sourceSpec.Uri),
 			"target":    targetDir,
 			"component": params.Component,
 			"stack":     params.Stack,
