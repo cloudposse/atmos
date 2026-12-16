@@ -62,7 +62,7 @@ prod:
   shop: 4
 ```
 
-Use `atmos stack export -s prod` for YAML or add `-f hcl` for native HCL. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
+Use `atmos stack export -s prod` for YAML or add `-f hcl` for native HCL.
 
 ### Run the local example
 
@@ -93,14 +93,19 @@ Both output commands now return `{}`. The example automatically approves removal
 
 ### Use components from a shared library
 
-The local example needs no downloads. To use a shared Terraform module instead, set `components.terraform.base_path` in `atmos.yaml` and pass a pinned [source](https://atmos.tools/cli/commands/terraform/source) to the factory's component declaration.
+The local example needs no downloads. Its `atmos.yaml` already sets `components.terraform.base_path` to `components/terraform`.
+
+To use a shared copy of `site`, define two strings above `def web_app` in `stacks/catalog/apps.star`. Set `repo_uri` to the module’s Git URI without a `ref` query parameter and `revision` to the commit SHA from your library repository. A `ref` in the URI takes precedence over `revision`.
+
+Inside `web_app`, replace only the `shop` call with this declaration to pin its [source](https://atmos.tools/cli/commands/terraform/source).
 
 ```python
-component.new("shop", stack=app, source={"uri": repo_uri, "version": revision},
+component.new("shop", stack=app, vars={"replicas": replicas},
+              source={"uri": repo_uri, "version": revision},
               provision={"workdir": {"enabled": True}})
 ```
 
-Set `repo_uri` to a Git URI without a `ref` query parameter and `revision` to the commit. A `ref` in the URI takes precedence over `revision`. The `source` argument tells `component.new` which revision supplies the code for `shop`. Declaring or discovering the stack does not fetch it. Run [`atmos terraform source pull shop -s dev`](https://atmos.tools/cli/commands/terraform/source/pull) to fetch it explicitly. Where supported, you can configure just-in-time provisioning to fetch the code on first use. The workdir setting keeps each stack’s copy separate.
+The `source` argument tells `component.new` which revision supplies the code for `shop`. Declaring or discovering the stack does not fetch it. Run [`atmos terraform source pull shop -s dev`](https://atmos.tools/cli/commands/terraform/source/pull) to fetch it explicitly. Where supported, you can configure just-in-time provisioning to fetch the code on first use. The workdir setting keeps each stack’s copy separate.
 
 ### Constructor and export limits
 
