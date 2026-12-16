@@ -357,7 +357,8 @@ func shellCredentialContext(ctx context.Context, step *schema.WorkflowStep, cont
 	if containerStep {
 		return auth.WithUnverifiedCredentialEnvironment(ctx)
 	}
-	if step.Tty || step.Interactive {
+	// Background shells consume the prepared environment without restoring host variables.
+	if step.BackgroundAsync || step.Tty || step.Interactive {
 		return ctx
 	}
 	return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.EnvironToMap())

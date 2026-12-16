@@ -83,6 +83,17 @@ components:
         type: shell
         identity: operator
         command: echo child-launched
+  background-credentials:
+    steps:
+      - name: credential-child
+        type: shell
+        background: true
+        identity: operator
+        ready: '^credential-child-ready$'
+        timeout: 10s
+        command: 'test -z "$AWS_ACCESS_KEY_ID" && test -z "$AWS_SECRET_ACCESS_KEY" && test "$AWS_PROFILE" = operator && touch background-credential-child && echo credential-child-ready'
+      - type: wait
+        for: [credential-child]
   boxed:
     steps:
       - name: isolated-env
@@ -308,6 +319,20 @@ spec:
 			assert.NotContains(t, output, "synthetic-secret")
 		})
 	}
+
+	t.Run("background shell uses prepared credentials without restoring ambient keys", func(t *testing.T) {
+		extraEnv = []string{"AWS_ACCESS_KEY_ID=ambient-key", "AWS_SECRET_ACCESS_KEY=ambient-secret"}
+		t.Cleanup(func() { extraEnv = nil })
+
+		output, err := run(t, "workflow", "background-credentials", "-f", "demo")
+		require.NoError(t, err, "%s", output)
+		require.FileExists(t, filepath.Join(root, "background-credential-child"))
+
+		output, err = run(t, "workflow", "demo", "-f", "demo")
+		require.Error(t, err, "%s", output)
+		assert.Contains(t, output, "Denied by synthetic-session/require-target")
+		assert.NotContains(t, output, "child-launched")
+	})
 
 	t.Run("terraform launch profile hides unverified target", func(t *testing.T) {
 		write("atmos.yaml", config+"\nenv: {AWS_DEFAULT_PROFILE: other}\n", 0o600)
