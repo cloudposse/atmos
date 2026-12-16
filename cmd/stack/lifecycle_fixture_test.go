@@ -185,7 +185,7 @@ func TestLifecycleFixtureDeployPlan(t *testing.T) {
 	assertBefore(t, labels, "terraform/platform/registry", "helmfile/platform/ingress")
 	assert.Equal(t, []string{"helmfile", "apply", "--stack=platform", "ingress"}, plan.Commands[lifecycle.NodeID("helmfile", "platform", "ingress")])
 
-	// Abstract and disabled components never run; Packer has no handler and is reported.
+	// Abstract and disabled components never run. This test root omits Packer, which is registered in cmd.
 	assert.NotContains(t, labels, "terraform/dev/marker-base")
 	assert.NotContains(t, labels, "terraform/dev/retired")
 	assert.NotContains(t, labels, "packer/platform/image")
