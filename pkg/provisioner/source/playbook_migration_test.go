@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -138,4 +139,39 @@ func TestPlaybookRemovedFromPin(t *testing.T) {
 	requirePlaybookBytes(t, target.Dir, "site.yml", "edited\x00\r\n")
 	require.ErrorContains(t, ValidateSharedPlaybook(target, target.Dir, "site.yml"), "absent")
 	require.NoError(t, ValidateSharedPlaybook(target, target.Dir, "other.yml"))
+}
+
+func TestPlaybookWorkdirReceiptInvalidDuringRefresh(t *testing.T) {
+	stage, target := t.TempDir(), t.TempDir()
+	refreshWrite(t, stage, "site.yml", "new")
+	refreshWrite(t, stage, workdirReceipt, `{"source_version":"new"}`)
+	refreshWrite(t, target, "site.yml", "old")
+	refreshWrite(t, target, workdirReceipt, `{"source_version":"old"}`)
+	refreshWrite(t, target, sourceFilesManifest, `{"files":["site.yml"]}`)
+	observed := false
+	rename := func(from, to string) error {
+		if to == filepath.Join(target, sourceFilesManifest) {
+			observed = true
+			require.NoFileExists(t, filepath.Join(target, workdirReceipt))
+			requirePlaybookBytes(t, target, "site.yml", "new")
+			return os.ErrPermission
+		}
+		return os.Rename(from, to)
+	}
+	require.ErrorIs(t, publishSource(t.Context(), stage, target, nil, rename), os.ErrPermission)
+	require.True(t, observed)
+	requirePlaybookBytes(t, target, "site.yml", "old")
+	requirePlaybookBytes(t, target, workdirReceipt, `{"source_version":"old"}`)
+}
+
+func TestPlaybookPublicationErrors(t *testing.T) {
+	target := t.TempDir()
+	refreshWrite(t, target, "file", "original")
+	p := sourcePublication{target: filepath.Join(target, "file")}
+	_, err := p.previousFiles(&Target{}, sourceFiles{})
+	require.ErrorIs(t, err, errUtils.ErrSourceCopyFailed)
+	require.ErrorIs(t, p.ensureDirectory(filepath.Join(p.target, "child")), errUtils.ErrSourceCopyFailed)
+	p.created = []string{target}
+	require.ErrorIs(t, p.removeCreated(), errUtils.ErrSourceCopyFailed)
+	requirePlaybookBytes(t, target, "file", "original")
 }

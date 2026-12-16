@@ -214,24 +214,7 @@ func BuildAndResolveWorkdirPath(
 ) (string, bool, error) {
 	defer perf.Track(atmosConfig, "component.BuildAndResolveWorkdirPath")()
 
-	workdirRoot, err := provWorkdir.BuildPath(
-		atmosConfig.BasePath,
-		componentType,
-		info.FinalComponent,
-		info.Stack,
-		info.ComponentSection,
-	)
-	if err != nil {
-		return "", false, err
-	}
-	if provSource.HasSource(info.ComponentSection) {
-		target, targetErr := provSource.ResolveTarget(atmosConfig, componentType, info.FinalComponent, info.ComponentSection)
-		if targetErr != nil {
-			return "", false, targetErr
-		}
-		workdirRoot = target.Dir
-	}
-	resolved, err := ResolveConfiguredSubpath(info, workdirRoot)
+	resolved, err := resolveHookTarget(atmosConfig, info, componentType)
 	if err != nil {
 		return "", false, err
 	}
@@ -247,6 +230,24 @@ func BuildAndResolveWorkdirPath(
 		return "", false, errors.Join(errUtils.ErrWorkdirProvision, fmt.Errorf("workdir component path %q exists but is not a directory", resolved))
 	}
 	return resolved, true, nil
+}
+
+func resolveHookTarget(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, kind string) (string, error) {
+	if provSource.HasSource(info.ComponentSection) {
+		target, err := provSource.ResolveTarget(config, kind, info.FinalComponent, info.ComponentSection)
+		if err != nil {
+			return "", err
+		}
+		if !target.IsWorkdir {
+			return sharedSourcePath(info, target.Dir)
+		}
+		return ResolveConfiguredSubpath(info, target.Dir)
+	}
+	root, err := provWorkdir.BuildPath(config.BasePath, kind, info.FinalComponent, info.Stack, info.ComponentSection)
+	if err != nil {
+		return "", err
+	}
+	return ResolveConfiguredSubpath(info, root)
 }
 
 // componentDirExists stats componentPath and reports whether it is an
@@ -463,16 +464,23 @@ func resolveSourceTargetPath(config *schema.AtmosConfiguration, info *schema.Con
 	if err != nil {
 		return "", err
 	}
-	metadata, _ := info.ComponentSection["metadata"].(map[string]any)
-	subdir, _ := metadata["source_subdir"].(string)
-	if target.IsWorkdir || subdir == "" {
+	if target.IsWorkdir {
 		return target.Dir, nil
 	}
+	return sharedSourcePath(info, target.Dir)
+}
+
+func sharedSourcePath(info *schema.ConfigAndStacksInfo, root string) (string, error) {
+	metadata, _ := info.ComponentSection["metadata"].(map[string]any)
+	subdir, _ := metadata["source_subdir"].(string)
+	if subdir == "" {
+		return root, nil
+	}
 	if info.DryRun {
-		selected, _, err := ResolvePendingSubpath(info, target.Dir)
+		selected, _, err := ResolvePendingSubpath(info, root)
 		return selected, err
 	}
-	return ResolveConfiguredSubpath(info, target.Dir)
+	return ResolveConfiguredSubpath(info, root)
 }
 
 // wrapWorkdirProvisionError classifies a workdir provisioning failure as ErrWorkdirProvision without

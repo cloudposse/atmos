@@ -22,7 +22,7 @@ func (p *sourcePublication) previousFiles(forced *Target, next sourceFiles) (sou
 		return sourceFiles{}, nil
 	}
 	if err != nil {
-		return sourceFiles{}, err
+		return sourceFiles{}, fmt.Errorf("%w: inspect Ansible checkout: %w", errUtils.ErrSourceCopyFailed, err)
 	}
 	if err := p.checkPlaybookOrigin(forced); err != nil {
 		return sourceFiles{}, err
@@ -107,7 +107,7 @@ func ValidateSharedPlaybook(target *Target, dir, playbook string) error {
 	}
 	root, err := filepath.Abs(target.Dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: resolve checkout: %w", errUtils.ErrSourceProvision, err)
 	}
 	path := playbook
 	if !filepath.IsAbs(path) {
@@ -115,7 +115,7 @@ func ValidateSharedPlaybook(target *Target, dir, playbook string) error {
 	}
 	name, err := filepath.Rel(root, path)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: locate playbook: %w", errUtils.ErrSourceProvision, err)
 	}
 	inventory, err := readSourceInventory(root)
 	if err != nil {

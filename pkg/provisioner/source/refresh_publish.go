@@ -62,18 +62,23 @@ func (p *sourcePublication) finish(result *error) {
 
 // Remove the old executable checkout receipt before changing any files.
 // Process loss then leaves an untrusted checkout. The new receipt goes last.
-const sharedReceipt = ".atmos/source.json"
+const (
+	sharedReceipt  = ".atmos/source.json"
+	workdirReceipt = ".atmos/metadata.json"
+)
 
 func (p *sourcePublication) invalidateReceipt(incoming map[string]bool) error {
-	if !incoming[sharedReceipt] {
-		return nil
-	}
-	item, err := p.backupFile(sharedReceipt)
-	if err != nil {
-		return err
-	}
-	if item.existed {
-		p.journal = append(p.journal, item)
+	for _, name := range []string{sharedReceipt, workdirReceipt} {
+		if !incoming[name] {
+			continue
+		}
+		item, err := p.backupFile(name)
+		if err != nil {
+			return fmt.Errorf("%w: invalidate source receipt: %w", errUtils.ErrSourceCopyFailed, err)
+		}
+		if item.existed {
+			p.journal = append(p.journal, item)
+		}
 	}
 	return nil
 }
@@ -101,7 +106,7 @@ func (p *sourcePublication) rollback() error {
 	var result error
 	for i := len(p.journal) - 1; i >= 0; i-- {
 		item := p.journal[i]
-		if item.name == sharedReceipt && item.existed && result != nil {
+		if (item.name == sharedReceipt || item.name == workdirReceipt) && item.existed && result != nil {
 			continue
 		}
 		result = errors.Join(result, p.restore(item))
@@ -129,15 +134,17 @@ func (p *sourcePublication) removeCreated() error {
 	for i := len(p.created) - 1; i >= 0; i-- {
 		// Remove only empty directories created by this transaction.
 		if err := os.Remove(p.created[i]); err != nil && !os.IsNotExist(err) {
-			result = errors.Join(result, err)
+			result = errors.Join(result, errUtils.ErrSourceCopyFailed, err)
 		}
 	}
 	return result
 }
 
 func (p *sourcePublication) ensureDirectory(dir string) error {
-	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
-		return err
+	if _, err := os.Lstat(dir); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("%w: inspect destination: %w", errUtils.ErrSourceCopyFailed, err)
 	}
 	if dir != p.target {
 		if err := p.ensureDirectory(filepath.Dir(dir)); err != nil {
@@ -145,7 +152,7 @@ func (p *sourcePublication) ensureDirectory(dir string) error {
 		}
 	}
 	if err := os.Mkdir(dir, TargetDirPermissions); err != nil {
-		return err
+		return fmt.Errorf("%w: create destination: %w", errUtils.ErrSourceCopyFailed, err)
 	}
 	p.created = append(p.created, dir)
 	return nil

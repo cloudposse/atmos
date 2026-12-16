@@ -1039,6 +1039,10 @@ func TestSharedSourceSelectsOverride(t *testing.T) {
 				root, rootErr := resolveSourceTargetPath(config, info, kind)
 				require.NoError(t, rootErr)
 				require.Equal(t, selected, root)
+				hook, ok, hookErr := BuildAndResolveWorkdirPath(config, info, kind)
+				require.NoError(t, hookErr)
+				require.True(t, ok)
+				require.Equal(t, root, hook)
 			}
 			info.DryRun = false
 			metadata, _ := info.ComponentSection["metadata"].(map[string]any)

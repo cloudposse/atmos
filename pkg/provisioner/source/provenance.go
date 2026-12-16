@@ -186,13 +186,30 @@ func SourceFingerprint(uri string) string {
 		return ""
 	}
 	pins := url.Values{}
-	for _, key := range []string{"ref", "rev", "version", "versionId", "generation", "checksum", "archive"} {
-		if entries, ok := values[key]; ok {
+	for key, entries := range values {
+		switch key {
+		case "ref", "rev", "version", "versionId", "generation", "checksum", "archive", "file", "path", "branch", "tag", "commit", "depth", "submodules", "region":
 			pins[key] = entries
+		default:
+			if !credentialQueryKey(key) {
+				// Unknown query fields may select content or contain secrets. Do
+				// not persist them or authorize reuse under an ambiguous identity.
+				return ""
+			}
 		}
 	}
+	// codeql[go/weak-sensitive-data-hashing] -- only public revision selectors enter this cache identity. The reported inputs are a home directory and provider names.
 	sum := sha256.Sum256([]byte(pins.Encode()))
 	return hex.EncodeToString(sum[:])
+}
+
+func credentialQueryKey(key string) bool {
+	key = strings.ToLower(key)
+	switch key {
+	case "token", "access_token", "password", "signature", "sig", "api_key", "auth", "sshkey", "awsaccesskeyid", "expires":
+		return true
+	}
+	return strings.HasPrefix(key, "x-amz-") || strings.HasPrefix(key, "x-goog-")
 }
 
 func matchesPlaybookPin(dir string, spec *schema.VendorComponentSource) bool {

@@ -16,6 +16,9 @@ import (
 )
 
 func TestPlaybookQueryFingerprint(t *testing.T) {
+	require.NotEqual(t, SourceFingerprint("https://host/data?file=v1"), SourceFingerprint("https://host/data?file=v2"))
+	require.Empty(t, SourceFingerprint("https://host/data?unknown_selector=secret"))
+	require.Equal(t, SourceFingerprint("https://host/data?file=v1"), SourceFingerprint("https://host/data?X-Amz-Signature=secret&file=v1"))
 	target := &Target{Dir: t.TempDir(), Component: "demo"}
 	refreshWrite(t, target.Dir, "site.yml", "old")
 	spec := &schema.VendorComponentSource{Uri: "git::https://user:password@example.org/repo.git?ref=v1&token=secret"}
