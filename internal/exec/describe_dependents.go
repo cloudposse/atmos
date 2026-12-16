@@ -22,6 +22,7 @@ type DescribeDependentsExecProps struct {
 	Query                string
 	Stack                string
 	Component            string
+	ComponentType        string // Optional component type (e.g. terraform, helmfile) that selects which same-named component is meant.
 	IncludeSettings      bool
 	ProcessTemplates     bool
 	ProcessYamlFunctions bool
@@ -34,6 +35,7 @@ type DescribeDependentsExecProps struct {
 // DescribeDependentsArgs holds arguments for ExecuteDescribeDependents.
 type DescribeDependentsArgs struct {
 	Component            string
+	ComponentType        string // Optional component type (e.g. terraform, helmfile) that selects which same-named component is meant.
 	Stack                string
 	IncludeSettings      bool
 	ProcessTemplates     bool
@@ -57,6 +59,9 @@ type DescribeDependentsArgs struct {
 	ErrOptions    DescribeStacksErrorOptions
 	componentType string
 	leftDelim     string
+	// rejectAmbiguousType makes an unset ComponentType an error when the component name is
+	// defined under more than one type in the stack, instead of picking the first type.
+	rejectAmbiguousType bool
 }
 
 //go:generate go run go.uber.org/mock/mockgen@v0.6.0 -source=$GOFILE -destination=mock_$GOFILE -package=$GOPACKAGE
@@ -101,6 +106,7 @@ func (d *describeDependentsExec) Execute(describeDependentsExecProps *DescribeDe
 		d.atmosConfig,
 		&DescribeDependentsArgs{
 			Component:            describeDependentsExecProps.Component,
+			ComponentType:        describeDependentsExecProps.ComponentType,
 			Stack:                describeDependentsExecProps.Stack,
 			IncludeSettings:      describeDependentsExecProps.IncludeSettings,
 			ProcessTemplates:     describeDependentsExecProps.ProcessTemplates,
@@ -110,6 +116,7 @@ func (d *describeDependentsExec) Execute(describeDependentsExecProps *DescribeDe
 			AuthManager:          describeDependentsExecProps.AuthManager,
 			AuthDisabled:         describeDependentsExecProps.AuthDisabled,
 			ErrOptions:           errOptions,
+			rejectAmbiguousType:  true,
 		},
 	)
 	if err != nil {
@@ -180,7 +187,10 @@ func ExecuteDescribeDependents(
 
 	// Get the provided component section.
 	// When stacks are cached, extract directly from the cache to avoid redundant stack resolution.
-	providedComponentSection, componentType := lookupDependentComponent(stacks, args.Stack, args.Component, args.componentType)
+	providedComponentSection, componentType, err := resolveProvidedComponentSection(stacks, args)
+	if err != nil {
+		return nil, err
+	}
 	args.componentType = componentType
 	targetUnavailable := providedComponentSection == nil
 	if targetUnavailable {
@@ -193,9 +203,9 @@ func ExecuteDescribeDependents(
 		}
 	}
 	if providedComponentSection == nil {
-		var err error
 		providedComponentSection, err = ExecuteDescribeComponent(&ExecuteDescribeComponentParams{
 			Component:            args.Component,
+			ComponentType:        args.ComponentType,
 			Stack:                args.Stack,
 			ProcessTemplates:     args.ProcessTemplates,
 			ProcessYamlFunctions: args.ProcessYamlFunctions,

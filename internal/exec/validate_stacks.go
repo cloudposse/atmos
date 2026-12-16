@@ -122,6 +122,9 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 	}
 	validationErrorMessages = append(validationErrorMessages, errorList...)
 
+	// Check dependency entries and store references that only fail later, at describe time.
+	validationErrorMessages = append(validationErrorMessages, validateComponentReferences(atmosConfig, stacksMap)...)
+
 	// Additional manifests may contain imports absent from the selected stacks. Give
 	// those reads a validation view so they cannot alter the discovered inventory.
 	if runtime, ok := atmosConfig.ComponentConfigurations.(schema.ComponentConfigurationValidationRuntime); ok {
