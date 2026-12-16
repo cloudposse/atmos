@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"al.essio.dev/pkg/shellescape"
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
@@ -58,7 +57,7 @@ func (r *request) saveUnit(ctx context.Context, unit string) error {
 	if r.DryRun {
 		r.PreviewSave()
 	} else {
-		fmt.Fprintln(r.Output, "Next:", shellescape.QuoteCommand([]string{"atmos", "terraform", "plan", u.name, "-s", r.Stack}))
+		fmt.Fprintln(r.Output, "Next:", r.NextCommand(terraform, "plan", u.name))
 	}
 	return nil
 }
@@ -99,9 +98,6 @@ func (u *unitRegistration) pinEngine(ctx context.Context, dir, project, command 
 	if command != terraform && command != tofu {
 		return nil
 	}
-	if _, err := y.Get(u.manifest.Before, y.ComponentPath(terraform, u.name, "dependencies.tools."+command)); err == nil {
-		return nil
-	}
 	pins, err := projectPins(evidenceDirectories(dir, project), command)
 	if err != nil {
 		return err
@@ -112,8 +108,12 @@ func (u *unitRegistration) pinEngine(ctx context.Context, dir, project, command 
 	if err != nil {
 		return err
 	}
-	_, version, _ := strings.Cut(versionLine(ctx, dir, engine.Path), " v")
-	if !releasePin.MatchString(version) {
+	product := "Terraform"
+	if command == tofu {
+		product = "OpenTofu"
+	}
+	version, matched := strings.CutPrefix(versionLine(ctx, dir, engine.Path), product+" v")
+	if !matched || !releasePin.MatchString(version) {
 		return fmt.Errorf("%w: could not determine %s version", errUtils.ErrExecutableVersion, command)
 	}
 	if pin := strings.TrimPrefix(pins[command], "v"); pin != "" && pin != "system" && pin != version {
@@ -123,7 +123,7 @@ func (u *unitRegistration) pinEngine(ctx context.Context, dir, project, command 
 }
 
 func (u *unitRegistration) finish(ctx context.Context, r *request) error {
-	if r.DryRun {
+	if r.DryRun && (r.OnPreview == nil || !u.inferEngine(r)) {
 		if err := r.WriteFiles(u.project, u.manifest); err != nil {
 			return err
 		}
@@ -330,11 +330,14 @@ func (u *unitRegistration) hasImport(imports []string) (bool, error) {
 		if !ok || filepath.Base(path) != unitFile {
 			return false, fmt.Errorf("%w: cannot establish the components inherited from %s in %s", errUtils.ErrInvalidStackConfig, uri, u.manifest.Path)
 		}
-		if uri == u.uri {
+		if !filepath.IsLocal(filepath.FromSlash(path)) || strings.ContainsAny(path, `\?#*[{`) {
+			return false, fmt.Errorf("%w: nonliteral Terragrunt import %q", errUtils.ErrInvalidStackConfig, uri)
+		}
+		if unitScheme+filepath.ToSlash(filepath.Clean(filepath.FromSlash(path))) == u.uri {
 			exists = true
 			continue
 		}
-		if unitName(path) == u.name {
+		if unitName(filepath.Clean(path)) == u.name {
 			return false, fmt.Errorf("%w: %s and %s both register %s", errUtils.ErrInvalidComponent, uri, u.uri, u.name)
 		}
 	}

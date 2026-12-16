@@ -374,6 +374,8 @@ func TestReviewAtlantisInputChanges(t *testing.T) {
 					_, refreshed, ok := strings.Cut(out.String(), "Review the updated preview")
 					require.True(t, ok)
 					if tc.change == "order" {
+						require.Contains(t, refreshed, "b.tfvars")
+						require.Contains(t, refreshed, "a.tfvars")
 						require.Less(t, strings.Index(refreshed, "b.tfvars"), strings.Index(refreshed, "a.tfvars"))
 					} else {
 						require.Contains(t, refreshed, "env/default.tfvars")
@@ -398,6 +400,8 @@ func TestReviewAtlantisInputChanges(t *testing.T) {
 			require.NoError(t, err)
 			require.Contains(t, string(data), "!include")
 			if tc.change == "order" {
+				require.Contains(t, string(data), "b.tfvars")
+				require.Contains(t, string(data), "a.tfvars")
 				require.Less(t, strings.Index(string(data), "b.tfvars"), strings.Index(string(data), "a.tfvars"))
 			}
 		})

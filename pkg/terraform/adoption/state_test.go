@@ -167,6 +167,10 @@ func TestDanglingStatePathPreventsRegistration(t *testing.T) {
 	}
 	require.ErrorIs(t, r.Save(t.Context()), os.ErrNotExist)
 
+	r.ShareState = true
+	require.ErrorIs(t, r.Save(t.Context()), os.ErrNotExist)
+	r.ShareState = false
+
 	// A different root must also refuse registration when Atmos cannot resolve
 	// the state path of an existing instance.
 	write(t, filepath.Join(r.Project, "stacks", "staging.yaml"),
@@ -298,4 +302,46 @@ func TestOverriddenBackendStateOwner(t *testing.T) {
 	r.Stack = "other"
 	require.ErrorContains(t, r.Save(t.Context()), "--share-state")
 	require.NoFileExists(t, filepath.Join(r.Project, "stacks", "other.yaml"))
+}
+
+func TestRegistrationRechecksAlternativeWorkspace(t *testing.T) {
+	r := registration(t)
+	r.Explicit = terraform
+	require.NoError(t, r.Save(t.Context()))
+	r.Stack, r.Interactive = "new", true
+	blue := filepath.Join(r.Dir, "terraform.tfstate.d", "blue")
+	require.NoError(t, os.MkdirAll(blue, 0o700))
+	prev := promptStateTarget
+	t.Cleanup(func() { promptStateTarget = prev })
+	promptStateTarget = func(_, _ string, options []string) (string, error) {
+		require.Contains(t, options, "blue")
+		require.NoError(t, os.Remove(blue))
+		return "blue", nil
+	}
+	require.ErrorIs(t, r.Save(t.Context()), os.ErrNotExist)
+	require.NoFileExists(t, filepath.Join(r.Project, "stacks", "new.yaml"))
+}
+
+func TestAbstractExplicitTargetHasNoStateOwner(t *testing.T) {
+	r := registration(t)
+	r.Explicit = terraform
+	write(t, filepath.Join(r.Project, "stacks", "templates.yaml"), "components: {terraform: {base: {metadata: {type: abstract, component: missing, terraform_workspace: default}}}}")
+	require.NoError(t, r.Save(t.Context()))
+}
+
+func TestWorkspaceInspectionPreservesCause(t *testing.T) {
+	root := t.TempDir()
+	layout := backend.LocalState{Workspaces: root}
+	_, err := verifiedWorkspace("", layout, "blue")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	write(t, filepath.Join(root, "blue"), "")
+	_, err = verifiedWorkspace("", layout, "blue")
+	require.ErrorContains(t, err, "not a directory")
+	if err := os.Symlink("loop", filepath.Join(root, "loop")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	_, err = verifiedWorkspace("", layout, "loop")
+	require.ErrorIs(t, err, errUtils.ErrStatFile)
+	var cause *os.PathError
+	require.ErrorAs(t, err, &cause)
 }

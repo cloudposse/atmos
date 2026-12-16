@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component/configuration"
 	"github.com/cloudposse/atmos/pkg/schema"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 	y "github.com/cloudposse/atmos/pkg/yaml"
@@ -296,7 +299,10 @@ func TestTerragruntImportValidation(t *testing.T) {
 		require.Error(t, u.finish(t.Context(), &r))
 		require.NoFileExists(t, u.manifest.Path)
 	}
-	u.config.ComponentConfigurations = fixtureUnitImport{handled: true, units: map[string]any{"net": struct{}{}}}
+	u.config.ComponentConfigurations = fixtureUnitImport{handled: true, units: map[string]any{"net": map[string]any{unitCommand: "tofu"}}}
+	resolved, err := u.validate(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, tofu, resolved)
 	u.project.After = []byte(stackadoption.StarterConfig)
 	require.NoError(t, u.addImport("dev"))
 	require.NoError(t, u.finish(t.Context(), &r))
@@ -398,4 +404,79 @@ func TestTerragruntRegistrationRespectsDisabledPackage(t *testing.T) {
 	require.Equal(t, existing, string(data))
 	require.Nil(t, r.Config.Components.Terraform.ConfigurationProviders)
 	require.NoDirExists(t, r.Config.StacksBaseAbsolutePath)
+}
+
+func TestTerragruntGuidedPreviewIncludesInferredEngine(t *testing.T) {
+	// The provider factory is registered once per process. Keep the test provider
+	// isolated so the rest of the suite still exercises normal provider startup.
+	const helper = "ATMOS_TEST_GUIDED_UNIT_PROVIDER"
+	if os.Getenv(helper) != "1" {
+		binary, err := os.Executable()
+		require.NoError(t, err)
+		cmd := exec.CommandContext(t.Context(), binary, "-test.run=^TestTerragruntGuidedPreviewIncludesInferredEngine$")
+		cmd.Env = append(os.Environ(), helper+"=1")
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		return
+	}
+	require.NoError(t, configuration.Register("plugin", func(context.Context, *schema.AtmosConfiguration, string) (schema.ComponentConfigurationRuntime, error) {
+		return fixtureUnitImport{handled: true, units: map[string]any{"net": map[string]any{}}}, nil
+	}))
+	r, _ := selectedUnit(t)
+	var preview bytes.Buffer
+	r.Output = &preview
+	r.DryRun = true
+	var confirmed *stackadoption.Registration
+	r.OnPreview = func(proposal stackadoption.Registration) {
+		require.Nil(t, confirmed)
+		confirmed = &proposal
+	}
+	require.NoError(t, r.Save(t.Context()))
+	require.NotNil(t, confirmed)
+	require.Contains(t, preview.String(), "tofu: 8.7.6")
+	path := filepath.Join(r.Project, "stacks", "dev.yaml")
+	require.NoFileExists(t, path)
+	confirmed.DryRun, confirmed.OnPreview = false, nil
+	require.NoError(t, confirmed.Save(t.Context()))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	for field, want := range map[string]string{"command": "tofu", "dependencies.tools.tofu": "8.7.6"} {
+		got, err := y.Get(data, "components.terraform.net."+field)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+}
+
+func TestTerragruntUnitLinkAndMarkerInspection(t *testing.T) {
+	r, unit := selectedUnit(t)
+	shared := filepath.Join(r.Project, "common.hcl")
+	require.NoError(t, os.Rename(unit, shared))
+	if err := os.Symlink(shared, unit); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	got, err := TerragruntUnit(r.Dir)
+	require.NoError(t, err)
+	require.Equal(t, unit, got)
+	marker := filepath.Join(r.Dir, stackFile)
+	require.NoError(t, os.Symlink(stackFile, marker))
+	_, err = TerragruntUnit(r.Dir)
+	require.ErrorIs(t, err, errUtils.ErrStatFile)
+}
+
+func TestTerragruntChecksSavedEngineAndNormalizedImport(t *testing.T) {
+	r, unit := selectedUnit(t)
+	u, err := r.unitDestination(unit)
+	require.NoError(t, err)
+	exists, err := u.hasImport([]string{"terragrunt://./infra/net/terragrunt.hcl"})
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.NoError(t, u.componentValue("dependencies.tools.tofu", "1.0.0"))
+	u.manifest.Before = u.manifest.After
+	require.ErrorContains(t, u.pinEngine(t.Context(), r.Dir, r.Project, tofu), "differs from 8.7.6")
+	if runtime.GOOS != "windows" {
+		path, err := exec.LookPath(tofu)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho 'Terraform v8.7.6'\n"), 0o700))
+		require.ErrorIs(t, u.pinEngine(t.Context(), r.Dir, r.Project, tofu), errUtils.ErrExecutableVersion)
+	}
 }

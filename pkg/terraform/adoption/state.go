@@ -22,6 +22,7 @@ import (
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 	stackimports "github.com/cloudposse/atmos/pkg/stack/imports"
 	"github.com/cloudposse/atmos/pkg/terraform/backend"
+	"github.com/cloudposse/atmos/pkg/terraform/clean"
 )
 
 func (r *request) registrationWorkspace(ctx context.Context, engine Engine, entry deployment, relative string) (string, error) {
@@ -29,7 +30,7 @@ func (r *request) registrationWorkspace(ctx context.Context, engine Engine, entr
 	if err != nil {
 		return "", err
 	}
-	env := componentDataDir{}.overlay(entry.Fields)
+	env := componentEnv{}.overlay(clean.EnvTFDataDir, entry.Fields)
 	dataDir, err := effectiveDataDir(r.Dir, r.Config, cmp.Or(env.override, env.env))
 	if err != nil {
 		return "", err
@@ -38,11 +39,19 @@ func (r *request) registrationWorkspace(ctx context.Context, engine Engine, entr
 	if err != nil {
 		return "", err
 	}
-	workspace, err := verifiedWorkspace(dataDir, layout, cmp.Or(r.Workspace, entry.Metadata.Workspace))
+	selected, err := r.requestedWorkspace(entry)
+	if err != nil {
+		return "", err
+	}
+	workspace, err := verifiedWorkspace(dataDir, layout, selected)
 	if err == nil && workspace != cfg.TerraformDefaultWorkspace && !localWorkspacesEnabled(r.Config) {
 		return "", fmt.Errorf("%w: workspace %q cannot be adopted when components.terraform.workspaces_enabled is false", errUtils.ErrInvalidStackConfig, workspace)
 	}
-	if err != nil || r.ShareState || entry.Metadata.Component == relative {
+	if err != nil {
+		return "", err
+	}
+	if r.ShareState || entry.Metadata.Component == relative {
+		_, err := filesystem.CanonicalPath(layout.Path(workspace))
 		return workspace, err
 	}
 	return r.checkStateTarget(layout, workspace)
@@ -91,7 +100,10 @@ func (r *request) chooseStateTarget(layout backend.LocalState, current, owner st
 		r.ShareState = true
 		return current, nil
 	}
-	return selected, err
+	if err != nil {
+		return "", err
+	}
+	return verifiedWorkspace("", layout, selected)
 }
 
 // Atlantis fixes the workspace in its own project configuration.
@@ -137,12 +149,13 @@ func indexManifestStates(file, base string, config *schema.AtmosConfiguration, o
 	// A unit import contributes one named Terragrunt component. Its local command,
 	// tool pins and environment are overrides for that unit, not a native root.
 	inventory := stateInventory{
-		stacks:        filepath.Dir(file),
-		units:         make(map[string]bool),
-		entries:       make(map[string]deployment),
-		visiting:      make(map[string]bool),
-		files:         make(map[string]*stateManifest),
-		componentDirs: make(map[string]componentDataDir),
+		stacks:     filepath.Dir(file),
+		units:      make(map[string]bool),
+		entries:    make(map[string]deployment),
+		visiting:   make(map[string]bool),
+		files:      make(map[string]*stateManifest),
+		dataDirs:   newStateEnvInventory(clean.EnvTFDataDir),
+		workspaces: newStateEnvInventory(workspaceEnv),
 	}
 	if err := inventory.load(file); err != nil {
 		return err
@@ -173,13 +186,16 @@ func (inventory *stateInventory) indexOwners(stack, base string, config *schema.
 		if !localWorkspacesEnabled(config) {
 			entry.Metadata.Workspace = cfg.TerraformDefaultWorkspace
 		}
-		label := fmt.Sprintf("component %s in Atmos stack %s (workspace %s)", name, stack, entry.Metadata.Workspace)
 		dir := filepath.Join(base, filepath.FromSlash(entry.Metadata.Component))
-		setting := inventory.dataDir(name)
-		dataDir, err := effectiveDataDir(dir, config, setting)
+		dataDir, err := effectiveDataDir(dir, config, inventory.dataDirs.effective(name))
 		if err != nil {
-			return fmt.Errorf("inspect environment for %s: %w", label, err)
+			return fmt.Errorf("inspect environment for component %s in Atmos stack %s: %w", name, stack, err)
 		}
+		entry.Metadata.Workspace, err = effectiveWorkspace(config, inventory.workspaces.effective(name), entry.Metadata.Workspace)
+		if err != nil {
+			return fmt.Errorf("inspect workspace for component %s in Atmos stack %s: %w", name, stack, err)
+		}
+		label := fmt.Sprintf("component %s in Atmos stack %s (workspace %s)", name, stack, entry.Metadata.Workspace)
 		if err := indexDeployment(dir, dataDir, entry, label, owners); err != nil {
 			return fmt.Errorf("%s: %w", label, err)
 		}
@@ -194,17 +210,14 @@ type stateManifest struct {
 }
 
 type stateInventory struct {
-	files                    map[string]*stateManifest
-	repeated                 bool
-	stacks                   string
-	units                    map[string]bool
-	entries                  map[string]deployment
-	visiting                 map[string]bool
-	workspaceOverride        string
-	globalDir, terraformDir  dataDirSetting
-	componentDirs            map[string]componentDataDir
-	hasOverrides, hasImports bool
-	overrideDir              dataDirSetting
+	files                map[string]*stateManifest
+	repeated             bool
+	stacks               string
+	units                map[string]bool
+	entries              map[string]deployment
+	visiting             map[string]bool
+	workspaceOverride    string
+	dataDirs, workspaces stateEnvInventory
 }
 
 func (i *stateInventory) load(file string) error {
@@ -262,7 +275,8 @@ func (i *stateInventory) reapply(root string) error {
 }
 
 func (i *stateInventory) collectEntries(file string, manifest *adoptionManifest, imported bool) error {
-	i.collectDataDirs(manifest)
+	i.dataDirs.collect(manifest)
+	i.workspaces.collect(manifest)
 	var metadata map[string]any
 	node := manifest.Shared["metadata"]
 	if err := node.Decode(&metadata); err != nil {
@@ -278,19 +292,18 @@ func (i *stateInventory) collectEntries(file string, manifest *adoptionManifest,
 func (i *stateInventory) addEntries(file string, manifest *adoptionManifest, inherited bool) error {
 	for _, name := range slices.Sorted(maps.Keys(manifest.Components.Terraform)) {
 		entry := manifest.Components.Terraform[name]
-		i.componentDirs[name] = i.componentDirs[name].overlay(entry.Fields)
-		if entry.hasImplicitTarget() {
-			if i.units[name] || (!inherited && entry.Metadata.Other["type"] == "abstract") {
-				continue
-			}
-			// Only standalone literal components have unambiguous filename/workspace defaults.
-			if !inherited && entry.hasLiteralDefaults(name) {
-				entry.Metadata.Component = name
-				i.entries[name] = entry
-				continue
-			}
+		i.dataDirs.overlay(name, entry.Fields)
+		i.workspaces.overlay(name, entry.Fields)
+		if !inherited && entry.Metadata.Other["type"] == "abstract" {
+			continue
 		}
-		if i.units[name] || !literalTarget(entry) {
+		if entry.hasImplicitTarget() && i.units[name] {
+			continue
+		}
+		// Standalone literal components use the filename and workspace defaults.
+		if !inherited && entry.hasImplicitTarget() && entry.hasLiteralDefaults(name) {
+			entry.Metadata.Component = name
+		} else if i.units[name] || !literalTarget(entry) {
 			return fmt.Errorf("%w: cannot establish native state for component %s in %s", errUtils.ErrInvalidStackConfig, name, file)
 		}
 		i.entries[name] = entry

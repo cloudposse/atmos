@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"al.essio.dev/pkg/shellescape"
 	"gopkg.in/yaml.v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
@@ -103,7 +103,7 @@ func (r *request) registerTerraform(ctx context.Context, relative, file string) 
 		}
 		r.PreviewSave()
 	} else {
-		fmt.Fprintln(r.Output, "Next:", shellescape.QuoteCommand([]string{"atmos", "terraform", "plan", name, "-s", r.Stack}))
+		fmt.Fprintln(r.Output, "Next:", r.NextCommand(terraform, "plan", name))
 	}
 	return nil
 }
@@ -168,8 +168,14 @@ func verifiedWorkspace(dataDir string, layout backend.LocalState, selected strin
 		return "", fmt.Errorf("%w: invalid workspace %q", errUtils.ErrInvalidStackConfig, selected)
 	}
 	info, err := os.Stat(filepath.Join(layout.Workspaces, selected))
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("%w: workspace %q does not exist in %s", errUtils.ErrInvalidStackConfig, selected, layout.Workspaces)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("%w: workspace %q does not exist in %s: %w", errUtils.ErrInvalidStackConfig, selected, layout.Workspaces, err)
+		}
+		return "", fmt.Errorf("%w: inspect workspace %q: %w", errUtils.ErrStatFile, selected, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%w: workspace %q is not a directory", errUtils.ErrInvalidStackConfig, selected)
 	}
 	return selected, nil
 }
@@ -185,7 +191,7 @@ func nativeWorkspace(dataDir string) (string, error) {
 		return "default", nil
 	}
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %s: %w", errUtils.ErrReadFile, filepath.Join(dataDir, "environment"), err)
 	}
 	if w := strings.TrimSpace(string(b)); w != "" {
 		return w, nil
@@ -198,11 +204,11 @@ func (r *request) relativeRoot(componentBase string) (string, error) {
 	// (for example /var and /private/var on macOS).
 	componentBase, err := filepath.EvalSymlinks(componentBase)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errUtils.ErrPathResolution, err)
 	}
 	root, err := filepath.EvalSymlinks(r.Dir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errUtils.ErrPathResolution, err)
 	}
 	relative, err := filepath.Rel(componentBase, root)
 	if err != nil || (relative != "." && !filepath.IsLocal(relative)) {
@@ -245,7 +251,7 @@ func (m *adoptionManifest) literalStackName(config *schema.AtmosConfiguration) (
 func (r *request) manifestEntry(original []byte, file, name string) (deployment, bool, error) {
 	var manifest adoptionManifest
 	if err := yaml.Unmarshal(original, &manifest); err != nil {
-		return deployment{}, false, err
+		return deployment{}, false, fmt.Errorf("%w: %s: %w", errUtils.ErrParseYAML, file, err)
 	}
 	nameInFile, err := manifest.literalStackName(r.Config)
 	if err != nil {
@@ -259,6 +265,18 @@ func (r *request) manifestEntry(original []byte, file, name string) (deployment,
 	}
 	entry, exists := manifest.Components.Terraform[name]
 	return entry, exists, nil
+}
+
+// UsesOpenTofuForLocalState selects the same native backend sources during a named plan as registration.
+func UsesOpenTofuForLocalState(ctx context.Context, dir, command string) (bool, error) {
+	defer perf.Track(nil, "terraformadoption.UsesOpenTofuForLocalState")()
+
+	command = cmp.Or(command, terraform)
+	path := command
+	if !filepath.IsAbs(path) && filepath.Base(path) != path {
+		path = filepath.Join(dir, path)
+	}
+	return usesTofu(ctx, dir, Engine{Command: strings.TrimSuffix(filepath.Base(command), ".exe"), Path: path})
 }
 
 func usesTofu(ctx context.Context, dir string, engine Engine) (bool, error) {

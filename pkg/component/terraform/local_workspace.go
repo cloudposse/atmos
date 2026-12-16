@@ -1,27 +1,32 @@
 package terraform
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
+	terraformadoption "github.com/cloudposse/atmos/pkg/terraform/adoption"
 	"github.com/cloudposse/atmos/pkg/terraform/backend"
 )
 
 // A standalone adopted root already has a native workspace. Set it on the
 // plan process, including implicit init, so another terminal keeps its selection.
-func scopeLocalPlanWorkspace(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, directory string) error {
+func scopeLocalPlanWorkspace(ctx context.Context, config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, directory string) error {
 	workspace, ok := standalonePlanWorkspace(config, info)
 	if !ok {
 		return nil
 	}
 	dataDir := resolveDataDir(directory, effectiveDataDir(config, info))
-	layout, err := backend.ResolveLocalStateWithOptions(directory, strings.Contains(filepath.Base(info.Command), "tofu"), backend.LocalStateOptions{
+	openTofu, err := terraformadoption.UsesOpenTofuForLocalState(ctx, directory, info.Command)
+	if err != nil {
+		return err
+	}
+	layout, err := backend.ResolveLocalStateWithOptions(directory, openTofu, backend.LocalStateOptions{
 		DataDir: dataDir, UseCachedPaths: true, RejectBackendChange: true,
 	})
 	if errors.Is(err, backend.ErrNonLocalBackend) {
@@ -29,13 +34,6 @@ func scopeLocalPlanWorkspace(config *schema.AtmosConfiguration, info *schema.Con
 	}
 	if err != nil {
 		return err
-	}
-	// Standalone plans with a declared workspace use the backend in the root.
-	// A missing Atmos init marker says nothing about its native backend cache.
-	// Let the engine validate that cache on both the initial init and any retry.
-	// The executor loads config by value for this invocation.
-	if config.Components.Terraform.EffectiveInitReconfigure() == schema.TerraformInitReconfigureAuto {
-		config.Components.Terraform.Init.Reconfigure = schema.TerraformInitReconfigureNever
 	}
 	// Preserve normal implicit creation on a hand-authored first deployment.
 	if workspace != "default" {
@@ -47,6 +45,13 @@ func scopeLocalPlanWorkspace(config *schema.AtmosConfiguration, info *schema.Con
 	}
 	if err := checkConfigurationWorkspace(info); err != nil {
 		return err
+	}
+	// Standalone plans with a declared workspace use the backend in the root.
+	// A missing Atmos init marker says nothing about its native backend cache.
+	// Let the engine validate that cache on both the initial init and any retry.
+	// The executor loads config by value for this invocation.
+	if config.Components.Terraform.EffectiveInitReconfigure() == schema.TerraformInitReconfigureAuto {
+		config.Components.Terraform.Init.Reconfigure = schema.TerraformInitReconfigureNever
 	}
 	info.ComponentEnvList = append(info.ComponentEnvList, "TF_WORKSPACE="+workspace)
 	return nil

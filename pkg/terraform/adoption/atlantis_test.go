@@ -335,4 +335,22 @@ func TestAtlantisBuiltinConfirmationAppliesOnlyToSelectedProject(t *testing.T) {
 	require.NotContains(t, blue, "Inventory only:")
 	require.Contains(t, green, "Inventory only:")
 	require.Contains(t, out.String(), "atlantis.yaml#blue")
+	out.Reset()
+	r.AtlantisProject = ""
+	write(t, r.Dir, "version: 3\nprojects: [{name: blue, dir: infra/net}]")
+	require.NoError(t, r.Save(t.Context()))
+	require.NotContains(t, out.String(), "Inventory only:")
+}
+
+func TestAdoptionInputErrorKinds(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "atlantis.yaml")
+	write(t, file, "[")
+	_, err := readAtlantis(file)
+	require.ErrorIs(t, err, errUtils.ErrParseYAML)
+	require.ErrorIs(t, atlantisHints(dir, dir, evidence{}), errUtils.ErrParseYAML)
+	require.ErrorIs(t, readWorkflow(file, dir, dir, evidence{}), errUtils.ErrParseYAML)
+	err = readWorkflow(filepath.Join(dir, "missing.yaml"), dir, dir, evidence{})
+	require.ErrorIs(t, err, errUtils.ErrReadFile)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }

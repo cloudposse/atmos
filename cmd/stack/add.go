@@ -66,7 +66,9 @@ func newStackAddCommand() *cobra.Command {
 		r.Values, _ = cmd.Flags().GetStringArray("values")
 		if configured {
 			r.Config = defaults
-			r.Project = r.Config.BasePathAbsolute
+		}
+		if configured || defaults.BasePathSource == "runtime" {
+			r.Project = defaults.BasePathAbsolute
 		}
 		return guideStackAdd(cmd, &r, project, args)
 	}

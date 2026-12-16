@@ -12,12 +12,14 @@ import (
 	"al.essio.dev/pkg/shellescape"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
 
 	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/filelock"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/reexec"
@@ -228,19 +230,38 @@ func initTemplateConfig(info *schema.ConfigAndStacksInfo) (*schema.AtmosConfigur
 	}
 	fresh := len(cfg.LoadedConfigFiles()) == 0
 	if fresh {
-		root := config.BasePathAbsolute
-		if config.BasePathSource != runtimeBasePathSource {
-			root, err = os.Getwd()
-			if err != nil {
-				return nil, false, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrWorkingDirAccessFailed, err)
-			}
+		if err := configureStarterPaths(&config); err != nil {
+			return nil, false, err
 		}
-		config.BasePathAbsolute = root
-		config.CloudFormationDirAbsolutePath = root
-		config.StacksBaseAbsolutePath = filepath.Join(root, "stacks")
-		config.Stacks = schema.Stacks{IncludedPaths: []string{"*.yaml"}}
 	}
 	return &config, fresh, nil
+}
+
+func configureStarterPaths(config *schema.AtmosConfiguration) error {
+	root := config.BasePathAbsolute
+	if config.BasePathSource != runtimeBasePathSource {
+		wd, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrWorkingDirAccessFailed, err)
+		}
+		root = wd
+	}
+	env := viper.New()
+	env.AutomaticEnv()
+	// The starter uses standalone manifests instead of the organization-layout defaults.
+	if env.GetString("ATMOS_STACKS_INCLUDED_PATHS") == "" {
+		config.Stacks.IncludedPaths = []string{"*.yaml"}
+	}
+	if env.GetString("ATMOS_STACKS_EXCLUDED_PATHS") == "" {
+		config.Stacks.ExcludedPaths = nil
+	}
+	config.Stacks.NamePattern = env.GetString("ATMOS_STACKS_NAME_PATTERN")
+	config.BasePath = root
+	if err := cfg.AtmosConfigAbsolutePaths(config); err != nil {
+		return err
+	}
+	config.CloudFormationDirAbsolutePath = root
+	return nil
 }
 
 func withInitLock(cmd *cobra.Command, config *schema.AtmosConfiguration, register func() error) error {
@@ -252,7 +273,11 @@ func withInitLock(cmd *cobra.Command, config *schema.AtmosConfiguration, registe
 	if err := os.MkdirAll(lockDir, lockDirMode); err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrCreateDirectory, err)
 	}
-	lock := filelock.New(filepath.Join(lockDir, fmt.Sprintf("cfn-init-%x.lock", sha256.Sum256([]byte(config.StacksBaseAbsolutePath)))))
+	stackDir, err := filesystem.CanonicalPath(config.StacksBaseAbsolutePath)
+	if err != nil {
+		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPathResolution, err)
+	}
+	lock := filelock.New(filepath.Join(lockDir, fmt.Sprintf("cfn-init-%x.lock", sha256.Sum256([]byte(stackDir)))))
 	if err := lock.WithExclusive(cmd.Context(), register); err != nil {
 		return err
 	}

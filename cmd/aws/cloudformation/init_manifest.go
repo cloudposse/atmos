@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -99,7 +100,7 @@ func initManifest(config *schema.AtmosConfiguration, name string) (string, error
 		}
 	}
 	if len(existing) == 1 {
-		return checkManifestName(existing[0], name, &config.Stacks)
+		return checkManifestName(existing[0], name, config)
 	}
 	if len(existing) > 1 || len(candidates) == 0 {
 		return "", fmt.Errorf("%w: cannot select a unique manifest for %q under stacks.included_paths", errUtils.ErrInvalidStackConfig, name)
@@ -143,19 +144,46 @@ func addInstance(data []byte, name, dir, template string) ([]byte, error) {
 }
 
 func ensureStarter(config *schema.AtmosConfiguration) error {
+	content, err := starterConfigData(&config.Stacks)
+	if err != nil {
+		return err
+	}
 	path := filepath.Join(config.BasePathAbsolute, "atmos.yaml")
 	existing, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		if err := filesystem.NewOSFileSystem().WriteFileAtomic(path, []byte(starterConfig), configFileMode); err != nil {
+		if err := filesystem.NewOSFileSystem().WriteFileAtomic(path, content, configFileMode); err != nil {
 			return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrWriteFile, err)
 		}
 	case err != nil:
 		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrReadFile, err)
-	case string(existing) != starterConfig:
+	case !bytes.Equal(existing, content):
 		return fmt.Errorf("%w: existing project configuration at %s; retry with its configuration", errUtils.ErrInvalidStackConfig, path)
 	}
 	return nil
+}
+
+func starterConfigData(stacks *schema.Stacks) ([]byte, error) {
+	if stacks.BasePath == "stacks" && slices.Equal(stacks.IncludedPaths, []string{"*.yaml"}) &&
+		len(stacks.ExcludedPaths) == 0 && stacks.NamePattern == "" && stacks.NameTemplate == "" {
+		return []byte(starterConfig), nil
+	}
+	var project map[string]any
+	if err := yaml.Unmarshal([]byte(starterConfig), &project); err != nil {
+		return nil, err
+	}
+	layout := map[string]any{"base_path": stacks.BasePath, "included_paths": stacks.IncludedPaths}
+	if len(stacks.ExcludedPaths) > 0 {
+		layout["excluded_paths"] = stacks.ExcludedPaths
+	}
+	if stacks.NamePattern != "" {
+		layout["name_pattern"] = stacks.NamePattern
+	}
+	if stacks.NameTemplate != "" {
+		layout["name_template"] = stacks.NameTemplate
+	}
+	project["stacks"] = layout
+	return yaml.Marshal(project)
 }
 
 func (m *templateManifest) persist(config *schema.AtmosConfiguration, fresh bool, file string) error {
@@ -225,7 +253,7 @@ func manifestCandidates(config *schema.AtmosConfiguration, name string) []string
 	return candidates
 }
 
-func checkManifestName(file, name string, stacks *schema.Stacks) (string, error) {
+func checkManifestName(file, name string, config *schema.AtmosConfiguration) (string, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return "", fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrReadFile, err)
@@ -237,8 +265,22 @@ func checkManifestName(file, name string, stacks *schema.Stacks) (string, error)
 	if err != nil && !errors.Is(err, y.ErrYAMLPathNotFound) {
 		return "", err
 	}
-	if explicit == "" && (stacks.NameTemplate != "" || stacks.NamePattern != "") {
+	if explicit != "" {
+		return file, nil
+	}
+	return checkImplicitManifestName(file, name, config)
+}
+
+func checkImplicitManifestName(file, name string, config *schema.AtmosConfiguration) (string, error) {
+	if config.Stacks.NameTemplate != "" || config.Stacks.NamePattern != "" {
 		return "", fmt.Errorf("%w: cannot infer stack %q from the naming convention in existing manifest %s", errUtils.ErrInvalidStackConfig, name, file)
+	}
+	relative, err := filepath.Rel(config.StacksBaseAbsolutePath, file)
+	if err != nil {
+		return "", err
+	}
+	if canonical := filepath.ToSlash(strings.TrimSuffix(relative, filepath.Ext(relative))); canonical != name {
+		return "", fmt.Errorf("%w: manifest %s has filename-derived stack name %q", errUtils.ErrInvalidStackConfig, file, canonical)
 	}
 	return file, nil
 }

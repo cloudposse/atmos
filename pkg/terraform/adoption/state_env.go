@@ -3,6 +3,7 @@ package adoption
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -16,54 +17,56 @@ import (
 	"github.com/cloudposse/atmos/pkg/terraform/clean"
 )
 
-const unknownDataDir = "unknown"
+const (
+	unknownEnv   = "unknown"
+	workspaceEnv = "TF_WORKSPACE"
+)
 
-// Keep this one environment setting unevaluated. An empty literal clears an
-// ambient TF_DATA_DIR; a higher-priority literal can also replace a dynamic value.
-type dataDirSetting struct {
+// Keep state-related environment settings unevaluated while merging stack imports.
+type envSetting struct {
 	value string
 	tag   string
 }
 
-func readDataDir(fields map[string]yaml.Node, sections ...string) dataDirSetting {
+func readEnv(variable string, fields map[string]yaml.Node, sections ...string) envSetting {
 	for _, key := range sections {
 		node, ok := fields[key]
 		if !ok {
-			return dataDirSetting{}
+			return envSetting{}
 		}
 		if node.Tag == "!unset" {
-			return dataDirSetting{tag: "!unset"}
+			return envSetting{tag: "!unset"}
 		}
 		if node.ShortTag() != "!!map" {
-			return dataDirSetting{tag: unknownDataDir}
+			return envSetting{tag: unknownEnv}
 		}
 		fields = nil
 		if err := node.Decode(&fields); err != nil {
-			return dataDirSetting{tag: unknownDataDir}
+			return envSetting{tag: unknownEnv}
 		}
 	}
-	key, uncertain := dataDirKey(fields, runtime.GOOS)
+	key, uncertain := envKey(fields, runtime.GOOS, variable)
 	if uncertain {
-		return dataDirSetting{tag: unknownDataDir}
+		return envSetting{tag: unknownEnv}
 	}
 	node, exists := fields[key]
 	if !exists {
-		return dataDirSetting{}
+		return envSetting{}
 	}
 	if node.Kind == yaml.AliasNode {
 		node = *node.Alias
 	}
-	return dataDirSetting{value: node.Value, tag: node.ShortTag()}
+	return envSetting{value: node.Value, tag: node.ShortTag()}
 }
 
 // Windows subprocesses match environment keys without regard to case.
-func dataDirKey[V any](fields map[string]V, goos string) (string, bool) {
+func envKey[V any](fields map[string]V, goos, variable string) (string, bool) {
 	if goos != "windows" {
-		return clean.EnvTFDataDir, false
+		return variable, false
 	}
 	var key string
 	for k := range fields {
-		if !strings.EqualFold(k, clean.EnvTFDataDir) {
+		if !strings.EqualFold(k, variable) {
 			continue
 		}
 		if key != "" {
@@ -71,80 +74,123 @@ func dataDirKey[V any](fields map[string]V, goos string) (string, bool) {
 		}
 		key = k
 	}
-	return cmp.Or(key, clean.EnvTFDataDir), false
+	return cmp.Or(key, variable), false
 }
 
 // Component overrides win over component env, including when both layers are
 // assembled across several imports.
-type componentDataDir struct {
-	env, override dataDirSetting
+type componentEnv struct {
+	env, override envSetting
 }
 
-func (d componentDataDir) overlay(fields map[string]yaml.Node) componentDataDir {
+func (d componentEnv) overlay(variable string, fields map[string]yaml.Node) componentEnv {
 	// The deprecated component attribute can inherit an environment from an arbitrary base.
 	if _, inherits := fields["component"]; inherits {
-		d.env = dataDirSetting{tag: unknownDataDir}
+		d.env = envSetting{tag: unknownEnv}
 	}
-	return componentDataDir{
-		env:      cmp.Or(readDataDir(fields, cfg.EnvSectionName), d.env),
-		override: cmp.Or(readDataDir(fields, cfg.OverridesSectionName, cfg.EnvSectionName), d.override),
+	return componentEnv{
+		env:      cmp.Or(readEnv(variable, fields, cfg.EnvSectionName), d.env),
+		override: cmp.Or(readEnv(variable, fields, cfg.OverridesSectionName, cfg.EnvSectionName), d.override),
 	}
 }
 
-func (i *stateInventory) collectDataDirs(manifest *adoptionManifest) {
-	i.globalDir = cmp.Or(readDataDir(manifest.Shared, cfg.EnvSectionName), i.globalDir)
-	i.terraformDir = cmp.Or(readDataDir(manifest.Shared, terraform, cfg.EnvSectionName), i.terraformDir)
+type stateEnvInventory struct {
+	variable                    string
+	global, terraform, override envSetting
+	components                  map[string]componentEnv
+	hasOverrides, hasImports    bool
+}
+
+func newStateEnvInventory(variable string) stateEnvInventory {
+	return stateEnvInventory{variable: variable, components: make(map[string]componentEnv)}
+}
+
+func (i *stateEnvInventory) overlay(name string, fields map[string]yaml.Node) {
+	i.components[name] = i.components[name].overlay(i.variable, fields)
+}
+
+func (i *stateEnvInventory) collect(manifest *adoptionManifest) {
+	i.global = cmp.Or(readEnv(i.variable, manifest.Shared, cfg.EnvSectionName), i.global)
+	i.terraform = cmp.Or(readEnv(i.variable, manifest.Shared, terraform, cfg.EnvSectionName), i.terraform)
 	i.hasImports = i.hasImports || len(manifest.Import) > 0
 	global := manifest.Shared[cfg.OverridesSectionName]
 	var section struct{ Overrides yaml.Node }
 	node := manifest.Shared[terraform]
 	if err := node.Decode(&section); err != nil {
-		i.overrideDir = dataDirSetting{tag: unknownDataDir}
+		i.override = envSetting{tag: unknownEnv}
 		i.hasOverrides = true
 		return
 	}
-	i.overrideDir = cmp.Or(readDataDir(manifest.Shared, terraform, cfg.OverridesSectionName, cfg.EnvSectionName), readDataDir(manifest.Shared, cfg.OverridesSectionName, cfg.EnvSectionName), i.overrideDir)
-	i.hasOverrides = i.hasOverrides || len(global.Content) > 0 || len(section.Overrides.Content) > 0 || i.overrideDir.tag != ""
+	i.override = cmp.Or(readEnv(i.variable, manifest.Shared, terraform, cfg.OverridesSectionName, cfg.EnvSectionName), readEnv(i.variable, manifest.Shared, cfg.OverridesSectionName, cfg.EnvSectionName), i.override)
+	i.hasOverrides = i.hasOverrides || len(global.Content) > 0 || len(section.Overrides.Content) > 0 || i.override.tag != ""
 }
 
-func (i *stateInventory) dataDir(name string) dataDirSetting {
-	component := i.componentDirs[name]
+func (i *stateEnvInventory) effective(name string) envSetting {
+	component := i.components[name]
 	// Import-scope overrides are copied onto components while walking the import
 	// graph. A flattened inventory cannot attribute a sibling's overrides.
-	if i.hasOverrides && i.hasImports && (i.overrideDir.tag != "" || component.override.tag != "") {
-		return dataDirSetting{tag: unknownDataDir}
+	if i.hasOverrides && i.hasImports && (i.override.tag != "" || component.override.tag != "") {
+		return envSetting{tag: unknownEnv}
 	}
-	return cmp.Or(i.overrideDir, component.override, component.env, i.terraformDir, i.globalDir)
+	return cmp.Or(i.override, component.override, component.env, i.terraform, i.global)
 }
 
-func effectiveDataDir(dir string, config *schema.AtmosConfiguration, setting dataDirSetting) (string, error) {
+func effectiveDataDir(dir string, config *schema.AtmosConfiguration, setting envSetting) (string, error) {
+	setting, err := literalStateEnv(clean.EnvTFDataDir, config, setting)
+	if err != nil {
+		return "", err
+	}
+	return autoinit.DataDir(dir, func(string) (string, bool) { return setting.value, setting.tag == "!!str" }), nil
+}
+
+func (r *request) requestedWorkspace(entry deployment) (string, error) {
+	env := componentEnv{}.overlay(workspaceEnv, entry.Fields)
+	selected, err := effectiveWorkspace(r.Config, cmp.Or(env.override, env.env), cmp.Or(r.Workspace, entry.Metadata.Workspace))
+	if err == nil && r.Workspace != "" && r.Workspace != selected {
+		return "", fmt.Errorf("%w: requested workspace %q conflicts with TF_WORKSPACE %q", errUtils.ErrInvalidStackConfig, r.Workspace, selected)
+	}
+	return selected, err
+}
+
+func effectiveWorkspace(config *schema.AtmosConfiguration, setting envSetting, fallback string) (string, error) {
+	setting, err := literalStateEnv(workspaceEnv, config, setting)
+	if err != nil {
+		return "", err
+	}
+	if value := setting.value; value != "" && (!filepath.IsLocal(value) || value == "." || filepath.Base(value) != value) {
+		return "", fmt.Errorf("%w: invalid workspace %q", errUtils.ErrInvalidStackConfig, value)
+	}
+	return cmp.Or(setting.value, fallback), nil
+}
+
+func literalStateEnv(variable string, config *schema.AtmosConfiguration, setting envSetting) (envSetting, error) {
 	var configured []string
 	if config != nil {
 		configured = config.Templates.Settings.Delimiters
 	}
 	delims, err := delimiters.Parse(configured)
 	if err != nil {
-		return "", err
+		return envSetting{}, err
 	}
 	if setting.tag == "!unset" || setting.tag == "" {
-		setting = configuredDataDir(config)
+		setting = configuredEnv(variable, config)
 	}
 	if (setting.tag != "" && setting.tag != "!!str") || delims.Contains(setting.value) || strings.HasPrefix(strings.TrimSpace(setting.value), "!") {
-		return "", fmt.Errorf("%w: cannot determine the effective TF_DATA_DIR for %s", errUtils.ErrInvalidStackConfig, dir)
+		return envSetting{}, fmt.Errorf("%w: cannot determine the effective %s", errUtils.ErrInvalidStackConfig, variable)
 	}
-	return autoinit.DataDir(dir, func(string) (string, bool) { return setting.value, setting.tag == "!!str" }), nil
+	return setting, nil
 }
 
-func configuredDataDir(config *schema.AtmosConfiguration) dataDirSetting {
+func configuredEnv(variable string, config *schema.AtmosConfiguration) envSetting {
 	if config == nil {
-		return dataDirSetting{}
+		return envSetting{}
 	}
-	key, uncertain := dataDirKey(config.Env, runtime.GOOS)
+	key, uncertain := envKey(config.Env, runtime.GOOS, variable)
 	if uncertain {
-		return dataDirSetting{tag: unknownDataDir}
+		return envSetting{tag: unknownEnv}
 	}
 	if value, ok := config.Env[key]; ok {
-		return dataDirSetting{value: value, tag: "!!str"}
+		return envSetting{value: value, tag: "!!str"}
 	}
-	return dataDirSetting{}
+	return envSetting{}
 }

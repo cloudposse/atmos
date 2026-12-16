@@ -51,8 +51,11 @@ func selectUnit(path string) (string, error) {
 	if filepath.Base(path) == unitFile {
 		return regularUnit(path)
 	}
-	if _, err := os.Stat(filepath.Join(path, stackFile)); err == nil {
-		return "", stackDeclaration(filepath.Join(path, stackFile))
+	marker := filepath.Join(path, stackFile)
+	if _, err := os.Stat(marker); err == nil {
+		return "", stackDeclaration(marker)
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("%w: %s: %w", errUtils.ErrStatFile, marker, err)
 	}
 	unit, err := regularUnit(filepath.Join(path, unitFile))
 	if os.IsNotExist(err) {
@@ -80,7 +83,12 @@ func regularUnit(path string) (string, error) {
 	if err := checkUnitPath(resolved); err != nil {
 		return "", err
 	}
-	return resolved, nil
+	// Evaluate the unit in the selected directory even when its HCL file is shared.
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errUtils.ErrPathResolution, err)
+	}
+	return filepath.Join(dir, filepath.Base(path)), nil
 }
 
 type terragruntTool struct{ path, version string }

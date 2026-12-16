@@ -139,6 +139,11 @@ func TestSaveCommandAndPreviewBaseline(t *testing.T) {
 		require.Contains(t, out.String(), piece)
 	}
 	require.Equal(t, r.SaveCommand(), snapshot.SaveCommand())
+	r.ReplayFlags = []string{"--profile=qa", "--config-path=two words"}
+	require.Equal(t, "atmos terraform plan one -s dev --profile=qa '--config-path=two words'", r.NextCommand("terraform", "plan", "one"))
+	r.Defaults = &schema.AtmosConfiguration{BasePathSource: "runtime"}
+	r.Project = filepath.Join(t.TempDir(), "fresh")
+	require.Contains(t, r.NextCommand("terraform", "plan", "one"), filepath.Join(r.Project, "atmos.yaml"))
 	r.AtlantisProject = "from-atlantis"
 	r.AtlantisBuiltinPlan = true
 	require.Contains(t, r.SaveCommand(), "--atlantis-builtin-plan")

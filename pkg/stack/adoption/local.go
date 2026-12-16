@@ -270,7 +270,7 @@ func (r *Registration) WriteLocalComponent(component *LocalComponent) error {
 	if r.DryRun {
 		r.PreviewSave()
 	} else {
-		fmt.Fprintf(r.Output, "Next: atmos %s %s %s -s %s\n", component.Kind, component.NextCommand, name, r.Stack)
+		fmt.Fprintln(r.Output, "Next:", r.NextCommand(component.Kind, component.NextCommand, name))
 	}
 	return nil
 }

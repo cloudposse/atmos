@@ -18,6 +18,17 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
+// UnregisteredPlanPath means the configured inventory was read and contained no matching root.
+type UnregisteredPlanPath struct {
+	Path string
+}
+
+func (e *UnregisteredPlanPath) Error() string {
+	return fmt.Sprintf("%s: no registered Terraform component uses %s", errUtils.ErrComponentNotInStack, e.Path)
+}
+
+func (e *UnregisteredPlanPath) Unwrap() error { return errUtils.ErrComponentNotInStack }
+
 // SelectPlanPath finds the named deployments of a physical root before plan hooks run.
 // The caller uses the chosen address for both hooks and execution.
 func SelectPlanPath(cmd *cobra.Command, info *schema.ConfigAndStacksInfo) (string, string, error) {
@@ -39,7 +50,7 @@ func SelectPlanPath(cmd *cobra.Command, info *schema.ConfigAndStacksInfo) (strin
 	commands := slices.Sorted(maps.Keys(targets))
 	switch len(commands) {
 	case 0:
-		return "", "", fmt.Errorf("%w: no registered Terraform component uses %s", errUtils.ErrComponentNotInStack, info.ComponentFromArg)
+		return "", "", &UnregisteredPlanPath{Path: info.ComponentFromArg}
 	case 1:
 		target := targets[commands[0]]
 		return target.component, target.stack, nil

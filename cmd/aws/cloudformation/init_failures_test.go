@@ -140,3 +140,27 @@ func TestInitMissingTemplatePreservesFilesystemError(t *testing.T) {
 	require.ErrorIs(t, err, fs.ErrNotExist)
 	require.ErrorIs(t, err, errUtils.ErrStatFile)
 }
+
+func TestInitLockUsesCanonicalStackDirectory(t *testing.T) {
+	cache := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(key, cache)
+	}
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("cannot create directory symlink: %v", err)
+	}
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	register := func() error { return nil }
+	for _, dir := range []string{root, alias} {
+		config := &schema.AtmosConfiguration{StacksBaseAbsolutePath: filepath.Join(dir, "stacks")}
+		require.NoError(t, withInitLock(cmd, config, register))
+	}
+	base, err := os.UserCacheDir()
+	require.NoError(t, err)
+	entries, err := os.ReadDir(filepath.Join(base, "atmos", "locks"))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+}

@@ -3,6 +3,7 @@ package adoption
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"al.essio.dev/pkg/shellescape"
@@ -49,6 +50,18 @@ func (r *Registration) SaveCommand() string {
 	}
 	args = append(args, r.ReplayFlags...)
 	return shellescape.QuoteCommand(append(args, "--interactive=false"))
+}
+
+// NextCommand retains the project and identity selectors used to register this component.
+func (r *Registration) NextCommand(kind, command, name string) string {
+	defer perf.Track(nil, "adoption.NextCommand")()
+	args := []string{"atmos", kind, command, name, "-s", r.Stack}
+	args = append(args, r.ReplayFlags...)
+	if r.Config == nil && r.Defaults != nil && r.Defaults.BasePathSource == "runtime" {
+		file := filepath.Join(r.Project, "atmos.yaml")
+		args = append(args, `--config="`+strings.ReplaceAll(file, `"`, `""`)+`"`)
+	}
+	return shellescape.QuoteCommand(args)
 }
 
 // PreviewSave reports the exact next command after the adapter has resolved native choices.

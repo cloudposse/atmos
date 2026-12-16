@@ -1,19 +1,23 @@
 package terraform
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/terraform/shared"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
+	h "github.com/cloudposse/atmos/pkg/hooks"
 	"github.com/cloudposse/atmos/pkg/policy"
 	"github.com/cloudposse/atmos/pkg/policy/admission"
 	"github.com/cloudposse/atmos/pkg/process"
@@ -104,4 +108,24 @@ func validateAdoptionPlan(cmd *cobra.Command) error {
 		}
 	}
 	return nil
+}
+
+func preparePlanHooks(cmd *cobra.Command, args []string) error {
+	if err := prepareBeforeHooks(cmd, args); err != nil {
+		var missing *shared.UnregisteredPlanPath
+		if !errors.As(err, &missing) || len(args) != 1 || args[0] != missing.Path || viper.GetString("stack") != "" || cmd.Flags().Changed("stack") {
+			return err
+		}
+		// Only a completed inventory with no match can enter native discovery.
+		// runAdoptionPlan performs the same policy and flag checks as a bare-project trial.
+		if err := validateAdoptionPlan(cmd); err != nil {
+			return err
+		}
+		if cmd.Annotations == nil {
+			cmd.Annotations = make(map[string]string)
+		}
+		cmd.Annotations[unregisteredPlanPathAnnotation] = missing.Path
+		return nil
+	}
+	return runHooks(h.BeforeTerraformPlan, cmd, args)
 }

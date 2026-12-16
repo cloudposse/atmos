@@ -13,6 +13,8 @@ import (
 	h "github.com/cloudposse/atmos/pkg/hooks"
 )
 
+const unregisteredPlanPathAnnotation = "atmos-unregistered-plan-path"
+
 // planParser handles flag parsing for plan command.
 var planParser *flags.StandardParser
 
@@ -32,6 +34,7 @@ For complete Terraform/OpenTofu documentation, see:
   https://developer.hashicorp.com/terraform/cli/commands/plan
   https://opentofu.org/docs/cli/commands/plan`,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
+		delete(cmd.Annotations, unregisteredPlanPathAnnotation)
 		if isAdoptionPlan(args) {
 			return nil
 		}
@@ -40,7 +43,7 @@ For complete Terraform/OpenTofu documentation, see:
 				WithExplanation("Pass the path to an existing Terraform root or Terragrunt unit. Use a dot in the root module itself.").
 				WithExample("```shell\natmos terraform plan ./infra/network\n```").Err()
 		}
-		return runBeforeHooks(h.BeforeTerraformPlan, cmd, args)
+		return preparePlanHooks(cmd, args)
 	},
 	RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 		// Reset per-run globals. Both must be initialised before any early return
@@ -48,7 +51,7 @@ For complete Terraform/OpenTofu documentation, see:
 		// terraformRunWithOptions exits before reaching its routing block.
 		capturedPlanOutput = ""
 		wasMultiComponentExecution = false
-		if isAdoptionPlan(args) {
+		if nativePlanSelected(cmd, args) {
 			return runAdoptionPlan(cmd, args)
 		}
 
@@ -124,7 +127,7 @@ For complete Terraform/OpenTofu documentation, see:
 		// on the last component or fire with empty/misattributed output.
 		// User-defined hooks (hooks.RunAll) are not per-component-aware today, so
 		// suppress the entire PostRunE block to avoid confusion until that is fixed.
-		if isAdoptionPlan(args) || wasMultiComponentExecution {
+		if nativePlanSelected(cmd, args) || wasMultiComponentExecution {
 			return nil
 		}
 		return runHooksWithOutput(h.AfterTerraformPlan, cmd, args, capturedPlanOutput)
@@ -175,4 +178,9 @@ func init() {
 		planCmd,
 		internal.WithDocumentationURL("https://atmos.tools/cli/commands/terraform/plan"),
 	)
+}
+
+// nativePlanSelected preserves the configured inventory decision across the Cobra lifecycle.
+func nativePlanSelected(cmd *cobra.Command, args []string) bool {
+	return isAdoptionPlan(args) || (len(args) == 1 && args[0] != "" && cmd.Annotations[unregisteredPlanPathAnnotation] == args[0])
 }

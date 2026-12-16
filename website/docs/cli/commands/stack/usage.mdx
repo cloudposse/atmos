@@ -117,9 +117,13 @@ atmos stack add ./live/dev/vpc -s dev
 atmos terraform plan vpc -s dev
 ```
 
-In a fresh project, Atmos enables the Terragrunt plugin in executable mode in `atmos.yaml`. The `stacks/dev.yaml` manifest imports `terragrunt://live/dev/vpc/terragrunt.hcl` and pins the Terragrunt version. On save, the plugin resolves that unit’s HCL. Atmos also pins the wrapped engine when it resolves to the standard `terraform` or `tofu` command. Commit these files and the resulting `.atmos.plugins.lock.yaml` so a teammate gets the same plugin. With an existing project, registration uses its configured Terragrunt mode and package.
+In a fresh project, Atmos enables the Terragrunt plugin in executable mode in `atmos.yaml`. The `stacks/dev.yaml` manifest imports `terragrunt://live/dev/vpc/terragrunt.hcl` and pins the Terragrunt version. During guided registration, Atmos resolves the unit’s HCL and shows the inferred engine and version before asking you to save. Atmos also pins the wrapped engine when it resolves to the standard `terraform` or `tofu` command. Commit these files and the resulting `.atmos.plugins.lock.yaml` so a teammate gets the same plugin. With an existing project, registration uses its configured Terragrunt mode and package.
 
-Preview reads filenames, tool versions, and manifests without evaluating the unit's HCL. Planning in executable mode runs Terragrunt 1.0 or later in the original unit directory, including its plan hooks. Set `TF_WORKSPACE` during registration if your deployment uses a named workspace. The saved component then supplies it on future plans.
+A standalone `--dry-run` reads filenames, tool versions, and manifests without evaluating the unit’s HCL.
+
+For a first registration in CI, declare the Terragrunt plugin and commit its lockfile from a development checkout. Run `atmos plugin install --frozen` in CI before registration. [Terragrunt plugin setup](/components/terraform/terragrunt)
+
+Planning in executable mode runs Terragrunt 1.0 or later in the original unit directory, including its plan hooks. Set `TF_WORKSPACE` during registration if your deployment uses a named workspace. The saved component then supplies it on future plans.
 
 Register each additional deployment by its own path. Here `database` joins the `dev` stack and production gets its own `vpc`:
 

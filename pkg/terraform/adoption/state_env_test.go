@@ -140,12 +140,12 @@ func TestAmbiguousImportOverridesCannotHideOwner(t *testing.T) {
 }
 
 func TestDataDirKeyOnWindows(t *testing.T) {
-	key, uncertain := dataDirKey(map[string]int{"tf_data_dir": 1}, "windows")
+	key, uncertain := envKey(map[string]int{"tf_data_dir": 1}, "windows", "TF_DATA_DIR")
 	require.Equal(t, "tf_data_dir", key)
 	require.False(t, uncertain)
-	_, uncertain = dataDirKey(map[string]int{"TF_DATA_DIR": 1, "Tf_Data_Dir": 2}, "windows")
+	_, uncertain = envKey(map[string]int{"TF_DATA_DIR": 1, "Tf_Data_Dir": 2}, "windows", "TF_DATA_DIR")
 	require.True(t, uncertain)
-	key, uncertain = dataDirKey(map[string]int{"OTHER": 1}, "windows")
+	key, uncertain = envKey(map[string]int{"OTHER": 1}, "windows", "TF_DATA_DIR")
 	require.Equal(t, "TF_DATA_DIR", key)
 	require.False(t, uncertain)
 }
@@ -167,4 +167,19 @@ func TestDataDirRejectsUnresolvedInheritedEnvironment(t *testing.T) {
 	require.ErrorContains(t, indexManifestStates(file, r.Project, config, map[string]string{}), "cannot determine the effective TF_DATA_DIR")
 	config.Templates.Settings.Delimiters = []string{"<<"}
 	require.ErrorContains(t, indexManifestStates(file, r.Project, config, map[string]string{}), "delimiters")
+}
+
+func TestRegistrationDetectsWorkspaceEnvOwner(t *testing.T) {
+	r := registration(t)
+	r.Explicit, r.Workspace, r.Stack = terraform, "blue", "prod"
+	stacks := filepath.Join(r.Project, "stacks")
+	write(t, filepath.Join(stacks, "dev.yaml"), "import: [catalog/base]")
+	write(t, filepath.Join(stacks, "catalog", "base.yaml"), "components: {terraform: {existing: {metadata: {component: infra/net, terraform_workspace: default}, env: {TF_WORKSPACE: blue}}}}")
+	require.NoError(t, os.MkdirAll(filepath.Join(r.Dir, "terraform.tfstate.d", "blue"), 0o700))
+	err := r.Save(t.Context())
+	require.ErrorContains(t, err, "component existing in Atmos stack dev (workspace blue)")
+	require.ErrorContains(t, err, "--share-state")
+	require.NoFileExists(t, filepath.Join(stacks, "prod.yaml"))
+	r.ShareState = true
+	require.NoError(t, r.Save(t.Context()))
 }

@@ -116,7 +116,7 @@ func readAtlantis(path string) (atlantisConfig, error) {
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&config); err != nil {
-		return config, fmt.Errorf("%s: %w", path, err)
+		return config, fmt.Errorf("%w: %s: %w", errUtils.ErrParseYAML, path, err)
 	}
 	if err := decoder.Decode(&yaml.Node{}); !errors.Is(err, io.EOF) {
 		return config, fmt.Errorf("%w: expected one YAML document in %s", errUtils.ErrInvalidStackConfig, path)
@@ -156,7 +156,7 @@ func (c *atlantisConfig) describe(r *request, out io.Writer, repo string, p *atl
 	if err == nil {
 		_, err = r.atlantisRoot(repo, p.Dir)
 	}
-	confirmed := r.AtlantisBuiltinPlan && r.AtlantisProject == p.selector()
+	confirmed := r.AtlantisBuiltinPlan && (r.AtlantisProject == p.selector() || (r.AtlantisProject == "" && len(c.Projects) == 1))
 	if err == nil && p.Workflow == "" && !confirmed {
 		fmt.Fprintln(out, "  Inventory only:", atlantisWorkflowHint)
 	}
@@ -380,7 +380,7 @@ func (r *request) registerAtlantis(ctx context.Context, p *atlantisProject, file
 func (r *request) atlantisRoot(repo, projectDir string) (string, error) {
 	dir, err := filepath.EvalSymlinks(filepath.Join(repo, projectDir))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %s: %w", errUtils.ErrPathResolution, projectDir, err)
 	}
 	if _, err := stackadoption.RelativeDirectory(repo, dir); err != nil {
 		return "", err
@@ -428,7 +428,7 @@ func atlantisWorkspaceFiles(dir, workspace string, files []string) ([]string, er
 		return files, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %s: %w", errUtils.ErrStatFile, filepath.Join(dir, name), err)
 	}
 	return append(slices.Clone(files), name), nil
 }

@@ -291,3 +291,43 @@ func TestInitExternalBasePath(t *testing.T) {
 	require.Equal(t, filepath.Join(base, "stacks", "dev.yaml"), manifest)
 	require.True(t, components["queue"])
 }
+
+func TestInitExistingNestedManifestIdentity(t *testing.T) {
+	cmd := guidedInitCommand(t)
+	require.NoError(t, os.WriteFile("atmos.yaml", []byte(strings.Replace(starterConfig, "*.yaml", "deploy/*.yaml", 1)), 0o600))
+	require.NoError(t, os.WriteFile("queue.yaml", []byte("Resources: {}"), 0o600))
+	dir := filepath.Join("stacks", "deploy")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	path := filepath.Join(dir, "dev.yaml")
+	original := []byte("vars: {}\n")
+	require.NoError(t, os.WriteFile(path, original, 0o600))
+	cmd.SetArgs([]string{"queue.yaml", "-s", "dev", "--ci"})
+	err := cmd.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, "deploy/dev")
+	actual, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, original, actual)
+}
+
+func TestInitFreshProjectStackPaths(t *testing.T) {
+	cmd := guidedInitCommand(t)
+	t.Setenv("ATMOS_STACKS_BASE_PATH", "custom")
+	t.Setenv("ATMOS_STACKS_INCLUDED_PATHS", "deploy/*.yaml")
+	t.Setenv("ATMOS_STACKS_EXCLUDED_PATHS", "deploy/hidden.yaml")
+	require.NoError(t, os.WriteFile("queue.yaml", []byte("Resources: {}"), 0o600))
+	cmd.SetArgs([]string{"queue.yaml", "-s", "dev", "--ci"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	require.NoDirExists(t, "stacks")
+	for _, key := range []string{"ATMOS_STACKS_BASE_PATH", "ATMOS_STACKS_INCLUDED_PATHS", "ATMOS_STACKS_EXCLUDED_PATHS"} {
+		t.Setenv(key, "")
+	}
+	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{Stack: "dev"}, true)
+	require.NoError(t, err)
+	require.Equal(t, "custom", config.Stacks.BasePath)
+	require.Equal(t, []string{"deploy/*.yaml"}, config.Stacks.IncludedPaths)
+	require.Equal(t, []string{"deploy/hidden.yaml"}, config.Stacks.ExcludedPaths)
+	file, entries, err := existingManifest(&config, "dev")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(config.StacksBaseAbsolutePath, "deploy", "dev.yaml"), file)
+	require.True(t, entries["queue"])
+}

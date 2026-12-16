@@ -251,3 +251,27 @@ func TestRegistrationReplayFlags(t *testing.T) {
 	require.Contains(t, r.SaveCommand(), "--chdir="+cwd)
 	require.NotContains(t, r.SaveCommand(), "--dry-run")
 }
+
+func TestFreshStackAddUsesRuntimeBasePath(t *testing.T) {
+	r := localRegistration(t, "packer")
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", cwd)
+	t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "false")
+	t.Setenv("ATMOS_BASE_PATH", r.Project)
+	config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+	require.NoError(t, err)
+	require.Empty(t, cfg.LoadedConfigFiles())
+	require.Equal(t, "runtime", config.BasePathSource)
+	old := atmosConfigPtr
+	SetAtmosConfig(&config)
+	t.Cleanup(func() { SetAtmosConfig(old) })
+	cmd := newStackAddCommand()
+	cmd.SetArgs([]string{r.Dir, "-s", "dev"})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	require.FileExists(t, filepath.Join(r.Project, "stacks", "dev.yaml"))
+	require.NoFileExists(t, filepath.Join(cwd, "atmos.yaml"))
+	require.Contains(t, out.String(), filepath.Join(r.Project, "atmos.yaml"))
+}

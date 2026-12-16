@@ -32,10 +32,11 @@ func (f *File) Set(key, value, kind string) error {
 	defer perf.Track(nil, "adoption.File.Set")()
 
 	b, err := y.SetWithType(f.After, key, value, kind)
-	if err == nil {
-		f.After = b
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", errUtils.ErrInvalidStackConfig, f.Path, err)
 	}
-	return err
+	f.After = b
+	return nil
 }
 
 // Write atomically persists changes and preserves the original file mode.

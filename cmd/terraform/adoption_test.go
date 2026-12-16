@@ -119,3 +119,43 @@ func TestTerragruntPathPlan(t *testing.T) {
 	require.NoError(t, os.WriteFile("terragrunt.stack.hcl", nil, 0o600))
 	require.ErrorContains(t, runAdoptionPlan(cmd, []string{"."}), "select a single unit")
 }
+
+func TestUnregisteredPathPlanInConfiguredProject(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
+	t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "false")
+	t.Setenv("ATMOS_STACK", "")
+	for name, content := range map[string]string{
+		"atmos.yaml":               "base_path: .\ncomponents: {terraform: {base_path: infra}}\nstacks: {base_path: stacks, included_paths: ['*.yaml']}\n",
+		"stacks/dev.yaml":          "name: dev\ncomponents: {terraform: {registered: {}}}\n",
+		"infra/registered/main.tf": "",
+		"infra/new/main.tf":        "",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
+		require.NoError(t, os.WriteFile(name, []byte(content), 0o600))
+	}
+	_, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+	require.NoError(t, err)
+	require.NotEmpty(t, cfg.LoadedConfigFiles())
+	cmd := newHookTestCmd()
+	cmd.SetContext(t.Context())
+	flags.RegisterComponentCommandFlags(cmd, "terraform")
+	cmd.Flags().Bool("dry-run", false, "")
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	require.NoError(t, cmd.ParseFlags([]string{"--command", exe, "--dry-run"}))
+	args := []string{"./infra/new"}
+	require.NoError(t, planCmd.PreRunE(cmd, args))
+	require.NoError(t, planCmd.RunE(cmd, args))
+	require.NoError(t, planCmd.PostRunE(cmd, args))
+	require.NoFileExists(t, filepath.Join("stacks", "new.yaml"))
+	require.Error(t, planCmd.PreRunE(cmd, []string{"./infra/missing"}))
+	require.False(t, nativePlanSelected(cmd, args))
+	policyDir := filepath.Join(root, "policy.d")
+	require.NoError(t, os.Mkdir(policyDir, 0o700))
+	t.Setenv("ATMOS_POLICY_DIR", policyDir)
+	require.NoError(t, os.WriteFile(filepath.Join(policyDir, "policy.yaml"), []byte("apiVersion: atmos/v1\nkind: Policy\nmetadata: {name: production}\nspec:\n  policies:\n    review:\n      on: terraform.plan\n      rule: 'true'\n      action: deny\n"), 0o600))
+	require.ErrorContains(t, planCmd.PreRunE(cmd, args), "policies require a named component")
+	require.False(t, nativePlanSelected(cmd, args))
+}

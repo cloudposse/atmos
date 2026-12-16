@@ -26,7 +26,10 @@ func askAdoption(ctx context.Context, field huh.Field) error {
 	if errors.Is(err, huh.ErrUserAborted) {
 		return errUtils.ErrUserAborted
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUtils.ErrPromptFailed, err)
+	}
+	return nil
 }
 
 func adoptionText(ctx context.Context, title, suggestion string, valid func(string) bool) (string, error) {

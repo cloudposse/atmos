@@ -13,6 +13,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/toolchain"
 )
 
+const evidencePathErrorFormat = "%w: %s: %w"
+
 type evidence map[string]string
 
 func (h evidence) add(command, source string) {
@@ -90,7 +92,7 @@ func atlantisHints(repo, dir string, h evidence) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf(evidencePathErrorFormat, errUtils.ErrReadFile, path, err)
 	}
 	var cfg struct {
 		Projects []struct {
@@ -101,7 +103,7 @@ func atlantisHints(repo, dir string, h evidence) error {
 		}
 	}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf(evidencePathErrorFormat, errUtils.ErrParseYAML, path, err)
 	}
 	for _, p := range cfg.Projects {
 		// A custom workflow may invoke a different CLI or omit the native plan entirely.
@@ -130,7 +132,7 @@ func workflowHints(repo, dir string, h evidence) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf(evidencePathErrorFormat, errUtils.ErrReadDirectory, filepath.Join(repo, ".github", "workflows"), err)
 	}
 	for _, f := range files {
 		ext := filepath.Ext(f.Name())
@@ -168,7 +170,7 @@ func enginePins(manifest *toolchain.ToolVersions, here, selected string) (map[st
 func readWorkflow(path, repo, dir string, h evidence) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return fmt.Errorf(evidencePathErrorFormat, errUtils.ErrReadFile, path, err)
 	}
 	var workflow struct {
 		Defaults runDefaults
@@ -181,7 +183,7 @@ func readWorkflow(path, repo, dir string, h evidence) error {
 		}
 	}
 	if err := yaml.Unmarshal(data, &workflow); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf(evidencePathErrorFormat, errUtils.ErrParseYAML, path, err)
 	}
 	for _, job := range workflow.Jobs {
 		for _, step := range job.Steps {

@@ -256,7 +256,7 @@ func (r *Registration) reviewProposal(path string, before, after []byte) error {
 		version.proposal = proposal
 		r.reviewed[path] = version
 	} else if version.proposal != proposal {
-		return ErrPreviewChanged
+		return fmt.Errorf("%w: %w", errUtils.ErrInvalidStackConfig, ErrPreviewChanged)
 	}
 	return nil
 }
