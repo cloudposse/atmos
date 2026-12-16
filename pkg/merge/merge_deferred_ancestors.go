@@ -9,12 +9,12 @@ import (
 type ancestorReplacement int
 
 const (
-	// ancestorKept means no higher layer replaces an ancestor with a value that is not a map.
+	// No higher layer replaces an ancestor with a value that is not a map.
 	ancestorKept ancestorReplacement = iota
-	// ancestorReplacedByFunction means only functions replace an ancestor, so whether the contribution
-	// survives depends on whether their results are maps.
+	// Only functions replace an ancestor, so whether the contribution survives depends on whether their
+	// results are maps.
 	ancestorReplacedByFunction
-	// ancestorReplacedByValue means a concrete value that is not a map replaces an ancestor.
+	// A concrete value that is not a map replaces an ancestor.
 	ancestorReplacedByValue
 )
 

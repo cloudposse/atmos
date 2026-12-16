@@ -501,8 +501,19 @@ func isConcreteScalar(v interface{}) bool {
 	return !isMap(v) && !isSlice(v)
 }
 
-// processDeferredField processes a single deferred field and applies it to the result.
-func processDeferredField(pathKey string, deferredValues []*DeferredValue, result map[string]interface{}, cfgPtr *schema.AtmosConfiguration, processor YAMLFunctionProcessor, strict bool) error {
+// deferredResolver holds what every deferred path of one merge is resolved with: the result the paths are
+// written to, the configuration, the processor that evaluates functions (nil for a structural write-back),
+// and whether only explicitly tagged strings are functions.
+type deferredResolver struct {
+	result    map[string]interface{}
+	cfg       *schema.AtmosConfiguration
+	processor YAMLFunctionProcessor
+	strict    bool
+}
+
+// processField processes a single deferred field and applies it to the result.
+func (r *deferredResolver) processField(pathKey string, deferredValues []*DeferredValue) error {
+	processor := r.processor
 	// Every layer's contribution at this path — deferred function or concrete value — was already
 	// collected into deferredValues by MergeWithDeferred (see fillMissingLayerValues), each at its
 	// own layer's precedence. Sort by precedence (lower first, so higher precedence wins in merge).
@@ -529,7 +540,7 @@ func processDeferredField(pathKey string, deferredValues []*DeferredValue, resul
 	}
 
 	// Merge all values for this path (respects list_merge_strategy).
-	merged, err := MergeDeferredValues(deferredValues, cfgPtr)
+	merged, err := MergeDeferredValues(deferredValues, r.cfg)
 	if err != nil {
 		return fmt.Errorf("failed to merge deferred values at %s: %w", pathKey, err)
 	}
@@ -540,26 +551,26 @@ func processDeferredField(pathKey string, deferredValues []*DeferredValue, resul
 		}
 	}
 
-	return applyDeferredResult(pathKey, deferredValues, result, merged, processor != nil, strict)
+	return r.apply(pathKey, deferredValues, merged)
 }
 
-// applyDeferredResult writes the merged value of a path into the result. After evaluation, an !unset that
+// apply writes the merged value of a path into the result. After evaluation, an !unset that
 // wins the path removes the key, and the !unset entries nested in the value are removed, as the document pass
 // removes them; without a processor the marker is written back for that later pass. A path whose surviving
 // contributions are shadowed by an ancestor function is written only where its parent is still a map.
-func applyDeferredResult(pathKey string, values []*DeferredValue, result map[string]interface{}, merged any, evaluated, strict bool) error {
+func (r *deferredResolver) apply(pathKey string, values []*DeferredValue, merged any) error {
 	path := values[0].Path
-	if slices.ContainsFunc(values, func(dv *DeferredValue) bool { return dv.shadowed }) && !hasNavigableParent(result, path) {
+	if slices.ContainsFunc(values, func(dv *DeferredValue) bool { return dv.shadowed }) && !hasNavigableParent(r.result, path) {
 		return nil
 	}
-	if evaluated {
-		if isRemoval(merged, strict) {
-			deleteValueAtPath(result, path)
+	if r.processor != nil {
+		if isRemoval(merged, r.strict) {
+			deleteValueAtPath(r.result, path)
 			return nil
 		}
-		merged = withoutRemovals(merged, strict)
+		merged = withoutRemovals(merged, r.strict)
 	}
-	if err := SetValueAtPath(result, path, merged); err != nil {
+	if err := SetValueAtPath(r.result, path, merged); err != nil {
 		return fmt.Errorf("failed to set value at %s: %w", pathKey, err)
 	}
 	return nil
@@ -589,7 +600,7 @@ func ApplyDeferredMerges(dctx *DeferredMergeContext, result map[string]interface
 		dctx = dctx.Clone()
 	}
 
-	cfgPtr := getConfigOrDefault(atmosConfig)
+	resolver := &deferredResolver{result: result, cfg: getConfigOrDefault(atmosConfig), processor: processor, strict: dctx.explicitTags}
 
 	// Process ancestor paths before descendant paths (e.g. "vars.combo" before
 	// "vars.combo.nested"). Each pathKey's resolution ends in an unconditional
@@ -614,7 +625,7 @@ func ApplyDeferredMerges(dctx *DeferredMergeContext, result map[string]interface
 
 	// Process each deferred field.
 	for _, pathKey := range pathKeys {
-		if err := resolveDeferredPath(dctx, pathKey, allDeferred[pathKey], result, cfgPtr, processor); err != nil {
+		if err := resolver.resolvePath(dctx, pathKey, allDeferred[pathKey]); err != nil {
 			return err
 		}
 	}
@@ -622,15 +633,8 @@ func ApplyDeferredMerges(dctx *DeferredMergeContext, result map[string]interface
 	return nil
 }
 
-// resolveDeferredPath resolves the contributions of one deferred path and writes the result.
-func resolveDeferredPath(
-	dctx *DeferredMergeContext,
-	pathKey string,
-	values []*DeferredValue,
-	result map[string]interface{},
-	cfgPtr *schema.AtmosConfiguration,
-	processor YAMLFunctionProcessor,
-) error {
+// resolvePath resolves the contributions of one deferred path and writes the result.
+func (r *deferredResolver) resolvePath(dctx *DeferredMergeContext, pathKey string, values []*DeferredValue) error {
 	// Functions that replace an ancestor decide, once evaluated, which shadowed contributions survive.
 	deferredValues := withAncestorFunctionResults(dctx, values)
 	if len(deferredValues) == 0 {
@@ -658,13 +662,13 @@ func resolveDeferredPath(
 	//   - isResolvedNonFunctionValue guards a real-processor caller that has NOT had a prior
 	//     resolution pass (result still holds a nil placeholder or the raw function string):
 	//     that caller must still resolve the function here rather than skip it.
-	if sole := soleEffectiveFunction(deferredValues); processor != nil && sole != nil {
-		if existing, ok := GetValueAtPath(result, sole.Path); ok && isResolvedNonFunctionValue(existing, dctx.explicitTags) {
+	if sole := soleEffectiveFunction(deferredValues); r.processor != nil && sole != nil {
+		if existing, ok := GetValueAtPath(r.result, sole.Path); ok && isResolvedNonFunctionValue(existing, dctx.explicitTags) {
 			return nil
 		}
 	}
 
-	return processDeferredField(pathKey, deferredValues, result, cfgPtr, processor, dctx.explicitTags)
+	return r.processField(pathKey, deferredValues)
 }
 
 // soleEffectiveFunction returns the only contribution that decides a path's value, or nil when several do.

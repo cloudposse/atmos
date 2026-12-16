@@ -429,19 +429,29 @@ func deferredManifestTemplateInput(atmosConfig *schema.AtmosConfiguration, in *m
 // templates that also read other fields are left for the component's render. A manifest that is not YAML,
 // such as a template file, is returned as written.
 func manifestTemplateInput(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput) (string, error) {
-	rawStackConfig, parseErr := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, in.yamlContent, in.filePath)
-	if parseErr == nil {
-		in.manifest = rawStackConfig
-		if err := scopeManifestLocals(atmosConfig, in); err != nil {
-			return "", err
-		}
-		if processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, in.context, in.delims).(map[string]any); ok {
-			if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
-				return renderedStructured, nil
-			}
-		}
+	rawStackConfig, isYAML := parseManifestYAML(atmosConfig, in)
+	if !isYAML {
+		return in.yamlContent, nil
+	}
+	in.manifest = rawStackConfig
+	if err := scopeManifestLocals(atmosConfig, in); err != nil {
+		return "", err
+	}
+	processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, in.context, in.delims).(map[string]any)
+	if !ok {
+		return in.yamlContent, nil
+	}
+	if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
+		return renderedStructured, nil
 	}
 	return in.yamlContent, nil
+}
+
+// parseManifestYAML parses the manifest text, and reports whether it is YAML. A template file can be valid
+// only after it is rendered, so a manifest that does not parse is not an error here.
+func parseManifestYAML(atmosConfig *schema.AtmosConfiguration, in *manifestLocalsInput) (map[string]any, bool) {
+	manifest, err := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, in.yamlContent, in.filePath)
+	return manifest, err == nil
 }
 
 // classifyLocalsRefs reports whether every field reference of a template is a local, whether any referenced
