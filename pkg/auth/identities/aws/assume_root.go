@@ -333,6 +333,12 @@ func (i *assumeRootIdentity) Environment() (map[string]string, error) {
 	for _, envVar := range i.config.Env {
 		env[envVar.Key] = envVar.Value
 	}
+	// Invocation-owned storage must not be redirected to a shared profile by identity env.
+	if i.fileBasePath != "" {
+		for _, envVar := range awsEnvVars {
+			env[envVar.Key] = envVar.Value
+		}
+	}
 
 	return env, nil
 }

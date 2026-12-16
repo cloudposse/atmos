@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth/broker"
 	"github.com/cloudposse/atmos/pkg/auth/integrations"
 	"github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	proapi "github.com/cloudposse/atmos/pkg/pro"
@@ -103,7 +105,8 @@ type stsResponse struct {
 
 // gitSTSState is the persisted, realm-scoped state used by Environment and Cleanup.
 type gitSTSState struct {
-	Tokens []stsToken `json:"tokens"`
+	Tokens             []stsToken `json:"tokens"`
+	PendingRevocations []stsToken `json:"pending_revocations,omitempty"`
 }
 
 // GitHubSTSIntegration implements the github/sts integration type.
@@ -249,6 +252,12 @@ func (g *GitHubSTSIntegration) Execute(ctx context.Context, creds types.ICredent
 		return nil
 	}
 
+	// Read retry records before minting: a failed read must neither replace
+	// existing state nor leave newly minted tokens without a cleanup record.
+	previous, err := g.readState()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	pro, err := proCredentials(creds)
 	if err != nil {
 		return err
@@ -259,7 +268,7 @@ func (g *GitHubSTSIntegration) Execute(ctx context.Context, creds types.ICredent
 		return err
 	}
 
-	return g.persistAndReport(resp)
+	return g.persistAndReport(resp, previous)
 }
 
 // proCredentials validates and extracts the atmos/pro credentials that github/sts requires.
@@ -276,20 +285,30 @@ func proCredentials(creds types.ICredentials) (*types.ProCredentials, error) {
 
 // persistAndReport persists the minted tokens, writes the gitconfig file when in file mode,
 // and reports the deny-by-default outcome (never logging token values).
-func (g *GitHubSTSIntegration) persistAndReport(resp *stsResponse) error {
+func (g *GitHubSTSIntegration) persistAndReport(resp *stsResponse, previous *gitSTSState) error {
 	// Surface deny-by-default exclusions verbatim (never log token values).
 	for _, ex := range resp.Excluded {
 		log.Warn("GitHub STS excluded a repository", logKeyIntegration, g.name, "repo", ex.Repo, "reason", ex.Reason)
 	}
 
-	if err := g.writeState(&gitSTSState{Tokens: resp.Tokens}); err != nil {
-		return err
+	state := &gitSTSState{Tokens: resp.Tokens}
+	// A new mint replaces active credentials but must retain earlier failed revocations.
+	if previous != nil {
+		state.PendingRevocations = previous.PendingRevocations
 	}
-
 	if g.gitConfigMode == GitConfigModeFile {
+		// Keep tokens retry-only until their config is published. A failed
+		// config replacement must not make an older pending config reusable.
+		pending := &gitSTSState{PendingRevocations: append(state.PendingRevocations, resp.Tokens...)}
+		if err := g.writeState(pending); err != nil {
+			return err
+		}
 		if err := g.writeGitConfigFile(resp.Tokens); err != nil {
 			return err
 		}
+	}
+	if err := g.writeState(state); err != nil {
+		return err
 	}
 
 	// Empty tokens with everything excluded is a normal deny-by-default outcome.
@@ -403,6 +422,10 @@ func (g *GitHubSTSIntegration) environmentEnvMode() map[string]string {
 
 // environmentFileMode emits an additive include.path pointing at the on-disk gitconfig.
 func (g *GitHubSTSIntegration) environmentFileMode() map[string]string {
+	state, err := g.readState()
+	if err != nil || state == nil || len(state.Tokens) == 0 {
+		return map[string]string{}
+	}
 	configPath := filepath.Join(g.stateDir(), configFileName)
 	if _, err := os.Stat(configPath); err != nil {
 		return map[string]string{}
@@ -414,16 +437,14 @@ func (g *GitHubSTSIntegration) environmentFileMode() map[string]string {
 	}
 
 	// File mode keeps tokens off the env by default, but an explicit token_env is an
-	// opt-in override: read the persisted tokens and surface them as named env var(s).
+	// opt-in override: surface the active tokens as named env var(s).
 	if g.tokenEnv != "" {
-		if state, err := g.readState(); err == nil && state != nil {
-			g.addTokenEnv(env, state.Tokens)
-		}
+		g.addTokenEnv(env, state.Tokens)
 	}
 	return env
 }
 
-// Cleanup revokes each minted token directly against GitHub and removes state files.
+// Cleanup revokes each minted token directly against GitHub, retaining failures for retry.
 func (g *GitHubSTSIntegration) Cleanup(ctx context.Context) error {
 	defer perf.Track(nil, "github.GitHubSTSIntegration.Cleanup")()
 
@@ -432,22 +453,43 @@ func (g *GitHubSTSIntegration) Cleanup(ctx context.Context) error {
 		// Nothing to clean up (no state file) — idempotent success.
 		return nil
 	}
+	// Retire active tokens durably before any DELETE can invalidate them. If a
+	// later write fails, the saved state remains retry-only rather than reusable.
+	if state != nil && len(state.Tokens) > 0 {
+		state.PendingRevocations = append(state.PendingRevocations, state.Tokens...)
+		state.Tokens = nil
+		if err := g.writeState(state); err != nil {
+			return err
+		}
+	}
+	var resultErr error
+	if err := os.Remove(filepath.Join(g.stateDir(), configFileName)); err != nil && !os.IsNotExist(err) {
+		resultErr = err
+	}
+	var failed []stsToken
 	if state != nil {
-		for _, t := range state.Tokens {
+		for _, t := range append(state.Tokens, state.PendingRevocations...) {
 			if t.Token == "" {
 				continue
 			}
 			if revErr := g.revokeToken(ctx, t.Token); revErr != nil {
-				// Non-fatal: log and continue (token may already be expired/revoked).
+				// Continue with other tokens, but retain this one so cleanup can retry it.
 				log.Warn("GitHub STS token revocation failed", logKeyIntegration, g.name, "owner", t.Owner, "error", revErr)
+				failed = append(failed, t)
+				resultErr = errors.Join(resultErr, revErr)
 			} else {
 				log.Debug("GitHub STS token revoked", logKeyIntegration, g.name, "owner", t.Owner)
 			}
 		}
 	}
+	if len(failed) > 0 {
+		// Retry records are not a complete authentication result and must not be exported.
+		resultErr = errors.Join(resultErr, g.writeState(&gitSTSState{PendingRevocations: failed}))
+		return resultErr
+	}
 
 	g.removeState()
-	return nil
+	return resultErr
 }
 
 // revokeToken revokes a single installation token via DELETE /installation/token.
@@ -493,7 +535,7 @@ func (g *GitHubSTSIntegration) stateDir() string {
 	return dir
 }
 
-// writeState persists the minted tokens (0600).
+// writeState replaces persisted tokens atomically, retaining the old state on failure.
 func (g *GitHubSTSIntegration) writeState(state *gitSTSState) error {
 	dir := g.stateDir()
 	if dir == "" {
@@ -503,7 +545,7 @@ func (g *GitHubSTSIntegration) writeState(state *gitSTSState) error {
 	if err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrGitSTSStateWrite, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, stateFileName), data, filePerms); err != nil {
+	if err := filesystem.NewOSFileSystem().WriteFileAtomic(filepath.Join(dir, stateFileName), data, filePerms); err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrGitSTSStateWrite, err)
 	}
 	return nil

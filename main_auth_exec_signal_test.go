@@ -81,6 +81,9 @@ func TestMainAuthExecSignalKillsIgnoringChild(t *testing.T) {
 	dir, process, _ := startAuthExecSignalProcess(t, 0, true)
 	ready := readAuthExecSignalReady(t, dir, process)
 	require.NoError(t, process.command.Process.Signal(syscall.SIGTERM))
+	// Check while the ignoring child is still alive, before bounded escalation.
+	assertAuthExecSignalStillRunning(t, process)
+	assertAuthExecSignalFiles(t, ready)
 	waitAuthExecSignalProcess(t, process, 128+int(syscall.SIGKILL))
 	assert.NoFileExists(t, filepath.Join(dir, "child-exited"), "the ignoring child must require escalation")
 	assertAuthExecSignalRemoved(t, ready)
@@ -129,11 +132,12 @@ func runAuthExecSignalChild(t *testing.T) {
 	case sig := <-incoming:
 		number, ok := sig.(syscall.Signal)
 		require.True(t, ok)
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "received"), []byte(strconv.Itoa(int(number))), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "received.tmp"), []byte(strconv.Itoa(int(number))), 0o600))
+		require.NoError(t, os.Rename(filepath.Join(dir, "received.tmp"), filepath.Join(dir, "received")))
 	case <-time.After(authExecSignalWait):
 		t.Fatal("the child did not receive a signal or termination")
 	}
-	waitAuthExecSignalRelease(t, dir, ready)
+	waitAuthExecSignalRelease(t, dir, ready, incoming)
 	exitCode, err := strconv.Atoi(os.Getenv(authExecSignalExitEnv))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "child-exited"), nil, 0o600))
@@ -142,7 +146,7 @@ func runAuthExecSignalChild(t *testing.T) {
 
 // waitAuthExecSignalRelease keeps checking credential availability while the child waits for permission to
 // finish its signal handler.
-func waitAuthExecSignalRelease(t *testing.T, dir string, ready authExecSignalReady) {
+func waitAuthExecSignalRelease(t *testing.T, dir string, ready authExecSignalReady, incoming <-chan os.Signal) {
 	t.Helper()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
@@ -154,6 +158,8 @@ func waitAuthExecSignalRelease(t *testing.T, dir string, ready authExecSignalRea
 			return
 		}
 		select {
+		case <-incoming:
+			t.Fatal("the child received a duplicate shutdown signal")
 		case <-ticker.C:
 		case <-deadline.C:
 			t.Fatal("the signal handler was not released")
@@ -163,7 +169,7 @@ func waitAuthExecSignalRelease(t *testing.T, dir string, ready authExecSignalRea
 
 // startAuthExecSignalProcess starts an isolated Atmos subprocess with mock STS and arranges bounded cleanup
 // of the test processes.
-func startAuthExecSignalProcess(t *testing.T, exitCode int, ignore bool) (string, *authExecSignalProcess, *atomic.Int32) {
+func startAuthExecSignalProcess(t *testing.T, exitCode int, ignore bool, configure ...func(*exec.Cmd)) (string, *authExecSignalProcess, *atomic.Int32) {
 	t.Helper()
 	dir := t.TempDir()
 	requests := serveAuthExecSignalSTS(t, dir)
@@ -174,6 +180,9 @@ func startAuthExecSignalProcess(t *testing.T, exitCode int, ignore bool) (string
 	command.Env = authExecSignalEnvironment(t, dir, exitCode, ignore)
 	// Keep subprocess output private even if a future regression logs its synthetic credentials.
 	command.Stdout, command.Stderr = io.Discard, io.Discard
+	for _, option := range configure {
+		option(command)
+	}
 	process := &authExecSignalProcess{command: command, done: make(chan struct{})}
 	require.NoError(t, command.Start())
 	go func() {

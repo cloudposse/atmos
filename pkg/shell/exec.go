@@ -86,13 +86,14 @@ func childExitCode(status syscall.WaitStatus) int {
 }
 
 // RunCommandContext waits for graceful signal shutdown before returning the
-// child's actual exit status. The caller retains ownership of signal cleanup.
-func RunCommandContext(ctx context.Context, args []string, env []string) error {
+// child's actual exit status and whether shutdown was forwarded to it.
+// The caller retains ownership of signal cleanup.
+func RunCommandContext(ctx context.Context, args []string, env []string) (bool, error) {
 	defer perf.Track(nil, "shell.RunCommandContext")()
 
 	path, err := commandPath(args)
 	if err != nil {
-		return err
+		return false, err
 	}
 	result := process.NewDefaultRunner().Run(ctx, process.TaskSpec{
 		Command: path, Path: path, Args: args[1:], Env: env,
@@ -100,14 +101,17 @@ func RunCommandContext(ctx context.Context, args []string, env []string) error {
 	})
 	if result.Started && result.ExitCode >= 0 {
 		if result.ExitCode == 0 {
-			return nil
+			return result.ShutdownForwarded, nil
 		}
-		return errUtils.ExitCodeError{Code: result.ExitCode}
+		return result.ShutdownForwarded, errUtils.ExitCodeError{Code: result.ExitCode}
+	}
+	if result.InputErr != nil || result.OutputErr != nil {
+		return result.ShutdownForwarded, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrSubcommandFailed, result.Err)
 	}
 	if sig := signals.CancellationSignal(ctx); sig != nil {
-		return errUtils.WithExitCode(result.Err, signals.ExitCodeForSignal(sig))
+		return result.ShutdownForwarded, errUtils.WithExitCode(result.Err, signals.ExitCodeForSignal(sig))
 	}
-	return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrSubcommandFailed, result.Err)
+	return result.ShutdownForwarded, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrSubcommandFailed, result.Err)
 }
 
 // commandPath validates command arguments and resolves the executable, returning a structured command-not-

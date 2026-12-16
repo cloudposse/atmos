@@ -93,6 +93,39 @@ func TestCleanupFailedGitLabAuthExecAfterShutdown(t *testing.T) {
 	assert.ErrorIs(t, resultErr, errUtils.ErrAuthenticationFailed)
 	assert.ErrorContains(t, resultErr, "failed to clean up GitLab OIDC credential directory")
 	assert.True(t, released, "cleanup failure must still release signal ownership")
+	assert.Equal(t, syscall.SIGTERM, signals.CancellationSignal(ctx), "release must preserve the recorded shutdown cause")
+}
+
+func TestCleanupFailedGitLabAuthExecSignalDuringCleanup(t *testing.T) {
+	for _, failCleanup := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cleanup-failure=%t", failCleanup), func(t *testing.T) {
+			ctx, release := signals.WithShutdownContext(t.Context())
+			defer release()
+			directory := t.TempDir()
+			if failCleanup {
+				directory += "\x00"
+			}
+			execCtx := &authExecContext{
+				ctx: ctx, credentialDir: directory,
+				releaseSignals: func() {
+					require.True(t, signals.HandleShutdownSignal(syscall.SIGTERM))
+					release()
+				},
+			}
+			resultErr := errUtils.ErrAuthenticationFailed
+
+			cleanupFailedGitLabAuthExec(execCtx, &resultErr)
+
+			assert.Equal(t, 143, errUtils.GetExitCode(resultErr))
+			assert.ErrorIs(t, resultErr, errUtils.ErrAuthenticationFailed)
+			assert.Equal(t, syscall.SIGTERM, signals.CancellationSignal(ctx))
+			if failCleanup {
+				assert.ErrorContains(t, resultErr, "failed to clean up GitLab OIDC credential directory")
+			} else {
+				assert.NoDirExists(t, directory)
+			}
+		})
+	}
 }
 
 func TestPrepareGitLabAuthExecUnknownIdentity(t *testing.T) {

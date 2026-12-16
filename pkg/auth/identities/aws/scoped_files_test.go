@@ -2,6 +2,7 @@ package aws
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -67,5 +68,55 @@ func TestAWSIdentityInvocationFiles(t *testing.T) {
 			require.NoError(t, err)
 			assert.NoFileExists(t, shared.GetCredentialsPath("gitlab"))
 		})
+	}
+}
+
+// Scoped cache lookups must not use a shared profile, even when identity env
+// explicitly points to it or the private directory contains no credentials.
+func TestAWSIdentityScopedCacheIgnoresSharedFiles(t *testing.T) {
+	for _, kind := range []string{"aws/assume-role", "aws/assume-root"} {
+		for _, configured := range []bool{false, true} {
+			for _, privateExists := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/configured-%t/private-%t", kind, configured, privateExists), func(t *testing.T) {
+					t.Setenv("ATMOS_XDG_CONFIG_HOME", t.TempDir())
+					t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+					shared, err := awsCloud.NewAWSFileManager("", "test-realm")
+					require.NoError(t, err)
+					config := &schema.Identity{Kind: kind, Via: &schema.IdentityVia{Provider: "gitlab"}}
+					if configured {
+						config.Env = shared.GetEnvironmentVariables("gitlab", "target")
+					}
+					create := NewAssumeRoleIdentity
+					if kind == "aws/assume-root" {
+						create = NewAssumeRootIdentity
+					}
+					id, err := create("target", config)
+					require.NoError(t, err)
+					id.SetRealm("test-realm")
+					base := t.TempDir()
+					id.(types.CredentialFilesIdentity).SetCredentialFilesBasePath(base)
+					creds := &types.AWSCredentials{
+						AccessKeyID: "shared-key", SecretAccessKey: "synthetic-secret", SessionToken: "synthetic-session",
+						Region: "eu-west-1", Expiration: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+					}
+					require.NoError(t, awsCloud.SetupFiles("gitlab", "target", creds, "", "test-realm"))
+					if privateExists {
+						private := *creds
+						private.AccessKeyID = "private-key"
+						require.NoError(t, awsCloud.SetupFiles("gitlab", "target", &private, base, "test-realm"))
+					}
+
+					loaded, err := id.LoadCredentials(t.Context())
+
+					if privateExists {
+						require.NoError(t, err)
+						assert.Equal(t, "private-key", loaded.(*types.AWSCredentials).AccessKeyID)
+					} else {
+						require.Error(t, err)
+						assert.Nil(t, loaded)
+					}
+				})
+			}
+		}
 	}
 }

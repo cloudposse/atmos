@@ -3,14 +3,18 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
+	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	authTypes "github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/signals"
 	"github.com/cloudposse/atmos/pkg/telemetry"
 )
 
@@ -72,12 +76,71 @@ func TestRevokeEphemeralAuthExecAfterShutdown(t *testing.T) {
 			return nil
 		})
 
-	started := time.Now()
 	revokeEphemeralAuthExec(&authExecContext{authManager: manager, identity: "id", ctx: ctx})
 
 	require.NotNil(t, revokeCtx)
-	deadline, ok := revokeCtx.Deadline()
-	require.True(t, ok, "revocation must have a deadline during graceful shutdown")
-	assert.WithinRange(t, deadline, started.Add(30*time.Second), time.Now().Add(30*time.Second))
-	assert.ErrorIs(t, revokeCtx.Err(), context.Canceled, "returning from revocation must release its timeout")
+	_, hasDeadline := revokeCtx.Deadline()
+	assert.False(t, hasDeadline, "each DELETE must receive its own HTTP timeout rather than sharing a deadline")
+	assert.NoError(t, revokeCtx.Err())
+}
+
+func TestAuthExecSignalDuringRevocation(t *testing.T) {
+	t.Setenv("CI", "true")
+	for _, tc := range []struct {
+		handled bool
+		code    int
+	}{{false, 0}, {false, 7}, {true, 0}, {true, 7}} {
+		t.Run(fmt.Sprintf("child-handled-%t/exit-%d", tc.handled, tc.code), func(t *testing.T) {
+			ctx, releaseSignals := signals.WithShutdownContext(t.Context())
+			t.Cleanup(releaseSignals)
+			if tc.handled {
+				require.True(t, signals.HandleShutdownSignal(syscall.SIGTERM))
+			}
+			started, release := make(chan struct{}), make(chan struct{})
+			releaseRevocation := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(releaseRevocation)
+			released := make(chan bool, 1)
+			var revokeCtx context.Context
+			manager := authTypes.NewMockAuthManager(gomock.NewController(t))
+			manager.EXPECT().RevokeEphemeralIntegrations(gomock.Any(), "id", gomock.Any()).
+				DoAndReturn(func(cleanupCtx context.Context, _ string, _ *bool) error {
+					revokeCtx = cleanupCtx
+					close(started)
+					select {
+					case <-release:
+						released <- true
+						return nil
+					case <-cleanupCtx.Done():
+						released <- false
+						return cleanupCtx.Err()
+					}
+				})
+			execCtx := &authExecContext{authManager: manager, identity: "id", ctx: ctx, releaseSignals: releaseSignals}
+			done := make(chan error, 1)
+			go func() {
+				done <- func() (resultErr error) {
+					defer cleanupFinishedGitLabAuthExec(execCtx, &resultErr, tc.handled)
+					defer revokeEphemeralAuthExec(execCtx)
+					if tc.code != 0 {
+						return errUtils.ExitCodeError{Code: tc.code}
+					}
+					return nil
+				}()
+			}()
+			<-started
+			if !tc.handled {
+				require.True(t, signals.HandleShutdownSignal(syscall.SIGTERM))
+			}
+			assert.NoError(t, revokeCtx.Err(), "SIGTERM must leave the revocation context live")
+			releaseRevocation()
+			err := <-done
+			assert.True(t, <-released, "revocation must finish through release, not context cancellation")
+			if tc.handled {
+				assert.Equal(t, tc.code, errUtils.GetExitCode(err), "preserve a child that handled shutdown")
+			} else {
+				require.Error(t, err, "interruption after child completion must not return success")
+				assert.Equal(t, 143, errUtils.GetExitCode(err))
+			}
+		})
+	}
 }

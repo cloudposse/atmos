@@ -252,6 +252,13 @@ func TestGitLabExecChildProcess(t *testing.T) {
 // AWS role credentials locally; it never contacts GitLab or AWS.
 func setupGitLabExecFixture(t *testing.T, failChainedRole bool, beforeResponse ...func() error) (*awsCloud.AWSFileManager, func() []string) {
 	t.Helper()
+	files, actions, _ := setupGitLabExecFixtureWithServer(t, failChainedRole, beforeResponse...)
+	return files, actions
+}
+
+// setupGitLabExecFixtureWithServer also lets callers wait for handlers before inspecting hook state.
+func setupGitLabExecFixtureWithServer(t *testing.T, failChainedRole bool, beforeResponse ...func() error) (*awsCloud.AWSFileManager, func() []string, func()) {
+	t.Helper()
 	setupMockAuthFixture(t)
 	tempRoot := t.TempDir()
 	for _, variable := range []string{"TMPDIR", "TMP", "TEMP"} {
@@ -353,7 +360,7 @@ auth:
 		actionsMu.Lock()
 		defer actionsMu.Unlock()
 		return slices.Clone(actions)
-	}
+	}, server.Close
 }
 
 // assertGitLabExecSharedProfilesPreserved checks that existing login profiles remain usable.

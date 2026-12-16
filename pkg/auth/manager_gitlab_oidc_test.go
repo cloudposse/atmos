@@ -53,6 +53,7 @@ func TestGitLabOIDCAuthenticationChain(t *testing.T) {
 			t.Setenv("ATMOS_XDG_CONFIG_HOME", t.TempDir())
 			t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
 			t.Setenv("ATMOS_AUTH_REALM", "")
+			t.Setenv(AuthExecCredentialFilesBasePathEnv, "")
 			t.Setenv("ATMOS_OIDC_TOKEN", "initial-gitlab-job-token")
 			t.Setenv("AWS_ACCESS_KEY_ID", "ambient-access-key")
 			t.Setenv("AWS_SECRET_ACCESS_KEY", "ambient-secret-key")

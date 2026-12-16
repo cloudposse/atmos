@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
@@ -55,6 +56,8 @@ type childGroup struct {
 	grouped bool
 	once    sync.Once
 	child   *childProc
+	// Cmd.Wait waits for the cancellation callback before this outcome is read.
+	shutdownForwarded atomic.Bool
 }
 
 // newChildGroup prepares cmd (before Start) so its process tree can be
@@ -80,7 +83,9 @@ func (g *childGroup) forwardCancellationSignal(ctx context.Context) {
 	fallback := g.cmd.Cancel
 	g.cmd.Cancel = func() error {
 		if sig := signals.CancellationSignal(ctx); sig != nil {
-			return g.cancelSignal(sig)
+			forwarded, err := g.cancelSignal(sig)
+			g.shutdownForwarded.Store(forwarded)
+			return err
 		}
 		return fallback()
 	}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -23,9 +22,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/shell"
 	"github.com/cloudposse/atmos/pkg/telemetry"
 )
-
-// revokeOnExitTimeout bounds command-end revocation across all linked integrations.
-const revokeOnExitTimeout = 30 * time.Second
 
 // authExecContext bundles what command-end teardown needs after running the command.
 type authExecContext struct {
@@ -116,11 +112,8 @@ func executeAuthExecCommand(cmd *cobra.Command, args []string) (resultErr error)
 
 	// Remove GitLab-derived credential files after the child finishes, preserving
 	// its exit status while also reporting any cleanup failure.
-	defer func() {
-		if cleanupErr := cleanupGitLabAuthExec(execCtx); cleanupErr != nil {
-			resultErr = errors.Join(resultErr, cleanupErr)
-		}
-	}()
+	childHandledShutdown := false
+	defer func() { cleanupFinishedGitLabAuthExec(execCtx, &resultErr, childHandledShutdown) }()
 
 	// Revoke ephemeral (github/sts) tokens at command-end so brokered credentials
 	// don't outlive the command. Gated on CI and revoke_on_exit (default true);
@@ -129,7 +122,9 @@ func executeAuthExecCommand(cmd *cobra.Command, args []string) (resultErr error)
 
 	// Execute the command with authentication environment.
 	if execCtx.credentialDir != "" {
-		return shell.RunCommandContext(execCtx.ctx, commandArgs, execCtx.envList)
+		var err error
+		childHandledShutdown, err = shell.RunCommandContext(execCtx.ctx, commandArgs, execCtx.envList)
+		return err
 	}
 	return shell.RunCommand(commandArgs, execCtx.envList)
 }
@@ -146,10 +141,9 @@ func revokeEphemeralAuthExec(execCtx *authExecContext) {
 	if !telemetry.IsCI() {
 		return
 	}
-	// Revocation must still reach the broker after the command was interrupted,
-	// but must not outlive a bounded window while signal ownership is held.
-	revokeCtx, cancel := context.WithTimeout(context.Background(), revokeOnExitTimeout)
-	defer cancel()
+	// Revocation must still run after interruption. Each DELETE has its own HTTP
+	// client timeout, so earlier requests must not consume later requests' budgets.
+	revokeCtx := context.Background()
 	if err := execCtx.authManager.RevokeEphemeralIntegrations(revokeCtx, execCtx.identity, execCtx.revokeOnExitDefault); err != nil {
 		log.Debug("Command-end ephemeral revoke encountered errors", "identity", execCtx.identity, "error", err)
 	}

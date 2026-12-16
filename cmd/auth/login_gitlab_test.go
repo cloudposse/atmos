@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -45,7 +46,12 @@ func TestAuthLoginGitLabCredentialCleanup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var files *awsCloud.AWSFileManager
 			var privateDirectory string
-			files, actions := setupGitLabExecFixture(t, tc.failChain, func() error {
+			var directoryMu sync.Mutex
+			fixtureReady := make(chan struct{})
+			files, actions, closeServer := setupGitLabExecFixtureWithServer(t, tc.failChain, func() error {
+				<-fixtureReady
+				directoryMu.Lock()
+				defer directoryMu.Unlock()
 				directories, err := filepath.Glob(filepath.Join(os.TempDir(), "atmos-auth-login-*"))
 				if err != nil {
 					return err
@@ -77,6 +83,8 @@ func TestAuthLoginGitLabCredentialCleanup(t *testing.T) {
 				}
 				return nil
 			})
+			close(fixtureReady)
+			defer closeServer()
 			if tc.missingToken {
 				t.Setenv("ATMOS_OIDC_TOKEN", "")
 			}
@@ -93,6 +101,7 @@ func TestAuthLoginGitLabCredentialCleanup(t *testing.T) {
 			require.NoError(t, cmd.ParseFlags([]string{"--identity=" + tc.target}))
 
 			err := executeAuthLoginCommand(cmd, nil)
+			closeServer() // Wait for hooks even when authentication returned on cancellation.
 
 			if tc.wantAuthError {
 				require.ErrorIs(t, err, errUtils.ErrAuthenticationFailed)
@@ -110,8 +119,11 @@ func TestAuthLoginGitLabCredentialCleanup(t *testing.T) {
 				assert.Empty(t, actions())
 			} else {
 				assert.Equal(t, tc.wantActions, actions())
-				require.NotEmpty(t, privateDirectory)
-				assert.NoDirExists(t, privateDirectory, "login must remove its files before returning")
+				directoryMu.Lock()
+				directory := privateDirectory
+				directoryMu.Unlock()
+				require.NotEmpty(t, directory)
+				assert.NoDirExists(t, directory, "login must remove its files before returning")
 			}
 			directories, err := filepath.Glob(filepath.Join(os.TempDir(), "atmos-auth-login-*"))
 			require.NoError(t, err)
@@ -129,7 +141,10 @@ func TestAuthLoginGitLabCleanupFailure(t *testing.T) {
 	for _, failChain := range []bool{false, true} {
 		t.Run(fmt.Sprintf("authentication-failure=%t", failChain), func(t *testing.T) {
 			var lockedDirectory string
-			files, _ := setupGitLabExecFixture(t, failChain, func() error {
+			var directoryMu sync.Mutex
+			files, _, closeServer := setupGitLabExecFixtureWithServer(t, failChain, func() error {
+				directoryMu.Lock()
+				defer directoryMu.Unlock()
 				directories, err := filepath.Glob(filepath.Join(os.TempDir(), "atmos-auth-login-*"))
 				if err != nil {
 					return err
@@ -147,6 +162,9 @@ func TestAuthLoginGitLabCleanupFailure(t *testing.T) {
 				return os.Chmod(lockedDirectory, 0o500)
 			})
 			t.Cleanup(func() {
+				closeServer() // Wait for chmod in the hook before restoring permissions.
+				directoryMu.Lock()
+				defer directoryMu.Unlock()
 				if lockedDirectory != "" {
 					require.NoError(t, os.Chmod(lockedDirectory, 0o700))
 				}

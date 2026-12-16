@@ -130,6 +130,8 @@ atmos auth exec --identity azure-prod -- az resource list --resource-group my-rg
 
 `atmos auth exec` exits with the command's exit status. On Linux and macOS, a command terminated by a signal exits with `128+N`, like a POSIX shell (for example `137` for `SIGKILL`, `143` for `SIGTERM`).
 
-While the command runs, it owns Ctrl-C: Atmos keeps running until the command exits, and the terminal delivers Ctrl-C to the command directly, so Atmos does not send it a second time. A `SIGINT` sent only to the Atmos process (for example with `kill -INT`) is forwarded to the command.
+While the command runs, it owns Ctrl-C: Atmos keeps running until the command exits. If the command belongs to the terminal's foreground process group, the terminal delivers Ctrl-C to it, so Atmos avoids forwarding a duplicate `SIGINT`. Otherwise, a `SIGINT` sent only to Atmos is forwarded to the command. Use `SIGTERM` for parent-only cancellation when the command belongs to the terminal's foreground process group.
 
-When Atmos receives `SIGTERM` (for example from `kill`, a CI job cancellation, or a container stop), it forwards `SIGTERM` to the command and waits up to 30 seconds for it to exit. After that Atmos stops waiting and exits, so a command that ignores `SIGTERM` can remain running; do not rely on Atmos to stop it. On Windows, the console delivers Ctrl-C to the command directly and there is no `SIGTERM` to forward.
+For GitLab-rooted invocations, Atmos forwards shutdown signals and waits for the child before removing its private credential files. On Linux and macOS, a child that does not stop within the two-second grace period is killed with `SIGKILL`; its resulting exit status is preserved.
+
+For other providers, when Atmos receives `SIGTERM` (for example from `kill`, a CI job cancellation, or a container stop), it forwards `SIGTERM` to the command and waits up to 30 seconds for it to exit. After that Atmos stops waiting and exits, so a command that ignores `SIGTERM` can remain running; do not rely on Atmos to stop it. On Windows, the console delivers Ctrl-C to the command directly and there is no `SIGTERM` to forward.

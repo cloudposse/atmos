@@ -36,7 +36,7 @@ func (m *loginAuthManager) Authenticate(ctx context.Context, identityName string
 	}
 
 	ctx, releaseSignals := signals.WithShutdownContext(ctx)
-	defer releaseSignals()
+	defer finishGitLabAuthLogin(ctx, releaseSignals, &resultErr)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -52,9 +52,6 @@ func (m *loginAuthManager) Authenticate(ctx context.Context, identityName string
 		if err := os.RemoveAll(directory); err != nil {
 			resultErr = errors.Join(resultErr, fmt.Errorf("failed to clean up GitLab OIDC login credential directory: %w", err))
 		}
-		if sig := signals.CancellationSignal(ctx); sig != nil {
-			resultErr = errUtils.WithExitCode(resultErr, signals.ExitCodeForSignal(sig))
-		}
 	}()
 
 	scoped, err := auth.NewDefaultManagerWithOptions(&m.config.Auth, m.config.CliConfigPath,
@@ -63,4 +60,13 @@ func (m *loginAuthManager) Authenticate(ctx context.Context, identityName string
 		return nil, err
 	}
 	return scoped.Authenticate(ctx, identityName)
+}
+
+// finishGitLabAuthLogin releases ownership after directory cleanup, then inspects
+// the final cause so a signal racing with release cannot be missed.
+func finishGitLabAuthLogin(ctx context.Context, releaseSignals func(), resultErr *error) {
+	releaseSignals()
+	if sig := signals.CancellationSignal(ctx); sig != nil {
+		*resultErr = errUtils.WithExitCode(errors.Join(*resultErr, context.Cause(ctx)), signals.ExitCodeForSignal(sig))
+	}
 }

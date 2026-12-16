@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -76,14 +77,31 @@ func cleanupGitLabAuthExec(execCtx *authExecContext) error {
 	return nil
 }
 
+// cleanupFinishedGitLabAuthExec preserves a child's handled signal status but
+// reports interruption that arrives later, while command-end revocation runs.
+func cleanupFinishedGitLabAuthExec(execCtx *authExecContext, resultErr *error, childHandledShutdown bool) {
+	if cleanupErr := cleanupGitLabAuthExec(execCtx); cleanupErr != nil {
+		*resultErr = errors.Join(*resultErr, cleanupErr)
+	}
+	if !childHandledShutdown {
+		if sig := signals.CancellationSignal(execCtx.ctx); sig != nil {
+			// Use the same exit-code carrier as the child, placing shutdown first
+			// so a later interruption takes precedence over the completed child.
+			*resultErr = errors.Join(
+				fmt.Errorf("%w: %w", errUtils.ExitCodeError{Code: signals.ExitCodeForSignal(sig)}, context.Cause(execCtx.ctx)),
+				*resultErr)
+		}
+	}
+}
+
 // cleanupFailedGitLabAuthExec handles credentials written before setup returns an error.
 func cleanupFailedGitLabAuthExec(execCtx *authExecContext, resultErr *error) {
 	if *resultErr != nil {
-		if sig := signals.CancellationSignal(execCtx.ctx); sig != nil {
-			*resultErr = errUtils.WithExitCode(*resultErr, signals.ExitCodeForSignal(sig))
-		}
 		if cleanupErr := cleanupGitLabAuthExec(execCtx); cleanupErr != nil {
 			*resultErr = errors.Join(*resultErr, cleanupErr)
+		}
+		if sig := signals.CancellationSignal(execCtx.ctx); sig != nil {
+			*resultErr = errUtils.WithExitCode(*resultErr, signals.ExitCodeForSignal(sig))
 		}
 	}
 }

@@ -4,10 +4,13 @@ package process
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // enableProcessGroup makes cmd the leader of a new process group and installs
@@ -92,24 +95,75 @@ func waitForChild(pid int, grouped bool) bool {
 	return true
 }
 
+// waitForDirectChild uses os.Process's completed-state and signal synchronization,
+// so reaping and PID reuse cannot redirect a later probe or kill to another child.
+func waitForDirectChild(child *os.Process) bool {
+	deadline := time.Now().Add(childShutdownGrace)
+	for child.Signal(syscall.Signal(0)) == nil {
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(childPollInterval)
+	}
+	return true
+}
+
+func finishDirectChildCancellation(child *os.Process) {
+	if waitForDirectChild(child) {
+		return
+	}
+	_ = child.Kill()
+	waitForDirectChild(child)
+}
+
 // cancelSignal forwards shutdown to the child or process group, avoids duplicate terminal interrupts, and
 // waits for bounded cleanup.
-func (g *childGroup) cancelSignal(sig os.Signal) error {
+func (g *childGroup) cancelSignal(sig os.Signal) (bool, error) {
 	value, ok := sig.(syscall.Signal)
 	if !ok {
-		return g.cmd.Process.Kill()
+		err := g.cmd.Process.Kill()
+		return err == nil, err
 	}
+	// Process.Signal observes os.Process's completed state, unlike raw group
+	// signaling, which can still succeed for descendants after the leader exits.
+	childRunning := g.cmd.Process.Signal(syscall.Signal(0)) == nil
 	pid := g.cmd.Process.Pid
 	// A foreground terminal already sends Ctrl-C to the child. Forwarding it
 	// again could interrupt the child's own shutdown handler a second time.
-	if value != syscall.SIGINT || g.grouped || !stdinIsTerminal(g.cmd.Stdin) {
-		if err := signalChild(pid, g.grouped, value); err != nil {
-			if errors.Is(err, syscall.ESRCH) {
-				return os.ErrProcessDone
+	if value != syscall.SIGINT || g.grouped || !childSharesForegroundTerminal(g.cmd.Stdin, pid) {
+		var err error
+		if g.grouped {
+			err = signalChild(pid, true, value)
+		} else {
+			err = g.cmd.Process.Signal(value)
+		}
+		if err != nil {
+			if errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrProcessDone) {
+				return false, os.ErrProcessDone
 			}
-			return g.cmd.Process.Kill()
+			killErr := g.cmd.Process.Kill()
+			return killErr == nil, killErr
 		}
 	}
-	finishChildCancellation(pid, g.grouped)
-	return nil
+	if g.grouped {
+		finishChildCancellation(pid, true)
+	} else {
+		finishDirectChildCancellation(g.cmd.Process)
+	}
+	return childRunning, nil
+}
+
+// childSharesForegroundTerminal checks whether the terminal sends Ctrl-C to
+// the child. A detached PTY or the parent's process group alone is not enough.
+func childSharesForegroundTerminal(input io.Reader, pid int) bool {
+	file, ok := input.(*os.File)
+	if !ok {
+		return false
+	}
+	foreground, err := unix.IoctlGetInt(int(file.Fd()), unix.TIOCGPGRP)
+	if err != nil {
+		return false
+	}
+	group, err := unix.Getpgid(pid)
+	return err == nil && foreground == group
 }

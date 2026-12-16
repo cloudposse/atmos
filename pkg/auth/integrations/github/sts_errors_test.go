@@ -62,8 +62,7 @@ func TestGitHubSTSExecute_MintBadJSON(t *testing.T) {
 }
 
 // TestGitHubSTSCleanup_RevokeStatuses verifies that 401/404 are treated as already-revoked
-// successes and a 500 default status is a non-fatal warning — Cleanup always succeeds and
-// removes the persisted state regardless of the revoke outcome.
+// successes, while a 500 keeps the token available for another cleanup attempt.
 func TestGitHubSTSCleanup_RevokeStatuses(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -71,7 +70,7 @@ func TestGitHubSTSCleanup_RevokeStatuses(t *testing.T) {
 	}{
 		{"already invalid 401", http.StatusUnauthorized},
 		{"not found 404", http.StatusNotFound},
-		{"server error 500 is non-fatal", http.StatusInternalServerError},
+		{"server error 500 preserves state", http.StatusInternalServerError},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,17 +94,24 @@ func TestGitHubSTSCleanup_RevokeStatuses(t *testing.T) {
 			integ := newIntegration(t, "realmA", nil, &schema.IntegrationVia{Provider: "atmos-pro"})
 			require.NoError(t, integ.Execute(context.Background(), proCreds(mintSrv.URL)))
 
-			require.NoError(t, integ.Cleanup(context.Background()))
-
-			_, err := os.Stat(stateFilePath(xdg, stateFileName))
-			assert.True(t, os.IsNotExist(err), "state file must be removed after cleanup")
+			err := integ.Cleanup(context.Background())
+			if tc.status == http.StatusInternalServerError {
+				require.ErrorIs(t, err, errUtils.ErrGitHubTokenRevokeFailed)
+				state, readErr := integ.readState()
+				require.NoError(t, readErr)
+				assert.Empty(t, state.Tokens)
+				require.Len(t, state.PendingRevocations, 1, "failed revocation must remain retryable")
+			} else {
+				require.NoError(t, err)
+				_, statErr := os.Stat(stateFilePath(xdg, stateFileName))
+				assert.True(t, os.IsNotExist(statErr), "state file must be removed after cleanup")
+			}
 		})
 	}
 }
 
-// TestGitHubSTSCleanup_RevokeNetworkErrorNonFatal verifies that a network failure during
-// revocation is logged and swallowed: Cleanup still succeeds and removes state.
-func TestGitHubSTSCleanup_RevokeNetworkErrorNonFatal(t *testing.T) {
+// TestGitHubSTSCleanup_RevokeNetworkErrorKeepsState verifies a network failure remains retryable.
+func TestGitHubSTSCleanup_RevokeNetworkErrorKeepsState(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("ATMOS_XDG_DATA_HOME", xdg)
 
@@ -126,10 +132,11 @@ func TestGitHubSTSCleanup_RevokeNetworkErrorNonFatal(t *testing.T) {
 	integ := newIntegration(t, "realmA", nil, &schema.IntegrationVia{Provider: "atmos-pro"})
 	require.NoError(t, integ.Execute(context.Background(), proCreds(mintSrv.URL)))
 
-	require.NoError(t, integ.Cleanup(context.Background()))
-
-	_, err := os.Stat(stateFilePath(xdg, stateFileName))
-	assert.True(t, os.IsNotExist(err), "state file must be removed even when revoke fails")
+	require.ErrorIs(t, integ.Cleanup(context.Background()), errUtils.ErrGitHubTokenRevokeFailed)
+	state, err := integ.readState()
+	require.NoError(t, err)
+	assert.Empty(t, state.Tokens)
+	require.Len(t, state.PendingRevocations, 1, "a network failure must retain the token for retry")
 }
 
 // TestGitHubSTSEnvironment_SkipsEmptyHostOwner verifies env mode skips tokens missing the

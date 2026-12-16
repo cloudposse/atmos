@@ -5,15 +5,51 @@ package process
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cloudposse/atmos/pkg/signals"
 )
+
+func TestChildSharesForegroundTerminal(t *testing.T) {
+	const helperEnv = "_ATMOS_TEST_FOREGROUND_TERMINAL_CHECK"
+	if os.Getenv(helperEnv) == "1" {
+		for _, background := range []bool{false, true} {
+			t.Run(fmt.Sprintf("background=%t", background), func(t *testing.T) {
+				child := exec.Command(os.Args[0])
+				child.Env = append(os.Environ(), helperModeEnv+"="+modeSleep, helperPIDDirEnv+"="+t.TempDir())
+				child.Stdin = os.Stdin
+				child.SysProcAttr = &syscall.SysProcAttr{Setpgid: background}
+				require.NoError(t, child.Start())
+				t.Cleanup(func() {
+					_ = child.Process.Kill()
+					_ = child.Wait()
+				})
+				assert.Equal(t, !background, childSharesForegroundTerminal(os.Stdin, child.Process.Pid))
+			})
+		}
+		return
+	}
+	master, slave, err := pty.Open()
+	require.NoError(t, err)
+	defer master.Close()
+	defer slave.Close()
+	helper := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestChildSharesForegroundTerminal$")
+	helper.Env = append(os.Environ(), helperEnv+"=1")
+	helper.Stdin = slave
+	helper.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	output, err := helper.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+}
 
 // processGone reports whether pid no longer exists. A zombie that was not
 // reaped (possible for orphans in containers without an init process) counts
@@ -70,6 +106,32 @@ func TestProcessGoneRecognizesUnreapedChild(t *testing.T) {
 		"a killed, unreaped child must not be mistaken for a running process")
 }
 
+func TestDirectCancellationDoesNotSignalReusedPID(t *testing.T) {
+	completed := exec.Command(os.Args[0])
+	completed.Env = append(os.Environ(), "_ATMOS_TEST_EXIT_ZERO=1")
+	require.NoError(t, completed.Run())
+	dir := t.TempDir()
+	other := exec.Command(os.Args[0])
+	other.Env = append(os.Environ(), helperModeEnv+"="+modeSleep, helperPIDDirEnv+"="+dir)
+	require.NoError(t, other.Start())
+	t.Cleanup(func() {
+		_ = other.Process.Kill()
+		_ = other.Wait()
+	})
+	pid := waitForPID(t, dir, "child")
+	// Model numeric PID reuse using another test-owned child. The completed
+	// os.Process must reject signals even when its exported PID names a live process.
+	completed.Process.Pid = pid
+	group := &childGroup{cmd: completed}
+
+	forwarded, err := group.cancelSignal(syscall.SIGTERM)
+	finishDirectChildCancellation(completed.Process)
+
+	assert.False(t, forwarded)
+	assert.ErrorIs(t, err, os.ErrProcessDone)
+	assert.False(t, processGone(pid), "neither initial delivery nor escalation may signal the other child")
+}
+
 func TestRunShellSession_CancellationKillsDescendants(t *testing.T) {
 	dir := t.TempDir()
 	killAtCleanup(t, dir, "parent", "child")
@@ -92,4 +154,44 @@ func TestRunShellSession_CancellationKillsDescendants(t *testing.T) {
 	}
 	requireGone(t, parent, "session child")
 	require.True(t, processGone(child), "stubborn descendant must stop before the session returns")
+}
+
+func TestRun_ForwardedShutdownKillsDescendantAfterSuccessfulLeader(t *testing.T) {
+	dir := t.TempDir()
+	killAtCleanup(t, dir, "parent", "child")
+	ctx, release := signals.WithShutdownContext(t.Context())
+	defer release()
+	spec := helperSpec(t, "", dir, nil)
+	spec.Args = []string{"-test.run=^TestSuccessfulShutdownLeaderHelper$"}
+	spec.Env = append(spec.Env, shutdownHelperDirEnv+"="+dir)
+	spec.ForwardSignals = true
+	done := runAsync(ctx, &spec)
+	parent := waitForPID(t, dir, "parent")
+	child := waitForPID(t, dir, "child")
+
+	require.True(t, signals.HandleShutdownSignal(syscall.SIGTERM))
+	result := awaitRun(t, done)
+
+	require.NoError(t, result.Err)
+	assert.Equal(t, 0, result.ExitCode)
+	assert.True(t, result.ShutdownForwarded)
+	assert.True(t, processGone(parent), "the successful leader must be reaped")
+	assert.True(t, processGone(child), "the ignoring descendant must stop before Run returns")
+}
+
+func TestSuccessfulShutdownLeaderHelper(t *testing.T) {
+	if os.Getenv(shutdownHelperDirEnv) == "" {
+		return
+	}
+	received := make(chan os.Signal, 1)
+	signal.Notify(received, syscall.SIGTERM)
+	defer signal.Stop(received)
+	spawnGrandchild(modeStubbornChild, false)
+	writePIDFile(os.Getenv(helperPIDDirEnv), "parent")
+	select {
+	case <-received:
+		os.Exit(0)
+	case <-time.After(pidWait):
+		t.Fatal("the leader did not receive shutdown")
+	}
 }
