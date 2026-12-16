@@ -22,7 +22,7 @@ var varfileCmd = &cobra.Command{
 	Short:              "Generate a varfile for a Terraform component",
 	Long:               "This command generates a `varfile` for a specified Atmos Terraform component.",
 	Args:               cobra.MaximumNArgs(1),
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var component string
 		if len(args) > 0 {

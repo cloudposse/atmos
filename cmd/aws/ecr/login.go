@@ -54,7 +54,7 @@ Examples:
   # Override with explicit registry URL
   atmos aws ecr login --registry 123456789012.dkr.ecr.us-east-2.amazonaws.com`,
 
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.MaximumNArgs(1),
 	RunE:               executeLoginCommand,
 }

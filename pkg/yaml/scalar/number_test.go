@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	yaml "gopkg.in/yaml.v3"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 func TestNativeNumber(t *testing.T) {
@@ -40,4 +42,13 @@ func TestNumberKeepsYAMLNumericType(t *testing.T) {
 		require.Equal(t, tc.text, node.Value)
 		require.Equal(t, yaml.TaggedStyle, node.Style)
 	}
+}
+
+func TestInvalidNumberMarshalJSON(t *testing.T) {
+	for _, value := range []Number{"NaN", "", "01"} {
+		_, err := value.MarshalJSON()
+		require.ErrorIs(t, err, errUtils.ErrInvalidFormat)
+	}
+	_, err := Number("NaN").MarshalJSON()
+	require.ErrorContains(t, err, "invalid number literal")
 }

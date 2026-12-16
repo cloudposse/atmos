@@ -1792,7 +1792,7 @@ func TestExecuteAtmosVendorInternal_AllMaterialized_NoOp(t *testing.T) {
 // earlier in the same function, which was already fixed with displayPath().
 //
 // ErrEmptySources (fmt.Errorf("%w %s", ErrEmptySources, displayPath(...)), a few lines below the
-// case tested here) is NOT covered by an equivalent case: processVendorImports requires every
+// case tested here) is NOT covered by an equivalent case: ProcessVendorImports requires every
 // import in the chain to have non-empty sources or imports, so any input that would make the
 // final merged sources list empty hits ErrMissingVendorConfigDefinition somewhere in the
 // recursion first (confirmed empirically) -- ErrEmptySources is unreachable via this function's
@@ -1870,7 +1870,7 @@ func TestProcessVendorImports_PathLeak(t *testing.T) {
 		content := "apiVersion: atmos/v1\nkind: AtmosVendorConfig\nspec:\n  imports:\n    - " + importFile + "\n"
 		require.NoError(t, os.WriteFile(importFile, []byte(content), 0o644))
 
-		_, _, err := processVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile}, nil, nil)
+		_, _, err := ProcessVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile}, nil, nil)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrVendorConfigSelfImport)
@@ -1881,7 +1881,7 @@ func TestProcessVendorImports_PathLeak(t *testing.T) {
 		importFile := filepath.Join(resolvedDir, "empty-import.yaml")
 		require.NoError(t, os.WriteFile(importFile, []byte("apiVersion: atmos/v1\nkind: AtmosVendorConfig\nspec: {}\n"), 0o644))
 
-		_, _, err := processVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile}, nil, nil)
+		_, _, err := ProcessVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile}, nil, nil)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrMissingVendorConfigDefinition)
@@ -1897,7 +1897,7 @@ func TestProcessVendorImports_PathLeak(t *testing.T) {
 		// The same file listed twice: the second occurrence is already in allImports by the
 		// time it's processed, so it must be rejected as a duplicate rather than silently
 		// re-processed.
-		_, _, err := processVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile, importFile}, nil, nil)
+		_, _, err := ProcessVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile, importFile}, nil, nil)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrDuplicateImport)

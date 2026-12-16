@@ -31,7 +31,7 @@ func newPackerValidateCommand() *cobra.Command {
 		Aliases:            []string{},
 		Short:              packerValidateShort,
 		Long:               packerValidateLong,
-		FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return packerRun(cmd, "validate", args)
 		},

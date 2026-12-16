@@ -616,10 +616,7 @@ func toCtyValue(value any) (cty.Value, error) {
 	case uint64:
 		return cty.NumberUIntVal(v), nil
 	case scalar.Number:
-		if !json.Valid([]byte(v)) {
-			return cty.NilVal, fmt.Errorf("%w: invalid number %q", errUtils.ErrInvalidConfig, v)
-		}
-		return cty.ParseNumberVal(string(v))
+		return preservedCtyNumber(v)
 	case float64:
 		return cty.NumberFloatVal(v), nil
 	case []any:
@@ -665,4 +662,24 @@ func mapToCtyObject(v map[string]any) (cty.Value, error) {
 		vals[key] = val
 	}
 	return cty.ObjectVal(vals), nil
+}
+
+// hclwrite expands numbers in fixed-point notation. Limit the binary exponent
+// before rendering so even a 512-bit cty mantissa fits in about 5 KiB of text.
+const maxHCLBinaryExponent = 1 << 14
+
+func preservedCtyNumber(n scalar.Number) (cty.Value, error) {
+	if _, err := n.MarshalJSON(); err != nil {
+		return cty.NilVal, fmt.Errorf("%w: %w", errUtils.ErrInvalidConfig, err)
+	}
+	value, err := cty.ParseNumberVal(string(n))
+	if err != nil {
+		return cty.NilVal, fmt.Errorf("%w: %w", errUtils.ErrInvalidConfig, err)
+	}
+	number := value.AsBigFloat()
+	exponent := number.MantExp(nil)
+	if number.IsInf() || exponent > maxHCLBinaryExponent || exponent < -maxHCLBinaryExponent {
+		return cty.NilVal, fmt.Errorf("%w: number exceeds the HCL range", errUtils.ErrInvalidConfig)
+	}
+	return value, nil
 }

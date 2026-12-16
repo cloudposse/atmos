@@ -11,6 +11,7 @@ import (
 	"github.com/zclconf/go-cty/cty"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/yaml/scalar"
 )
 
 // Test renderTemplate function.
@@ -1195,4 +1196,31 @@ func TestRenderArrayTemplates_NestedArrayError(t *testing.T) {
 
 	_, err := renderArrayTemplates(content, nil)
 	require.Error(t, err)
+}
+
+func TestSerializePreservedNumbersToHCL(t *testing.T) {
+	for _, text := range []string{"18446744073709551617", "0.12345678901234567890123456789"} {
+		data, err := serializeToHCL(map[string]any{"x": scalar.Number(text)})
+		require.NoError(t, err)
+		require.Equal(t, "x = "+text+"\n", string(data))
+	}
+}
+
+func TestRejectInfiniteHCLNumber(t *testing.T) {
+	for _, token := range []scalar.Number{"1e1000000000", "-1e1000000000"} {
+		data, err := serializeToHCL(map[string]any{"x": token})
+		require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
+		require.Empty(t, data)
+	}
+}
+
+func TestBoundHCLNumberExpansion(t *testing.T) {
+	for _, token := range []scalar.Number{"1e600000000", "1e-600000000", "-1e600000000"} {
+		data, err := serializeToTFVars(map[string]any{"x": token})
+		require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
+		require.Empty(t, data)
+	}
+	data, err := serializeToTFVars(map[string]any{"x": scalar.Number("1e500")})
+	require.NoError(t, err)
+	require.Len(t, data, len("x = 1\n")+500)
 }

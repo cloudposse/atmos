@@ -64,7 +64,7 @@ var describeComponentCmd = &cobra.Command{
 	Use:                "component",
 	Short:              "Show configuration details for an Atmos component in a stack",
 	Long:               `Display the configuration details for a specific Atmos component within a designated Atmos stack, including its dependencies, settings, and overrides.`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               describeComponentArgs,
 	RunE: getRunnableDescribeComponentCmd(getRunnableDescribeComponentCmdProps{
 		checkAtmosConfigE:        checkAtmosConfigE,

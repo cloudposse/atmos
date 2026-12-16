@@ -110,6 +110,7 @@ func sharedFuncMap(experimental bool) template.FuncMap {
 			ctx = gomplate.SetExperimental(ctx)
 		}
 		entry.funcs = gomplate.CreateFuncs(ctx)
+		installCheckedMath(entry.funcs)
 	})
 	return entry.funcs
 }

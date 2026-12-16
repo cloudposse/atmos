@@ -4,7 +4,9 @@ package schema
 type AuthConfig struct {
 	// Realm provides credential isolation between different repositories or customer environments.
 	// Different repositories with the same identity names will have isolated credentials.
-	// If not set, defaults to a SHA256 hash of the CLI config path (first 8 characters).
+	// If not set, pkg/config fills it with a realm derived from the CLI config path: the first 8 bytes
+	// of its SHA-256 as 16 lowercase hex characters ("default" when there is no config path), and
+	// records that in RealmSource.
 	// Can also be set via ATMOS_AUTH_REALM environment variable (highest precedence).
 	Realm        string                 `yaml:"realm,omitempty" json:"realm,omitempty" mapstructure:"realm"`
 	Logs         Logs                   `yaml:"logs,omitempty" json:"logs,omitempty" mapstructure:"logs"`

@@ -279,15 +279,16 @@ func (i *stateInventory) addEntries(file string, manifest *adoptionManifest, inh
 	for _, name := range slices.Sorted(maps.Keys(manifest.Components.Terraform)) {
 		entry := manifest.Components.Terraform[name]
 		i.componentDirs[name] = i.componentDirs[name].overlay(entry.Fields)
-		implicit := entry.Metadata.Component == "" && entry.Metadata.Workspace == "" && entry.Metadata.Other["inherits"] == nil
-		if implicit && (i.units[name] || (!inherited && entry.Metadata.Other["type"] == "abstract")) {
-			continue
-		}
-		// Only standalone literal components have unambiguous filename/workspace defaults.
-		if implicit && !inherited && entry.hasLiteralDefaults(name) {
-			entry.Metadata.Component = name
-			i.entries[name] = entry
-			continue
+		if entry.hasImplicitTarget() {
+			if i.units[name] || (!inherited && entry.Metadata.Other["type"] == "abstract") {
+				continue
+			}
+			// Only standalone literal components have unambiguous filename/workspace defaults.
+			if !inherited && entry.hasLiteralDefaults(name) {
+				entry.Metadata.Component = name
+				i.entries[name] = entry
+				continue
+			}
 		}
 		if i.units[name] || !literalTarget(entry) {
 			return fmt.Errorf("%w: cannot establish native state for component %s in %s", errUtils.ErrInvalidStackConfig, name, file)
@@ -295,6 +296,10 @@ func (i *stateInventory) addEntries(file string, manifest *adoptionManifest, inh
 		i.entries[name] = entry
 	}
 	return nil
+}
+
+func (entry *deployment) hasImplicitTarget() bool {
+	return entry.Metadata.Component == "" && entry.Metadata.Workspace == "" && entry.Metadata.Other["inherits"] == nil
 }
 
 // A legacy base or computed name needs the full stack processor.

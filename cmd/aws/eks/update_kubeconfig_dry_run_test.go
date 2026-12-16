@@ -236,7 +236,7 @@ func TestUpdateKubeconfig_DryRunIntegrationErrors(t *testing.T) {
 		wantErr     error
 	}{
 		{name: "not configured", wantErr: errUtils.ErrIntegrationNotFound},
-		{name: "not an EKS integration", integration: &schema.Integration{Kind: "aws/ecr", Via: &schema.IntegrationVia{Identity: "foo"}}, wantErr: errUtils.ErrIntegrationFailed},
+		{name: "not an EKS integration", integration: &schema.Integration{Kind: "aws/ecr", Via: &schema.IntegrationVia{Identity: "foo"}}, wantErr: errUtils.ErrIntegrationWrongKind},
 		{name: "no identity", integration: &schema.Integration{Kind: "aws/eks", Spec: validCluster}, wantErr: errUtils.ErrIntegrationFailed},
 		{name: "no cluster", integration: &schema.Integration{Kind: "aws/eks", Via: &schema.IntegrationVia{Identity: "foo"}}, wantErr: errUtils.ErrIntegrationFailed},
 		{name: "no region", integration: &schema.Integration{

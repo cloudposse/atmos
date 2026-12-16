@@ -47,7 +47,7 @@ Examples:
   # Override with explicit registry login server
   atmos azure acr login --registry myregistry.azurecr.io`,
 
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.MaximumNArgs(1),
 	RunE:               executeLoginCommand,
 }

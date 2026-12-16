@@ -30,7 +30,7 @@ var profileListCmd = &cobra.Command{
 	Short:              "List available configuration profiles",
 	Long:               profileListLongMarkdown,
 	Example:            profileListUsageMarkdown,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	ValidArgsFunction:  cobra.NoFileCompletions,
 	RunE:               executeProfileListCommand,
 }
