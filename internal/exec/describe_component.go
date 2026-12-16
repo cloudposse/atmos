@@ -14,6 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/component"
 	configurationadapter "github.com/cloudposse/atmos/pkg/component/configuration"
+	"github.com/cloudposse/atmos/pkg/component/custom"
 	"github.com/cloudposse/atmos/pkg/component/typedetect"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/data"
@@ -509,26 +510,16 @@ func tryProcessWithComponentType(params *componentTypeProcessParams) (schema.Con
 	return result, err
 }
 
-// autoDetectComponentTypes lists the component types considered, in order, when the caller
-// does not name one.
-var autoDetectComponentTypes = []string{
-	cfg.TerraformComponentType,
-	cfg.HelmfileComponentType,
-	cfg.PackerComponentType,
-	cfg.AnsibleComponentType,
-	cfg.ContainerComponentType,
-	cfg.EmulatorComponentType,
-	cfg.KubernetesComponentType,
-	cfg.HelmComponentType,
-	cfg.CloudFormationComponentType,
-}
-
 // detectComponentType tries to detect component type (Terraform, Helmfile, Packer, Ansible, Kubernetes, or custom).
 func detectComponentType(
 	atmosConfig *schema.AtmosConfiguration,
 	configAndStacksInfo *schema.ConfigAndStacksInfo,
 	params DescribeComponentContextParams,
 ) (schema.ConfigAndStacksInfo, error) {
+	if _, err := custom.RegisterDeclaredKinds(atmosConfig); err != nil {
+		return schema.ConfigAndStacksInfo{}, err
+	}
+	componentTypes := componentSectionSearchOrder()
 	baseParams := componentTypeProcessParams{
 		resolveSecrets:       params.ResolveSecrets,
 		atmosConfig:          atmosConfig,
@@ -554,7 +545,7 @@ func detectComponentType(
 	// "component not found in this type" and reported against the wrong component.
 	if baseParams.configAndStacksInfo.ComponentFromArg != "" && baseParams.configAndStacksInfo.Stack != "" {
 		probe := newManifestPresenceProbe(atmosConfig, &baseParams.configAndStacksInfo, params.AuthManager)
-		detected, err := typedetect.Resolve(params.Component, params.Stack, autoDetectComponentTypes, probe)
+		detected, err := typedetect.Resolve(params.Component, params.Stack, componentTypes, probe)
 		if err != nil {
 			return baseParams.configAndStacksInfo, err
 		}
@@ -569,7 +560,6 @@ func detectComponentType(
 	// whose section contains the component wins. A non "component not found" error (e.g.
 	// invalid HCL) is reported immediately rather than masked as "component not found" by
 	// trying the remaining types (see issue #1864).
-	componentTypes := autoDetectComponentTypes
 
 	var result schema.ConfigAndStacksInfo
 	var err error

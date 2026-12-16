@@ -33,6 +33,30 @@ commands:
 	return &config
 }
 
+func TestComponentKindUnknownInventory(t *testing.T) {
+	config := componentKindFixture(t, `  terraform:
+    actual: {vars: {stage: dev}}
+  terrafrom:
+    typo: {vars: {stage: dev}}
+`)
+	require.ErrorContains(t, ValidateStacks(config), "terrafrom")
+	_, err := ExecuteDescribeStacks(config, "", nil, nil, nil, false, false, false, false, nil, nil)
+	require.ErrorContains(t, err, "terrafrom")
+}
+
+func TestComponentKindDeclaredCommand(t *testing.T) {
+	config := componentKindFixture(t, `  inventorytest:
+    demo: {vars: {app: store}}
+`)
+	stacks, err := ExecuteDescribeStacks(config, "", nil, nil, nil, false, false, false, false, nil, nil)
+	require.NoError(t, err)
+	require.Contains(t, stacks["dev"].(map[string]any)["components"], "inventorytest")
+	result, err := ExecuteDescribeComponentWithContext(DescribeComponentContextParams{AtmosConfig: config, Stack: "dev", Component: "demo"})
+	require.NoError(t, err)
+	require.Equal(t, "inventorytest", result.ComponentSection[cfg.ComponentTypeSectionName])
+	require.Equal(t, "store", result.ComponentSection["vars"].(map[string]any)["app"])
+}
+
 func TestComponentKindAnsibleSource(t *testing.T) {
 	config := componentKindFixture(t, `  ansible:
     demo:
@@ -45,4 +69,12 @@ func TestComponentKindAnsibleSource(t *testing.T) {
 	demo := components["ansible"].(map[string]any)["demo"].(map[string]any)
 	require.Equal(t, map[string]any{"uri": "./library", "version": "pinned"}, demo["source"])
 	require.Equal(t, map[string]any{"workdir": map[string]any{"enabled": true}}, demo["provision"])
+}
+
+func TestComponentKindUnknownOnly(t *testing.T) {
+	config := componentKindFixture(t, `  terrafrom:
+    typo: {vars: {stage: dev}}
+`)
+	_, err := ExecuteDescribeStacks(config, "", nil, nil, nil, false, false, false, false, nil, nil)
+	require.ErrorContains(t, err, "terrafrom")
 }

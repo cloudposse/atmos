@@ -13,6 +13,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	componentcfg "github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/custom"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/datafetcher"
 	"github.com/cloudposse/atmos/pkg/downloader"
@@ -98,6 +99,18 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 	stacksMap, _, _, err := FindStacksMap(atmosConfig, false)
 	if err != nil {
 		return err
+	}
+
+	if _, err := custom.RegisterDeclaredKinds(atmosConfig); err != nil {
+		return err
+	}
+	known := componentSectionSearchOrder()
+	for file, raw := range stacksMap {
+		stack, _ := raw.(map[string]any)
+		components, _ := stack[cfg.ComponentsSectionName].(map[string]any)
+		if err := validateComponentKinds(file, components, known); err != nil {
+			return err
+		}
 	}
 
 	terraformComponentStackMap, err := createComponentStackMap(atmosConfig, stacksMap, cfg.TerraformSectionName)

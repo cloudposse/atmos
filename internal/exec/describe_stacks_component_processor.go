@@ -392,6 +392,17 @@ func (p *describeStacksProcessor) processStackFile(stackFileName string, stackMa
 	return nil
 }
 
+// validateComponentKinds checks declarations before inventory filters can hide an
+// unknown kind. A registered kind need not implement any lifecycle operation.
+func validateComponentKinds(stack string, components map[string]any, known []string) error {
+	for _, kind := range slices.Sorted(maps.Keys(components)) {
+		if !slices.Contains(known, kind) {
+			return fmt.Errorf("%w: unknown component type %q in stack %q; register a provider or declare component.type on a custom command", errUtils.ErrInvalidComponent, kind, stack)
+		}
+	}
+	return nil
+}
+
 // componentTypeOrder returns the component types to describe: every registered type, then any
 // requested extra kind that is not registered. The second result lists the requested kinds that are
 // not canonical (see deletableComponentTypes); they resolve inherited metadata like the other
