@@ -10,7 +10,7 @@ import File from '@site/src/components/File'
 import Intro from '@site/src/components/Intro'
 
 <Intro>
-Configure auth-specific logging separately from main Atmos logs. This is useful for debugging authentication issues without enabling verbose logging for all Atmos operations.
+Set a log level for authentication separately from the main Atmos log level. This is useful for debugging authentication issues without enabling verbose logging for all Atmos operations.
 </Intro>
 
 ## Configuration
@@ -20,7 +20,6 @@ Configure auth-specific logging separately from main Atmos logs. This is useful 
 auth:
   logs:
     level: Info                   # Debug, Info, Warn, Error
-    file: /tmp/atmos-auth.log     # Optional file path
 ```
 </File>
 
@@ -37,8 +36,10 @@ auth:
   </dd>
 
   <dt>`file`</dt>
-  <dd>Optional. Path to write auth logs. If not specified, logs go to stderr.</dd>
+  <dd>Accepted for compatibility, but not currently used: auth logs are written to the same destination as the other Atmos logs. To write them to a file, set the main [`logs.file`](/cli/configuration/logs) (or `ATMOS_LOGS_FILE`).</dd>
 </dl>
+
+Most auth log lines carry the `atmos-auth` prefix, so you can tell them apart from other Atmos log lines in the same output. Messages logged before auth logging is set up (such as authentication-chain discovery at the start of an uncached login) and during provider authentication do not carry it.
 
 ## Log Levels
 
@@ -106,23 +107,28 @@ auth:
 ```
 </File>
 
-## Writing to File
+## Writing Auth Logs to a File
 
-For persistent logging or debugging in automated environments:
+Auth logs go wherever the main Atmos logs go: stderr by default, or the file set by `logs.file`
+(or `ATMOS_LOGS_FILE`). Combine that with a verbose auth level to capture authentication details in a file:
 
 <File title="atmos.yaml">
 ```yaml
+# Main Atmos logs (destination for all logs, including auth)
+logs:
+  level: Info
+  file: /var/log/atmos.log
+
+# Auth-specific log level
 auth:
   logs:
     level: Debug
-    file: /var/log/atmos-auth.log
 ```
 </File>
 
 This is useful for:
 - CI/CD debugging
 - Post-mortem analysis
-- Audit logging
 
 :::note
 The log file path must be writable by the user running Atmos. Parent directories must exist.
@@ -130,21 +136,5 @@ The log file path must be writable by the user running Atmos. Parent directories
 
 ## Separating Auth Logs from Main Logs
 
-Auth logs are separate from main Atmos logs configured in the `logs` section:
-
-<File title="atmos.yaml">
-```yaml
-# Main Atmos logs
-logs:
-  level: Info
-  file: /var/log/atmos.log
-
-# Auth-specific logs (separate)
-auth:
-  logs:
-    level: Debug
-    file: /var/log/atmos-auth.log
-```
-</File>
-
-This allows you to enable verbose auth logging without affecting other Atmos output.
+The auth log level applies only while Atmos authenticates, so you can enable verbose auth logging without affecting
+other Atmos output. Auth and main logs share one destination; filtering on the `atmos-auth` prefix separates most auth lines, but not the early chain-discovery and provider-authentication messages.

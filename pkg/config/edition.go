@@ -68,11 +68,21 @@ func resolveEditionPin(v *viper.Viper) string {
 // cmd/root.go), falling back to a raw os.Args scan for commands that run with
 // DisableFlagParsing=true (terraform, helmfile, packer, auth exec), where
 // Cobra never populates the global flag binding.
+//
+// The global `edition` key is also bound to ATMOS_EDITION, so a global Viper
+// value that merely mirrors the environment variable is not a flag value. In
+// that case only an --edition argument on the command line counts as the flag.
 func editionPinFromFlag() string {
-	if flagValue := strings.TrimSpace(GlobalViper().GetString(editionKey)); flagValue != "" {
+	if flagValue := strings.TrimSpace(GlobalViper().GetString(editionKey)); flagValue != "" && !matchesEditionEnv(flagValue) {
 		return flagValue
 	}
 	return parseEditionFromOsArgs(os.Args)
+}
+
+// matchesEditionEnv reports whether value is the (trimmed) ATMOS_EDITION value.
+func matchesEditionEnv(value string) bool {
+	envValue, set := os.LookupEnv("ATMOS_EDITION")
+	return set && strings.TrimSpace(envValue) == value
 }
 
 // EditionPinSource reports where a resolved edition pin came from: "flag",

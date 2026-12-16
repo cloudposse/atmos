@@ -64,6 +64,8 @@ Atmos-specific configuration options that control how containers are managed.
 
     **Default:** Auto-detect (checks Docker first, then Podman)
 
+    The `ATMOS_CONTAINER_RUNTIME` environment variable, when set, overrides this setting.
+
     When omitted, Atmos will automatically detect which runtime is available on your system. This is useful for teams where some members use Docker and others use Podman.
 
     **Example:**

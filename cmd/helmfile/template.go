@@ -25,7 +25,7 @@ var helmfileTemplateCmd = &cobra.Command{
 	Aliases:            []string{},
 	Short:              helmfileTemplateShort,
 	Long:               helmfileTemplateLong,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return helmfileRun(cmd, "template", args)
 	},

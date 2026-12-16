@@ -1,0 +1,57 @@
+---
+title: "fs.mkdtemp"
+sidebar_label: "fs.mkdtemp"
+sidebar_class_name: command
+description: Create a uniquely named temporary directory.
+---
+
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+    The `fs.mkdtemp` function creates a new, uniquely named directory and returns its absolute path. Use it for
+    scratch space that no other run can collide with, and pair it with [`defer`](/functions/automation/defer)
+    to clean it up.
+</Intro>
+
+## Usage
+
+```python
+fs.mkdtemp(prefix = "atmos-", dir = "")
+```
+
+## Arguments
+
+<dl>
+    <dt>`prefix`</dt>
+    <dd>(Optional) Text at the start of the directory name. Defaults to `atmos-`; a random suffix follows it.</dd>
+    <dt>`dir`</dt>
+    <dd>
+        (Optional) The parent directory. Defaults to the operating system's temporary directory. A relative path
+        resolves against the script's current working directory, like other `fs` functions.
+    </dd>
+</dl>
+
+## Returns
+
+The absolute path of the new directory, as a string. On Linux and macOS the directory is
+readable and writable only by its owner (`0o700`); on Windows, access follows the ACL inherited from the parent directory.
+
+## Examples
+
+### Work in scratch space and remove it afterwards
+
+```python
+work = fs.mkdtemp(prefix = "image-build-")
+defer(fs.remove, work, recursive = True)
+exec.run(["tar", "-xzf", "image.tar.gz", "-C", work])
+```
+
+## Errors
+
+A missing or unwritable parent directory raises an error.
+
+## Related
+
+- [`fs.mkdir`](/functions/automation/fs.mkdir) creates a directory with a chosen name.
+- [`fs.remove`](/functions/automation/fs.remove) deletes the directory when you are done.
+- [`defer`](/functions/automation/defer) runs cleanup when the script finishes.

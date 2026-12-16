@@ -17,18 +17,48 @@ steps:
     type: shell
     command: go build -o bin/handler ./cmd/handler
     inputs:
-      sources: ["cmd/**/*.go", "go.sum"]
+      sources: ["cmd/**/*.go", "pkg/**/*.go", "go.mod", "go.sum"]
     artifacts:
       paths: ["bin/handler"]
 ```
 
-If any `artifacts.paths` pattern matches nothing, the step always reruns — regardless of whether `checksum.changed`/`timestamp.changed` say "unchanged" — because a missing output is never "up to date." See [`inputs`](/steps/inputs) for how `artifacts` combines with `sources` to compute freshness, and the implicit `when: checksum.changed` default.
+Freshness tracks only the files that `inputs.sources` lists. Atmos does not follow the build's imports, so list every file the build reads, including shared packages and `go.mod`. If a dependency is not listed, a change to it does not rerun the step and leaves a stale artifact.
+
+If any `artifacts.paths` pattern matches nothing, the step always reruns — regardless of whether `checksum.changed`/`timestamp.changed` say "unchanged" — because a missing output is never "up to date." `checksum.changed` also reports a change when the artifact files no longer match the ones the step's last successful run left behind, for example after the same step ran for another target and rewrote a shared output.
+
+A freshness record saved by an earlier Atmos release has no artifact checksum. For such a record, `checksum.changed` compares only the sources, so a rewritten artifact does not rerun the step until the step's next successful run saves a new record. That run happens when a source changes or an artifact is missing. To save the new record sooner, delete the step's artifact files and run the step again. To reset every step at once, delete `.atmos/cache/freshness/` (see [inputs: Storage](/steps/inputs#storage)). `checksum.changed` is then true on the next evaluation of every step that declares `inputs` or `artifacts`, and each step that runs successfully saves a new record. A step still runs only when the rest of its `when` condition allows it.
+
+### One record per target
+
+A step's record is keyed by the step name and its rendered `inputs.sources` patterns. The artifact paths are not part of the key. Targets whose rendered source patterns are the same therefore share one record, even when each target writes its own output path:
+
+- When each target writes the same output path, a run for target B replaces target A's record. A later run for A can then skip, because the shared output matches B's record and B's sources are A's sources.
+- When each target writes its own output path, the shared record holds the artifact checksum of the target that ran last. Running the targets in turn reruns each one every time, even when no source or output changed.
+
+Give each target its own record by putting the target in a source pattern. Each target then keeps its own sources checksum and artifact checksum:
+
+```yaml
+steps:
+  - name: compile
+    type: shell
+    command: go build -o bin/{{ .Arguments.target }} ./cmd/{{ .Arguments.target }}
+    inputs:
+      sources:
+        - "cmd/{{ .Arguments.target }}/**/*.go"
+        - "pkg/**/*.go"
+        - "go.mod"
+        - "go.sum"
+    artifacts:
+      paths: ["bin/{{ .Arguments.target }}"]
+```
+
+If the targets build from the same sources, add a source pattern for a file that belongs to one target, such as its configuration file `configs/{{ .Arguments.target }}.yaml`. The step's freshness then also tracks that file. See [`inputs`](/steps/inputs) for how `artifacts` combines with `sources` to compute freshness, and the implicit `when: checksum.changed` default.
 
 ## Fields
 
 <dl>
   <dt>`paths`</dt>
-  <dd>List of glob patterns (relative to the step's working directory) for this step's expected output files. Named `paths`, not `files`, since artifacts aren't always known file-by-file (e.g. a directory glob).</dd>
+  <dd>List of glob patterns (relative to the step's working directory) for this step's expected output files. Named `paths`, not `files`, since artifacts aren't always known file-by-file (e.g. a directory glob). Each pattern supports the same templates and variables as the step's `command`, as described in [inputs: Templated paths](/steps/inputs#templated-paths), for example `bin/{{ .Arguments.target }}`.</dd>
 
   <dt>`images`</dt>
   <dd>List of container image references this step is expected to publish. See [Container images](#container-images).</dd>

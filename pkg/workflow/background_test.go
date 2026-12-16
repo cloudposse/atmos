@@ -113,7 +113,7 @@ func TestCancelBackground_KeepsHandleRegisteredOnFailedStop(t *testing.T) {
 
 	err := CancelBackground(context.Background(), reg, []string{"emulator"})
 	require.Error(t, err)
-	assert.ErrorIs(t, err, errUtils.ErrContainerRuntimeOperation)
+	assert.ErrorIs(t, err, errUtils.ErrBackgroundStopFailed)
 	assert.Equal(t, []string{"emulator"}, reg.Names(), "failed stop keeps the handle for StopAll retry")
 }
 

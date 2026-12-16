@@ -77,6 +77,10 @@ includes rollback states that CloudFormation itself reports as complete, such as
 `ROLLBACK_COMPLETE` and `UPDATE_ROLLBACK_COMPLETE`: the requested change did not
 land, so `watch` reports it as a failure.
 
+The component's [`timeout`](/stacks/components/aws-cloudformation#operation-timeout) bounds
+`watch`. If the operation is still running when the deadline passes, `watch` stops streaming and
+exits non-zero; the operation itself continues in AWS.
+
 This command does not fire [lifecycle hooks](/stacks/components/aws-cloudformation#lifecycle-hooks).
 
 ## Try it out

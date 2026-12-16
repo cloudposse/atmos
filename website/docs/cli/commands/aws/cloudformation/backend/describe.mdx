@@ -89,3 +89,8 @@ of the CloudFormation output:
   }
 ]
 ```
+
+A bucket that does not exist is a result, not an error: the status is
+`does not exist` (`"exists": false` in `json` and `yaml`) and the command exits
+0. In scripts, check the `exists` field rather than the exit code. The command
+exits non-zero when it cannot resolve the target, authenticate, or reach S3.

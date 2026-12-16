@@ -114,7 +114,7 @@ func init() {
 
 	// Create parser using flag wrappers.
 	affectedParser = NewListParser(
-		WithFormatFlag,
+		WithAffectedFormatFlag,
 		WithAffectedColumnsFlag,
 		WithDelimiterFlag,
 		WithSortFlag,

@@ -14,6 +14,6 @@ container workflows.
 
 For more information, refer to the Atmos documentation:
 https://atmos.tools/cli/commands/azure/acr-login`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 }

@@ -7,6 +7,6 @@ var GenerateCmd = &cobra.Command{
 	Use:                "generate",
 	Short:              "Generate configurations for Helmfile components",
 	Long:               "This command generates various configuration files for Helmfile components in Atmos.",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 }

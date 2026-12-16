@@ -101,6 +101,23 @@ func TestNormalizeHelpTopicArgs(t *testing.T) {
 			expectedChange: false,
 		},
 		{
+			name:           "arguments after the terminator are positional",
+			args:           []string{"policy", "test", "--help=all", "--", "--help=all"},
+			expectedArgs:   []string{"policy", "test", "--help", "--", "--help=all"},
+			expectedTopic:  helpTopicAll,
+			expectedRaw:    "all",
+			expectedSet:    true,
+			expectedValid:  true,
+			expectedChange: true,
+		},
+		{
+			name:           "only terminator-trailing topic is untouched",
+			args:           []string{"policy", "test", "--", "--help=all"},
+			expectedArgs:   []string{"policy", "test", "--", "--help=all"},
+			expectedValid:  true,
+			expectedChange: false,
+		},
+		{
 			name:           "bool help unchanged",
 			args:           []string{"terraform", "plan", "--help=true"},
 			expectedArgs:   []string{"terraform", "plan", "--help=true"},

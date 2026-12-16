@@ -7,7 +7,7 @@ var helmfileVersionCmd = &cobra.Command{
 	Use:                "version",
 	Short:              "Get Helmfile version",
 	Long:               "This command returns Helmfile version.",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return helmfileRun(cmd, "version", args)
 	},

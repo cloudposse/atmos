@@ -205,7 +205,7 @@ func renderTemplate(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rend
 	result, err := render.New().Render(ctx, &render.Request{
 		Name:       in.name,
 		Text:       protectedSource,
-		Data:       literalsource.Restore(in.data),
+		Data:       templateData(in.data, true),
 		Funcs:      templateAtmosFuncs(tmplConfig, ctx, sources, in.manifestLoadFile),
 		LeftDelim:  effectiveDelims.Left,
 		RightDelim: effectiveDelims.Right,
@@ -664,7 +664,7 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 	rendered, err := engine.Render(scope.ctx, &render.Request{
 		Name:       pass.name,
 		Text:       protectedText,
-		Data:       literalsource.Restore(pass.data),
+		Data:       templateData(pass.data, gomplateEnabled),
 		Funcs:      FuncMap(pass.atmosConfig, pass.configAndStacksInfo, context.TODO(), scope.sources),
 		LeftDelim:  leftDelimiter,
 		RightDelim: rightDelimiter,
@@ -672,13 +672,23 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 		Sources:    scope.sources,
 		// A pass renders component configuration merged from several manifests, so it has no
 		// single source file: its calls have unknown provenance. pass.name is only a label.
-		WrapFuncs: templatepolicy.FuncsWrapper(""),
+		WrapFuncs: passFuncsWrapper(pass.configAndStacksInfo),
 	})
 	if err != nil {
 		return "", err
 	}
 
 	return restoreDelimiterSettings(restoreLiterals(rendered)), nil
+}
+
+// passFuncsWrapper returns the policy wrapper for a pass, restricted to functions that read no
+// live data when the render is static.
+func passFuncsWrapper(info *schema.ConfigAndStacksInfo) render.FuncsWrapper {
+	wrapper := templatepolicy.FuncsWrapper("")
+	if info != nil && info.StaticTemplatesOnly {
+		return templatepolicy.StaticWrapper(wrapper)
+	}
+	return wrapper
 }
 
 // passScope is the render context and the stack's datasources for one evaluation pass.

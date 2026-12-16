@@ -138,7 +138,9 @@ is used even when the component has no identity, in both the CI hooks and the `a
 commands.
 
 The `identity` must be able to authenticate the chosen backend: an `aws/s3` store needs an AWS-capable
-identity. It is not limited to `ambient`, though - any AWS-capable identity kind or chain
+identity. A generic `ambient` identity uses the runner's own AWS credentials, so when stores are selected
+by `priority`, an `aws/s3` store with an `ambient` identity is only chosen when the default AWS credential
+chain resolves. It is not limited to `ambient`, though - any AWS-capable identity kind or chain
 (`aws/assume-role`, `aws/permission-set`, …) is resolved through the same Atmos Auth chain as the component,
 not just passed through from the runner environment. This mirrors the
 [`stores.*.identity`](/cli/configuration/stores) field already supported by general Atmos stores.

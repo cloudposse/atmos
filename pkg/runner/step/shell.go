@@ -38,6 +38,9 @@ func (h *ShellHandler) Validate(step *schema.WorkflowStep) error {
 	if err := h.ValidateOutput(step); err != nil {
 		return err
 	}
+	if _, err := CompileCommandExpect(step); err != nil {
+		return err
+	}
 	return h.ValidateRequired(step, "command", step.Command)
 }
 
@@ -56,6 +59,12 @@ func (h *ShellHandler) Execute(ctx context.Context, step *schema.WorkflowStep, v
 	}
 
 	envVars, err := h.resolveEnv(step, vars)
+	if err != nil {
+		return nil, err
+	}
+
+	// Compile `expect` before anything runs, so an invalid pattern fails the step.
+	matcher, err := CompileCommandExpect(step)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +99,8 @@ func (h *ShellHandler) Execute(ctx context.Context, step *schema.WorkflowStep, v
 	writer := NewOutputModeWriter(mode, step.Name, step.Viewport, GetShowConfig(step, nil))
 	writer.writers = vars.OutputWriters
 	stdout, stderr, err := h.runInterpreter(ctx, writer, &shellRunSpec{stepName: step.Name, command: command, workDir: workDir, env: envVars, params: vars.ScriptArgs, stdin: vars.HookStdin.take()})
-	return shellExecutionResult(stdout, stderr, err, deadline, false)
+	result, runErr := shellExecutionResult(stdout, stderr, err, deadline, false)
+	return result, CheckCommandExpect(matcher, result, runErr)
 }
 
 // shellRunSpec holds the resolved inputs for a single shell execution.
@@ -189,6 +199,12 @@ func (h *ShellHandler) ExecuteWithWorkflow(ctx context.Context, step *schema.Wor
 		return nil, err
 	}
 
+	// Compile `expect` before anything runs, so an invalid pattern fails the step.
+	matcher, err := CompileCommandExpect(step)
+	if err != nil {
+		return nil, err
+	}
+
 	// Render a templated `output:` before anything runs, so an unknown mode fails the step.
 	step, err = resolveOutputStep(step, vars)
 	if err != nil {
@@ -218,7 +234,8 @@ func (h *ShellHandler) ExecuteWithWorkflow(ctx context.Context, step *schema.Wor
 	writer := NewOutputModeWriter(mode, step.Name, viewport, show)
 	writer.writers = vars.OutputWriters
 	stdout, stderr, err := h.runInterpreter(ctx, writer, &shellRunSpec{stepName: step.Name, command: command, workDir: workDir, env: envVars, params: vars.ScriptArgs, stdin: vars.HookStdin.take()})
-	return shellExecutionResult(stdout, stderr, err, deadline, true)
+	result, runErr := shellExecutionResult(stdout, stderr, err, deadline, true)
+	return result, CheckCommandExpect(matcher, result, runErr)
 }
 
 func (h *ShellHandler) resolveEnv(step *schema.WorkflowStep, vars *Variables) ([]string, error) {

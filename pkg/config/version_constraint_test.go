@@ -164,6 +164,38 @@ func TestValidateVersionConstraint(t *testing.T) {
 			expectedSentinel: errUtils.ErrInvalidVersionConstraint,
 		},
 
+		// Invalid constraint syntax is fatal even when enforcement is silent.
+		{
+			name:           "invalid constraint syntax with silent enforcement",
+			currentVersion: "2.5.0",
+			constraint: schema.VersionConstraint{
+				Require:     "invalid>>2.0",
+				Enforcement: "silent",
+			},
+			expectError:      true,
+			expectedSentinel: errUtils.ErrInvalidVersionConstraint,
+		},
+		{
+			name:           "invalid constraint syntax with env silent override",
+			currentVersion: "2.5.0",
+			constraint: schema.VersionConstraint{
+				Require:     "invalid>>2.0",
+				Enforcement: "fatal",
+			},
+			envEnforcement:   "silent",
+			expectError:      true,
+			expectedSentinel: errUtils.ErrInvalidVersionConstraint,
+		},
+		{
+			name:           "valid unsatisfied constraint with silent enforcement still passes",
+			currentVersion: "1.0.0",
+			constraint: schema.VersionConstraint{
+				Require:     ">=99.0.0",
+				Enforcement: "silent",
+			},
+			expectError: false,
+		},
+
 		// Custom message included in error.
 		{
 			name:           "custom message included",

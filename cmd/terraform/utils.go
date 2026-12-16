@@ -557,9 +557,10 @@ func runHooksWithResult(event h.HookEvent, cmd_ *cobra.Command, args []string, o
 		CommandError: commandErr,
 		ExitCode:     errUtils.GetExitCode(commandErr),
 	}); err != nil {
-		// A misconfigured provider (invalid API URL) fails the command; every other
-		// CI hook error is reported and the command result stands.
-		if errors.Is(err, errUtils.ErrInvalidURL) {
+		// A misconfigured provider (invalid API URL) or a planfile that could not be
+		// stored fails the command; every other CI hook error is reported and the
+		// command result stands.
+		if ci.IsFatalHookError(err) {
 			return errors.Join(userErr, err)
 		}
 		log.Warn(ciHookFailedMsg, "error", err)
@@ -1244,13 +1245,14 @@ func (n *terraformNodeHooks) AfterWithWriters(_ context.Context, info *schema.Co
 	outcome := terraformHookOutcome(n.afterEvent, execErr)
 	hookErr := n.runUserHooksForNodeWithWriters(&atmosConfig, info, n.afterEvent, outcome, writers)
 
+	var ciErr error
 	if !n.skipPerNodeCI {
-		n.runCIHooksForNode(&atmosConfig, info, output, execErr)
+		ciErr = n.runCIHooksForNode(&atmosConfig, info, output, execErr)
 	}
 
 	n.recordExecResult(info, output, execErr)
 
-	return hookErr
+	return errors.Join(hookErr, ciErr)
 }
 
 // admitNodeComponent runs component admission (policy `component.command`) for
@@ -1338,9 +1340,10 @@ func (n *terraformNodeHooks) runUserHooksForNodeWithWriters(atmosConfig *schema.
 }
 
 // runCIHooksForNode fires the CI hook for this node's after-event. CI-hook
-// errors are advisory only (unrelated to a hook's on_failure setting) and are
-// only logged, matching existing CI-hook behavior.
-func (n *terraformNodeHooks) runCIHooksForNode(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, rawOutput string, execErr error) {
+// errors are advisory (unrelated to a hook's on_failure setting) and are only
+// logged, except fatal ones (see ci.IsFatalHookError, e.g. a planfile that
+// could not be stored), which are returned so the node fails.
+func (n *terraformNodeHooks) runCIHooksForNode(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, rawOutput string, execErr error) error {
 	forceCIMode := resolveCIMode(n.cmd.Flags())
 	outcome := terraformHookOutcome(n.afterEvent, execErr)
 
@@ -1353,8 +1356,12 @@ func (n *terraformNodeHooks) runCIHooksForNode(atmosConfig *schema.AtmosConfigur
 		CommandError: execErr,
 		ExitCode:     terraformCIExitCode(n.afterEvent, outcome),
 	}); err != nil {
+		if ci.IsFatalHookError(err) {
+			return err
+		}
 		log.Warn(ciHookFailedMsg, logKeyComponent, info.Component, "error", err)
 	}
+	return nil
 }
 
 // runCIHooksForNodeBefore fires the CI hook for this node's before-event with
@@ -1741,7 +1748,7 @@ func newTerraformPassthroughSubcommandWithParsers(parent *cobra.Command, name, s
 	cmd := &cobra.Command{
 		Use:                name + " [component] -s [stack]",
 		Short:              short,
-		FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		RunE: func(leaf *cobra.Command, args []string) error {
 			argsForParent := append([]string{name}, args...)
 

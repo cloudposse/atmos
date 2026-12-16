@@ -319,11 +319,63 @@ func TestRunCIHooksForNode_RunCIHooksError(t *testing.T) {
 	}
 	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "myapp", ComponentFromArg: "myapp"}
 
-	// runCIHooksForNode has no return value — this just exercises the error
-	// branch (log.Warn) without panicking.
-	assert.NotPanics(t, func() {
-		nodeHooks.runCIHooksForNode(atmosConfig, info, "output", nil)
-	})
+	// An invalid provider API URL is a fatal CI hook error, so it fails the node.
+	err := nodeHooks.runCIHooksForNode(atmosConfig, info, "output", nil)
+	require.ErrorIs(t, err, errUtils.ErrInvalidURL)
+}
+
+// TestRunCIHooksForNode_PlanfileUploadFailureFailsNode verifies that a planfile that cannot be
+// stored fails the node instead of being reported as a warning: a later apply depends on it.
+func TestRunCIHooksForNode_PlanfileUploadFailureFailsNode(t *testing.T) {
+	withGitHubActionsDetection(t)
+	initOutputTestIO(t)
+
+	planFile := filepath.Join(t.TempDir(), "plan.tfplan")
+	require.NoError(t, os.WriteFile(planFile, []byte("plan"), 0o600))
+
+	cmd := newHookTestCmd()
+	require.NoError(t, cmd.Flags().Set("ci", "true"))
+	nodeHooks := &terraformNodeHooks{cmd: cmd, afterEvent: hooks.AfterTerraformPlan}
+	disabled := false
+	atmosConfig := &schema.AtmosConfiguration{
+		CI: schema.CIConfig{
+			Enabled:  true,
+			Output:   schema.CIOutputConfig{Enabled: &disabled},
+			Summary:  schema.CISummaryConfig{Enabled: &disabled},
+			Checks:   schema.CIChecksConfig{Enabled: &disabled},
+			Comments: schema.CICommentsConfig{Enabled: &disabled},
+		},
+		Components: schema.Components{Terraform: schema.Terraform{
+			// A default store that is not defined cannot be created, so the upload fails.
+			Planfiles: schema.PlanfilesConfig{Default: "undefined-store"},
+		}},
+	}
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "myapp", ComponentFromArg: "myapp", PlanFile: planFile}
+
+	err := nodeHooks.runCIHooksForNode(atmosConfig, info, "", nil)
+	require.ErrorIs(t, err, errUtils.ErrPlanfileUploadFailed)
+}
+
+// TestRunCIHooksForNode_WarnOnlyFailureDoesNotFailNode is the negative path: without planfile
+// storage, no upload is attempted and the node succeeds.
+func TestRunCIHooksForNode_WarnOnlyFailureDoesNotFailNode(t *testing.T) {
+	withGitHubActionsDetection(t)
+	initOutputTestIO(t)
+
+	cmd := newHookTestCmd()
+	require.NoError(t, cmd.Flags().Set("ci", "true"))
+	nodeHooks := &terraformNodeHooks{cmd: cmd, afterEvent: hooks.AfterTerraformPlan}
+	disabled := false
+	atmosConfig := &schema.AtmosConfiguration{CI: schema.CIConfig{
+		Enabled:  true,
+		Output:   schema.CIOutputConfig{Enabled: &disabled},
+		Summary:  schema.CISummaryConfig{Enabled: &disabled},
+		Checks:   schema.CIChecksConfig{Enabled: &disabled},
+		Comments: schema.CICommentsConfig{Enabled: &disabled},
+	}}
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "myapp", ComponentFromArg: "myapp"}
+
+	require.NoError(t, nodeHooks.runCIHooksForNode(atmosConfig, info, "", nil))
 }
 
 // TestRunCIHooksForNodeBefore_RunCIHooksError mirrors

@@ -56,7 +56,7 @@ func TestRunCIHooksForNodePreservesDetailedPlanStatus(t *testing.T) {
 			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), afterEvent: test.event}
 			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "probe"}
 			originalExit := errUtils.GetExitCode(test.err)
-			nodeHooks.runCIHooksForNode(config, info, "", test.err)
+			require.NoError(t, nodeHooks.runCIHooksForNode(config, info, "", test.err))
 			output, err := os.ReadFile(outputPath)
 			require.NoError(t, err)
 			require.Contains(t, string(output), fmt.Sprintf("has_changes=%t\n", test.hasChanges))
