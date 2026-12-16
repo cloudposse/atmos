@@ -85,13 +85,33 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 
 func validatePullTarget(params *ProvisionParams, target *Target, spec *schema.VendorComponentSource) error {
 	if !params.Force {
-		return validateProvisionTarget(target, params.Stack, params.ComponentType, spec)
+		if err := validateProvisionTarget(target, params.Stack, params.ComponentType, spec); err != nil {
+			return err
+		}
+		return validateIsolatedPull(target, params.Stack, spec)
 	}
 	if target.playbookWorkdir {
 		_, err := checkPlaybookWorkdir(params, target, spec)
 		return err
 	}
 	return validateTargetOwner(target, params.Stack)
+}
+
+// A successful non-force pull must agree with the runner on source identity.
+// Preserve the existing workdir when a different selection needs a refresh.
+func validateIsolatedPull(target *Target, stack string, spec *schema.VendorComponentSource) error {
+	if !target.playbookWorkdir {
+		return nil
+	}
+	owner, err := playbookWorkdirOwner(target, stack)
+	if err != nil || owner == nil {
+		return err
+	}
+	changed, _ := checkMetadataChanges(owner, spec)
+	if changed || owner.SourceSelection == "" {
+		return fmt.Errorf("%w: cannot verify the isolated Ansible source, version and file filters. Inspect the workdir before running source pull --force", errUtils.ErrSourceProvision)
+	}
+	return nil
 }
 
 func provisionTarget(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource) error {

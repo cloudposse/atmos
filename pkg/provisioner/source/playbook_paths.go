@@ -20,14 +20,14 @@ func (p *sourcePublication) publishDirectories() error {
 	}
 	return filepath.WalkDir(p.stage, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: walk staged Ansible directories: %w", errUtils.ErrSourceCopyFailed, err)
 		}
 		if !entry.IsDir() || path == p.stage {
 			return nil
 		}
 		rel, err := filepath.Rel(p.stage, path)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: resolve staged Ansible directory: %w", errUtils.ErrSourceCopyFailed, err)
 		}
 		if err := rejectSourceSymlinkAncestors(p.target, filepath.Join(rel, "child")); err != nil {
 			return err
@@ -68,7 +68,7 @@ func ValidatePlaybookGeneration(root, dir string, names []string) error {
 func checkGeneratedFile(root, rel string, protected []string) error {
 	info, err := os.Lstat(filepath.Join(root, rel))
 	if err != nil && !os.IsNotExist(err) {
-		return err
+		return fmt.Errorf("%w: inspect generated path %s: %w", errUtils.ErrFileOperation, rel, err)
 	}
 	if info != nil && !info.Mode().IsRegular() {
 		return fmt.Errorf("%w: invalid generated destination %s", errUtils.ErrFileOperation, rel)
@@ -97,7 +97,11 @@ func generationInventory(root string) (sourceFiles, error) {
 	if err := rejectSourceSymlinkAncestors(root, sourceFilesManifest); err != nil {
 		return sourceFiles{}, err
 	}
-	if info, err := os.Lstat(filepath.Join(root, sourceFilesManifest)); err != nil || !info.Mode().IsRegular() {
+	info, err := os.Lstat(filepath.Join(root, sourceFilesManifest))
+	if err != nil {
+		return sourceFiles{}, fmt.Errorf("%w: inspect source inventory: %w", errUtils.ErrFileOperation, err)
+	}
+	if !info.Mode().IsRegular() {
 		return sourceFiles{}, fmt.Errorf("%w: cannot verify source inventory before generation", errUtils.ErrFileOperation)
 	}
 	return readSourceInventory(root)

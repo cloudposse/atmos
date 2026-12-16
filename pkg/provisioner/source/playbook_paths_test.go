@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/provisioner"
 )
 
@@ -82,4 +83,36 @@ func TestPlaybookDirectoryRollback(t *testing.T) {
 	require.Error(t, p.publish(t.Context(), []string{"site.yml"}, map[string]bool{"site.yml": true}))
 	require.NoDirExists(t, filepath.Join(p.target, "files"))
 	requirePlaybookBytes(t, p.target, "site.yml", "old")
+}
+
+func TestIsolatedPullSelection(t *testing.T) {
+	params, dir, _ := isolatedFixture(t)
+	require.NoError(t, Provision(t.Context(), params))
+	before, err := os.ReadFile(filepath.Join(dir, workdirReceipt))
+	require.NoError(t, err)
+	spec := params.ComponentConfig["source"].(map[string]any)
+	spec["version"] = "new-version"
+	require.ErrorIs(t, Provision(t.Context(), params), errUtils.ErrSourceProvision)
+	delete(spec, "version")
+	spec["excluded_paths"] = []any{"site.yml"}
+	require.ErrorIs(t, Provision(t.Context(), params), errUtils.ErrSourceProvision)
+	requirePlaybookBytes(t, dir, workdirReceipt, string(before))
+	requirePlaybookBytes(t, dir, "site.yml", "new")
+	spec["excluded_paths"] = []any{"omit.yml"}
+	require.NoError(t, Provision(t.Context(), params))
+}
+
+func TestPlaybookPathErrors(t *testing.T) {
+	root := t.TempDir()
+	p := sourcePublication{stage: filepath.Join(root, "missing"), target: root, playbook: true}
+	err := p.publishDirectories()
+	require.ErrorIs(t, err, errUtils.ErrSourceCopyFailed)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = generationInventory(root)
+	require.ErrorIs(t, err, errUtils.ErrFileOperation)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	err = checkGeneratedFile(root, "invalid\x00name", nil)
+	require.ErrorIs(t, err, errUtils.ErrFileOperation)
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
 }
