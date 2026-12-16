@@ -22,12 +22,15 @@ type sourcePublication struct {
 	rename                sourceRename
 	journal               []sourceJournalEntry
 	created               []string
-	migrate               bool
+	migrate, playbook     bool
 }
 
 func (p *sourcePublication) publish(ctx context.Context, changes []string, incoming map[string]bool) (retErr error) {
 	defer p.finish(&retErr)
 	if err := p.invalidateReceipt(incoming); err != nil {
+		return err
+	}
+	if err := p.publishDirectories(); err != nil {
 		return err
 	}
 	for _, name := range changes {

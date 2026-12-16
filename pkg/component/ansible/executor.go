@@ -117,11 +117,21 @@ func ExecutePlaybook(
 	if info.DryRun || !source.HasSource(info.ComponentSection) {
 		return run(ctx)
 	}
-	target, err := source.ResolveTarget(&atmosConfig, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
+	target, err := source.ResolveProvisionPath(&atmosConfig, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
 	if err != nil {
 		return err
 	}
-	return source.WithPlaybookSourceLock(ctx, target.Dir, run)
+	return runWithCheckoutLock(ctx, target.Dir, run)
+}
+
+func runWithCheckoutLock(ctx context.Context, root string, run func(context.Context) error) error {
+	// Reject a nested temporary root before even creating a coordination file there.
+	if _, err := os.Stat(root); err == nil {
+		if _, err := privateVarsBase(root); err != nil {
+			return err
+		}
+	}
+	return source.WithPlaybookSourceLock(ctx, root, run)
 }
 
 func runPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, flags *Flags) error {
@@ -136,11 +146,12 @@ func runPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfiguration, in
 		return err
 	}
 
-	if err := checkSelectedPlaybook(atmosConfig, info, componentPath, playbookConfig.Playbook); err != nil {
+	checkout, err := checkSelectedPlaybook(atmosConfig, info, componentPath, playbookConfig.Playbook)
+	if err != nil {
 		return err
 	}
 
-	return withPlaybookVars(ctx, componentPath, info, func(varFilePath string) error {
+	return withPlaybookVars(ctx, checkout, info, func(varFilePath string) error {
 		return runPreparedPlaybook(ctx, atmosConfig, info, playbookConfig, playbookExecution{componentPath, varFilePath})
 	})
 }
@@ -169,22 +180,21 @@ func runPreparedPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfigura
 
 	// In dry-run mode, print the command that would be executed.
 	if info.DryRun {
-		data.Writeln(strings.Join(append([]string{cmdArgs.Command}, cmdArgs.Args...), " "))
-		return nil
+		return data.Writeln(strings.Join(append([]string{cmdArgs.Command}, cmdArgs.Args...), " "))
 	}
 
 	return executePlaybookCommandWithRetry(ctx, atmosConfig, info, cmdArgs, componentPath, envVars)
 }
 
-func checkSelectedPlaybook(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, dir, playbook string) error {
+func checkSelectedPlaybook(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, dir, playbook string) (string, error) {
 	if info.DryRun || !source.HasSource(info.ComponentSection) {
-		return nil
+		return dir, nil
 	}
 	target, err := source.ResolveTarget(config, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return source.ValidateSourcePlaybook(target, dir, playbook)
+	return target.Dir, source.ValidateSourcePlaybook(target, dir, playbook)
 }
 
 const playbookVarsMode = 0o600
@@ -204,16 +214,16 @@ func withPlaybookVars(ctx context.Context, checkout string, info *schema.ConfigA
 	}
 	dir, err := os.MkdirTemp(base, "atmos-ansible-vars-")
 	if err != nil {
-		return errors.Join(errUtils.ErrFileOperation, err)
+		return fmt.Errorf("%w: create private Ansible variables directory: %w", errUtils.ErrFileOperation, err)
 	}
 	defer func() {
 		if err := os.RemoveAll(dir); err != nil {
-			result = errors.Join(result, err)
+			result = errors.Join(result, fmt.Errorf("%w: remove private Ansible variables: %w", errUtils.ErrFileOperation, err))
 		}
 	}()
 	file := filepath.Join(dir, "vars.yaml")
 	if err := u.WriteToFileAsYAML(file, info.ComponentVarsSection, playbookVarsMode); err != nil {
-		return errors.Join(errUtils.ErrFileOperation, err)
+		return fmt.Errorf("%w: write private Ansible variables: %w", errUtils.ErrFileOperation, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -224,19 +234,19 @@ func withPlaybookVars(ctx context.Context, checkout string, info *schema.ConfigA
 func privateVarsBase(checkout string) (string, error) {
 	root, err := filepath.Abs(checkout)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: resolve checkout path: %w", errUtils.ErrFileOperation, err)
 	}
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: resolve checkout links: %w", errUtils.ErrFileOperation, err)
 	}
 	base, err := filepath.Abs(os.TempDir())
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: resolve temporary path: %w", errUtils.ErrFileOperation, err)
 	}
 	base, err = filepath.EvalSymlinks(base)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: resolve temporary directory links: %w", errUtils.ErrFileOperation, err)
 	}
 	if rel, err := filepath.Rel(root, base); err == nil && filepath.IsLocal(rel) {
 		return "", fmt.Errorf("%w: Ansible temporary directory must be outside the checkout", errUtils.ErrFileOperation)
@@ -434,6 +444,15 @@ func maybeAutoGenerateFiles(
 		return nil
 	}
 
+	if atmosConfig.Components.Terraform.AutoGenerateFiles && source.HasSource(info.ComponentSection) {
+		target, err := source.ResolveTarget(atmosConfig, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
+		if err != nil {
+			return err
+		}
+		if err := source.ValidatePlaybookGeneration(target.Dir, componentPath, e.GetGenerateFilenamesForComponent(info.ComponentSection)); err != nil {
+			return err
+		}
+	}
 	// Ensure component directory exists for file generation.
 	if mkdirErr := os.MkdirAll(componentPath, 0o755); mkdirErr != nil { //nolint:revive
 		return errors.Join(errUtils.ErrCreateDirectory, fmt.Errorf("auto-generation: %w", mkdirErr))

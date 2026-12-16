@@ -69,7 +69,7 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 
 	// Determine the target directory with the same resolver the runtime (AutoProvisionSource) uses,
 	// so this command provisions exactly the directory render/deploy later reads from.
-	target, err := ResolveTarget(params.AtmosConfig, params.ComponentType, params.Component, params.ComponentConfig)
+	target, err := ResolveProvisionPath(params.AtmosConfig, params.ComponentType, params.Component, params.ComponentConfig)
 	if err != nil {
 		return errUtils.Build(errUtils.ErrSourceProvision).
 			WithCause(err).
@@ -83,20 +83,26 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 	})
 }
 
+func validatePullTarget(params *ProvisionParams, target *Target, spec *schema.VendorComponentSource) error {
+	if !params.Force {
+		return validateProvisionTarget(target, params.Stack, params.ComponentType, spec)
+	}
+	if target.playbookWorkdir {
+		_, err := checkPlaybookWorkdir(params, target, spec)
+		return err
+	}
+	return validateTargetOwner(target, params.Stack)
+}
+
 func provisionTarget(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource) error {
-	if err := validateTargetOwner(target, params.Stack); err != nil {
+	if err := validatePullTarget(params, target, sourceSpec); err != nil {
 		return err
 	}
 	targetDir := target.Dir
-
-	if _, err := checkPlaybookWorkdir(params, target, sourceSpec); err != nil {
-		return err
-	}
-
 	// Check if vendoring is needed.
 	if !params.Force && !needsVendoring(targetDir) {
 		ui.Info(fmt.Sprintf("Component already exists at `%s` (use --force to re-vendor)", targetDir))
-		restoreInstanceLock(targetDir, params.ComponentConfig)
+		restorePullLock(params, targetDir)
 		return nil
 	}
 
@@ -139,7 +145,7 @@ func provisionTarget(ctx context.Context, params *ProvisionParams, target *Targe
 		recordSourceStamp(targetDir, stamp, ui.New(nil))
 	}
 
-	restoreInstanceLock(targetDir, params.ComponentConfig)
+	restorePullLock(params, targetDir)
 	return nil
 }
 
@@ -213,6 +219,12 @@ func provisionFailure(cause error, explanation string, context map[string]string
 		builder = builder.WithContext(key, context[key])
 	}
 	return builder.Err()
+}
+
+func restorePullLock(params *ProvisionParams, dir string) {
+	if params.ComponentType == cfg.TerraformComponentType {
+		restoreInstanceLock(dir, params.ComponentConfig)
+	}
 }
 
 // restoreInstanceLock seeds the vendored component dir's canonical .terraform.lock.hcl from a

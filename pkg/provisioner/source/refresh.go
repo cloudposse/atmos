@@ -147,7 +147,7 @@ func publishStagedSource(ctx context.Context, stage, target string, spec *schema
 			return err
 		}
 	}
-	publication := sourcePublication{stage: stage, target: target, rename: os.Rename}
+	publication := sourcePublication{stage: stage, target: target, playbook: opts.playbook != nil, rename: os.Rename}
 	if migrate {
 		return publication.replaceLegacyWorkdir(ctx)
 	}
@@ -213,11 +213,8 @@ func (p *sourcePublication) refresh(ctx context.Context, config map[string]any, 
 	if err != nil {
 		return err
 	}
-	if err := rejectActiveStateLock(target); err != nil {
-		return err
-	}
-	protected := runtimePaths(target, config)
-	if err := rejectLegacyResources(target, next, protected, hostGeneratedFiles(target, moduleRoots(target, config))); err != nil {
+	protected, err := p.runtimeProtection(config, next)
+	if err != nil {
 		return err
 	}
 	changes, incoming, err := sourceChanges(stage, target, next, previous, protected)
@@ -229,6 +226,19 @@ func (p *sourcePublication) refresh(ctx context.Context, config map[string]any, 
 		return err
 	}
 	return p.commit(ctx, changes, incoming)
+}
+
+// A nil runtime policy selects ordinary Ansible files, including authored
+// Terraform fixtures. Only Terraform refresh owns live state and plans.
+func (p *sourcePublication) runtimeProtection(config map[string]any, next sourceFiles) (map[string]bool, error) {
+	if p.playbook {
+		return nil, nil
+	}
+	if err := rejectActiveStateLock(p.target); err != nil {
+		return nil, err
+	}
+	protected := runtimePaths(p.target, config)
+	return protected, rejectLegacyResources(p.target, next, protected, hostGeneratedFiles(p.target, moduleRoots(p.target, config)))
 }
 
 func (p *sourcePublication) commit(ctx context.Context, changes []string, incoming map[string]bool) error {
@@ -394,7 +404,7 @@ func sourceChanges(stage, target string, next, previous sourceFiles, protected m
 
 // Legacy directories lack ownership receipts. Terraform configuration is source;
 // other existing files must match the incoming bytes before adopting them.
-func validateUnownedIncoming(stage, target, name string) error {
+func validateUnownedIncoming(stage, target, name string, terraform bool) error {
 	path := filepath.Join(target, name)
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
@@ -406,7 +416,7 @@ func validateUnownedIncoming(stage, target, name string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%w: source path conflicts with existing non-file %s", errUtils.ErrSourceCopyFailed, name)
 	}
-	if strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json") {
+	if terraform && (strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json")) {
 		return nil
 	}
 	old, oldErr := os.ReadFile(path)

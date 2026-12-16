@@ -49,6 +49,36 @@ func ResolveTarget(
 ) (*Target, error) {
 	defer perf.Track(atmosConfig, "source.ResolveTarget")()
 
+	target, err := resolveTargetPath(atmosConfig, componentType, fallbackComponent, componentConfig)
+	if err != nil {
+		return nil, err
+	}
+	stack, _ := componentConfig["atmos_stack"].(string)
+	if err := validateTargetOwner(target, stack); err != nil {
+		return nil, err
+	}
+	return target, nil
+}
+
+// ResolveProvisionPath defers Ansible ownership reads until the caller holds
+// the publication lock. Never use the returned path alone to authorize writes.
+func ResolveProvisionPath(config *schema.AtmosConfiguration, kind, component string, section map[string]any) (*Target, error) {
+	defer perf.Track(nil, "source.ResolveProvisionPath")()
+
+	if kind == cfg.AnsibleComponentType {
+		return resolveTargetPath(config, kind, component, section)
+	}
+	return ResolveTarget(config, kind, component, section)
+}
+
+func resolveTargetPath(
+	atmosConfig *schema.AtmosConfiguration,
+	componentType string,
+	fallbackComponent string,
+	componentConfig map[string]any,
+) (*Target, error) {
+	defer perf.Track(atmosConfig, "source.resolveTargetPath")()
+
 	component := extractComponentName(componentConfig)
 	if component == "" {
 		component = fallbackComponent
@@ -78,10 +108,6 @@ func ResolveTarget(
 		return nil, err
 	}
 	target := &Target{playbookWorkdir: isWorkdir && componentType == cfg.AnsibleComponentType, Dir: dir, IsWorkdir: isWorkdir, Component: component, Instance: instance, EnforceOwner: enforceOwner}
-	stack, _ := componentConfig["atmos_stack"].(string)
-	if err := validateTargetOwner(target, stack); err != nil {
-		return nil, err
-	}
 	return target, nil
 }
 

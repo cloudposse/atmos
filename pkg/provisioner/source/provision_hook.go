@@ -102,7 +102,7 @@ func AutoProvisionSource(
 	stack, _ := componentConfig["atmos_stack"].(string)
 
 	// ResolveTarget is the single destination resolver shared with `source pull` / `source delete`.
-	target, err := ResolveTarget(atmosConfig, componentType, component, componentConfig)
+	target, err := ResolveProvisionPath(atmosConfig, componentType, component, componentConfig)
 	if err != nil {
 		return wrapProvisionError(err, "Failed to determine target directory", component)
 	}

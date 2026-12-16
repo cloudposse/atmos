@@ -12,7 +12,7 @@ Stack processing discarded both fields. A missing directory failed early, while 
 
 ## Changes
 
-Include Ansible in source extraction and merging. Resolve the source destination before generating files, pass an absolute variable file in the selected directory and allow an unfetched target during dry runs.
+Include Ansible in source extraction and merging. Resolve the source destination before generating files, keep the private variables directory outside the full checkout and allow an unfetched target during dry runs.
 
 Check locked and abstract metadata and validation policies before writing files. Require matching source URI and version in shared Ansible provenance before reuse. Preserve unmarked or mismatched directories and suggest isolated workdirs.
 
@@ -51,6 +51,8 @@ Ansible Core 2.22.1 ran the pinned localhost playbook twice and printed the supp
 TestDeniedPlaybookLeavesDestinationUnchanged and TestSharedPlaybookRequiresMatchingSource cover rejected operations, unmarked directories, matching provenance and changed URI or version.
 
 TestPlaybookQueryFingerprint checks changed refs, legacy markers and credential redaction. TestPlaybookTargetWaitsForExecution checks lock cancellation and reuse. TestPlaybookMarkerFailureLeavesNoCheckout checks that a conflicting .atmos file cannot leave a partial checkout.
+
+TestPlaybookLockedOwnership covers interrupted publication. TestPlaybookPullSelection verifies pin and filter checks on repeat pulls. TestSourcedGenerationPreflight protects downloaded files while allowing new files. TestPlaybookDirectoryParity and TestPlaybookDirectoryRollback cover empty directories and authored Terraform fixtures.
 
 ## Follow-ups
 

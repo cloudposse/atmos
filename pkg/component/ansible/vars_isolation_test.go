@@ -52,3 +52,48 @@ func TestPrivatePlaybookVariables(t *testing.T) {
 		require.Equal(t, "authored", string(contents))
 	}
 }
+
+func TestPlaybookVarsOutsideSourceRoot(t *testing.T) {
+	base := t.TempDir()
+	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
+	root := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
+	sub := filepath.Join(root, "playbooks")
+	tmp := filepath.Join(root, "tmp")
+	require.NoError(t, os.MkdirAll(sub, 0o700))
+	require.NoError(t, os.MkdirAll(tmp, 0o700))
+	info := &schema.ConfigAndStacksInfo{FinalComponent: "demo", ComponentSection: map[string]any{"source": "./library", "metadata": map[string]any{"source_subdir": "playbooks"}}}
+	checkout, err := checkSelectedPlaybook(config, info, sub, "")
+	require.NoError(t, err)
+	require.Equal(t, root, checkout)
+	for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+		t.Setenv(key, tmp)
+	}
+	require.ErrorContains(t, withPlaybookVars(t.Context(), checkout, info, func(string) error { t.Fatal("unexpected execution"); return nil }), "outside the checkout")
+	require.NoError(t, os.Remove(tmp))
+	_, err = privateVarsBase(checkout)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, "temporary directory links")
+}
+
+func TestSourcedGenerationPreflight(t *testing.T) {
+	base := t.TempDir()
+	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
+	config.Components.Ansible.AutoGenerateFiles = true
+	config.Components.Terraform.AutoGenerateFiles = true
+	root := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".atmos"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".atmos", "source-files.json"), []byte(`{"files":["site.yml"]}`), 0o600))
+	entry := filepath.Join(root, "site.yml")
+	require.NoError(t, os.WriteFile(entry, []byte("original"), 0o600))
+	plan := map[string]any{"site.yml": "replacement", "new.txt": "supported"}
+	info := &schema.ConfigAndStacksInfo{FinalComponent: "demo", ComponentSection: map[string]any{"source": "./library", "generate": plan}}
+	require.Error(t, maybeAutoGenerateFiles(config, info, root))
+	require.NoFileExists(t, filepath.Join(root, "new.txt"))
+	data, err := os.ReadFile(entry)
+	require.NoError(t, err)
+	require.Equal(t, "original", string(data))
+	delete(plan, "site.yml")
+	require.NoError(t, maybeAutoGenerateFiles(config, info, root))
+	require.NoError(t, maybeAutoGenerateFiles(config, info, root))
+	require.FileExists(t, filepath.Join(root, "new.txt"))
+}
