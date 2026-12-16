@@ -1,0 +1,49 @@
+commands:
+  - name: casts generate examples starlark-stacks factory
+    description: Record the local storefront catalog and its generated stack
+    steps:
+      - type: cast
+        name: factory
+        working_directory: "../../examples/starlark-stacks"
+        title: "Declare two components with one Starlark factory"
+        mode: steps
+        defaults:
+          cast: !include cast-defaults.yaml .cast
+          simulate: !include cast-defaults.yaml .simulate
+        env: !include cast-defaults.yaml .env.recording
+        show:
+          labels: false
+        output:
+          mode: raw
+          cast: "../../website/static/casts/examples/starlark-stacks/factory.cast"
+        steps:
+          - type: simulate
+            text: &catalog cat stacks/catalog/apps.star
+          - type: shell
+            command: *catalog
+            interval: 4s
+          - type: simulate
+            text: &caller cat stacks/deploy/prod.atmos.star
+          - type: shell
+            command: *caller
+            interval: 2s
+          - type: simulate
+            text: &instances atmos list instances -f csv
+          - type: shell
+            command: *instances
+            interval: 3s
+          - type: simulate
+            text: &export atmos stack export -s prod
+          - type: shell
+            command: *export
+            interval: 4s
+      - type: shell
+        name: validate
+        command: atmos casts validate examples starlark-stacks factory
+  - name: casts validate examples starlark-stacks factory
+    description: Check the recorded factory, instances and exported replicas
+    steps:
+      - type: script
+        name: validate
+        interpreter: starlark
+        script: !include scripts/validate-starlark-stacks.star

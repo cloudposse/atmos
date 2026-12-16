@@ -150,3 +150,108 @@ stack.new("entry")
 		require.Equal(t, "entry", docs[0].Name)
 	}
 }
+
+func TestDeclarationArgumentErrors(t *testing.T) {
+	t.Parallel()
+	const prelude = "s = stack.new('prod')\nn = component.new('network', stack=s)\n"
+	for _, tc := range []struct{ call, want string }{
+		{"stack.new()", "name"},
+		{"stack.new('bad/name')", "invalid stack name"},
+		{"stack.new('dev', vars={1: 'invalid'})", "dev.vars requires string keys"},
+		{"component.new('api')", "stack"},
+		{"component.new('api', stack=s, kind='bad/kind')", "invalid component"},
+		{"n.output()", "name"},
+		{"n.output('id.path')", "invalid output"},
+		{"s.export()", "format"},
+		{"s.export(format='json')", "expected format yaml or hcl"},
+		{"stack.new('dev', vars={'id': n.output('id')})", "dev.vars.id"},
+		{"component.new('api', stack=s, settings={'count': 1 << 80})", "api.settings.count: unsupported int"},
+		{"component.new('api', stack=s, source=42)", "api.source requires a URI"},
+		{"component.new('api', stack=s, source={'uri': ' '})", "api.source requires a URI"},
+		{"component.new('api', stack=s, source={'uri': 'git::file:///demo', 'version': 1})", "api.source.version"},
+		{"component.new('api', stack=s, source={1: 'bad'})", "api.source requires string keys"},
+		{"component.new('api', stack=s, provision=True)", "provision"},
+		{"module.load()", "path"},
+		{"module.load('other.atmos.star')", "expected relative .star library"},
+		{"module.load('catalog.star')", "no source reader for catalog.star"},
+	} {
+		t.Run(tc.call, func(t *testing.T) {
+			t.Parallel()
+			docs, err := DecodeNative(t.Context(), "entry.atmos.star", prelude+tc.call, nil)
+			require.ErrorContains(t, err, tc.want)
+			require.ErrorContains(t, err, "entry.atmos.star")
+			require.Empty(t, docs, "an invalid declaration must discard the earlier stack")
+		})
+	}
+}
+
+func TestDeclarationSettingsSnapshot(t *testing.T) {
+	t.Parallel()
+	docs, err := DecodeNative(t.Context(), "prod.atmos.star", `values = [True, None, 0.25]
+defaults = {"options": values}
+s = stack.new("prod", vars=defaults)
+values[0] = False
+net = component.new("network", stack=s)
+component.new("app", stack=s, kind="helmfile", settings=defaults, vars={"id": net.output("id")})
+values.clear()`, nil)
+	require.NoError(t, err)
+	require.Len(t, docs, 1)
+	require.Equal(t, map[string]any{"options": []any{true, nil, 0.25}}, docs[0].Config["vars"])
+	app := docs[0].Config["components"].(map[string]any)["helmfile"].(map[string]any)["app"].(map[string]any)
+	require.Equal(t, map[string]any{"options": []any{false, nil, 0.25}}, app["settings"])
+	require.Equal(t, map[string]any{"components": []any{map[string]any{"kind": "terraform", "name": "network"}}}, app["dependencies"])
+	ref := app["vars"].(map[string]any)["id"].(*yaml.Node)
+	require.Equal(t, "!terraform.state", ref.Tag)
+	require.Equal(t, "network prod .id", ref.Value)
+}
+
+func TestDeclarationModuleCacheAndLimit(t *testing.T) {
+	t.Parallel()
+	reads := 0
+	read := func(path string) (string, error) {
+		reads++
+		return "name = 'prod'", nil
+	}
+	docs, err := DecodeNative(t.Context(), "entry.atmos.star", `a = module.load("catalog.star")
+b = module.load("./catalog.star")
+stack.new(a.name, vars={"source": b.name})`, read)
+	require.NoError(t, err)
+	require.Equal(t, 1, reads)
+	require.Len(t, docs, 1)
+	require.Equal(t, map[string]any{"source": "prod"}, docs[0].Config["vars"])
+
+	reads = 0
+	entry := fmt.Sprintf("for i in range(%d): module.load(str(i) + '.star')", maxModules+1)
+	docs, err = DecodeNative(t.Context(), "entry.atmos.star", entry, read)
+	require.ErrorContains(t, err, fmt.Sprintf("too many Starlark modules at %d.star", maxModules))
+	require.Equal(t, maxModules, reads)
+	require.Empty(t, docs)
+}
+
+func TestDeclarationSourceOptions(t *testing.T) {
+	t.Parallel()
+	const entry = `s = stack.new("dev")
+spec = {"uri": "../library", "included_paths": ["*.tf"], "excluded_paths": ["test.tf"], "ttl": "2h", "retry": {"max_attempts": 3}}
+opts = {"workdir": {"enabled": True}}
+component.new("one", stack=s, source=spec, provision=opts)
+spec["included_paths"].clear()
+opts["workdir"]["enabled"] = False
+component.new("two", stack=s, source="../other", provision=opts, settings={"working_directory": "staging"})`
+	docs, err := DecodeNative(t.Context(), "entry.atmos.star", entry, nil)
+	require.NoError(t, err)
+	require.Len(t, docs, 1)
+	group := docs[0].Config["components"].(map[string]any)["terraform"].(map[string]any)
+	require.Equal(t, map[string]any{
+		"source": map[string]any{
+			"uri": "../library", "included_paths": []any{"*.tf"}, "excluded_paths": []any{"test.tf"},
+			"ttl": "2h", "retry": map[string]any{"max_attempts": int64(3)},
+		},
+		"provision": map[string]any{"workdir": map[string]any{"enabled": true}},
+	}, group["one"])
+	require.Equal(t, map[string]any{
+		"source":    "../other",
+		"provision": map[string]any{"workdir": map[string]any{"enabled": false}},
+		"settings":  map[string]any{"working_directory": "staging"},
+	}, group["two"])
+	require.Equal(t, 4, docs[0].Positions["components.terraform.one.source.uri"].Line)
+}

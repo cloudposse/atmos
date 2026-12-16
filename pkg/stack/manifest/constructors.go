@@ -97,8 +97,11 @@ func (d *declarations) newComponent(t *starlark.Thread, b *starlark.Builtin, arg
 	var name, impl string
 	kind := "terraform"
 	var owner *stackHandle
-	var vars, settings *starlark.Dict
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, nameKey, &name, "stack", &owner, "kind?", &kind, "component?", &impl, "vars?", &vars, "settings?", &settings); err != nil {
+	var vars, settings, provision *starlark.Dict
+	var source starlark.Value
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
+		nameKey, &name, "stack", &owner, "kind?", &kind, "component?", &impl,
+		"vars?", &vars, "settings?", &settings, "source?", &source, "provision?", &provision); err != nil {
 		return nil, err
 	}
 	if !identifier.MatchString(name) || !identifier.MatchString(kind) {
@@ -119,7 +122,7 @@ func (d *declarations) newComponent(t *starlark.Thread, b *starlark.Builtin, arg
 	for _, field := range []struct {
 		key  string
 		dict *starlark.Dict
-	}{{"vars", vars}, {"settings", settings}} {
+	}{{"vars", vars}, {"settings", settings}, {"provision", provision}} {
 		if field.dict == nil {
 			continue
 		}
@@ -129,7 +132,35 @@ func (d *declarations) newComponent(t *starlark.Thread, b *starlark.Builtin, arg
 		}
 		component[field.key] = value
 	}
+	if source != nil {
+		if err := c.captureSource(path+".source", source); err != nil {
+			return nil, err
+		}
+	}
 	return componentHandle(owner, kind, name), nil
+}
+
+// Keep source in its authored form. The provisioner resolves paths and versions
+// when an operation needs files, never while evaluating the catalog.
+func (c *capture) captureSource(path string, source starlark.Value) error {
+	value, err := c.copy(path, source, 0)
+	if err != nil {
+		return err
+	}
+	uri, _ := value.(string)
+	if spec, ok := value.(map[string]any); ok {
+		uri, _ = spec["uri"].(string)
+		if version, supplied := spec["version"]; supplied {
+			if pin, ok := version.(string); !ok || strings.TrimSpace(pin) == "" {
+				return fmt.Errorf("%w: %s.%s.version must be a nonempty string", errUtils.ErrInvalidStackManifest, c.doc.Name, path)
+			}
+		}
+	}
+	if strings.TrimSpace(uri) == "" {
+		return fmt.Errorf("%w: %s.%s requires a URI string or a dictionary with a nonempty uri", errUtils.ErrInvalidStackManifest, c.doc.Name, path)
+	}
+	c.component["source"] = value
+	return nil
 }
 
 func componentHandle(owner *stackHandle, kind, name string) *starlarkstruct.Module {

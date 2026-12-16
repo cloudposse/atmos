@@ -3,14 +3,6 @@ stacks:
   base_path: stacks
   included_paths:
     - "deploy/**/*.atmos.star"
-    - "deploy/**/*.yaml"
-    - "deploy/**/*.atmos.hcl"
 components:
   terraform:
     base_path: components/terraform
-  packer:
-    base_path: components/packer
-  helmfile:
-    base_path: components/helmfile
-    use_eks: false
-    kubeconfig_path: ""

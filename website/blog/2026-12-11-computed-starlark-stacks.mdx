@@ -3,6 +3,8 @@ slug: computed-starlark-stacks
 title: "Convert stacks between YAML and HCL or define them in Starlark"
 authors: [osterman]
 tags: [feature]
+cast: "/casts/examples/starlark-stacks/factory.cast"
+castTitle: "Declare two components with one Starlark factory"
 ---
 
 Some stacks are easier to describe as data. Others are easier to write as code, especially when several environments share logic. That is why Atmos supports [native HCL manifests](/stacks#native-hcl-manifests) and lets you [define stacks in Starlark](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack). If you already use YAML, [`atmos stack convert`](/cli/commands/stack/stack-convert#examples) can give you a starting point in HCL. It converts one manifest at a time. It doesn’t follow imports or render `.yaml.tmpl` files. If templates generate parts of your stack, you may need to rewrite that logic by hand.
@@ -10,6 +12,11 @@ Some stacks are easier to describe as data. Others are easier to write as code, 
 <!--truncate-->
 
 import EmbedFile from '@site/src/components/EmbedFile'
+import CastEmbed from '@site/src/components/CastEmbed'
+
+<CastEmbed src="/casts/examples/starlark-stacks/factory.cast" title="Declare two components with one Starlark factory" chrome controls scrubber />
+
+[View the full example](/examples/starlark-stacks)
 
 ## Convert an existing YAML stack to HCL
 
@@ -50,57 +57,61 @@ Before switching, use separate checkouts. Configure imports and discovery so one
 
 ## Define a computed stack in Starlark
 
-In the [storefront example](https://github.com/cloudposse/atmos/tree/main/examples/starlark-stacks), one catalog call declares the application.
+The storefront has a public shop and an admin site. Both use the same Terraform module in `components/terraform/site`. It echoes the replica count as an output and requires no providers.
 
-```python title="stacks/deploy/prod.atmos.star"
-apps = module.load("../catalog/apps.star")
-apps.web_app("storefront-prod", cidr="10.40.0.0/16", ami_id="ami-0123456789abcdef0", replicas=4)
-```
+In `stacks/catalog/apps.star`, the two calls to `component.new` give each instance its own name and inputs.
 
 <EmbedFile filePath="examples/starlark-stacks/stacks/catalog/apps.star" language="python" />
 
-Include `deploy/**/*.atmos.star` in [`stacks.included_paths`](/cli/configuration/stacks). Loading the module adds no stacks. Calling `web_app` declares four components and deploys nothing.
+The development entry in `stacks/deploy/dev.atmos.star` keeps the default of two shop replicas.
 
-- Packer defines a versioned EKS worker image. A separate release job builds it, reads the AMI ID from the build manifest with `atmos packer output`, and commits that ID as `ami_id`. The example uses a fixture ID.
-- Terraform looks up private subnets. The EKS cluster component consumes `network.output("subnet_ids")` and passes `ami_id` through `worker_ami_id` to the launch template’s `image_id`. The managed node group uses that template and version.
-- Helmfile deploys the web chart with four replicas and annotates it with `cluster.output("cluster_name")`. Staging uses the catalog default of two replicas.
+<EmbedFile filePath="examples/starlark-stacks/stacks/deploy/dev.atmos.star" language="python" />
 
-### Deploy and destroy a stack
+Production overrides that default in `stacks/deploy/prod.atmos.star`. The admin site still has one replica.
 
-The executable [Custom CLI App](/scripting/standalone-cli-apps) calls the [stack lifecycle commands](/cli/commands/stack/usage). `./storefront up dev` runs `atmos stack deploy` and `./storefront down dev` runs `atmos stack destroy`. Keep `--dry-run` to preview either operation.
+<EmbedFile filePath="examples/starlark-stacks/stacks/deploy/prod.atmos.star" language="python" />
 
-```python title="storefront"
-#!/usr/bin/env atmos
-def main(args, flags):
-    operations = {"up": "deploy", "down": "destroy"}
-    verb = args["action"]
-    if verb not in operations:
-        fail("Choose up or down")
-    atmos.stack(operations[verb], flags={"stack": args["environment"], "all": True, "dry-run": flags["dry-run"]})
+Loading the catalog declares nothing. Each call to `web_app` declares a stack without deploying it. Atmos discovers the entries through `deploy/**/*.atmos.star` in `stacks.included_paths`.
 
-cli.command(
-    description="Manage a storefront environment",
-    args=[cli.arg("action", description="up or down"), cli.arg("environment")],
-    flags=[cli.flag("dry-run", type="bool")],
-    run=main,
-)
-```
-
-From `examples/starlark-stacks`, run the following commands.
+From `examples/starlark-stacks`, run these commands with Atmos on your path. They work offline without Terraform or credentials.
 
 ```shell
-./storefront --help
-./storefront up dev --dry-run
-./storefront down dev --dry-run
-./storefront up storefront-prod --dry-run
-./storefront down storefront-prod --dry-run
-atmos describe component cluster -s storefront-prod --process-functions=false
-atmos stack export -s storefront-prod --format hcl
+atmos list instances -f csv
+atmos describe stacks --query 'map_values(.components.terraform | map_values(.vars.replicas))'
 ```
 
-The YAML `dev` stack previews only the network. For `storefront-prod`, Atmos skips Packer and schedules Terraform network, Terraform cluster, then Helmfile web. Destruction reverses that order, starting with web. For a new cluster, verify node readiness and select the target kubeconfig context before running `atmos helmfile apply web -s storefront-prod`.
+The first command lists `admin` and `shop` in both stacks. The second shows their replica counts.
 
-Both YAML and HCL exports preserve the deferred Terraform lookups. Change the catalog default to three replicas and commit it. [`atmos describe affected`](/cli/commands/describe/affected#usage) against the previous revision reports only the staging web service.
+```yaml
+dev:
+  admin: 1
+  shop: 2
+prod:
+  admin: 1
+  shop: 4
+```
+
+Use `atmos stack export -s prod` for YAML or add `-f hcl` for native HCL. A factory can also combine Terraform, Packer and Helmfile. A reference such as `network.output("id")` declares a dependency on another Terraform component in the same stack. Both export formats preserve the lookup.
+
+### Preview deployment and destruction
+
+The `storefront` [Custom CLI App](/scripting/standalone-cli-apps) calls `atmos stack deploy` for `up` and `atmos stack destroy` for `down`. Keep `--dry-run` to preview both instances without running Terraform.
+
+```shell
+./storefront up dev --dry-run
+./storefront down dev --dry-run
+```
+
+### Optional remote source
+
+For a project that fetches its Terraform code, set `components.terraform.base_path` in `atmos.yaml` and pass a pinned [source](/cli/commands/terraform/source) to the factory's component declaration.
+
+```python
+component.new("shop", stack=app, source={"uri": repo_uri, "version": revision},
+              provision={"workdir": {"enabled": True}})
+```
+
+Supply your Git URI and commit as `repo_uri` and `revision`. Discovery leaves the source untouched. An explicit source pull or the first plan fetches it into a separate workdir for each stack.
 
 ## Get Involved
 

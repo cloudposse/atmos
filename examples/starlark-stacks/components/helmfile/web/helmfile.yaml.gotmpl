@@ -1,8 +1,0 @@
-releases:
-  - name: storefront
-    namespace: storefront
-    createNamespace: true
-    chart: ./chart
-    values:
-      - replicas: {{ .Values.replicas }}
-        clusterName: {{ .Values.cluster_name | quote }}

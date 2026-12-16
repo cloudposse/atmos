@@ -1,6 +1,7 @@
 package export
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -50,4 +51,27 @@ func TestComposeCustomKindKeepsPhysicalMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, authored, "component_type")
 	require.Equal(t, parent["components"], doc.Config["components"])
+}
+
+func TestComposePreservesResolverErrorsAndAuthoredFields(t *testing.T) {
+	t.Parallel()
+	web := map[string]any{"component": "service"}
+	parent := map[string]any{"components": map[string]any{"terraform": map[string]any{"web": web}}}
+	parents := map[string]map[string]any{"parent.yaml": parent}
+	_, err := Compose("prod", parents, func(_ string, input map[string]any) (map[string]any, error) {
+		return nil, context.Canceled
+	})
+	require.ErrorIs(t, err, context.Canceled)
+
+	resolve := func(_ string, input map[string]any) (map[string]any, error) { return input, nil }
+	doc, err := Compose("prod", parents, resolve)
+	require.NoError(t, err)
+	group := doc.Config["components"].(map[string]any)["terraform"].(map[string]any)
+	require.Equal(t, map[string]any{"metadata": map[string]any{"component": "service"}}, group["web"])
+	require.Equal(t, map[string]any{"component": "service"}, web)
+
+	web["hooks"] = map[string]any{}
+	_, err = Compose("prod", parents, resolve)
+	require.ErrorContains(t, err, "parent.yaml: terraform/web:")
+	require.ErrorContains(t, err, "unsupported shared component field hooks")
 }

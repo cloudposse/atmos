@@ -255,7 +255,7 @@ component.new("shared",stack=p,vars={"owner":%q})
 }
 
 func TestStackManifestFactoryOwners(t *testing.T) {
-	root, err := filepath.Abs("../../examples/starlark-stacks")
+	root, err := filepath.Abs("testdata/starlark-cross-tool")
 	require.NoError(t, err)
 	t.Chdir(root)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
@@ -366,5 +366,98 @@ component.new("app",stack=s,kind="custom",component="physical")`)
 		require.Equal(t, "legacy-base", legacy["component"])
 		app := processed["components"].(map[string]any)["custom"].(map[string]any)["app"].(map[string]any)
 		require.Equal(t, "physical", app["metadata"].(map[string]any)["component"])
+	}
+}
+
+func TestStarlarkExportRejectsInvalidParents(t *testing.T) {
+	for _, tc := range []struct{ name, file, source, want string }{
+		{"invalid entry", "broken.atmos.star", "stack.new('bad/name')", "invalid stack name"},
+		{"duplicate key", "app.yaml", "name: prod", "share stack manifest key"},
+		{"broken parent", "parent.yaml", "components: [", "parent.yaml"},
+		{"missing import", "parent.atmos.hcl", `stack "prod" { import = ["absent.yaml"] }`, "absent.yaml"},
+		{"implicit name", "parent.yaml", "vars: {stage: prod}\ncomponents: {terraform: {web: {}}}", "requires explicit parent names"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			t.Setenv("ATMOS_BASE_PATH", root)
+			t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
+			writeIncidentFile(t, root, "atmos.yaml", `base_path: .
+stacks:
+  base_path: stacks
+  included_paths: ["**/*"]
+  name_template: "{{.vars.stage}}"
+components:
+  terraform:
+    base_path: components/terraform
+`)
+			writeIncidentFile(t, root, "stacks/app.atmos.star", `stack.new("prod")`)
+			writeIncidentFile(t, root, "stacks/"+tc.file, tc.source)
+			config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+			require.NoError(t, err)
+			data, err := ExportStack(t.Context(), &config, "prod", "yaml")
+			require.ErrorContains(t, err, tc.want)
+			require.Empty(t, data)
+		})
+	}
+}
+
+func TestStarlarkSourceExportReload(t *testing.T) {
+	const catalog = `def app(name):
+    s = stack.new(name)
+    uri = "git::file:///unavailable//site"
+    opts = {"workdir": {"enabled": True}}
+    net = component.new("network", stack=s, source={"uri": uri, "version": "v1"}, provision=opts)
+    component.new("web", stack=s, source=uri + "?ref=v1", provision=opts, vars={"id": net.output("id")})
+`
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			t.Setenv("ATMOS_BASE_PATH", dir)
+			t.Setenv("ATMOS_CLI_CONFIG_PATH", dir)
+			writeIncidentFile(t, dir, "atmos.yaml", `base_path: .
+stacks:
+  base_path: stacks
+  included_paths: ["deploy/**/*"]
+components:
+  terraform:
+    base_path: components/terraform
+`)
+			writeIncidentFile(t, dir, "stacks/catalog/apps.star", catalog)
+			writeIncidentFile(t, dir, "stacks/deploy/dev.atmos.star", "apps = module.load(\"../catalog/apps.star\")\napps.app(\"dev\")")
+			if shared {
+				writeIncidentFile(t, dir, "stacks/deploy/extra.atmos.star", "s = stack.new('dev')\ncomponent.new('other',stack=s)")
+			}
+			config, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+			require.NoError(t, err)
+			check := func(t *testing.T, config *schema.AtmosConfiguration) {
+				t.Helper()
+				for name, spec := range map[string]map[string]any{
+					"network": {"uri": "git::file:///unavailable//site", "version": "v1"},
+					"web":     {"uri": "git::file:///unavailable//site?ref=v1"},
+				} {
+					result, err := ExecuteDescribeComponentWithContext(DescribeComponentContextParams{AtmosConfig: config, Component: name, Stack: "dev"})
+					require.NoError(t, err)
+					require.Equal(t, spec, result.ComponentSection["source"])
+					require.Equal(t, map[string]any{"workdir": map[string]any{"enabled": true}}, result.ComponentSection["provision"])
+					if name == "web" {
+						require.Contains(t, fmt.Sprint(result.ComponentSection["vars"]), "network dev .id")
+						require.Equal(t, map[string]any{"components": []any{map[string]any{"name": "network"}}}, result.ComponentSection["dependencies"])
+					}
+				}
+			}
+			check(t, &config)
+			for format, file := range map[string]string{"yaml": "export.yaml", "hcl": "export.atmos.hcl"} {
+				data, err := ExportStack(t.Context(), &config, "dev", format)
+				require.NoError(t, err)
+				writeIncidentFile(t, dir, "stacks/"+file, string(data))
+				reloaded := config
+				reloaded.StackConfigFilesAbsolutePaths = []string{filepath.Join(dir, "stacks", file)}
+				check(t, &reloaded)
+			}
+			require.NoDirExists(t, filepath.Join(dir, ".workdir"))
+			require.NoDirExists(t, filepath.Join(dir, "components"))
+		})
 	}
 }

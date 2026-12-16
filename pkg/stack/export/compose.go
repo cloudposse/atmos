@@ -103,13 +103,13 @@ func (state composition) addInstance(path, kind, name string, instance, processe
 func materialize(kind string, instance, processed map[string]any) (map[string]any, error) {
 	for _, key := range slices.Sorted(maps.Keys(instance)) {
 		switch key {
-		case "vars", "settings", cfg.MetadataSectionName, "dependencies", cfg.ComponentSectionName:
+		case "vars", "settings", cfg.MetadataSectionName, "dependencies", cfg.ComponentSectionName, cfg.SourceSectionName, cfg.ProvisionSectionName:
 		default:
 			return nil, fmt.Errorf("%w: unsupported shared component field %s", errUtils.ErrInvalidStackManifest, key)
 		}
 	}
 	value := map[string]any{}
-	for _, key := range []string{"vars", "settings", "dependencies"} {
+	for _, key := range []string{"vars", "settings", "dependencies", cfg.SourceSectionName, cfg.ProvisionSectionName} {
 		section, _ := processed[key].(map[string]any)
 		if len(section) > 0 {
 			value[key] = section
