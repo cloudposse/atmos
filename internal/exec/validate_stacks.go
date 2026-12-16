@@ -108,7 +108,7 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 	for file, raw := range stacksMap {
 		stack, _ := raw.(map[string]any)
 		components, _ := stack[cfg.ComponentsSectionName].(map[string]any)
-		if err := validateComponentKinds(file, components, known); err != nil {
+		if err := componentcfg.ValidateComponentKinds(file, components, known); err != nil {
 			return err
 		}
 	}

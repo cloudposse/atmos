@@ -107,7 +107,7 @@ func AutoProvisionSource(
 	if err != nil {
 		return wrapProvisionError(err, "Failed to determine target directory", component)
 	}
-	if err := validateTargetOwner(target, stack); err != nil {
+	if err := validateProvisionTarget(target, stack, componentType, sourceSpec); err != nil {
 		return err
 	}
 	afterTargetOwnerCheck(target.Dir)
@@ -128,7 +128,7 @@ func AutoProvisionSource(
 	if reused {
 		// beginProvision may have waited for an in-process peer; another process can claim an
 		// explicit target in that window, so confirm ownership before reusing the directory.
-		if err := validateTargetOwner(target, stack); err != nil {
+		if err := validateProvisionTarget(target, stack, componentType, sourceSpec); err != nil {
 			return err
 		}
 		if isWorkdir {
@@ -149,7 +149,7 @@ func AutoProvisionSource(
 	if !needs {
 		// Another instance may have claimed an explicit target after the first owner check, so
 		// confirm ownership again before reporting the target as ready.
-		if err := validateTargetOwner(target, stack); err != nil {
+		if err := validateProvisionTarget(target, stack, componentType, sourceSpec); err != nil {
 			return err
 		}
 		// No provisioning needed - touch LastAccessed and return.

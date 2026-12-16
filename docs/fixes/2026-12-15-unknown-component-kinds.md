@@ -14,7 +14,11 @@ A misspelled kind could disappear from a plan even while a neighboring component
 
 Check the resolved component keys against the canonical and registered kinds before selecting inventory entries. Registration is independent of support for a particular lifecycle operation.
 
+Validate kinds in the component package using the caller’s registration list. Count all validated declarations when deciding whether a stack is empty, including explicitly requested extra kinds.
+
 ## Validation
+
+`TestDescribeStacksExplicitUnregisteredKind` checks rejection by default and explicit inclusion without a built-in sibling.
 
 Regression coverage includes `TestComponentKindUnknownInventory`.
 

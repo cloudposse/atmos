@@ -533,7 +533,7 @@ func executeDescribeStacks(
 		// Check before skipping empty stacks. A stack containing only a typo
 		// has no registered components, but must still produce a diagnostic.
 		declaredComponents, _ := stackMap[cfg.ComponentsSectionName].(map[string]any)
-		if err := validateComponentKinds(stackFileName, declaredComponents, knownKinds); err != nil {
+		if err := component.ValidateComponentKinds(stackFileName, declaredComponents, knownKinds); err != nil {
 			return nil, err
 		}
 

@@ -367,10 +367,14 @@ func ProvisionAndResolveComponentPath(
 		return workdirPath, exists, nil
 	}
 
-	// Re-check existence after provisioning (source-only, no workdir): the
-	// fallback is again a local component dir, so wrap with ErrInvalidComponent.
-	exists, err := componentDirExists(fallbackComponentPath, "re-check component path after provisioning", errUtils.ErrInvalidComponent)
-	return fallbackComponentPath, exists, err
+	// A shared source can have a working_directory override. Use the same
+	// destination as the provisioner, hooks and dry run even if a local copy exists.
+	path, err := resolveSourceTargetPath(atmosConfig, info, componentType)
+	if err != nil {
+		return "", false, err
+	}
+	exists, err := componentDirExists(path, "re-check component path after provisioning", errUtils.ErrInvalidComponent)
+	return path, exists, err
 }
 
 // DryRunDefersMissingPath reports whether an absent component directory is expected for this run.
@@ -417,7 +421,7 @@ func resolveDryRunComponentPath(atmosConfig *schema.AtmosConfiguration, info *sc
 	isWorkdir := provWorkdir.IsWorkdirEnabled(info.ComponentSection) &&
 		(componentType == cfg.TerraformComponentType || sourced)
 	if sourced {
-		fallback, err = dryRunSourceTarget(atmosConfig, info, componentType)
+		fallback, err = resolveSourceTargetPath(atmosConfig, info, componentType)
 	} else if componentType == cfg.TerraformComponentType && isWorkdir {
 		fallback, err = provWorkdir.BuildPath(atmosConfig.BasePath, componentType, info.FinalComponent, info.Stack, info.ComponentSection)
 	}
@@ -454,7 +458,7 @@ func ResolveRetainedWorkdir(atmosConfig *schema.AtmosConfiguration, info *schema
 	return path, err
 }
 
-func dryRunSourceTarget(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, componentType string) (string, error) {
+func resolveSourceTargetPath(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, componentType string) (string, error) {
 	target, err := provSource.ResolveTarget(config, componentType, info.FinalComponent, info.ComponentSection)
 	if err != nil {
 		return "", err

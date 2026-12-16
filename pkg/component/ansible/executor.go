@@ -111,48 +111,9 @@ func ExecutePlaybook(
 		return nil
 	}
 
-	// Check if the component exists as an Ansible component.
-	initialPath, err := constructWorkingDir(&atmosConfig, info)
-	if err != nil {
-		return errors.Join(errUtils.ErrPathResolution, fmt.Errorf("component path: %w", err))
-	}
-
-	// Resolve component path with JIT provisioning support.
-	componentPath, err := resolveComponentPath(&atmosConfig, info, initialPath)
+	componentPath, err := preparePlaybookPath(&atmosConfig, info)
 	if err != nil {
 		return err
-	}
-
-	// Validate component metadata (abstract/locked checks).
-	if err := validateComponentMetadata(info); err != nil {
-		return err
-	}
-
-	// Resolve and install component dependencies.
-	info.ComponentEnvList, err = ensureDependencies(&atmosConfig, info)
-	if err != nil {
-		return err
-	}
-
-	// Check if the component 'settings.validation' section is specified and validate the component.
-	valid, err := e.ValidateComponent(
-		&atmosConfig,
-		info.ComponentFromArg,
-		info.ComponentSection,
-		"",
-		"",
-		nil,
-		0,
-	)
-	if err != nil {
-		return err
-	}
-	if !valid {
-		return fmt.Errorf(
-			"%w: the component '%s' did not pass the validation policies",
-			errUtils.ErrInvalidComponent,
-			info.ComponentFromArg,
-		)
 	}
 
 	// Resolve playbook and inventory configuration.
@@ -422,15 +383,7 @@ func resolveComponentPath(
 	// Local components can be entirely generated. For a source, fetch first so
 	// generation neither masks a missing checkout nor writes into a stale local tree.
 	sourced := source.HasSource(info.ComponentSection)
-	if sourced {
-		// When workdirs are disabled the shared resolver stats the supplied
-		// fallback. It must also honor the source's working_directory override.
-		target, err := source.ResolveTarget(atmosConfig, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
-		if err != nil {
-			return "", err
-		}
-		initialPath = target.Dir
-	} else {
+	if !sourced {
 		if err := maybeAutoGenerateFiles(atmosConfig, info, initialPath); err != nil {
 			return "", err
 		}
@@ -471,6 +424,31 @@ func resolveComponentPath(
 		info.FinalComponent,
 		basePath,
 	)
+}
+
+// preparePlaybookPath checks authorization before generating or provisioning any files.
+func preparePlaybookPath(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (string, error) {
+	defer perf.Track(config, "ansible.preparePlaybookPath")()
+
+	if err := validateComponentMetadata(info); err != nil {
+		return "", err
+	}
+	valid, err := e.ValidateComponent(config, info.ComponentFromArg, info.ComponentSection, "", "", nil, 0)
+	if err != nil {
+		return "", err
+	}
+	if !valid {
+		return "", fmt.Errorf("%w: the component '%s' did not pass the validation policies", errUtils.ErrInvalidComponent, info.ComponentFromArg)
+	}
+	initialPath, err := constructWorkingDir(config, info)
+	if err != nil {
+		return "", errors.Join(errUtils.ErrPathResolution, fmt.Errorf("component path: %w", err))
+	}
+	info.ComponentEnvList, err = ensureDependencies(config, info)
+	if err != nil {
+		return "", err
+	}
+	return resolveComponentPath(config, info, initialPath)
 }
 
 // validateComponentMetadata checks if the component can be provisioned based on metadata.

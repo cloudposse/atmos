@@ -7,6 +7,7 @@ import (
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -166,4 +167,26 @@ func validateTargetOwner(target *Target, stack string) error {
 		return errUtils.Build(errUtils.ErrWorkdirProvision).WithExplanation("Explicit source working directory belongs to another component instance").WithContext("path", target.Dir).WithContext("owner_component", metadata.Component).WithContext("owner_stack", metadata.Stack).Err()
 	}
 	return nil
+}
+
+// validateProvisionTarget checks ownership and protects shared playbooks from a mismatched source.
+// Never replace an unmarked directory or a different pin on the user's behalf.
+func validateProvisionTarget(target *Target, stack, componentType string, spec *schema.VendorComponentSource) error {
+	if err := validateTargetOwner(target, stack); err != nil {
+		return err
+	}
+	if componentType != cfg.AnsibleComponentType || target.IsWorkdir || !isNonEmptyDir(target.Dir) {
+		return nil
+	}
+	data, err := os.ReadFile(provenancePath(target.Dir))
+	var marker Provenance
+	if err == nil && json.Unmarshal(data, &marker) == nil && marker.Source == downloader.RedactSource(spec.Uri) &&
+		marker.Version == spec.Version && !marker.ProvisionedAt.IsZero() {
+		return nil
+	}
+	return errUtils.Build(errUtils.ErrSourceProvision).
+		WithExplanation("Cannot verify the shared Ansible directory against the requested source and version").
+		WithContext("path", target.Dir).
+		WithHint("Enable provision.workdir.enabled or inspect the directory before refreshing it with source pull --force").
+		Err()
 }

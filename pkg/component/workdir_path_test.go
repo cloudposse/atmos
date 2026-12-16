@@ -1011,3 +1011,26 @@ func TestDryRunDefersMissingPath(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedSourceSelectsOverride(t *testing.T) {
+	for _, kind := range []string{cfg.HelmComponentType, cfg.KubernetesComponentType} {
+		for _, section := range []string{"metadata", "settings"} {
+			base := t.TempDir()
+			local, selected := filepath.Join(base, "local"), filepath.Join(base, "selected")
+			for _, dir := range []string{local, selected} {
+				require.NoError(t, os.Mkdir(dir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "file"), []byte(dir), 0o600))
+			}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", FinalComponent: "demo", ComponentSection: map[string]any{
+				"atmos_stack": "dev", "atmos_component": "demo", "source": "./library",
+				section:     map[string]any{"working_directory": selected},
+				"provision": map[string]any{"workdir": map[string]any{"enabled": false}},
+			}}
+			config := &schema.AtmosConfiguration{BasePath: base}
+			path, exists, err := ProvisionAndResolveComponentPath(t.Context(), provisioner.OutputWriters{}, config, info, kind, local)
+			require.NoError(t, err)
+			require.True(t, exists)
+			require.Equal(t, selected, path)
+		}
+	}
+}
