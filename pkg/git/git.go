@@ -133,10 +133,11 @@ type RepoInfo struct {
 }
 
 // GetRepoInfo opens the given local repository, reads its first remote URL,
-// and resolves host/owner/name via ParseRepoURL. Returns an empty RepoInfo
-// (no error) when the repository has no remotes or the remote URL is empty;
-// returns an error when the URL cannot be parsed by either the canonical or
-// the generic fallback parser.
+// and resolves host/owner/name via ParseRepoURL. The local repository fields
+// (LocalRepoPath, LocalWorktree, LocalWorktreePath) are always set. When the
+// repository has no remotes or the remote URL is empty, the remote fields are
+// left empty (no error); returns an error when the URL cannot be parsed by
+// either the canonical or the generic fallback parser.
 func GetRepoInfo(localRepo *git.Repository) (RepoInfo, error) {
 	localRepoConfig, err := GetRepoConfig(localRepo)
 	if err != nil {
@@ -150,6 +151,15 @@ func GetRepoInfo(localRepo *git.Repository) (RepoInfo, error) {
 
 	localRepoPath := localRepoWorktree.Filesystem.Root()
 
+	// The local paths do not depend on a remote. A repository without one (for example a
+	// `--repo-path` target or a fresh local repo) must still report where its working tree is,
+	// otherwise callers that diff the working trees see empty paths and silently find no changes.
+	info := RepoInfo{
+		LocalRepoPath:     localRepoPath,
+		LocalWorktree:     localRepoWorktree,
+		LocalWorktreePath: localRepoPath,
+	}
+
 	// Get the remotes of the local repo
 	keys := []string{}
 	for k := range localRepoConfig.Remotes {
@@ -157,33 +167,29 @@ func GetRepoInfo(localRepo *git.Repository) (RepoInfo, error) {
 	}
 
 	if len(keys) == 0 {
-		return RepoInfo{}, nil
+		return info, nil
 	}
 
 	// Get the URL of the repo
 	remoteUrls := localRepoConfig.Remotes[keys[0]].URLs
 	if len(remoteUrls) == 0 {
-		return RepoInfo{}, nil
+		return info, nil
 	}
 
 	repoUrl := remoteUrls[0]
 	if repoUrl == "" {
-		return RepoInfo{}, nil
+		return info, nil
 	}
 
 	parts, err := ParseRepoURL(repoUrl)
 	if err != nil {
 		return RepoInfo{}, err
 	}
-	return RepoInfo{
-		LocalRepoPath:     localRepoPath,
-		LocalWorktree:     localRepoWorktree,
-		LocalWorktreePath: localRepoWorktree.Filesystem.Root(),
-		RepoUrl:           repoUrl,
-		RepoOwner:         parts.Owner,
-		RepoName:          parts.Name,
-		RepoHost:          parts.Host,
-	}, nil
+	info.RepoUrl = repoUrl
+	info.RepoOwner = parts.Owner
+	info.RepoName = parts.Name
+	info.RepoHost = parts.Host
+	return info, nil
 }
 
 // ParseRepoURL resolves host, owner, and repo name from a remote URL.

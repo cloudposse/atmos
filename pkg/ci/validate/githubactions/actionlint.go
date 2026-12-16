@@ -45,7 +45,7 @@ func (Validator) Validate(_ context.Context, request civalidate.Request) (valida
 		Shellcheck: "",
 		Pyflakes:   "",
 		WorkingDir: request.Root,
-		ConfigFile: request.ConfigFile,
+		ConfigFile: repositoryConfigFile(request),
 	})
 	if err != nil {
 		return validation.Report{}, err
@@ -95,6 +95,43 @@ func (Validator) Validate(_ context.Context, request civalidate.Request) (valida
 	}
 	report.RenderedDiagnostics = strings.TrimSpace(renderedDiagnostics.String())
 	return report, nil
+}
+
+// repositoryConfigFile returns the actionlint configuration file to use: the explicitly requested
+// one, else .github/actionlint.yaml or .github/actionlint.yml under the validated root. The
+// actionlint tool only discovers these files inside a Git checkout, so the file is passed explicitly
+// only when the root is not inside a Git checkout. Inside one, actionlint's per-workflow project
+// discovery is kept, so a workflow from another checkout still uses its own repository configuration.
+func repositoryConfigFile(request civalidate.Request) string {
+	if request.ConfigFile != "" || request.Root == "" || insideGitCheckout(request.Root) {
+		return request.ConfigFile
+	}
+	for _, name := range []string{"actionlint.yaml", "actionlint.yml"} {
+		path := filepath.Join(request.Root, ".github", name)
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path
+		}
+	}
+	return ""
+}
+
+// insideGitCheckout reports whether dir or one of its parents contains a .git entry (a directory
+// or, for worktrees and submodules, a file).
+func insideGitCheckout(dir string) bool {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }
 
 // repositoryPath converts an OS-native path into the slash-separated form used
