@@ -150,6 +150,9 @@ func publicationOptions(params *ProvisionParams, target *Target, sourceSpec *sch
 	if staged {
 		options = append(options, withProvenance(target, params.Stack, sourceSpec, receipt))
 	}
+	if params.ComponentType == cfg.AnsibleComponentType && params.Force && !target.IsWorkdir {
+		options = append(options, func(opts *vendorSourceOptions) { opts.forcedPlaybook = target })
+	}
 	return options, staged
 }
 

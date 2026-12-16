@@ -136,6 +136,10 @@ func runPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfiguration, in
 		return err
 	}
 
+	if err := checkSelectedPlaybook(atmosConfig, info, componentPath, playbookConfig.Playbook); err != nil {
+		return err
+	}
+
 	// Print component variables.
 	log.Debug("Variables for component in stack", "component", info.ComponentFromArg, "stack", info.Stack, "variables", info.ComponentVarsSection)
 
@@ -178,6 +182,17 @@ func runPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfiguration, in
 	}
 
 	return executePlaybookCommandWithRetry(ctx, atmosConfig, info, cmdArgs, componentPath, envVars)
+}
+
+func checkSelectedPlaybook(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, dir, playbook string) error {
+	if info.DryRun || !source.HasSource(info.ComponentSection) {
+		return nil
+	}
+	target, err := source.ResolveTarget(config, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
+	if err != nil {
+		return err
+	}
+	return source.ValidateSharedPlaybook(target, dir, playbook)
 }
 
 func removePlaybookVarfile(path string) {

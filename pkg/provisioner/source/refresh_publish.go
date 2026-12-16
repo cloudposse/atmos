@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ui"
 )
 
 type sourceJournalEntry struct {
@@ -20,19 +21,15 @@ type sourcePublication struct {
 	stage, target, backup string
 	rename                sourceRename
 	journal               []sourceJournalEntry
+	created               []string
+	migrate               bool
 }
 
 func (p *sourcePublication) publish(ctx context.Context, changes []string, incoming map[string]bool) (retErr error) {
-	defer func() {
-		if retErr != nil {
-			if err := p.rollback(); err != nil {
-				// Preserve the last usable backup if restoration itself fails.
-				retErr = errors.Join(retErr, fmt.Errorf("source rollback journal retained at %s: %w", p.backup, err))
-				return
-			}
-		}
-		_ = os.RemoveAll(p.backup)
-	}()
+	defer p.finish(&retErr)
+	if err := p.invalidateReceipt(incoming); err != nil {
+		return err
+	}
 	for _, name := range changes {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -44,9 +41,46 @@ func (p *sourcePublication) publish(ctx context.Context, changes []string, incom
 	return ctx.Err()
 }
 
+func (p *sourcePublication) finish(result *error) {
+	if *result == nil && p.migrate {
+		ui.Warningf("Legacy Ansible checkout refreshed. Recover original files from %s", p.backup)
+		return
+	}
+	if *result != nil {
+		if p.migrate {
+			*result = errors.Join(*result, migrationError(p.target))
+		}
+
+		if err := p.rollback(); err != nil {
+			// Preserve the last usable backup if restoration itself fails.
+			*result = errors.Join(*result, fmt.Errorf("source rollback journal retained at %s: %w", p.backup, err))
+			return
+		}
+	}
+	_ = os.RemoveAll(p.backup)
+}
+
+// Remove the old executable checkout receipt before changing any files.
+// Process loss then leaves an untrusted checkout. The new receipt goes last.
+const sharedReceipt = ".atmos/source.json"
+
+func (p *sourcePublication) invalidateReceipt(incoming map[string]bool) error {
+	if !incoming[sharedReceipt] {
+		return nil
+	}
+	item, err := p.backupFile(sharedReceipt)
+	if err != nil {
+		return err
+	}
+	if item.existed {
+		p.journal = append(p.journal, item)
+	}
+	return nil
+}
+
 func (p *sourcePublication) install(name string, incoming bool) error {
 	dest := filepath.Join(p.target, name)
-	if err := os.MkdirAll(filepath.Dir(dest), TargetDirPermissions); err != nil {
+	if err := p.ensureDirectory(filepath.Dir(dest)); err != nil {
 		return err
 	}
 	item, err := p.backupFile(name)
@@ -67,19 +101,54 @@ func (p *sourcePublication) rollback() error {
 	var result error
 	for i := len(p.journal) - 1; i >= 0; i-- {
 		item := p.journal[i]
-		dest := filepath.Join(p.target, item.name)
-		if item.installed {
-			if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
-				result = errors.Join(result, err)
-			}
+		if item.name == sharedReceipt && item.existed && result != nil {
+			continue
 		}
-		if item.existed {
-			if err := os.Rename(filepath.Join(p.backup, item.name), dest); err != nil {
-				result = errors.Join(result, fmt.Errorf("restore source %s: %w", item.name, err))
-			}
+		result = errors.Join(result, p.restore(item))
+	}
+	return errors.Join(result, p.removeCreated())
+}
+
+func (p *sourcePublication) restore(item sourceJournalEntry) error {
+	dest := filepath.Join(p.target, item.name)
+	if item.installed {
+		if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	if item.existed {
+		if err := os.Rename(filepath.Join(p.backup, item.name), dest); err != nil {
+			return fmt.Errorf("restore source %s: %w", item.name, err)
+		}
+	}
+	return nil
+}
+
+func (p *sourcePublication) removeCreated() error {
+	var result error
+	for i := len(p.created) - 1; i >= 0; i-- {
+		// Remove only empty directories created by this transaction.
+		if err := os.Remove(p.created[i]); err != nil && !os.IsNotExist(err) {
+			result = errors.Join(result, err)
 		}
 	}
 	return result
+}
+
+func (p *sourcePublication) ensureDirectory(dir string) error {
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		return err
+	}
+	if dir != p.target {
+		if err := p.ensureDirectory(filepath.Dir(dir)); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(dir, TargetDirPermissions); err != nil {
+		return err
+	}
+	p.created = append(p.created, dir)
+	return nil
 }
 
 func (p *sourcePublication) backupFile(name string) (sourceJournalEntry, error) {

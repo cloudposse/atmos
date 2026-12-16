@@ -33,6 +33,7 @@ type vendorSourceOptions struct {
 	componentConfig map[string]any
 	artifact        *downloader.ResolvedArtifact
 	metadata        func(string) error
+	forcedPlaybook  *Target
 }
 
 // WithReplaceTarget controls whether VendorSource may replace an existing target directory.

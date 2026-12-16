@@ -24,7 +24,7 @@ func TestPlaybookQueryFingerprint(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(data), "password")
 	require.NotContains(t, string(data), "secret")
-	spec.Uri = "git::https://example.org/repo.git?ref=v1&token=secret"
+	spec.Uri = "git::https://example.org/repo.git?token=rotated&ref=v1"
 	require.NoError(t, validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, spec))
 	spec.Uri = "git::https://example.org/repo.git?ref=v2&token=secret"
 	require.ErrorIs(t, validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, spec), errUtils.ErrSourceProvision)

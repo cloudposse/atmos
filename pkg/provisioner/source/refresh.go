@@ -132,7 +132,8 @@ func stageSourceRefresh(ctx context.Context, config *schema.AtmosConfiguration, 
 			return err
 		}
 	}
-	return publishSource(ctx, stage, target, opts.componentConfig, os.Rename)
+	publication := sourcePublication{stage: stage, target: target, rename: os.Rename}
+	return publication.refresh(ctx, opts.componentConfig, opts.forcedPlaybook)
 }
 
 // generatedBackendFile is the backend configuration Atmos writes into the module root.
@@ -180,11 +181,17 @@ type sourceRename func(string, string) error
 // publishSource updates source files in place. The component directory and runtime files
 // never move. Every touched source file is journaled until publication succeeds.
 func publishSource(ctx context.Context, stage, target string, config map[string]any, rename sourceRename) error {
+	publication := sourcePublication{stage: stage, target: target, rename: rename}
+	return publication.refresh(ctx, config, nil)
+}
+
+func (p *sourcePublication) refresh(ctx context.Context, config map[string]any, forced *Target) error {
+	stage, target := p.stage, p.target
 	next, err := sourceInventory(stage)
 	if err != nil {
 		return err
 	}
-	previous, err := readSourceInventory(target)
+	previous, err := p.previousFiles(forced, next)
 	if err != nil {
 		return err
 	}
@@ -203,15 +210,16 @@ func publishSource(ctx context.Context, stage, target string, config map[string]
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(target, TargetDirPermissions); err != nil {
-		return fmt.Errorf("%w: create source target: %w", errUtils.ErrSourceCopyFailed, err)
-	}
-	backup, err := os.MkdirTemp(filepath.Dir(target), ".atmos-source-rollback-")
+	return p.commit(ctx, changes, incoming)
+}
+
+func (p *sourcePublication) commit(ctx context.Context, changes []string, incoming map[string]bool) error {
+	backup, err := os.MkdirTemp(filepath.Dir(p.target), ".atmos-source-rollback-")
 	if err != nil {
-		return fmt.Errorf("%w: create source rollback directory: %w", errUtils.ErrSourceCopyFailed, err)
+		return fmt.Errorf("%w: create private backup before refresh: %w", errUtils.ErrSourceCopyFailed, err)
 	}
-	publication := sourcePublication{stage: stage, target: target, backup: backup, rename: rename}
-	return publication.publish(ctx, changes, incoming)
+	p.backup = backup
+	return p.publish(ctx, changes, incoming)
 }
 
 // Without a receipt, neither metadata nor a source stamp proves ownership of a

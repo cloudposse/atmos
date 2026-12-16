@@ -463,7 +463,9 @@ func resolveSourceTargetPath(config *schema.AtmosConfiguration, info *schema.Con
 	if err != nil {
 		return "", err
 	}
-	if target.IsWorkdir {
+	metadata, _ := info.ComponentSection["metadata"].(map[string]any)
+	subdir, _ := metadata["source_subdir"].(string)
+	if target.IsWorkdir || subdir == "" {
 		return target.Dir, nil
 	}
 	if info.DryRun {

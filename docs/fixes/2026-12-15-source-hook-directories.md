@@ -18,6 +18,8 @@ Resolve the shared source target after provisioning when workdirs are disabled. 
 
 Apply the configured source subdirectory to shared destinations too. A missing subdirectory is allowed for a dry run and rejected during execution.
 
+A shared checkout already includes the component name. Only an explicit `metadata.source_subdir` selects a deeper path, including in dry runs.
+
 ## Validation
 
 Regression coverage includes `TestComponentPathSelectedSource` and `TestApplyDefaultWorkingDirectory`.

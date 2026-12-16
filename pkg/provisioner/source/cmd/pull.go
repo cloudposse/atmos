@@ -19,9 +19,15 @@ const pullMissingSourceHint = "Add source to the component configuration in your
 
 // PullCommand creates a pull command for the given component type.
 func PullCommand(cfg *Config) *cobra.Command {
+	return PullCommandWithIdentity(cfg, flags.WithIdentityFlag())
+}
+
+// PullCommandWithIdentity lets a parent command reserve its inventory shorthand
+// while retaining the same identity selection and provisioning logic.
+func PullCommandWithIdentity(cfg *Config, identity flags.Option) *cobra.Command {
 	parser := flags.NewStandardParser(
 		flags.WithStackFlag(),
-		flags.WithIdentityFlag(),
+		identity,
 		flags.WithBoolFlag("force", "f", false, "Force re-vendor even if component directory exists"),
 	)
 

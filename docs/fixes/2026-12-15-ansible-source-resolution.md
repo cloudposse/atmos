@@ -16,11 +16,19 @@ Include Ansible in source extraction and merging. Resolve the source destination
 
 Check locked and abstract metadata and validation policies before writing files. Require matching source URI and version in shared Ansible provenance before reuse. Preserve unmarked or mismatched directories and suggest isolated workdirs.
 
-Fingerprint the redacted source and its query so URI pins remain distinct. Reject legacy shared markers without a fingerprint because their original query cannot be verified. Serialize automatic and explicit publication with playbook execution. Stage the checkout and required provenance together before publishing either.
+Compare the redacted address separately and fingerprint only public revision selectors so rotated credentials stay out of the receipt. Reject legacy shared markers without a fingerprint because their original query cannot be verified. Serialize automatic and explicit publication with playbook execution. Stage the checkout and required provenance together before publishing either.
+
+Register the shared pull command under Ansible. For an explicit `atmos ansible source pull demo -s dev --force` on a matching legacy shared checkout, retain the private rollback directory beside the checkout and report its path. Move colliding files there before installing replacements. Preserve unrelated files and exclude them from the new inventory. On failure restore originals and remove only empty directories created by the transaction.
+
+Move the old shared marker out before changing code and install its replacement last. The shared runner checks the selected playbook against the downloaded file inventory so a removed playbook cannot run from leftover local content.
 
 ## Validation
 
-Regression coverage includes `TestComponentKindAnsibleSource` and `TestResolveComponentPathSourcedDryRun`.
+`TestPlaybookReceiptInvalidDuringRefresh` checks the interval after installing code and before publishing receipts. `TestPlaybookRemovedFromPin` verifies that a local playbook absent from the new revision stays on disk and cannot run.
+
+`TestPlaybookLegacyForce` checks recovery of edited bytes and permissions, a repeated pull and local-only content. `TestPlaybookLegacyFailure`, `TestPlaybookLegacyRejectsOtherOrigin` and `TestPlaybookCancelledPublication` exercise backup failure, rollback, mismatched or absent markers and cancellation.
+
+`TestAnsibleSourcePullMounted` checks the CLI route and force flag. Regression coverage includes `TestComponentKindAnsibleSource` and `TestResolveComponentPathSourcedDryRun`.
 
 The offline integration build with #3908 (Go 1.27.1) ran matched YAML and native HCL controls using `atmos ansible playbook demo -s dev --dry-run` and `atmos ansible playbook demo -s dev` with a local Git source pinned to `fdd00bd44b67e407f7287c91ac4b585c3547fd14`.
 

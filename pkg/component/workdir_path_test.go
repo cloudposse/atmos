@@ -1032,6 +1032,15 @@ func TestSharedSourceSelectsOverride(t *testing.T) {
 			require.True(t, exists)
 			require.Equal(t, selected, path)
 
+			info.BaseComponentPath = "demo"
+			require.NoError(t, os.WriteFile(filepath.Join(selected, "demo"), []byte("ordinary file"), 0o600))
+			for _, dry := range []bool{false, true} {
+				info.DryRun = dry
+				root, rootErr := resolveSourceTargetPath(config, info, kind)
+				require.NoError(t, rootErr)
+				require.Equal(t, selected, root)
+			}
+			info.DryRun = false
 			metadata, _ := info.ComponentSection["metadata"].(map[string]any)
 			if metadata == nil {
 				metadata = map[string]any{}

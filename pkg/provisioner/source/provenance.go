@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,13 +175,34 @@ func validateTargetOwner(target *Target, stack string) error {
 	return nil
 }
 
-// SourceFingerprint binds query selectors such as Git refs without writing
-// credentials or query strings to the receipt. RedactSource removes userinfo.
+// SourceFingerprint binds public revision selectors. The source address is
+// compared separately. Never derive a receipt from credentials or signed URLs.
 func SourceFingerprint(uri string) string {
 	defer perf.Track(nil, "source.SourceFingerprint")()
 	_, query, _ := strings.Cut(uri, "?")
-	sum := sha256.Sum256([]byte(downloader.RedactSource(uri) + "\x00" + query))
+	query, _, _ = strings.Cut(query, "#")
+	values, err := url.ParseQuery(query)
+	if err != nil {
+		return ""
+	}
+	pins := url.Values{}
+	for _, key := range []string{"ref", "rev", "version", "versionId", "generation", "checksum", "archive"} {
+		if entries, ok := values[key]; ok {
+			pins[key] = entries
+		}
+	}
+	sum := sha256.Sum256([]byte(pins.Encode()))
 	return hex.EncodeToString(sum[:])
+}
+
+func matchesPlaybookPin(dir string, spec *schema.VendorComponentSource) bool {
+	data, err := os.ReadFile(provenancePath(dir))
+	var marker Provenance
+	if err != nil || json.Unmarshal(data, &marker) != nil || marker.ProvisionedAt.IsZero() {
+		return false
+	}
+	return marker.Source == downloader.RedactSource(spec.Uri) && marker.SourceFingerprint != "" &&
+		marker.SourceFingerprint == SourceFingerprint(spec.Uri) && marker.Version == spec.Version
 }
 
 // validateProvisionTarget checks ownership and protects shared playbooks from a mismatched source.
@@ -192,10 +214,7 @@ func validateProvisionTarget(target *Target, stack, componentType string, spec *
 	if componentType != cfg.AnsibleComponentType || target.IsWorkdir || !isNonEmptyDir(target.Dir) {
 		return nil
 	}
-	data, err := os.ReadFile(provenancePath(target.Dir))
-	var marker Provenance
-	if err == nil && json.Unmarshal(data, &marker) == nil && marker.Source == downloader.RedactSource(spec.Uri) &&
-		marker.SourceFingerprint == SourceFingerprint(spec.Uri) && marker.Version == spec.Version && !marker.ProvisionedAt.IsZero() {
+	if matchesPlaybookPin(target.Dir, spec) {
 		return nil
 	}
 	return errUtils.Build(errUtils.ErrSourceProvision).
