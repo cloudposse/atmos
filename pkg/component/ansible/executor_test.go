@@ -349,7 +349,7 @@ func TestConstructVarfilePath(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result := constructVarfilePath(tc.atmosConfig, tc.info)
+			result := constructVarfilePath(mustWorkingDir(t, tc.atmosConfig, tc.info), tc.info)
 			assert.Equal(t, tc.expectedPath, result)
 		})
 	}
@@ -399,7 +399,7 @@ func TestConstructWorkingDir(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result := constructWorkingDir(tc.atmosConfig, tc.info)
+			result := mustWorkingDir(t, tc.atmosConfig, tc.info)
 			assert.Equal(t, tc.expectedPath, result)
 		})
 	}
@@ -454,8 +454,8 @@ func TestPathConstructionConsistency(t *testing.T) {
 			Component:             "api",
 		}
 
-		workingDir := constructWorkingDir(atmosConfig, info)
-		varfilePath := constructVarfilePath(atmosConfig, info)
+		workingDir := mustWorkingDir(t, atmosConfig, info)
+		varfilePath := constructVarfilePath(mustWorkingDir(t, atmosConfig, info), info)
 
 		// The varfile should be inside the working directory.
 		assert.True(t, len(varfilePath) > len(workingDir))
@@ -603,8 +603,10 @@ func TestConstructWorkingDirEdgeCases(t *testing.T) {
 			FinalComponent:        "webserver",
 		}
 
-		result := constructWorkingDir(atmosConfig, info)
-		assert.Equal(t, "webserver", result)
+		result := mustWorkingDir(t, atmosConfig, info)
+		wd, err := os.Getwd()
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(wd, "webserver"), result)
 	})
 
 	t.Run("handles empty final component", func(t *testing.T) {
@@ -616,7 +618,7 @@ func TestConstructWorkingDirEdgeCases(t *testing.T) {
 			FinalComponent:        "",
 		}
 
-		result := constructWorkingDir(atmosConfig, info)
+		result := mustWorkingDir(t, atmosConfig, info)
 		assert.Equal(t, filepath.Join("/project", "ansible", "services"), result)
 	})
 }
@@ -633,8 +635,10 @@ func TestConstructVarfilePathEdgeCases(t *testing.T) {
 			Component:             "",
 		}
 
-		result := constructVarfilePath(atmosConfig, info)
-		assert.Equal(t, "-.ansible.vars.yaml", result)
+		result := constructVarfilePath(mustWorkingDir(t, atmosConfig, info), info)
+		wd, err := os.Getwd()
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(wd, "-.ansible.vars.yaml"), result)
 	})
 
 	t.Run("handles deeply nested component folder prefix", func(t *testing.T) {
@@ -648,7 +652,7 @@ func TestConstructVarfilePathEdgeCases(t *testing.T) {
 			Component:             "component",
 		}
 
-		result := constructVarfilePath(atmosConfig, info)
+		result := constructVarfilePath(mustWorkingDir(t, atmosConfig, info), info)
 		expectedPath := filepath.Join("/project", "ansible", "level1", "level2", "level3", "component", "env-component.ansible.vars.yaml")
 		assert.Equal(t, expectedPath, result)
 	})
@@ -1305,4 +1309,33 @@ func TestExecutePlaybookCommandWithRetry_NonMatchingError_FailsFast(t *testing.T
 	counterBytes, readErr := os.ReadFile(counterFile)
 	require.NoError(t, readErr)
 	assert.Len(t, counterBytes, 1, "non-matching error must fail fast on the first attempt")
+}
+
+func TestResolveComponentPathSourcedDryRun(t *testing.T) {
+	base := t.TempDir()
+	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
+	local := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
+	require.NoError(t, os.MkdirAll(local, 0o755))
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", FinalComponent: "demo", DryRun: true, ComponentSection: map[string]any{
+		"atmos_stack": "dev", "atmos_component": "demo", "source": map[string]any{"uri": "./library", "version": "pin"},
+		"provision": map[string]any{"workdir": map[string]any{"enabled": true}},
+	}}
+	path, err := resolveComponentPath(config, info, local)
+	require.NoError(t, err)
+	assert.DirExists(t, local)
+	assert.NoDirExists(t, path)
+	assert.Contains(t, path, filepath.Join(".workdir", "ansible"))
+	assert.Equal(t, path, filepath.Dir(constructVarfilePath(path, info)))
+	delete(info.ComponentSection, "provision")
+	delete(info.ComponentSection, "_workdir_path")
+	path, err = resolveComponentPath(config, info, local)
+	require.NoError(t, err)
+	assert.Equal(t, local, path)
+}
+
+func mustWorkingDir(t *testing.T, config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) string {
+	t.Helper()
+	dir, err := constructWorkingDir(config, info)
+	require.NoError(t, err)
+	return dir
 }

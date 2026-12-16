@@ -1,0 +1,27 @@
+# Fix: Honor Ansible sources on first use
+
+**Date:** 2026-12-15
+
+## Summary
+
+Ansible now resolves the configured source and provision options before running the playbook.
+
+## Context
+
+Stack processing discarded both fields. A missing directory failed early, while a stale local directory could supply an unrelated playbook.
+
+## Changes
+
+Include Ansible in source extraction and merging. Resolve the source destination before generating files, pass an absolute variable file in the selected directory and allow an unfetched target during dry runs.
+
+## Validation
+
+Regression coverage includes `TestComponentKindAnsibleSource` and `TestResolveComponentPathSourcedDryRun`.
+
+The offline integration build with #3908 (Go 1.27.1) ran matched YAML and native HCL controls using `atmos ansible playbook demo -s dev --dry-run` and `atmos ansible playbook demo -s dev` with a local Git source pinned to `fdd00bd44b67e407f7287c91ac4b585c3547fd14`.
+
+Ansible Core 2.22.1 ran the pinned localhost playbook twice and printed the supplied application name, version and port. A stale local playbook remained unchanged. Dry runs created no checkout. The same playbook ran with an explicit working directory and with workdir provisioning disabled.
+
+## Follow-ups
+
+None.

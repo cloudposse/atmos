@@ -450,6 +450,8 @@ func getResolvedAbsPath(atmosConfig *schema.AtmosConfiguration, componentType st
 		return atmosConfig.HelmfileDirAbsolutePath
 	case "packer":
 		return atmosConfig.PackerDirAbsolutePath
+	case "ansible":
+		return atmosConfig.AnsibleDirAbsolutePath
 	case "kubernetes":
 		return atmosConfig.KubernetesDirAbsolutePath
 	case "helm":
@@ -497,6 +499,8 @@ func getComponentBasePath(atmosConfig *schema.AtmosConfiguration, componentType 
 		return atmosConfig.Components.Helmfile.BasePath
 	case "packer":
 		return atmosConfig.Components.Packer.BasePath
+	case "ansible":
+		return atmosConfig.Components.Ansible.BasePath
 	case "kubernetes":
 		return atmosConfig.Components.Kubernetes.BasePath
 	case "aws/cloudformation":

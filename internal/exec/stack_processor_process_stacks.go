@@ -161,6 +161,8 @@ func ProcessStackConfig(
 	ansibleCommand := ""
 	ansibleAuth := map[string]any{}
 	ansibleDependencies := map[string]any{}
+	ansibleSource := map[string]any{}
+	ansibleProvision := map[string]any{}
 
 	kubernetesVars := map[string]any{}
 	kubernetesSettings := map[string]any{}
@@ -747,6 +749,19 @@ func ProcessStackConfig(
 		return nil, nil, err
 	}
 
+	if raw, ok := globalAnsibleSection[cfg.SourceSectionName]; ok {
+		ansibleSource, ok = normalizeComponentSourceSection(raw)
+		if !ok {
+			return nil, nil, fmt.Errorf(errFormatWithFile, errUtils.ErrInvalidComponentSource, stackName)
+		}
+	}
+	if raw, ok := globalAnsibleSection[cfg.ProvisionSectionName]; ok {
+		ansibleProvision, ok = raw.(map[string]any)
+		if !ok {
+			return nil, nil, fmt.Errorf(errFormatWithFile, errUtils.ErrInvalidComponentProvision, stackName)
+		}
+	}
+
 	// Ansible dependencies section (Scope 2).
 	if i, ok := globalAnsibleSection[cfg.DependenciesSectionName]; ok {
 		ansibleDependencies, ok = i.(map[string]any)
@@ -1272,6 +1287,8 @@ func ProcessStackConfig(
 					GlobalMetadata:           globalMetadataSection,
 					GlobalComponentRetry:     globalRetrySection,
 					GlobalCommand:            ansibleCommand,
+					GlobalSourceSection:      ansibleSource,
+					GlobalProvisionSection:   ansibleProvision,
 					AtmosGlobalAuthMap:       atmosAuthConfig,
 					AtmosConfig:              atmosConfig,
 				}, nil

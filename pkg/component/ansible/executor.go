@@ -19,6 +19,7 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/provisioner"
+	"github.com/cloudposse/atmos/pkg/provisioner/source"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
@@ -111,15 +112,9 @@ func ExecutePlaybook(
 	}
 
 	// Check if the component exists as an Ansible component.
-	initialPath, err := u.GetComponentPath(&atmosConfig, "ansible", info.ComponentFolderPrefix, info.FinalComponent)
+	initialPath, err := constructWorkingDir(&atmosConfig, info)
 	if err != nil {
 		return errors.Join(errUtils.ErrPathResolution, fmt.Errorf("component path: %w", err))
-	}
-
-	// Auto-generate files BEFORE path validation.
-	// This allows generating entire components from stack configuration.
-	if err := maybeAutoGenerateFiles(&atmosConfig, info, initialPath); err != nil {
-		return err
 	}
 
 	// Resolve component path with JIT provisioning support.
@@ -170,7 +165,7 @@ func ExecutePlaybook(
 	log.Debug("Variables for component in stack", "component", info.ComponentFromArg, "stack", info.Stack, "variables", info.ComponentVarsSection)
 
 	// Write variables to a file.
-	varFilePath := constructVarfilePath(&atmosConfig, info)
+	varFilePath := constructVarfilePath(componentPath, info)
 
 	log.Debug("Writing the variables to file", "file", varFilePath)
 
@@ -204,7 +199,7 @@ func ExecutePlaybook(
 		"ansible component", info.BaseComponentPath,
 		"ansible playbook", playbookConfig.Playbook,
 		"ansible inventory", playbookConfig.Inventory,
-		"working directory", constructWorkingDir(&atmosConfig, info),
+		"working directory", componentPath,
 		"inheritance", inheritance,
 		"arguments and flags", info.AdditionalArgsAndFlags,
 	)
@@ -352,26 +347,14 @@ func constructVarfileName(info *schema.ConfigAndStacksInfo) string {
 }
 
 // constructVarfilePath constructs the full path to the variable file.
-func constructVarfilePath(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) string {
-	defer perf.Track(atmosConfig, "ansible.constructVarfilePath")()
-
-	return filepath.Join(
-		atmosConfig.AnsibleDirAbsolutePath,
-		info.ComponentFolderPrefix,
-		info.FinalComponent,
-		constructVarfileName(info),
-	)
+func constructVarfilePath(componentPath string, info *schema.ConfigAndStacksInfo) string {
+	defer perf.Track(nil, "ansible.constructVarfilePath")()
+	return filepath.Join(componentPath, constructVarfileName(info))
 }
 
-// constructWorkingDir constructs the working directory for an Ansible component.
-func constructWorkingDir(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) string {
-	defer perf.Track(atmosConfig, "ansible.constructWorkingDir")()
-
-	return filepath.Join(
-		atmosConfig.AnsibleDirAbsolutePath,
-		info.ComponentFolderPrefix,
-		info.FinalComponent,
-	)
+// constructWorkingDir resolves the local component before source provisioning.
+func constructWorkingDir(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (string, error) {
+	return u.GetComponentPath(config, cfg.AnsibleComponentType, info.ComponentFolderPrefix, info.FinalComponent)
 }
 
 // getGenerateSectionFromComponent extracts the generate section from a component configuration.
@@ -436,6 +419,22 @@ func resolveComponentPath(
 ) (string, error) {
 	defer perf.Track(atmosConfig, "ansible.resolveComponentPath")()
 
+	// Local components can be entirely generated. For a source, fetch first so
+	// generation neither masks a missing checkout nor writes into a stale local tree.
+	sourced := source.HasSource(info.ComponentSection)
+	if sourced {
+		// When workdirs are disabled the shared resolver stats the supplied
+		// fallback. It must also honor the source's working_directory override.
+		target, err := source.ResolveTarget(atmosConfig, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
+		if err != nil {
+			return "", err
+		}
+		initialPath = target.Dir
+	} else {
+		if err := maybeAutoGenerateFiles(atmosConfig, info, initialPath); err != nil {
+			return "", err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	componentPath, componentPathExists, err := component.ProvisionAndResolveComponentPath(
@@ -444,8 +443,14 @@ func resolveComponentPath(
 	if err != nil {
 		return "", err
 	}
-	if componentPathExists {
-		return componentPath, nil
+	if componentPathExists || component.DryRunDefersMissingPath(info) {
+		if sourced {
+			if err := maybeAutoGenerateFiles(atmosConfig, info, componentPath); err != nil {
+				return "", err
+			}
+		}
+		// The runner resolves --extra-vars from inside the component directory.
+		return filepath.Abs(componentPath)
 	}
 
 	// If still doesn't exist, return the error.
