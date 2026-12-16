@@ -147,7 +147,9 @@ func publicationOptions(params *ProvisionParams, target *Target, sourceSpec *sch
 		options = append(options, WithRuntimePreservation(params.ComponentConfig))
 	}
 	staged := params.ComponentType == cfg.TerraformComponentType || params.ComponentType == cfg.AnsibleComponentType
-	if staged {
+	if params.ComponentType == cfg.AnsibleComponentType && target.IsWorkdir {
+		options = append(options, withPlaybookWorkdir(target, params.Stack, sourceSpec, receipt))
+	} else if staged {
 		options = append(options, withProvenance(target, params.Stack, sourceSpec, receipt))
 	}
 	if params.ComponentType == cfg.AnsibleComponentType && params.Force && !target.IsWorkdir {

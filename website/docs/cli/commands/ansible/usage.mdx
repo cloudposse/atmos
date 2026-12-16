@@ -208,6 +208,20 @@ If migration stops before the new marker is installed, keep the recovery copies 
 2. Pull into the clean destination with `atmos ansible source pull demo -s dev`.
 3. Compare the fresh checkout with both saved copies. Deliberately restore only the local edits you trust before running the playbook.
 
+Shared checkouts must match the requested revision, `included_paths` and `excluded_paths`.
+If an older marker cannot verify those filters, inspect the checkout before running `atmos ansible source pull demo -s dev --force`.
+Use separate workdirs for callers that need different file selections.
+In both shared and isolated directories, the entry playbook must appear in the selected source inventory.
+
+### Recover an interrupted explicit workdir
+
+An explicit working directory can require proof of which component and stack own it.
+If a refresh stops while the ownership metadata is absent, even a forced pull can refuse the directory.
+Stop any users of the workdir and set aside the complete directory and its sibling backup.
+Keep the configured path unchanged and pull into the now-empty location with the original component and stack.
+Compare the fresh checkout with both saved copies before restoring trusted local edits.
+Do not copy old metadata into the new workdir or delete the recovery copies.
+
 ## Subcommands
 
 <DocCardList />

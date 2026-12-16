@@ -137,8 +137,8 @@ func TestPlaybookRemovedFromPin(t *testing.T) {
 	p := sourcePublication{stage: stage, target: target.Dir, rename: os.Rename}
 	require.NoError(t, p.refresh(t.Context(), nil, target))
 	requirePlaybookBytes(t, target.Dir, "site.yml", "edited\x00\r\n")
-	require.ErrorContains(t, ValidateSharedPlaybook(target, target.Dir, "site.yml"), "absent")
-	require.NoError(t, ValidateSharedPlaybook(target, target.Dir, "other.yml"))
+	require.ErrorContains(t, ValidateSourcePlaybook(target, target.Dir, "site.yml"), "absent")
+	require.NoError(t, ValidateSourcePlaybook(target, target.Dir, "other.yml"))
 }
 
 func TestPlaybookWorkdirReceiptInvalidDuringRefresh(t *testing.T) {
@@ -170,6 +170,7 @@ func TestPlaybookPublicationErrors(t *testing.T) {
 	p := sourcePublication{target: filepath.Join(target, "file")}
 	_, err := p.previousFiles(&Target{}, sourceFiles{})
 	require.ErrorIs(t, err, errUtils.ErrSourceCopyFailed)
+	require.ErrorIs(t, p.ensureDirectory(p.target), errUtils.ErrSourceCopyFailed)
 	require.ErrorIs(t, p.ensureDirectory(filepath.Join(p.target, "child")), errUtils.ErrSourceCopyFailed)
 	p.created = []string{target}
 	require.ErrorIs(t, p.removeCreated(), errUtils.ErrSourceCopyFailed)

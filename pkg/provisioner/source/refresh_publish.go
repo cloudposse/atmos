@@ -102,16 +102,54 @@ func (p *sourcePublication) install(name string, incoming bool) error {
 	return nil
 }
 
+// Remove the new proof before touching the content it describes. If removal
+// fails, leave both the installed tree and recovery journal intact.
+func (p *sourcePublication) invalidateInstalledReceipts() error {
+	for i := len(p.journal) - 1; i >= 0; i-- {
+		item := &p.journal[i]
+		if !item.installed || !isPublicationReceipt(item.name) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(p.target, item.name)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("%w: invalidate installed receipt %s: %w", errUtils.ErrSourceCopyFailed, item.name, err)
+		}
+		item.installed = false
+	}
+	return nil
+}
+
+func isPublicationReceipt(name string) bool {
+	return name == sharedReceipt || name == workdirReceipt || name == sourceFilesManifest
+}
+
 func (p *sourcePublication) rollback() error {
+	if err := p.invalidateInstalledReceipts(); err != nil {
+		return err
+	}
 	var result error
 	for i := len(p.journal) - 1; i >= 0; i-- {
 		item := p.journal[i]
-		if (item.name == sharedReceipt || item.name == workdirReceipt) && item.existed && result != nil {
+		if isPublicationReceipt(item.name) {
 			continue
 		}
 		result = errors.Join(result, p.restore(item))
 	}
+	if result == nil {
+		result = p.restoreReceipts()
+	}
 	return errors.Join(result, p.removeCreated())
+}
+
+func (p *sourcePublication) restoreReceipts() error {
+	for i := len(p.journal) - 1; i >= 0; i-- {
+		item := p.journal[i]
+		if isPublicationReceipt(item.name) && item.existed {
+			if err := p.restore(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (p *sourcePublication) restore(item sourceJournalEntry) error {
@@ -141,7 +179,10 @@ func (p *sourcePublication) removeCreated() error {
 }
 
 func (p *sourcePublication) ensureDirectory(dir string) error {
-	if _, err := os.Lstat(dir); err == nil {
+	if info, err := os.Stat(dir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("%w: destination is not a directory: %s", errUtils.ErrSourceCopyFailed, dir)
+		}
 		return nil
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("%w: inspect destination: %w", errUtils.ErrSourceCopyFailed, err)

@@ -152,12 +152,22 @@ func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *T
 		}
 	}()
 
-	needs, reason := needsProvisioning(targetDir, sourceSpec, isWorkdir)
+	needs, reason := needsTargetProvisioning(target, componentType, sourceSpec)
 	if !needs {
 		return reuseProvisionedSource(ctx, params, target, sourceSpec, writers)
 	}
 	logProvisionMessage(ctx, writers, ui.New(writers.Stderr), reason)
 	return publishProvisionedSource(ctx, params, target, sourceSpec, writers)
+}
+
+func needsTargetProvisioning(target *Target, kind string, spec *schema.VendorComponentSource) (bool, string) {
+	if target.IsWorkdir && kind == cfg.AnsibleComponentType {
+		previous, _ := workdir.ReadMetadata(target.Dir)
+		if previous != nil && previous.SourceSelection == "" {
+			return true, "Refreshing Ansible workdir created without a file selection"
+		}
+	}
+	return needsProvisioning(target.Dir, spec, target.IsWorkdir)
 }
 
 func reuseProvisionedSource(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) error {
@@ -501,6 +511,18 @@ func checkMetadataChanges(metadata *workdir.WorkdirMetadata, sourceSpec *schema.
 		return true, fmt.Sprintf("Source version changed (%s → %s)", oldVer, newVer)
 	}
 
+	if metadata.SourceSelection != "" {
+		selection := sourceSelection(sourceSpec)
+		if selection == "" || selection != metadata.SourceSelection || downloader.RedactSource(sourceSpec.Uri) != metadata.Source {
+			return true, "Ansible source selection changed or cannot be verified"
+		}
+		return false, ""
+	}
+
+	return checkLegacySourceURI(metadata, sourceSpec)
+}
+
+func checkLegacySourceURI(metadata *workdir.WorkdirMetadata, sourceSpec *schema.VendorComponentSource) (bool, string) {
 	// SourceURI is a redacted provenance label; query strings may select a
 	// different artifact. Compare the original cache source when it is available.
 	previous := metadata.Source
@@ -622,6 +644,11 @@ func isLocalSource(uri string) bool {
 
 // writeWorkdirMetadata writes workdir metadata based on source type (local or remote).
 func writeWorkdirMetadata(workdirPath, component, stack string, sourceSpec *schema.VendorComponentSource, receipts ...*downloader.ResolvedArtifact) error {
+	metadata := buildWorkdirMetadata(workdirPath, component, stack, sourceSpec, receipts...)
+	return workdir.WriteMetadata(workdirPath, metadata)
+}
+
+func buildWorkdirMetadata(workdirPath, component, stack string, sourceSpec *schema.VendorComponentSource, receipts ...*downloader.ResolvedArtifact) *workdir.WorkdirMetadata {
 	now := time.Now()
 
 	// Read existing metadata to preserve CreatedAt if it exists.
@@ -667,7 +694,7 @@ func writeWorkdirMetadata(workdirPath, component, stack string, sourceSpec *sche
 		}
 	}
 
-	return workdir.WriteMetadata(workdirPath, metadata)
+	return metadata
 }
 
 // extractComponentName extracts the component name from config.

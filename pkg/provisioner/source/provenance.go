@@ -124,7 +124,7 @@ func recordProvenance(target *Target, stack string, spec *schema.VendorComponent
 		Component:         target.Component,
 		Stack:             stack,
 		Source:            downloader.RedactSource(spec.Uri),
-		SourceFingerprint: SourceFingerprint(spec.Uri),
+		SourceFingerprint: sourceSelection(spec),
 		Version:           spec.Version,
 		ProvisionedAt:     time.Now().UTC(),
 	}
@@ -179,7 +179,13 @@ func validateTargetOwner(target *Target, stack string) error {
 // compared separately. Never derive a receipt from credentials or signed URLs.
 func SourceFingerprint(uri string) string {
 	defer perf.Track(nil, "source.SourceFingerprint")()
-	_, query, _ := strings.Cut(uri, "?")
+	return sourceSelection(&schema.VendorComponentSource{Uri: uri})
+}
+
+// A versioned selection distinguishes receipts that predate file filtering.
+// Preserve rule order because the vendor is responsible for pattern semantics.
+func sourceSelection(spec *schema.VendorComponentSource) string {
+	_, query, _ := strings.Cut(spec.Uri, "?")
 	query, _, _ = strings.Cut(query, "#")
 	values, err := url.ParseQuery(query)
 	if err != nil {
@@ -198,9 +204,11 @@ func SourceFingerprint(uri string) string {
 			}
 		}
 	}
-	// codeql[go/weak-sensitive-data-hashing] -- only public revision selectors enter this cache identity. The reported inputs are a home directory and provider names.
+	pins["included_paths"] = spec.IncludedPaths
+	pins["excluded_paths"] = spec.ExcludedPaths
+	// codeql[go/weak-sensitive-data-hashing] -- public revision selectors and file filters enter this cache identity. The reported inputs are a home directory and provider names.
 	sum := sha256.Sum256([]byte(pins.Encode()))
-	return hex.EncodeToString(sum[:])
+	return "v2:" + hex.EncodeToString(sum[:])
 }
 
 func credentialQueryKey(key string) bool {
@@ -219,7 +227,7 @@ func matchesPlaybookPin(dir string, spec *schema.VendorComponentSource) bool {
 		return false
 	}
 	return marker.Source == downloader.RedactSource(spec.Uri) && marker.SourceFingerprint != "" &&
-		marker.SourceFingerprint == SourceFingerprint(spec.Uri) && marker.Version == spec.Version
+		marker.SourceFingerprint == sourceSelection(spec) && marker.Version == spec.Version
 }
 
 // validateProvisionTarget checks ownership and protects shared playbooks from a mismatched source.
@@ -235,8 +243,30 @@ func validateProvisionTarget(target *Target, stack, componentType string, spec *
 		return nil
 	}
 	return errUtils.Build(errUtils.ErrSourceProvision).
-		WithExplanation("Cannot verify the shared Ansible directory against the requested source and version").
+		WithExplanation("Cannot verify the shared Ansible directory against the requested source, version and file filters").
 		WithContext("path", target.Dir).
 		WithHint("Enable provision.workdir.enabled or inspect the directory before refreshing it with source pull --force").
 		Err()
+}
+
+// Build Ansible metadata from the previous timestamps without copying a
+// legacy credential-bearing compatibility field into staging.
+func withPlaybookWorkdir(target *Target, stack string, spec *schema.VendorComponentSource, receipt *downloader.ResolvedArtifact) VendorSourceOption {
+	return func(opts *vendorSourceOptions) {
+		opts.metadata = func(stage string) error {
+			if err := validateTargetOwner(target, stack); err != nil {
+				return err
+			}
+			metadata := buildWorkdirMetadata(target.Dir, target.Instance, stack, spec, receipt)
+			metadata.Source = downloader.RedactSource(spec.Uri)
+			metadata.SourceURI = downloader.RedactSource(metadata.SourceURI)
+			metadata.SourceResolved = downloader.RedactSource(metadata.SourceResolved)
+			metadata.SourceSelection = sourceSelection(spec)
+			if metadata.SourceSelection == "" {
+				// Unknown selectors are allowed in isolated workdirs, but cannot be reused.
+				metadata.SourceSelection = "unverifiable"
+			}
+			return workdir.WriteMetadata(stage, metadata)
+		}
+	}
 }

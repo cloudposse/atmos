@@ -17,8 +17,19 @@ func (p *sourcePublication) previousFiles(forced *Target, next sourceFiles) (sou
 	if forced == nil {
 		return readSourceInventory(p.target)
 	}
+	// On Windows, ReadDir on a regular file can look like an empty checkout.
+	info, err := os.Stat(p.target)
+	if os.IsNotExist(err) {
+		return sourceFiles{}, nil
+	}
+	if err != nil {
+		return sourceFiles{}, fmt.Errorf("%w: inspect Ansible destination: %w", errUtils.ErrSourceCopyFailed, err)
+	}
+	if !info.IsDir() {
+		return sourceFiles{}, fmt.Errorf("%w: Ansible destination is not a directory: %s", errUtils.ErrSourceCopyFailed, p.target)
+	}
 	entries, err := os.ReadDir(p.target)
-	if os.IsNotExist(err) || (err == nil && len(entries) == 0) {
+	if err == nil && len(entries) == 0 {
 		return sourceFiles{}, nil
 	}
 	if err != nil {
@@ -98,11 +109,11 @@ func (p *sourcePublication) checkLegacyFiles(next sourceFiles) error {
 	return nil
 }
 
-// ValidateSharedPlaybook prevents a local-only file left by migration from
+// ValidateSourcePlaybook prevents a local-only file left by migration from
 // standing in for a playbook removed from the selected revision.
-func ValidateSharedPlaybook(target *Target, dir, playbook string) error {
-	defer perf.Track(nil, "source.ValidateSharedPlaybook")()
-	if target.IsWorkdir || playbook == "" {
+func ValidateSourcePlaybook(target *Target, dir, playbook string) error {
+	defer perf.Track(nil, "source.ValidateSourcePlaybook")()
+	if playbook == "" {
 		return nil
 	}
 	root, err := filepath.Abs(target.Dir)

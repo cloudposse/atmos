@@ -192,7 +192,7 @@ func checkSelectedPlaybook(config *schema.AtmosConfiguration, info *schema.Confi
 	if err != nil {
 		return err
 	}
-	return source.ValidateSharedPlaybook(target, dir, playbook)
+	return source.ValidateSourcePlaybook(target, dir, playbook)
 }
 
 func removePlaybookVarfile(path string) {

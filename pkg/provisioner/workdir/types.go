@@ -30,6 +30,9 @@ type WorkdirMetadata struct {
 	// SourceURI is the remote source URI (for remote sources).
 	SourceURI string `json:"source_uri,omitempty"`
 
+	// SourceSelection binds redacted Ansible metadata to the requested revision and file filters.
+	SourceSelection string `json:"source_selection,omitempty"`
+
 	// SourceVersion is the remote source version (for remote sources).
 	SourceVersion string `json:"source_version,omitempty"`
 
