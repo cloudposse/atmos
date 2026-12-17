@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -131,7 +132,11 @@ func (m *Manager) Up(ctx context.Context, spec *Spec, stack, name string, env ma
 	}
 	// Join the per-stack shared network so emulators can resolve each other by
 	// component name (e.g. a GitOps controller in k3s reaching the Gitea emulator).
-	m.attachSharedNetwork(ctx, runtime, namedConfig, stack, name)
+	if spec.Container != nil && spec.Container.ManagedNetwork != nil {
+		namedConfig.ManagedNetwork = spec.Container.ManagedNetwork
+	} else {
+		m.attachSharedNetwork(ctx, runtime, namedConfig, stack, name)
+	}
 	if _, err := container.UpWithRuntime(ctx, runtime, namedConfig); err != nil {
 		return Endpoint{}, err
 	}
@@ -221,7 +226,7 @@ func (m *Manager) bootstrapGitIfNeeded(ctx context.Context, runtime container.Ru
 	}
 	baseURL := endpoint.URL("http")
 	if baseURL == "" {
-		return bootstrapInternalGitea(ctx, runtime, info.ID, container.InstanceAddress(stack, cfg.EmulatorComponentType, name), specContainerRunArgs(spec))
+		return fmt.Errorf("%w: %s/emulator/%s has no published HTTP port", errUtils.ErrEmulatorNotRunning, stack, name)
 	}
 	return bootstrapGitea(ctx, runtime, info.ID, baseURL)
 }
@@ -486,7 +491,7 @@ func (m *Manager) endpoint(ctx context.Context, runtime container.Runtime, spec 
 	if err != nil {
 		return Endpoint{}, err
 	}
-	if network := container.CurrentContainerNetwork(ctx, runtime); network != "" {
+	if network := sharedEndpointNetwork(ctx, runtime, spec, info); network != "" {
 		ports, ok := containerPorts(spec)
 		if ok {
 			return Endpoint{
@@ -526,6 +531,19 @@ func (m *Manager) endpoint(ctx context.Context, runtime container.Runtime, spec 
 		Project:    spec.Project,
 		Services:   spec.Services,
 	}, nil
+}
+
+// Explicit networks bypass AttachSharedNetwork, so even a matching network
+// name does not guarantee Atmos installed the stack alias.
+func sharedEndpointNetwork(ctx context.Context, runtime container.Runtime, spec *Spec, info *container.Info) string {
+	if container.HasExplicitNetworkOverride(specContainerRunArgs(spec)) {
+		return ""
+	}
+	network := container.CurrentContainerNetwork(ctx, runtime)
+	if slices.Contains(info.Networks, network) {
+		return network
+	}
+	return ""
 }
 
 func mergeContainerInfo(base, overlay *container.Info) *container.Info {

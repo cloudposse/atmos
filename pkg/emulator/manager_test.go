@@ -83,7 +83,7 @@ func TestManager_Resolve_GitHubJobContainerUsesNetworkAliasEndpoint(t *testing.T
 	runtime := NewMockRuntime(ctrl)
 	gomock.InOrder(
 		runtime.EXPECT().List(gomock.Any(), gomock.Any()).Return([]container.Info{runningEmulatorInfo(54321)}, nil),
-		runtime.EXPECT().Inspect(gomock.Any(), "container-abc").Return(&container.Info{}, nil),
+		runtime.EXPECT().Inspect(gomock.Any(), "container-abc").Return(&container.Info{Networks: []string{"github_network_123"}}, nil),
 		runtime.EXPECT().Inspect(gomock.Any(), gomock.Any()).Return(&container.Info{Networks: []string{"github_network_123"}}, nil),
 	)
 
@@ -133,4 +133,19 @@ func TestManagerNamedConfigRejectsInvalidHost(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrContainerRuntimeOperation)
 	require.ErrorContains(t, err, "ports[0].host")
 	assert.Nil(t, cfg)
+}
+
+func TestManagerExplicitNetworkUsesPublishedPorts(t *testing.T) {
+	t.Setenv("ATMOS_EMULATOR_USE_CURRENT_CONTAINER_NETWORK", "true")
+	defer stubEndpointHostDetection(t, true, "")()
+	for _, port := range []int{0, 54321} {
+		runtime := NewMockRuntime(gomock.NewController(t))
+		runtime.EXPECT().List(gomock.Any(), gomock.Any()).Return([]container.Info{runningEmulatorInfo(port)}, nil)
+		runtime.EXPECT().Inspect(gomock.Any(), "container-abc").Return(&container.Info{Networks: []string{"dedicated"}}, nil)
+		spec := &Spec{Driver: testDriverName, Container: &schema.ContainerRunStep{RunArgs: []string{"--network=dedicated"}}}
+		endpoint, err := newManagerWithRuntime(runtime).endpoint(t.Context(), runtime, spec, "dev", "aws")
+		require.NoError(t, err)
+		assert.NotEqual(t, "dev-aws", endpoint.Host)
+		assert.Equal(t, port, endpoint.Ports[4566])
+	}
 }

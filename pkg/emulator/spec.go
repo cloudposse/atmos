@@ -229,11 +229,12 @@ func (s *Spec) Image() (string, error) {
 
 // ContainerPorts returns the effective container ports to publish: the explicit
 // `container.ports` when set, otherwise the driver's default ports. Host ports
-// are left at 0 (auto-assigned) unless explicitly pinned.
+// are left at 0 (auto-assigned) unless explicitly pinned. An explicit empty
+// list keeps the emulator available only on its container network.
 func (s *Spec) ContainerPorts() ([]schema.ContainerPort, error) {
 	defer perf.Track(nil, "emulator.Spec.ContainerPorts")()
 
-	if s.Container != nil && len(s.Container.Ports) > 0 {
+	if s.Container != nil && s.Container.Ports != nil {
 		return s.Container.Ports, nil
 	}
 	driver, err := ResolveDriver(s.Driver)

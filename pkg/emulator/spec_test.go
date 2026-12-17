@@ -91,3 +91,50 @@ func TestSpec_ContainerPorts_DefaultsFromDriver(t *testing.T) {
 	assert.Equal(t, testDriverPort, ports[0].Container)
 	assert.Zero(t, ports[0].Host, "host port auto-assigned (0) unless pinned")
 }
+
+func TestEmulatorPortPublication(t *testing.T) {
+	const (
+		giteaPort    = 3000
+		loopbackPort = 3002
+	)
+
+	for _, tc := range []struct {
+		name   string
+		config map[string]any
+		count  int
+	}{
+		{"omitted", map[string]any{}, 1},
+		{"null", map[string]any{"ports": nil}, 1},
+		{"empty", map[string]any{"ports": []any{}}, 0},
+		{"explicit", map[string]any{"ports": []any{map[string]any{"host": "127.0.0.1:3002", "container": giteaPort}}}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := FromComponentSection(map[string]any{"driver": testDriverName, "container": tc.config})
+			require.NoError(t, err)
+			cfg, err := newManagerWithRuntime(nil).namedConfig(&spec, "local", "demo", nil, false)
+			require.NoError(t, err)
+			require.Len(t, cfg.Ports, tc.count)
+			if tc.name == "explicit" {
+				assert.Equal(t, "127.0.0.1", cfg.Ports[0].Bind)
+				assert.Equal(t, loopbackPort, cfg.Ports[0].HostPort)
+				assert.Equal(t, giteaPort, cfg.Ports[0].ContainerPort)
+			} else if tc.count > 0 {
+				assert.Equal(t, testDriverPort, cfg.Ports[0].ContainerPort)
+				assert.Zero(t, cfg.Ports[0].HostPort)
+			}
+		})
+	}
+}
+
+func TestManagedNetworkPrivatePorts(t *testing.T) {
+	spec, err := FromComponentSection(map[string]any{"driver": testDriverName, "container": map[string]any{
+		"managed_network": map[string]any{"name": "demo", "subnet": "10.42.0.0/28"},
+		"ports":           []any{},
+	}})
+	require.NoError(t, err)
+	require.NotNil(t, spec.Container.ManagedNetwork)
+	require.Equal(t, "demo", spec.Container.ManagedNetwork.Name)
+	cfg, err := newManagerWithRuntime(nil).namedConfig(&spec, "local", "db", nil, false)
+	require.NoError(t, err)
+	require.Empty(t, cfg.Ports)
+}

@@ -1,6 +1,6 @@
 //go:build windows
 
-package starlark
+package filelock
 
 import (
 	"os"

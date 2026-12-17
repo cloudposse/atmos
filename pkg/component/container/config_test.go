@@ -180,3 +180,13 @@ func TestContainerSpec_Ports(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, ports)
 }
+
+func TestManagedNetworkConfig(t *testing.T) {
+	t.Parallel()
+	spec, err := FromComponentSection(map[string]any{"image": "local/server", "run": map[string]any{
+		"managed_network": map[string]any{"name": "demo", "subnet": "10.42.0.0/28"},
+	}})
+	require.NoError(t, err)
+	require.NotNil(t, spec.Run)
+	require.Equal(t, &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"}, spec.Run.ManagedNetwork)
+}

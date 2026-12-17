@@ -61,6 +61,20 @@ steps:
   <dt>`method`</dt>
   <dd>HTTP method/verb: `GET` (default), `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`.</dd>
 
+  <dt>`s3_read`</dt>
+  <dd>
+    Sign a direct S3 GET or HEAD with AWS Signature Version 4. For example,
+    `s3_read: FLOCI` selects `FLOCI_ENDPOINT` (the exact scheme and host, including
+    any port, without a trailing slash), `FLOCI_REGION`, `FLOCI_ACCESS_KEY_ID`,
+    `FLOCI_SECRET_ACCESS_KEY` and optionally `FLOCI_SESSION_TOKEN`. Use a dedicated
+    uppercase prefix. Atmos rejects `AWS` and never searches profiles or metadata.
+    Set `follow_redirects: false` and `output: none`. Omit custom headers, query
+    parameters, request bodies and response files. The response is available
+    to the calling script, so keep sensitive contents out of printed output.
+  </dd>
+  <dt>`follow_redirects`</dt>
+  <dd>Defaults to `true`. Set `follow_redirects: false` to check the first response and prevent a second request to the redirect target. For example, a readiness check with `expect.status: [200]` then fails on a `302` redirect to a login page. In Starlark, use `steps.http(url = url, follow_redirects = False, expect = {"status": [200]})`.</dd>
+
   <dt>`query`</dt>
   <dd>Query-string parameters as key-value pairs (supports templates).</dd>
 

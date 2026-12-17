@@ -12830,6 +12830,24 @@
           ],
           "description": "Expected digest of the response_file body as \u003calgorithm\u003e:\u003chex\u003e (md5, sha1, sha256, or sha512)."
         },
+        "s3_read": {
+          "type": "string",
+          "description": "Dedicated environment prefix for signed S3 GET and HEAD requests."
+        },
+        "follow_redirects": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Follow HTTP redirects by default. Set false to check the first response."
+        },
         "check": {
           "anyOf": [
             {
@@ -18737,6 +18755,24 @@
             }
           ],
           "description": "Expected digest of the response_file body as \u003calgorithm\u003e:\u003chex\u003e (md5, sha1, sha256, or sha512)."
+        },
+        "s3_read": {
+          "type": "string",
+          "description": "Dedicated environment prefix for signed S3 GET and HEAD requests."
+        },
+        "follow_redirects": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Follow HTTP redirects by default. Set false to check the first response."
         },
         "check": {
           "anyOf": [

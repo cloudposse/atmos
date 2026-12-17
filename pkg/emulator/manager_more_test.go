@@ -126,7 +126,7 @@ func TestManager_Up_GitHubJobContainerAttachesCurrentNetworkAlias(t *testing.T) 
 		runtime.EXPECT().Start(gomock.Any(), "new-id").Return(nil),
 		runtime.EXPECT().List(gomock.Any(), gomock.Any()).
 			Return([]container.Info{runningEmulatorInfo(40001)}, nil),
-		runtime.EXPECT().Inspect(gomock.Any(), "container-abc").Return(&container.Info{}, nil),
+		runtime.EXPECT().Inspect(gomock.Any(), "container-abc").Return(&container.Info{Networks: []string{"github_network_123"}}, nil),
 		runtime.EXPECT().Inspect(gomock.Any(), gomock.Any()).Return(&container.Info{Networks: []string{"github_network_123"}}, nil),
 	)
 

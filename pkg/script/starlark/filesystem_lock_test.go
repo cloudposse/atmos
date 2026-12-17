@@ -327,32 +327,6 @@ func hardLinkedLockFiles(t *testing.T) string {
 	return dir
 }
 
-// TestFSLockOrdersByFileIdentity verifies that the acquisition order depends on which files the
-// paths name, not on their names, so callers reaching the same files through different hard
-// links acquire them in the same order.
-func TestFSLockOrdersByFileIdentity(t *testing.T) {
-	t.Parallel()
-	dir := hardLinkedLockFiles(t)
-	identities := func(names ...string) []lockFileID {
-		paths := make([]string, 0, len(names))
-		for _, name := range names {
-			paths = append(paths, filepath.Join(dir, name))
-		}
-		plan, err := planLockFiles(dir, paths)
-		require.NoError(t, err)
-		ids := make([]lockFileID, 0, len(plan.paths))
-		for _, path := range plan.paths {
-			id, err := lockFileIdentity(path)
-			require.NoError(t, err)
-			ids = append(ids, id)
-		}
-		return ids
-	}
-	first, second := identities("a.lock", "b.lock"), identities("z.lock", "b.lock")
-	require.Len(t, first, 2)
-	assert.Equal(t, first, second, "both callers must acquire the shared files in one order")
-}
-
 // TestFSLockHardLinkedCallersDoNotDeadlock runs two callers that lock the same two files through
 // different hard links. With name-ordered acquisition they take the files in opposite orders and
 // deadlock until the timeout; with identity order every attempt succeeds.
@@ -447,9 +421,9 @@ func TestFSLockRejectsRepresentativeChangedDuringAcquire(t *testing.T) {
 func TestFSLockCreatesLockFilesAndRejectsNonRegular(t *testing.T) {
 	t.Parallel()
 	dir := lockDir(t)
-	plan, err := planLockFiles(dir, []string{filepath.Join(dir, "one.lock"), filepath.Join(dir, "two.lock")})
+	_, err := filelock.Prepare(dir, []string{filepath.Join(dir, "one.lock"), filepath.Join(dir, "two.lock")})
 	require.NoError(t, err)
-	require.Len(t, plan.paths, 2)
+
 	for _, name := range []string{"one.lock", "two.lock"} {
 		assert.FileExists(t, filepath.Join(dir, name))
 	}
@@ -460,17 +434,6 @@ func TestFSLockCreatesLockFilesAndRejectsNonRegular(t *testing.T) {
 	assert.ErrorIs(t, err, filelock.ErrNonRegularLockFile)
 }
 
-func TestFSLockProcessDiagnostic(t *testing.T) {
-	t.Parallel()
-	const record = "p123\ncatmos\nu501\nLerik\nf3\nl"
-	assert.Equal(t, "Lock held by atmos (PID 123, user erik).", describeLockProcess([]byte(record+"W\n")))
-	assert.Equal(t, "File open by atmos (PID 123, user erik).", describeLockProcess([]byte(record+" \n")))
-	assert.Equal(t, "Lock held by atmos (PID 123, UID 501).", describeLockProcess([]byte("p123\ncatmos\nu501\nf3\nlR\n")))
-	for _, invalid := range []string{"", record, record + "W\n" + record + " \n", "p123\ncatmos --secret\nu501\nf3\nlW\n"} {
-		assert.Empty(t, describeLockProcess([]byte(invalid)))
-	}
-}
-
 type lockProgressRecorder struct{ events []string }
 
 func (r *lockProgressRecorder) Start() { r.events = append(r.events, "start") }
@@ -479,7 +442,9 @@ func (r *lockProgressRecorder) Stop()  { r.events = append(r.events, "stop") }
 func TestFSLockInteractiveProgress(t *testing.T) {
 	dir := lockDir(t)
 	path := filepath.Join(dir, "wait.lock")
-	opts := &lockArguments{dir: dir, paths: []string{path}, wait: true}
+	plan, err := filelock.Prepare(dir, []string{path})
+	require.NoError(t, err)
+	opts := &lockArguments{plan: plan, wait: true}
 	progress := &lockProgressRecorder{}
 	release, err := acquireWithProgress(t.Context(), opts, progress)
 	require.NoError(t, err)
@@ -494,7 +459,9 @@ func TestFSLockCancelledProgress(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	progress := &lockProgressRecorder{}
-	_, err := acquireWithProgress(ctx, &lockArguments{dir: dir, paths: []string{path}, wait: true}, progress)
+	plan, err := filelock.Prepare(dir, []string{path})
+	require.NoError(t, err)
+	_, err = acquireWithProgress(ctx, &lockArguments{plan: plan, wait: true}, progress)
 	require.Error(t, err)
 	assert.Equal(t, []string{"start", "stop"}, progress.events)
 }
