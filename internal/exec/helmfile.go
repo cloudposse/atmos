@@ -192,14 +192,7 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 		return err
 	}
 	if !componentPathExists {
-		basePath, _ := u.GetComponentBasePath(&atmosConfig, componentTypeHelmfile)
-		return fmt.Errorf(
-			"%w: '%s' points to the Helmfile component '%s', but it does not exist in '%s'",
-			errUtils.ErrInvalidComponent,
-			info.ComponentFromArg,
-			info.FinalComponent,
-			basePath,
-		)
+		return missingHelmfileComponentError(&atmosConfig, &info)
 	}
 
 	if err := checkHelmfileRestrictions(&info); err != nil {
@@ -230,24 +223,18 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 	log.Debug("Variables for component in stack", "component", info.ComponentFromArg, "stack", info.Stack, "variables", info.ComponentVarsSection)
 
 	// Check if the component 'settings.validation' section is specified and validate the component.
-	valid, err := ValidateComponent(
-		&atmosConfig,
-		info.ComponentFromArg,
-		info.ComponentSection,
-		"",
-		"",
-		nil,
-		0,
-	)
-	if err != nil {
+	if err := checkHelmfileComponentPolicies(&atmosConfig, &info); err != nil {
 		return err
 	}
-	if !valid {
-		return fmt.Errorf(
-			"%w: the component '%s' did not pass the validation policies",
-			errUtils.ErrInvalidComponent,
-			info.ComponentFromArg,
-		)
+
+	// Extract the Atmos-specific `--target` flag (provision delivery) so it is not
+	// forwarded to the helmfile binary, and resolve the selected target
+	// before the varfile is written, so a failed selection leaves no file behind.
+	flagTarget, strippedArgs := helmfile.ExtractTargetFlag(info.AdditionalArgsAndFlags)
+	info.AdditionalArgsAndFlags = strippedArgs
+	selectedTarget, err := selectHelmfileTarget(&atmosConfig, &info, flagTarget)
+	if err != nil {
+		return err
 	}
 
 	// Write variables to a file.
@@ -266,19 +253,6 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 	// Handle `helmfile deploy` custom command.
 	if info.SubCommand == "deploy" {
 		info.SubCommand = "sync"
-	}
-
-	// Extract the Atmos-specific `--target` flag (provision delivery) so it is not
-	// forwarded to the helmfile binary, and resolve the selected target.
-	flagTarget, strippedArgs := helmfile.ExtractTargetFlag(info.AdditionalArgsAndFlags)
-	info.AdditionalArgsAndFlags = strippedArgs
-	var selectedTarget *target.SelectedTarget
-	if flagTarget != "" {
-		provisionSection, _ := info.ComponentSection[cfg.ProvisionSectionName].(map[string]any)
-		selectedTarget, err = target.SelectTarget(provisionSection, flagTarget)
-		if err != nil {
-			return err
-		}
 	}
 
 	stackContext := cfg.GetContextFromVars(info.ComponentVarsSection)
@@ -456,15 +430,12 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 		envVars = append(envVars, v)
 	}
 
-	envVars, err = prepareComponentAuthEnvironment(authManager, info.Identity, envVars)
+	envVars, err = prepareComponentAuthEnvironment(authManager, info.Identity, envVars, atmosConfig.Env)
 	if err != nil {
 		return err
 	}
 
-	log.Debug("Using ENV vars:")
-	for _, v := range envVars {
-		log.Debug(v)
-	}
+	log.Debug("Prepared Helmfile environment", "variable_count", len(envVars))
 
 	// Provision-target delivery: when a non-cluster target is selected (e.g. a git
 	// deployment repository), render the helmfile to manifests with `helmfile
@@ -487,6 +458,7 @@ func ExecuteHelmfile(info schema.ConfigAndStacksInfo) (resultErr error) {
 			componentPath: componentPath,
 			envVars:       envVars,
 			flagTarget:    flagTarget,
+			command:       tenv.Resolve(info.Command),
 		})
 		if info.NodeHooks != nil {
 			if afterErr := info.NodeHooks.After(context.Background(), &info, rendered, deliverErr); afterErr != nil && deliverErr == nil {
@@ -577,6 +549,9 @@ type helmfileTargetDelivery struct {
 	componentPath string
 	envVars       []string
 	flagTarget    string
+	// command is the helmfile binary as resolved against the toolchain environment.
+	// An empty value falls back to the command from the component info.
+	command string
 }
 
 // deliverHelmfileToTarget renders the helmfile to manifests and delivers them to
@@ -594,11 +569,15 @@ func deliverHelmfileToTarget(
 		envProvider = mgr
 	}
 	provisionSection, _ := info.ComponentSection[cfg.ProvisionSectionName].(map[string]any)
+	command := d.command
+	if command == "" {
+		command = info.Command
+	}
 
 	return renderAndDeliver(context.Background(), &helmfile.RenderDeliverInput{
 		AtmosConfig:      atmosConfig,
 		Info:             info,
-		Command:          info.Command,
+		Command:          command,
 		Args:             templateArgs,
 		WorkingDir:       d.componentPath,
 		EnvVars:          d.envVars,

@@ -4,9 +4,11 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/data"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/list/filter"
@@ -1245,4 +1247,66 @@ func TestComponentsProcessTemplatesAndFunctionsFlags(t *testing.T) {
 	if processFunctionsFlag != nil {
 		assert.Equal(t, "true", processFunctionsFlag.DefValue)
 	}
+}
+
+// TestBuildComponentFilters_ExplicitRealWithAbstract verifies that only the implicit default
+// type is widened by --abstract; an explicit --type real keeps abstract components hidden.
+func TestBuildComponentFilters_ExplicitRealWithAbstract(t *testing.T) {
+	implicit, err := buildComponentFilters(&ComponentsOptions{Abstract: true})
+	require.NoError(t, err)
+	assert.Empty(t, implicit, "--abstract alone shows every component")
+
+	explicit, err := buildComponentFilters(&ComponentsOptions{Type: componentTypeReal, Abstract: true})
+	require.NoError(t, err)
+	assert.Len(t, explicit, 1, "explicit --type real stays a real-only filter")
+}
+
+// TestExplicitComponentType verifies the type is reported only when the user supplied it.
+func TestExplicitComponentType(t *testing.T) {
+	t.Run("default is not explicit", func(t *testing.T) {
+		cmd, v := newTypeTestCommand(t)
+		assert.Empty(t, explicitComponentType(cmd, v))
+	})
+
+	t.Run("flag is explicit", func(t *testing.T) {
+		cmd, v := newTypeTestCommand(t)
+		require.NoError(t, cmd.Flags().Set("type", "real"))
+		assert.Equal(t, "real", explicitComponentType(cmd, v))
+	})
+
+	t.Run("environment variable is explicit", func(t *testing.T) {
+		t.Setenv("ATMOS_COMPONENT_TYPE", "real")
+		cmd, v := newTypeTestCommand(t)
+		v.Set("type", "real")
+		assert.Equal(t, "real", explicitComponentType(cmd, v))
+	})
+
+	t.Run("empty environment variable is not explicit", func(t *testing.T) {
+		t.Setenv("ATMOS_COMPONENT_TYPE", "")
+		cmd, v := newTypeTestCommand(t)
+		assert.Empty(t, explicitComponentType(cmd, v), "an empty value falls back to the default, so it must not hide abstract components")
+	})
+
+	t.Run("flag stays explicit with an empty environment variable", func(t *testing.T) {
+		t.Setenv("ATMOS_COMPONENT_TYPE", "")
+		cmd, v := newTypeTestCommand(t)
+		require.NoError(t, cmd.Flags().Set("type", "real"))
+		assert.Equal(t, "real", explicitComponentType(cmd, v))
+	})
+}
+
+func newTypeTestCommand(t *testing.T) (*cobra.Command, *viper.Viper) {
+	t.Helper()
+	cmd := &cobra.Command{Use: "components"}
+	cmd.Flags().String("type", componentTypeReal, "")
+	v := viper.New()
+	require.NoError(t, v.BindPFlag("type", cmd.Flags().Lookup("type")))
+	return cmd, v
+}
+
+// TestListComponentsWithOptions_InvalidQueryIsFatal verifies a malformed --query fails before
+// any components are loaded.
+func TestListComponentsWithOptions_InvalidQueryIsFatal(t *testing.T) {
+	err := listComponentsWithOptions(nil, nil, &ComponentsOptions{Query: "select("})
+	require.ErrorIs(t, err, errUtils.ErrInvalidConfig)
 }

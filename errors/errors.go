@@ -20,6 +20,7 @@ var (
 	ErrParseURL                              = errors.New("failed to parse URL")
 	ErrParseHexColor                         = errors.New("failed to parse hex color")
 	ErrInvalidURL                            = errors.New("invalid URL")
+	ErrUnsupportedURLScheme                  = errors.New("unsupported URL scheme")
 	ErrCreateDownloadClient                  = errors.New("failed to create download client")
 	ErrProcessOCIImage                       = errors.New("failed to process OCI image")
 	ErrCopyPackage                           = errors.New("failed to copy package")
@@ -478,4 +479,16 @@ var (
 	ErrInvalidHelmPluginSpec = errors.New("invalid helm plugin specification")
 	ErrHelmPluginInstall     = errors.New("helm plugin installation failed")
 	ErrHelmBinaryNotFound    = errors.New("helm binary not found")
+
+	// ErrListQueryNotFilter reports a `list components --query` expression that does not
+	// select rows (for example a scalar extraction such as `.component`).
+	ErrListQueryNotFilter = errors.New("the query must select components, not extract values")
+
+	// ErrProvenanceFormatUnsupported reports provenance output requested in a format that
+	// cannot carry the provenance annotations.
+	ErrProvenanceFormatUnsupported = errors.New("provenance output is only available in YAML format")
+
+	// ErrAmbiguousComponentType reports a component name defined under more than one
+	// component type in the same stack when no type was selected.
+	ErrAmbiguousComponentType = errors.New("component is defined under more than one component type")
 )

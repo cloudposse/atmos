@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,6 +20,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/ui"
 )
 
 // yamlDecodeBufferSize is the buffer size used by the YAML/JSON stream decoder.
@@ -124,6 +126,7 @@ func (l manifestLoader) loadPath(path string) ([]*unstructured.Unstructured, err
 	if err != nil {
 		return nil, err
 	}
+	warnKustomizationFiles(files, l.provider)
 
 	objects := make([]*unstructured.Unstructured, 0)
 	for _, file := range files {
@@ -234,8 +237,25 @@ func isManifestFile(path string) bool {
 	}
 }
 
+// kustomizationFileNames are the file names Kustomize recognizes as a Kustomize root.
+var kustomizationFileNames = []string{"kustomization.yaml", "kustomization.yml", "Kustomization"}
+
+// warnKustomizationFiles warns when a walked directory contains a Kustomization file
+// that is loaded as a plain manifest. Without provider kustomize, the file becomes a
+// `Kustomization` object in the rendered output, which a cluster cannot apply.
+func warnKustomizationFiles(files []string, provider string) {
+	if provider == ProviderKustomize {
+		return
+	}
+	for _, file := range files {
+		if slices.Contains(kustomizationFileNames, filepath.Base(file)) {
+			ui.Warningf("%s is loaded as a plain manifest with provider %q; set `provider: kustomize` to render it as a Kustomize root", file, provider)
+		}
+	}
+}
+
 func hasKustomizationFile(path string) bool {
-	for _, name := range []string{"kustomization.yaml", "kustomization.yml", "Kustomization"} {
+	for _, name := range kustomizationFileNames {
 		if _, err := os.Stat(filepath.Join(path, name)); err == nil {
 			return true
 		}

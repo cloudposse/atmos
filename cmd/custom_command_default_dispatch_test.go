@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/policy/admission"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/taskgraph"
 	"github.com/cloudposse/atmos/pkg/taskgraph/adapters"
@@ -70,6 +73,36 @@ func TestEmptyDefaultSubcommandReportsToDependencySink(t *testing.T) {
 	require.True(t, runDefaultSubcommand(parent, &commands[0]))
 	var empty emptyCustomCommandError
 	assert.ErrorAs(t, adapters.DependencyError(parent), &empty, "the failure reaches the dispatcher instead of exiting")
+}
+
+func TestDefaultSubcommandAdmissionDenialReportsToDependencySink(t *testing.T) {
+	stubCustomPrompts(t, true, nil)
+	commands := defaultChildPromptCommands()
+	parent := registerMetadataTestCommands(t, commands, "pr-default")
+	child := findSubcommand(parent, "app")
+	require.NotNil(t, child)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "command.yaml"), []byte(`apiVersion: atmos/v1
+kind: Policy
+metadata: {name: dependency}
+spec:
+  policies:
+    deny-command:
+      on: command
+      action: deny
+      rule: "true"
+`), 0o600))
+	t.Setenv("ATMOS_POLICY_DIR", dir)
+	restore, err := admission.BeginInvocation()
+	require.NoError(t, err)
+	t.Cleanup(restore)
+
+	ran := false
+	child.Run = func(*cobra.Command, []string) { ran = true }
+	parent.SetContext(dependencyContext(t).Context())
+	require.True(t, runDefaultSubcommand(parent, &commands[0]))
+	assert.ErrorIs(t, adapters.DependencyError(parent), errUtils.ErrPolicyDenied)
+	assert.False(t, ran)
 }
 
 func TestDefaultSubcommandWaitsForDirectDispatch(t *testing.T) {

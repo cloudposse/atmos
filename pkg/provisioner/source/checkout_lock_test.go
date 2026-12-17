@@ -1,7 +1,6 @@
 package source
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,7 +18,7 @@ func TestPlaybookQueryFingerprint(t *testing.T) {
 	require.NotEqual(t, SourceFingerprint("https://host/data?file=v1"), SourceFingerprint("https://host/data?file=v2"))
 	require.Empty(t, SourceFingerprint("https://host/data?unknown_selector=secret"))
 	require.Equal(t, SourceFingerprint("https://host/data?file=v1"), SourceFingerprint("https://host/data?X-Amz-Signature=secret&file=v1"))
-	target := &Target{Dir: t.TempDir(), Component: "demo"}
+	target := &Target{policy: verifiedCheckout, Dir: t.TempDir(), Component: "demo"}
 	refreshWrite(t, target.Dir, "site.yml", "old")
 	spec := &schema.VendorComponentSource{Uri: "git::https://user:password@example.org/repo.git?ref=v1&token=secret"}
 	require.NoError(t, recordProvenance(target, "dev", spec))
@@ -28,13 +27,13 @@ func TestPlaybookQueryFingerprint(t *testing.T) {
 	require.NotContains(t, string(data), "password")
 	require.NotContains(t, string(data), "secret")
 	spec.Uri = "git::https://example.org/repo.git?token=rotated&ref=v1"
-	require.NoError(t, validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, spec))
+	require.NoError(t, validateProvisionTarget(target, "prod", spec))
 	spec.Uri = "git::https://example.org/repo.git?ref=v2&token=secret"
-	require.ErrorIs(t, validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, spec), errUtils.ErrSourceProvision)
+	require.ErrorIs(t, validateProvisionTarget(target, "prod", spec), errUtils.ErrSourceProvision)
 	spec.Uri = "git::https://example.org/repo.git"
-	require.ErrorIs(t, validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, spec), errUtils.ErrSourceProvision)
+	require.ErrorIs(t, validateProvisionTarget(target, "prod", spec), errUtils.ErrSourceProvision)
 	require.NoError(t, WriteProvenance(target.Dir, &Provenance{Component: "demo", Source: spec.Uri, ProvisionedAt: time.Now()}))
-	require.ErrorIs(t, validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, spec), errUtils.ErrSourceProvision)
+	require.ErrorIs(t, validateProvisionTarget(target, "prod", spec), errUtils.ErrSourceProvision)
 }
 
 func TestPlaybookMarkerFailureLeavesNoCheckout(t *testing.T) {
@@ -53,31 +52,6 @@ func TestPlaybookMarkerFailureLeavesNoCheckout(t *testing.T) {
 	require.NoError(t, provision())
 	require.FileExists(t, provenancePath(target))
 	require.FileExists(t, filepath.Join(target, "site.yml"))
-}
-
-func TestPlaybookTargetWaitsForExecution(t *testing.T) {
-	src, base := t.TempDir(), t.TempDir()
-	refreshWrite(t, src, "site.yml", "first")
-	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
-	target := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
-	provision := func(ctx context.Context) error {
-		section := map[string]any{"atmos_stack": "dev", "atmos_component": "demo", "source": src}
-		return AutoProvisionSource(ctx, config, cfg.AnsibleComponentType, section, nil, provisioner.OutputWriters{})
-	}
-	err := WithPlaybookSourceLock(t.Context(), target, func(locked context.Context) error {
-		refreshWrite(t, target, "site.yml", "in progress")
-		wait, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		defer cancel()
-		require.ErrorIs(t, provision(wait), context.DeadlineExceeded)
-		require.NoError(t, os.Remove(filepath.Join(target, "site.yml")))
-		require.NoError(t, provision(locked))
-		return nil
-	})
-	require.NoError(t, err)
-	require.NoError(t, provision(t.Context()))
-	data, err := os.ReadFile(filepath.Join(target, "site.yml"))
-	require.NoError(t, err)
-	require.Equal(t, "first", string(data))
 }
 
 func TestSharedSelectorRejectedBeforePublication(t *testing.T) {

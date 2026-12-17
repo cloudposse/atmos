@@ -29,13 +29,13 @@ type VendorSourceOption func(*vendorSourceOptions)
 type vendorSourceOptions struct {
 	replaceTarget   bool
 	baseDir         string
-	preserveRuntime bool
+	policy          publicationPolicy
 	componentConfig map[string]any
 	artifact        *downloader.ResolvedArtifact
 	metadata        func(string) error
-	forcedPlaybook  *Target
-	playbook        *ProvisionParams
-	playbookTarget  *Target
+	checkout        *Target
+	stack           string
+	force           bool
 }
 
 // WithReplaceTarget controls whether VendorSource may replace an existing target directory.
@@ -74,7 +74,7 @@ func VendorSource(
 		option(&vendorOpts)
 	}
 
-	if vendorOpts.preserveRuntime || vendorOpts.metadata != nil {
+	if vendorOpts.policy != directCopy || vendorOpts.metadata != nil {
 		return vendorSourcePreserving(ctx, atmosConfig, sourceSpec, targetDir, vendorOpts)
 	}
 	return vendorSource(ctx, atmosConfig, sourceSpec, targetDir, vendorOpts)

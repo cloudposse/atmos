@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -20,18 +19,18 @@ const workdirRecovery = "Set aside the entire workdir and any backup, pull into 
 
 // Ansible checks ownership for generated paths too. A missing receipt can
 // indicate an interrupted refresh whose newly installed files are untracked.
-func checkPlaybookWorkdir(params *ProvisionParams, target *Target, spec *schema.VendorComponentSource) (bool, error) {
-	if params.ComponentType != cfg.AnsibleComponentType || !target.IsWorkdir {
+func checkCheckoutWorkdir(target *Target, stack string, spec *schema.VendorComponentSource, force bool) (bool, error) {
+	if !target.IsWorkdir {
 		return false, nil
 	}
-	owner, err := playbookWorkdirOwner(target, params.Stack)
+	owner, err := checkoutWorkdirOwner(target, stack)
 	if err != nil || owner == nil {
 		return false, err
 	}
-	return checkPlaybookInventory(target.Dir, owner, spec, params.Force)
+	return checkCheckoutInventory(target.Dir, owner, spec, force)
 }
 
-func checkPlaybookInventory(dir string, owner *workdir.WorkdirMetadata, spec *schema.VendorComponentSource, force bool) (bool, error) {
+func checkCheckoutInventory(dir string, owner *workdir.WorkdirMetadata, spec *schema.VendorComponentSource, force bool) (bool, error) {
 	inventory, err := os.Lstat(filepath.Join(dir, sourceFilesManifest))
 	if err == nil && inventory.Mode().IsRegular() {
 		_, err = readSourceInventory(dir)
@@ -40,7 +39,7 @@ func checkPlaybookInventory(dir string, owner *workdir.WorkdirMetadata, spec *sc
 		}
 		return false, nil
 	}
-	if !os.IsNotExist(err) || !samePlaybookOrigin(owner, spec) {
+	if !os.IsNotExist(err) || !sameCheckoutOrigin(owner, spec) {
 		return false, migrationError(dir)
 	}
 	if !force {
@@ -49,7 +48,7 @@ func checkPlaybookInventory(dir string, owner *workdir.WorkdirMetadata, spec *sc
 	return true, nil
 }
 
-func playbookWorkdirOwner(target *Target, stack string) (*workdir.WorkdirMetadata, error) {
+func checkoutWorkdirOwner(target *Target, stack string) (*workdir.WorkdirMetadata, error) {
 	info, err := os.Lstat(target.Dir)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -64,12 +63,12 @@ func playbookWorkdirOwner(target *Target, stack string) (*workdir.WorkdirMetadat
 	if len(entries) == 0 {
 		return nil, nil
 	}
-	return readPlaybookOwner(target, stack)
+	return readCheckoutOwner(target, stack)
 }
 
 // Ownership checks must not create a lock sidecar in an unverified tree.
 // The writer publishes metadata by atomic rename under the source lock.
-func readPlaybookOwner(target *Target, stack string) (*workdir.WorkdirMetadata, error) {
+func readCheckoutOwner(target *Target, stack string) (*workdir.WorkdirMetadata, error) {
 	if err := checkOwnerPaths(target.Dir); err != nil {
 		return nil, err
 	}
@@ -84,7 +83,7 @@ func readPlaybookOwner(target *Target, stack string) (*workdir.WorkdirMetadata, 
 	return &owner, nil
 }
 
-func samePlaybookOrigin(owner *workdir.WorkdirMetadata, spec *schema.VendorComponentSource) bool {
+func sameCheckoutOrigin(owner *workdir.WorkdirMetadata, spec *schema.VendorComponentSource) bool {
 	origin := downloader.RedactSource(spec.Uri)
 	if origin == "" || sourceSelection(spec) == "" {
 		return false
@@ -98,7 +97,7 @@ func samePlaybookOrigin(owner *workdir.WorkdirMetadata, spec *schema.VendorCompo
 }
 
 // No downloaded file may assert ownership of either checkout layout.
-func rejectPlaybookReceipts(stage string) error {
+func rejectCheckoutReceipts(stage string) error {
 	for _, name := range []string{sharedReceipt, workdirReceipt, sourceFilesManifest, workdir.WorkdirMetadataFile, workdirReceipt + ".lock", workdir.WorkdirMetadataFile + ".lock"} {
 		if err := rejectSourceSymlinkAncestors(stage, name); err != nil {
 			return err

@@ -118,11 +118,11 @@ func stageSourceRefresh(ctx context.Context, config *schema.AtmosConfiguration, 
 	}
 	defer os.RemoveAll(stage)
 	stagedOpts := opts
-	stagedOpts.preserveRuntime, stagedOpts.replaceTarget, stagedOpts.metadata = false, true, nil
+	stagedOpts.policy, stagedOpts.replaceTarget, stagedOpts.metadata = directCopy, true, nil
 	if err := vendorSource(ctx, config, spec, stage, stagedOpts); err != nil {
 		return err
 	}
-	if opts.preserveRuntime {
+	if opts.policy == terraformRuntime {
 		if err := yieldGeneratedBackend(ctx, config, stage, target, opts.componentConfig); err != nil {
 			return err
 		}
@@ -132,12 +132,16 @@ func stageSourceRefresh(ctx context.Context, config *schema.AtmosConfiguration, 
 
 func publishStagedSource(ctx context.Context, stage, target string, spec *schema.VendorComponentSource, opts *vendorSourceOptions) error {
 	migrate := false
-	if opts.playbook != nil {
-		if err := rejectPlaybookReceipts(stage); err != nil {
+	var forced *Target
+	if opts.policy == verifiedCheckout {
+		if opts.force && !opts.checkout.IsWorkdir {
+			forced = opts.checkout
+		}
+		if err := rejectCheckoutReceipts(stage); err != nil {
 			return err
 		}
 		var err error
-		migrate, err = checkPlaybookWorkdir(opts.playbook, opts.playbookTarget, spec)
+		migrate, err = checkCheckoutWorkdir(opts.checkout, opts.stack, spec, opts.force)
 		if err != nil {
 			return err
 		}
@@ -147,11 +151,11 @@ func publishStagedSource(ctx context.Context, stage, target string, spec *schema
 			return err
 		}
 	}
-	publication := sourcePublication{stage: stage, target: target, playbook: opts.playbook != nil, rename: os.Rename}
+	publication := sourcePublication{stage: stage, target: target, policy: opts.policy, rename: os.Rename}
 	if migrate {
 		return publication.replaceLegacyWorkdir(ctx)
 	}
-	return publication.refresh(ctx, opts.componentConfig, opts.forcedPlaybook)
+	return publication.refresh(ctx, opts.componentConfig, forced)
 }
 
 // generatedBackendFile is the backend configuration Atmos writes into the module root.
@@ -199,7 +203,7 @@ type sourceRename func(string, string) error
 // publishSource updates source files in place. The component directory and runtime files
 // never move. Every touched source file is journaled until publication succeeds.
 func publishSource(ctx context.Context, stage, target string, config map[string]any, rename sourceRename) error {
-	publication := sourcePublication{stage: stage, target: target, rename: rename}
+	publication := sourcePublication{stage: stage, target: target, rename: rename, policy: terraformRuntime}
 	return publication.refresh(ctx, config, nil)
 }
 
@@ -228,10 +232,9 @@ func (p *sourcePublication) refresh(ctx context.Context, config map[string]any, 
 	return p.commit(ctx, changes, incoming)
 }
 
-// A nil runtime policy selects ordinary Ansible files, including authored
-// Terraform fixtures. Only Terraform refresh owns live state and plans.
+// Only Terraform protects runtime paths and probes for live state locks.
 func (p *sourcePublication) runtimeProtection(config map[string]any, next sourceFiles) (map[string]bool, error) {
-	if p.playbook {
+	if p.policy != terraformRuntime {
 		return nil, nil
 	}
 	if err := rejectActiveStateLock(p.target); err != nil {

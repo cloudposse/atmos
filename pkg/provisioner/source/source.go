@@ -78,20 +78,20 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 			WithContext("stack", params.Stack).
 			Err()
 	}
-	return withTargetLock(ctx, params.ComponentType, target, sourceSpec.Uri, func(locked context.Context) error {
+	return withTargetLock(ctx, target, sourceSpec.Uri, func(locked context.Context) error {
 		return provisionTarget(locked, params, target, sourceSpec)
 	})
 }
 
 func validatePullTarget(params *ProvisionParams, target *Target, spec *schema.VendorComponentSource) error {
 	if !params.Force {
-		if err := validateProvisionTarget(target, params.Stack, params.ComponentType, spec); err != nil {
+		if err := validateProvisionTarget(target, params.Stack, spec); err != nil {
 			return err
 		}
 		return validateIsolatedPull(target, params.Stack, spec)
 	}
-	if target.playbookWorkdir {
-		_, err := checkPlaybookWorkdir(params, target, spec)
+	if target.policy == verifiedCheckout && target.IsWorkdir {
+		_, err := checkCheckoutWorkdir(target, params.Stack, spec, params.Force)
 		return err
 	}
 	return validateTargetOwner(target, params.Stack)
@@ -100,10 +100,10 @@ func validatePullTarget(params *ProvisionParams, target *Target, spec *schema.Ve
 // A successful non-force pull must agree with the runner on source identity.
 // Preserve the existing workdir when a different selection needs a refresh.
 func validateIsolatedPull(target *Target, stack string, spec *schema.VendorComponentSource) error {
-	if !target.playbookWorkdir {
+	if target.policy != verifiedCheckout || !target.IsWorkdir {
 		return nil
 	}
-	owner, err := playbookWorkdirOwner(target, stack)
+	owner, err := checkoutWorkdirOwner(target, stack)
 	if err != nil || owner == nil {
 		return err
 	}
@@ -173,24 +173,22 @@ func provisionTarget(ctx context.Context, params *ProvisionParams, target *Targe
 // same receipt and staging policy.
 func publicationOptions(params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, receipt *downloader.ResolvedArtifact) ([]VendorSourceOption, bool) {
 	options := []VendorSourceOption{WithArtifactReceipt(receipt)}
-	if params.ComponentType == cfg.TerraformComponentType {
-		options = append(options, WithRuntimePreservation(params.ComponentConfig))
-	}
-	staged := params.ComponentType == cfg.TerraformComponentType || params.ComponentType == cfg.AnsibleComponentType
-	if params.ComponentType == cfg.AnsibleComponentType && target.IsWorkdir {
-		options = append(options, withPlaybookWorkdir(target, params.Stack, sourceSpec, receipt))
-	} else if staged {
-		options = append(options, withProvenance(target, params.Stack, sourceSpec, receipt))
-	}
-	if params.ComponentType == cfg.AnsibleComponentType {
+	switch target.policy {
+	case terraformRuntime:
+		options = append(options, WithRuntimePreservation(params.ComponentConfig), withProvenance(target, params.Stack, sourceSpec, receipt))
+	case verifiedCheckout:
 		options = append(options, func(opts *vendorSourceOptions) {
-			opts.playbook, opts.playbookTarget = params, target
-			if params.Force && !target.IsWorkdir {
-				opts.forcedPlaybook = target
-			}
+			opts.policy, opts.checkout, opts.stack, opts.force = verifiedCheckout, target, params.Stack, params.Force
 		})
+		if target.IsWorkdir {
+			options = append(options, withCheckoutWorkdir(target, params.Stack, sourceSpec, receipt))
+		} else {
+			options = append(options, withProvenance(target, params.Stack, sourceSpec, receipt))
+		}
+	default:
+		return options, false
 	}
-	return options, staged
+	return options, true
 }
 
 // localSourceFailure reports a failure that no source URI or credential change can fix: copying,

@@ -110,7 +110,7 @@ func AutoProvisionSource(
 		AtmosConfig: atmosConfig, ComponentType: componentType, Component: component,
 		Stack: stack, ComponentConfig: componentConfig, AuthContext: authContext,
 	}
-	return withTargetLock(ctx, componentType, target, sourceSpec.Uri, func(locked context.Context) error {
+	return withTargetLock(ctx, target, sourceSpec.Uri, func(locked context.Context) error {
 		return autoProvisionTarget(locked, params, target, sourceSpec, writers)
 	})
 }
@@ -118,7 +118,7 @@ func AutoProvisionSource(
 func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) (retErr error) {
 	componentType, componentConfig, stack := params.ComponentType, params.ComponentConfig, params.Stack
 	// The Ansible target lock covers the entire wait, publication and receipt check.
-	if err := validateProvisionTarget(target, stack, componentType, sourceSpec); err != nil {
+	if err := validateProvisionTarget(target, stack, sourceSpec); err != nil {
 		return err
 	}
 	afterTargetOwnerCheck(target.Dir)
@@ -136,7 +136,7 @@ func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *T
 	if reused {
 		// beginProvision may have waited for an in-process peer; another process can claim an
 		// explicit target in that window, so confirm ownership before reusing the directory.
-		if err := validateProvisionTarget(target, stack, componentType, sourceSpec); err != nil {
+		if err := validateProvisionTarget(target, stack, sourceSpec); err != nil {
 			return err
 		}
 		if isWorkdir {
@@ -152,7 +152,7 @@ func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *T
 		}
 	}()
 
-	needs, reason := needsTargetProvisioning(target, componentType, sourceSpec)
+	needs, reason := needsTargetProvisioning(target, sourceSpec)
 	if !needs {
 		return reuseProvisionedSource(ctx, params, target, sourceSpec, writers)
 	}
@@ -160,8 +160,8 @@ func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *T
 	return publishProvisionedSource(ctx, params, target, sourceSpec, writers)
 }
 
-func needsTargetProvisioning(target *Target, kind string, spec *schema.VendorComponentSource) (bool, string) {
-	if target.IsWorkdir && kind == cfg.AnsibleComponentType {
+func needsTargetProvisioning(target *Target, spec *schema.VendorComponentSource) (bool, string) {
+	if target.IsWorkdir && target.policy == verifiedCheckout {
 		previous, _ := workdir.ReadMetadata(target.Dir)
 		if previous != nil && previous.SourceSelection == "" {
 			return true, "Refreshing Ansible workdir created without a file selection"
@@ -171,7 +171,7 @@ func needsTargetProvisioning(target *Target, kind string, spec *schema.VendorCom
 }
 
 func reuseProvisionedSource(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) error {
-	if err := validateProvisionTarget(target, params.Stack, params.ComponentType, sourceSpec); err != nil {
+	if err := validateProvisionTarget(target, params.Stack, sourceSpec); err != nil {
 		return err
 	}
 	out := ui.New(writers.Stderr)

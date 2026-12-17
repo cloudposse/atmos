@@ -13,6 +13,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/manifest"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -74,6 +75,30 @@ func TestComponentProvider_ValidateComponent(t *testing.T) {
 		{name: "missing chart", config: map[string]any{"namespace": "x"}, wantErr: errUtils.ErrHelmChartNotConfigured},
 		{name: "empty chart", config: map[string]any{"chart": ""}, wantErr: errUtils.ErrHelmChartNotConfigured},
 		{name: "valid chart", config: map[string]any{"chart": "bitnami/nginx"}, wantErr: nil},
+		{
+			name: "wait jobs without a waiting strategy",
+			config: map[string]any{
+				"chart":   "bitnami/nginx",
+				"release": map[string]any{"wait": map[string]any{"jobs": true}},
+			},
+			wantErr: errUtils.ErrHelmWaitForJobsRequiresWait,
+		},
+		{
+			name: "wait jobs with the watcher strategy",
+			config: map[string]any{
+				"chart":   "bitnami/nginx",
+				"release": map[string]any{"wait": map[string]any{"jobs": true, "strategy": "watcher"}},
+			},
+			wantErr: nil,
+		},
+		{
+			name: "invalid release policy on an abstract component is skipped",
+			config: map[string]any{
+				"metadata": map[string]any{"type": "abstract"},
+				"release":  map[string]any{"wait": map[string]any{"jobs": true}},
+			},
+			wantErr: nil,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -228,6 +253,23 @@ func TestResolveRenderOptions_FlagsOverrideComponent(t *testing.T) {
 	assert.Equal(t, "out", opts.OutputDir)
 	assert.True(t, opts.Split)
 	assert.Empty(t, opts.Output)
+}
+
+// TestResolveRenderOptions_RejectsOutputAndOutputDirFlags verifies that passing
+// both --output and --output-dir fails instead of silently preferring one.
+func TestResolveRenderOptions_RejectsOutputAndOutputDirFlags(t *testing.T) {
+	opts := resolveRenderOptions(map[string]any{"output": "manifest.yaml", "output_dir": "out"}, map[string]any{})
+	assert.Equal(t, "manifest.yaml", opts.Output)
+	assert.Equal(t, "out", opts.OutputDir)
+	require.ErrorIs(t, manifest.ValidateRenderOptions(opts), errUtils.ErrKubernetesOutputDirMutuallyExclusive)
+
+	// --output alone replaces a component-configured output directory.
+	componentSection := map[string]any{
+		"render": map[string]any{"output": map[string]any{"path": "dir", "split": true}},
+	}
+	opts = resolveRenderOptions(map[string]any{"output": "manifest.yaml"}, componentSection)
+	assert.Equal(t, "manifest.yaml", opts.Output)
+	assert.Empty(t, opts.OutputDir)
 }
 
 // TestRenderManifest_LocalChart exercises the Helm SDK render path against a local

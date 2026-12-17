@@ -34,6 +34,9 @@ type providerFixture struct {
 }
 
 func (*providerFixture) Authenticate(request *pluginv1.ProviderRequest, stream grpc.ServerStreamingServer[pluginv1.AuthenticateEvent]) error {
+	if request.Kind == policyTargetProviderKind {
+		return sendPolicyTargetFixture(request, stream)
+	}
 	if request.Name == authDeadlineFixtureName {
 		return hangUntilAuthDeadline(stream.Context(), request.Invocation)
 	}

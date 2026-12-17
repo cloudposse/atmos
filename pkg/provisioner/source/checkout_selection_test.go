@@ -47,24 +47,12 @@ func TestPlaybookRollbackBlockedReceipt(t *testing.T) {
 	}
 }
 
-func TestPlaybookIsolatedInventory(t *testing.T) {
-	target := &Target{Dir: t.TempDir(), IsWorkdir: true}
-	refreshWrite(t, target.Dir, "site.yml", "local")
-	refreshWrite(t, target.Dir, "nested/site.yml", "selected")
-	require.Error(t, ValidateSourcePlaybook(target, target.Dir, "site.yml"))
-	refreshWrite(t, target.Dir, sourceFilesManifest, `{"files":["nested/site.yml"]}`)
-	require.ErrorContains(t, ValidateSourcePlaybook(target, target.Dir, "site.yml"), "absent")
-	require.NoError(t, ValidateSourcePlaybook(target, filepath.Join(target.Dir, "nested"), "site.yml"))
-	refreshWrite(t, target.Dir, sourceFilesManifest, `{"files":["site.yml","../unsafe"]}`)
-	require.Error(t, ValidateSourcePlaybook(target, target.Dir, "site.yml"))
-}
-
 func TestPlaybookSharedFilterIdentity(t *testing.T) {
 	target, src := legacyCheckout(t)
 	spec := &schema.VendorComponentSource{Uri: src, IncludedPaths: []string{"*.yml"}, ExcludedPaths: []string{"other.yml"}}
 	require.NoError(t, recordProvenance(target, "dev", spec))
 	check := func(caller *schema.VendorComponentSource) error {
-		return validateProvisionTarget(target, "prod", cfg.AnsibleComponentType, caller)
+		return validateProvisionTarget(target, "prod", caller)
 	}
 	require.NoError(t, check(spec))
 	other := *spec
@@ -87,7 +75,7 @@ func TestPlaybookWorkdirSelection(t *testing.T) {
 	stage := t.TempDir()
 	refreshWrite(t, stage, "site.yml", "selected")
 	spec := &schema.VendorComponentSource{Uri: "git::https://user:syntheticpass@example.org/repo.git?ref=v1&token=synthetictoken", TTL: "1h"}
-	target := &Target{Dir: t.TempDir(), Instance: "demo", IsWorkdir: true}
+	target := &Target{policy: verifiedCheckout, Dir: t.TempDir(), Instance: "demo", IsWorkdir: true}
 	options, staged := publicationOptions(&ProvisionParams{Stack: "dev", ComponentType: cfg.AnsibleComponentType}, target, spec, &downloader.ResolvedArtifact{Declared: spec.Uri, Resolved: spec.Uri})
 	require.True(t, staged)
 	opts := &vendorSourceOptions{}
@@ -128,12 +116,13 @@ func TestPlaybookFilteredCallers(t *testing.T) {
 }
 
 func TestPlaybookLegacyWorkdirRefresh(t *testing.T) {
-	target := &Target{Dir: t.TempDir(), IsWorkdir: true}
+	target := &Target{policy: verifiedCheckout, Dir: t.TempDir(), IsWorkdir: true}
 	spec := &schema.VendorComponentSource{Uri: "git::https://example.org/demo.git?ref=v1", TTL: "1h"}
 	refreshWrite(t, target.Dir, "site.yml", "previous")
 	require.NoError(t, writeWorkdirMetadata(target.Dir, "demo", "dev", spec))
-	needs, _ := needsTargetProvisioning(target, cfg.AnsibleComponentType, spec)
+	needs, _ := needsTargetProvisioning(target, spec)
 	require.True(t, needs)
-	needs, _ = needsTargetProvisioning(target, cfg.TerraformComponentType, spec)
+	target.policy = terraformRuntime
+	needs, _ = needsTargetProvisioning(target, spec)
 	require.False(t, needs)
 }

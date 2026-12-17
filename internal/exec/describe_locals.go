@@ -132,8 +132,10 @@ func (d *describeLocalsExec) executeForComponent(
 	componentType := getComponentType(componentSection)
 	componentLocals := extractComponentLocals(componentSection)
 
+	// A stack without stack-level locals is fine when the component defines its own:
+	// buildComponentLocalsResult reports ErrStackHasNoLocals only when neither has any.
 	stackLocals, err := d.executeDescribeLocals(atmosConfig, args.FilterByStack)
-	if err != nil {
+	if err != nil && !errors.Is(err, errUtils.ErrStackHasNoLocals) {
 		return nil, err
 	}
 

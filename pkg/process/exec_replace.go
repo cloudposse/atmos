@@ -17,7 +17,7 @@ type ExecSpec struct {
 	Name string
 	// Dir is the working directory to change to before the replacement ("" keeps the current directory).
 	Dir string
-	// Env is the fully merged environment, used verbatim. ATMOS_SHLVL is NOT
+	// Env is the fully merged environment, used verbatim. Nil inherits the process environment. ATMOS_SHLVL is NOT
 	// incremented: the session replaces Atmos rather than nesting under it.
 	Env []string
 	// DryRun logs the command without executing it.
@@ -39,7 +39,7 @@ func prepareExec(spec *ExecSpec) (env []string, proceed bool, err error) {
 	}
 
 	env = spec.Env
-	if len(env) == 0 {
+	if env == nil {
 		env = os.Environ()
 	}
 

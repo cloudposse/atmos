@@ -51,7 +51,7 @@ func (d *lifecycleDiscovery) walk(configs []schema.Command, parent []string, inh
 func addLifecycleCommand(result map[string]*lifecycle.Handler, c *schema.Command, path []string, flags []schema.CommandFlag) {
 	kind := c.Component.Type
 	command := &lifecycle.Handler{Path: path, Args: c.Arguments, Flags: flags}
-	if previous, exists := result[kind]; exists {
+	if previous, exists := result[kind]; exists && !previous.AllowCustomOverride {
 		command.Err = fmt.Errorf("%w: ambiguous %s operation: %s and %s", errUtils.ErrInvalidConfig, kind, strings.Join(previous.Path, " "), strings.Join(path, " "))
 	}
 	if err := c.Steps.LoadError(); err != nil {

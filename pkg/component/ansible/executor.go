@@ -131,7 +131,7 @@ func runWithCheckoutLock(ctx context.Context, root string, run func(context.Cont
 			return err
 		}
 	}
-	return source.WithPlaybookSourceLock(ctx, root, run)
+	return source.WithCheckoutLock(ctx, root, run)
 }
 
 func runPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, flags *Flags) error {
@@ -194,7 +194,7 @@ func checkSelectedPlaybook(config *schema.AtmosConfiguration, info *schema.Confi
 	if err != nil {
 		return "", err
 	}
-	return target.Dir, source.ValidateSourcePlaybook(target, dir, playbook)
+	return target.Dir, validateSourcePlaybook(target.Dir, dir, playbook)
 }
 
 const playbookVarsMode = 0o600
@@ -449,7 +449,7 @@ func maybeAutoGenerateFiles(
 		if err != nil {
 			return err
 		}
-		if err := source.ValidatePlaybookGeneration(target.Dir, componentPath, e.GetGenerateFilenamesForComponent(info.ComponentSection)); err != nil {
+		if err := source.ValidateGeneratedPaths(target.Dir, componentPath, e.GetGenerateFilenamesForComponent(info.ComponentSection)); err != nil {
 			return err
 		}
 	}

@@ -22,7 +22,8 @@ type sourcePublication struct {
 	rename                sourceRename
 	journal               []sourceJournalEntry
 	created               []string
-	migrate, playbook     bool
+	migrate               bool
+	policy                publicationPolicy
 }
 
 func (p *sourcePublication) publish(ctx context.Context, changes []string, incoming map[string]bool) (retErr error) {

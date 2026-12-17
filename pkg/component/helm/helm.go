@@ -93,6 +93,12 @@ func (p *ComponentProvider) ValidateComponent(config map[string]any) error {
 		return errUtils.ErrHelmChartNotConfigured
 	}
 
+	// Check the release lifecycle policy (for example `release.wait.jobs` without a
+	// watcher or legacy wait strategy), which every Helm operation decodes.
+	if _, err := decodeReleasePolicy(config); err != nil {
+		return err
+	}
+
 	return nil
 }
 

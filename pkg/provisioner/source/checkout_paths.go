@@ -15,7 +15,7 @@ import (
 // Preserve selected directories even when they have no files. Journal only
 // new directories so a rollback never removes an existing local directory.
 func (p *sourcePublication) publishDirectories() error {
-	if !p.playbook {
+	if p.policy != verifiedCheckout {
 		return nil
 	}
 	return filepath.WalkDir(p.stage, func(path string, entry fs.DirEntry, err error) error {
@@ -36,10 +36,10 @@ func (p *sourcePublication) publishDirectories() error {
 	})
 }
 
-// ValidatePlaybookGeneration checks the entire generation plan before the
-// generator writes its first file. Local includes remain usable as usual.
-func ValidatePlaybookGeneration(root, dir string, names []string) error {
-	defer perf.Track(nil, "source.ValidatePlaybookGeneration")()
+// ValidateGeneratedPaths checks the entire generation plan before the
+// generator writes its first file. Source files and receipts are protected.
+func ValidateGeneratedPaths(root, dir string, names []string) error {
+	defer perf.Track(nil, "source.ValidateGeneratedPaths")()
 
 	if len(names) == 0 {
 		return nil
@@ -105,4 +105,12 @@ func generationInventory(root string) (sourceFiles, error) {
 		return sourceFiles{}, fmt.Errorf("%w: cannot verify source inventory before generation", errUtils.ErrFileOperation)
 	}
 	return readSourceInventory(root)
+}
+
+// InventoryFiles returns validated slash-separated paths relative to the checkout.
+// A missing inventory proves no ownership.
+func InventoryFiles(root string) ([]string, error) {
+	defer perf.Track(nil, "source.InventoryFiles")()
+	inventory, err := readSourceInventory(root)
+	return inventory.Files, err
 }

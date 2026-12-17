@@ -23,6 +23,8 @@ type Handler struct {
 	Args  []schema.CommandArgument
 	Flags []schema.CommandFlag
 	Err   error
+	// AllowCustomOverride preserves existing custom operations when a kind gains native support.
+	AllowCustomOverride bool
 	// HookEvents are the actual per-component hook events fired by this command.
 	HookEvents []string
 	// ApprovalArgs opt into the component's own non-interactive approval behavior.

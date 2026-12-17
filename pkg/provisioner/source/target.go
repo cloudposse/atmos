@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -18,7 +17,7 @@ import (
 // used by render/deploy/plan) and by the `source pull` / `source delete` commands, so the commands
 // always act on exactly the directory the runtime reads from.
 type Target struct {
-	playbookWorkdir bool
+	policy publicationPolicy
 	// Instance is the stack component identity owning a source workdir.
 	Instance string
 	// EnforceOwner rejects reuse of an explicit workdir owned by another instance.
@@ -53,11 +52,7 @@ func ResolveTarget(
 	if err != nil {
 		return nil, err
 	}
-	stack, _ := componentConfig["atmos_stack"].(string)
-	if err := validateTargetOwner(target, stack); err != nil {
-		return nil, err
-	}
-	return target, nil
+	return ownedTarget(target, componentConfig)
 }
 
 // ResolveProvisionPath defers Ansible ownership reads until the caller holds
@@ -65,10 +60,19 @@ func ResolveTarget(
 func ResolveProvisionPath(config *schema.AtmosConfiguration, kind, component string, section map[string]any) (*Target, error) {
 	defer perf.Track(nil, "source.ResolveProvisionPath")()
 
-	if kind == cfg.AnsibleComponentType {
-		return resolveTargetPath(config, kind, component, section)
+	target, err := resolveTargetPath(config, kind, component, section)
+	if err != nil || target.policy == verifiedCheckout {
+		return target, err
 	}
-	return ResolveTarget(config, kind, component, section)
+	return ownedTarget(target, section)
+}
+
+func ownedTarget(target *Target, section map[string]any) (*Target, error) {
+	stack, _ := section["atmos_stack"].(string)
+	if err := validateTargetOwner(target, stack); err != nil {
+		return nil, err
+	}
+	return target, nil
 }
 
 func resolveTargetPath(
@@ -107,7 +111,7 @@ func resolveTargetPath(
 	if err != nil {
 		return nil, err
 	}
-	target := &Target{playbookWorkdir: isWorkdir && componentType == cfg.AnsibleComponentType, Dir: dir, IsWorkdir: isWorkdir, Component: component, Instance: instance, EnforceOwner: enforceOwner}
+	target := &Target{policy: policyFor(componentType), Dir: dir, IsWorkdir: isWorkdir, Component: component, Instance: instance, EnforceOwner: enforceOwner}
 	return target, nil
 }
 

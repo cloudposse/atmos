@@ -11,7 +11,6 @@ import (
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -159,8 +158,8 @@ func withProvenance(target *Target, stack string, spec *schema.VendorComponentSo
 // validateTargetOwner also runs under the publication lock before a new receipt is
 // staged, so two instances cannot race to claim one explicit working directory.
 func validateTargetOwner(target *Target, stack string) error {
-	if target.playbookWorkdir {
-		_, err := playbookWorkdirOwner(target, stack)
+	if target.policy == verifiedCheckout && target.IsWorkdir {
+		_, err := checkoutWorkdirOwner(target, stack)
 		return err
 	}
 	if !target.EnforceOwner {
@@ -224,7 +223,7 @@ func credentialQueryKey(key string) bool {
 	return strings.HasPrefix(key, "x-amz-") || strings.HasPrefix(key, "x-goog-")
 }
 
-func matchesPlaybookPin(dir string, spec *schema.VendorComponentSource) bool {
+func matchesCheckoutPin(dir string, spec *schema.VendorComponentSource) bool {
 	data, err := os.ReadFile(provenancePath(dir))
 	var marker Provenance
 	if err != nil || json.Unmarshal(data, &marker) != nil || marker.ProvisionedAt.IsZero() {
@@ -236,18 +235,18 @@ func matchesPlaybookPin(dir string, spec *schema.VendorComponentSource) bool {
 
 // validateProvisionTarget checks ownership and protects shared playbooks from a mismatched source.
 // Never replace an unmarked directory or a different pin on the user's behalf.
-func validateProvisionTarget(target *Target, stack, componentType string, spec *schema.VendorComponentSource) error {
+func validateProvisionTarget(target *Target, stack string, spec *schema.VendorComponentSource) error {
 	if err := validateTargetOwner(target, stack); err != nil {
 		return err
 	}
-	if componentType == cfg.AnsibleComponentType && target.IsWorkdir {
-		_, err := checkPlaybookWorkdir(&ProvisionParams{ComponentType: componentType, Stack: stack}, target, spec)
+	if target.policy == verifiedCheckout && target.IsWorkdir {
+		_, err := checkCheckoutWorkdir(target, stack, spec, false)
 		return err
 	}
-	if componentType != cfg.AnsibleComponentType || !isNonEmptyDir(target.Dir) {
+	if target.policy != verifiedCheckout || !isNonEmptyDir(target.Dir) {
 		return nil
 	}
-	if matchesPlaybookPin(target.Dir, spec) {
+	if matchesCheckoutPin(target.Dir, spec) {
 		return nil
 	}
 	return errUtils.Build(errUtils.ErrSourceProvision).
@@ -259,11 +258,11 @@ func validateProvisionTarget(target *Target, stack, componentType string, spec *
 
 // Build Ansible metadata from the previous timestamps without copying a
 // legacy credential-bearing compatibility field into staging.
-func withPlaybookWorkdir(target *Target, stack string, spec *schema.VendorComponentSource, receipt *downloader.ResolvedArtifact) VendorSourceOption {
+func withCheckoutWorkdir(target *Target, stack string, spec *schema.VendorComponentSource, receipt *downloader.ResolvedArtifact) VendorSourceOption {
 	return func(opts *vendorSourceOptions) {
 		opts.metadata = func(stage string) error {
 			metadata := buildWorkdirMetadata(stage, target.Instance, stack, spec, receipt)
-			if previous, err := playbookWorkdirOwner(target, stack); err != nil {
+			if previous, err := checkoutWorkdirOwner(target, stack); err != nil {
 				return err
 			} else if previous != nil && !previous.CreatedAt.IsZero() {
 				metadata.CreatedAt = previous.CreatedAt

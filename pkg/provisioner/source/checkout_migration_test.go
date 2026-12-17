@@ -16,7 +16,7 @@ import (
 
 func legacyCheckout(t *testing.T) (*Target, string) {
 	t.Helper()
-	target := &Target{Dir: filepath.Join(t.TempDir(), "demo"), Component: "demo"}
+	target := &Target{policy: verifiedCheckout, Dir: filepath.Join(t.TempDir(), "demo"), Component: "demo"}
 	src := t.TempDir()
 	refreshWrite(t, src, "site.yml", "incoming")
 	refreshWrite(t, target.Dir, "site.yml", "edited\x00\r\n")
@@ -118,14 +118,14 @@ func TestPlaybookReceiptInvalidDuringRefresh(t *testing.T) {
 		if to == filepath.Join(target.Dir, sourceFilesManifest) {
 			observed = true
 			requirePlaybookBytes(t, target.Dir, "site.yml", "incoming")
-			require.False(t, matchesPlaybookPin(target.Dir, spec))
+			require.False(t, matchesCheckoutPin(target.Dir, spec))
 			return os.ErrPermission
 		}
 		return os.Rename(from, to)
 	}}
 	require.ErrorIs(t, p.refresh(t.Context(), nil, target), os.ErrPermission)
 	require.True(t, observed)
-	require.True(t, matchesPlaybookPin(target.Dir, spec))
+	require.True(t, matchesCheckoutPin(target.Dir, spec))
 	requirePlaybookBytes(t, target.Dir, "site.yml", "edited\x00\r\n")
 }
 
@@ -137,8 +137,10 @@ func TestPlaybookRemovedFromPin(t *testing.T) {
 	p := sourcePublication{stage: stage, target: target.Dir, rename: os.Rename}
 	require.NoError(t, p.refresh(t.Context(), nil, target))
 	requirePlaybookBytes(t, target.Dir, "site.yml", "edited\x00\r\n")
-	require.ErrorContains(t, ValidateSourcePlaybook(target, target.Dir, "site.yml"), "absent")
-	require.NoError(t, ValidateSourcePlaybook(target, target.Dir, "other.yml"))
+	files, err := InventoryFiles(target.Dir)
+	require.NoError(t, err)
+	require.NotContains(t, files, "site.yml")
+	require.Contains(t, files, "other.yml")
 }
 
 func TestPlaybookWorkdirReceiptInvalidDuringRefresh(t *testing.T) {

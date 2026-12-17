@@ -717,7 +717,7 @@
               "$ref": "#/definitions/plugins"
             },
             "overrides": {
-              "$ref": "#/definitions/overrides"
+              "$ref": "#/definitions/helmfile_overrides"
             },
             "dependencies": {
               "$ref": "#/definitions/dependencies"
@@ -727,6 +727,47 @@
             },
             "hooks": {
               "$ref": "#/definitions/hooks"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "helmfile_overrides": {
+      "title": "helmfile_overrides",
+      "description": "Helmfile overrides section. Terraform-only sections such as providers are not accepted.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "secrets": {
+              "$ref": "#/definitions/component_secrets"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
             },
             "retry": {
               "$ref": "#/definitions/retry"
@@ -1251,6 +1292,22 @@
             },
             "generate": {
               "$ref": "#/definitions/generate"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            },
+            "source": {
+              "$ref": "#/definitions/source"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
+            },
+            "validate": {
+              "type": "boolean",
+              "description": "Default for each Kubernetes component's validate setting. Set to false to opt out of structural manifest validation for every Kubernetes component in the stack."
             }
           },
           "required": []
@@ -1342,6 +1399,9 @@
             "dependencies": {
               "$ref": "#/definitions/dependencies"
             },
+            "overrides": {
+              "$ref": "#/definitions/kubernetes_overrides"
+            },
             "validate": {
               "type": "boolean",
               "description": "Enables structural validation of this component's manifests (default true). Set to false to opt out of both the implicit apply/deploy auto-gate and the explicit 'atmos kubernetes validate' command for this component; does not affect '--server' dry-run validation against a live cluster."
@@ -1364,7 +1424,13 @@
           "additionalProperties": false,
           "properties": {
             "values": {
-              "type": "object"
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "create_namespace": {
+              "type": "boolean"
             },
             "vars": {
               "$ref": "#/definitions/vars"
@@ -1504,7 +1570,10 @@
                   "pattern": "^!include"
                 },
                 {
-                  "type": "object"
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 }
               ]
             },
@@ -2155,7 +2224,7 @@
     },
     "plugins": {
       "title": "plugins",
-      "description": "Helm CLI plugins (e.g. helm-diff, helm-secrets) to install into the managed HELM_PLUGINS directory. Each entry is a compact spec: a short alias (e.g. \"diff@3.9.x\"), an \"owner/repo@version\", or a full plugin URL.",
+      "description": "Helm CLI plugins (e.g. helm-diff, helm-secrets) to install into the managed HELM_PLUGINS directory. Each entry is a compact spec: a short alias (e.g. \"diff@v3.9.4\"), an \"owner/repo@version\", or a full plugin URL.",
       "oneOf": [
         {
           "type": "string",
@@ -3551,7 +3620,57 @@
               "$ref": "#/definitions/retry"
             },
             "values": {
-              "type": "object"
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "kubernetes_overrides": {
+      "title": "kubernetes_overrides",
+      "description": "Native Kubernetes overrides section",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "secrets": {
+              "$ref": "#/definitions/component_secrets"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "generate": {
+              "$ref": "#/definitions/generate"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
             }
           },
           "required": []

@@ -375,9 +375,12 @@ var helmComponentSectionKeys = []string{
 	cfg.HelmAPIVersionsSectionName,
 }
 
+// helmLifecycleSectionKeys are the native Helm fields a stack-level `helm:`
+// section applies to every Helm component in the stack.
 var helmLifecycleSectionKeys = []string{
 	cfg.ValuesSectionName,
 	cfg.RepositoriesSectionName,
+	cfg.RenderSectionName,
 	cfg.HelmReleaseSectionName,
 	cfg.HelmCreateNamespaceSectionName,
 }

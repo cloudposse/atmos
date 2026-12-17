@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 // Only an explicit forced pull may adopt a legacy shared checkout. Its
@@ -35,7 +33,7 @@ func (p *sourcePublication) previousFiles(forced *Target, next sourceFiles) (sou
 	if err != nil {
 		return sourceFiles{}, fmt.Errorf("%w: inspect Ansible checkout: %w", errUtils.ErrSourceCopyFailed, err)
 	}
-	if err := p.checkPlaybookOrigin(forced); err != nil {
+	if err := p.checkCheckoutOrigin(forced); err != nil {
 		return sourceFiles{}, err
 	}
 	return p.adoptLegacyFiles(next)
@@ -61,7 +59,7 @@ func migrationError(dir string) error {
 	return fmt.Errorf("%w: cannot safely migrate Ansible checkout %s; move it aside, pull into a clean directory and reconcile local edits manually", errUtils.ErrSourceCopyFailed, dir)
 }
 
-func readPlaybookOrigin(dir string) (Provenance, error) {
+func readCheckoutOrigin(dir string) (Provenance, error) {
 	var marker Provenance
 	if err := rejectSourceSymlinkAncestors(dir, ".atmos/source.json"); err != nil {
 		return marker, err
@@ -77,12 +75,12 @@ func readPlaybookOrigin(dir string) (Provenance, error) {
 	return marker, nil
 }
 
-func (p *sourcePublication) checkPlaybookOrigin(target *Target) error {
-	old, err := readPlaybookOrigin(p.target)
+func (p *sourcePublication) checkCheckoutOrigin(target *Target) error {
+	old, err := readCheckoutOrigin(p.target)
 	if err != nil {
 		return err
 	}
-	next, err := readPlaybookOrigin(p.stage)
+	next, err := readCheckoutOrigin(p.stage)
 	if err != nil {
 		return err
 	}
@@ -105,35 +103,6 @@ func (p *sourcePublication) checkLegacyFiles(next sourceFiles) error {
 		if err != nil || !info.Mode().IsRegular() {
 			return migrationError(p.target)
 		}
-	}
-	return nil
-}
-
-// ValidateSourcePlaybook prevents a local-only file left by migration from
-// standing in for a playbook removed from the selected revision.
-func ValidateSourcePlaybook(target *Target, dir, playbook string) error {
-	defer perf.Track(nil, "source.ValidateSourcePlaybook")()
-	if playbook == "" {
-		return nil
-	}
-	root, err := filepath.Abs(target.Dir)
-	if err != nil {
-		return fmt.Errorf("%w: resolve checkout: %w", errUtils.ErrSourceProvision, err)
-	}
-	path := playbook
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(dir, path)
-	}
-	name, err := filepath.Rel(root, path)
-	if err != nil {
-		return fmt.Errorf("%w: locate playbook: %w", errUtils.ErrSourceProvision, err)
-	}
-	inventory, err := readSourceInventory(root)
-	if err != nil {
-		return err
-	}
-	if !slices.Contains(inventory.Files, filepath.ToSlash(name)) {
-		return fmt.Errorf("%w: playbook %s is absent from the selected source inventory; inspect the pinned source before running", errUtils.ErrSourceProvision, playbook)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -483,4 +484,52 @@ func TestExecuteAwsEksUpdateKubeconfigCommand_ComponentArg(t *testing.T) {
 
 	err = ExecuteAwsEksUpdateKubeconfigCommand(cmd2, []string{"my-component"})
 	assert.NoError(t, err)
+}
+
+// TestExecuteAwsEksUpdateKubeconfig_ExplicitStackLoadsConfig verifies that a component
+// with an explicit --stack is resolved with the project's atmos.yaml: the cluster name
+// comes from components.helmfile.cluster_name and the component from the configured stacks.
+func TestExecuteAwsEksUpdateKubeconfig_ExplicitStackLoadsConfig(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "stacks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "components", "terraform", "eks"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "atmos.yaml"), []byte(`base_path: .
+components:
+  terraform:
+    base_path: components/terraform
+  helmfile:
+    base_path: components/helmfile
+    kubeconfig_path: /dev/shm
+    cluster_name: dev-cluster
+stacks:
+  base_path: stacks
+  included_paths: ['*.yaml']
+  name_template: '{{ .vars.stage }}'
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "stacks", "dev.yaml"), []byte(`vars: {stage: dev, region: us-east-2}
+components:
+  terraform:
+    eks:
+      vars: {}
+`), 0o600))
+	t.Chdir(root)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
+	t.Setenv("ATMOS_BASE_PATH", root)
+
+	err := ExecuteAwsEksUpdateKubeconfig(schema.AwsEksUpdateKubeconfigContext{
+		Component: "eks",
+		Stack:     "dev",
+		Profile:   "dev-admin",
+		DryRun:    true,
+	})
+	require.NoError(t, err)
+
+	// A stack that does not exist still fails, so the explicit stack is really used.
+	err = ExecuteAwsEksUpdateKubeconfig(schema.AwsEksUpdateKubeconfigContext{
+		Component: "eks",
+		Stack:     "prod",
+		Profile:   "dev-admin",
+		DryRun:    true,
+	})
+	require.Error(t, err)
 }
