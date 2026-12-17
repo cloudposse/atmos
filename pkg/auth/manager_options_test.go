@@ -12,13 +12,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/auth/validation"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-// TestManagerCredentialFileScope covers inherited and explicit scopes for ambient
+// TestManagerCredentialFileScope covers inherited and explicit scopes for fresh
 // providers while preserving shared storage for providers that own durable sessions.
 func TestManagerCredentialFileScope(t *testing.T) {
 	for _, tc := range []struct {
@@ -31,7 +32,7 @@ func TestManagerCredentialFileScope(t *testing.T) {
 		{name: "inherited GitLab scope", kind: types.ProviderKindGitLabOIDC},
 		{name: "explicit scope overrides inherited scope", kind: types.ProviderKindGitLabOIDC, explicit: true},
 		{name: "explicit empty scope clears inherited scope", kind: types.ProviderKindGitLabOIDC, explicit: true, clear: true},
-		{name: "another ambient provider supports the same scope", kind: "github/oidc", explicit: true},
+		{name: "GitHub OIDC retains shared storage", kind: "github/oidc", shared: true},
 		{name: "non-ambient provider retains shared storage", kind: "mock", explicit: true, shared: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,7 +59,7 @@ func TestManagerCredentialFileScope(t *testing.T) {
 				AccessKeyID: "current-job-key", SecretAccessKey: "synthetic-secret", SessionToken: "current-session",
 				Region: "eu-west-1", Expiration: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
 			}
-			if tc.shared || tc.clear {
+			if tc.shared {
 				basePath = ""
 				store.EXPECT().Retrieve("runner", config.Realm).Return(creds, nil)
 			}
@@ -69,11 +70,17 @@ func TestManagerCredentialFileScope(t *testing.T) {
 
 			info, err := m.GetCachedCredentials(context.Background(), "runner")
 
+			if tc.kind == types.ProviderKindGitLabOIDC {
+				require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, "current-job-key", info.Credentials.(*types.AWSCredentials).AccessKeyID)
+			}
+			environment, err := m.(*manager).identities["runner"].Environment()
 			require.NoError(t, err)
-			assert.Equal(t, "current-job-key", info.Credentials.(*types.AWSCredentials).AccessKeyID)
 			files, err := awsCloud.NewAWSFileManager(basePath, config.Realm)
 			require.NoError(t, err)
-			assert.Equal(t, files.GetCredentialsPath("gitlab"), info.Environment["AWS_SHARED_CREDENTIALS_FILE"])
+			assert.Equal(t, files.GetCredentialsPath("gitlab"), environment["AWS_SHARED_CREDENTIALS_FILE"])
 		})
 	}
 }
@@ -93,7 +100,9 @@ func (i *scopedTestIdentity) SetCredentialFilesBasePath(basePath string) {
 func TestCredentialFileScopeUsesCapabilities(t *testing.T) {
 	for _, kind := range []string{"gcp/service-account", "azure/subscription"} {
 		t.Run(kind, func(t *testing.T) {
-			provider := &ambientTestProvider{testProvider: testProvider{name: "source", kind: "future/oidc"}, ambient: true}
+			provider := &freshTestProvider{fresh: true, ambientTestProvider: ambientTestProvider{
+				testProvider: testProvider{name: "source", kind: "future/oidc"}, ambient: true,
+			}}
 			identity := &scopedTestIdentity{}
 			plain := types.NewMockIdentity(gomock.NewController(t))
 			m := &manager{

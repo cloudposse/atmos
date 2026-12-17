@@ -110,6 +110,8 @@ type manager struct {
 	integrationFailuresMu sync.Mutex
 	// credentialFilesBasePath is inherited by nested Atmos commands during auth exec.
 	credentialFilesBasePath string
+	// authenticatedIdentities admits passive export only after current authentication succeeds.
+	authenticatedIdentities map[string]bool
 }
 
 // resolveIdentityName performs case-insensitive identity name lookup.
@@ -318,6 +320,7 @@ func (m *manager) Authenticate(ctx context.Context, identityName string) (*types
 	}
 	// Use the resolved lowercase name for internal lookups
 	identityName = resolvedName
+	delete(m.authenticatedIdentities, identityName)
 
 	// Build the complete authentication chain.
 	// buildAuthenticationChain already names the identity in its error.
@@ -329,12 +332,23 @@ func (m *manager) Authenticate(ctx context.Context, identityName string) (*types
 	m.chain = chain
 	log.Debug("Authentication chain discovered", logKeyIdentity, identityName, "chainLength", len(chain), "chain", chain)
 
+	return m.authenticateIdentityTransaction(ctx, identityName)
+}
+
+// authenticateIdentityTransaction admits passive export after all authentication hooks succeed.
+func (m *manager) authenticateIdentityTransaction(ctx context.Context, identityName string) (*types.WhoamiInfo, error) {
 	var result *types.WhoamiInfo
-	err = m.credentialTransaction(ctx, chain[0], func(ctx context.Context) error {
+	err := m.credentialTransaction(ctx, m.chain[0], func(ctx context.Context) error {
 		var err error
 		result, err = m.authenticateResolvedIdentity(ctx, identityName)
 		return err
 	})
+	if err == nil && m.RequiresFreshAuthentication(identityName) {
+		if m.authenticatedIdentities == nil {
+			m.authenticatedIdentities = make(map[string]bool)
+		}
+		m.authenticatedIdentities[identityName] = true
+	}
 	return result, err
 }
 
@@ -542,6 +556,10 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 		return nil, err
 	}
 
+	// The current source must be evaluated before any credential can be reused.
+	if m.RequiresFreshAuthentication(identityName) {
+		return nil, fmt.Errorf("%w: identity %q requires fresh authentication", errUtils.ErrNoCredentialsFound, identityName)
+	}
 	// Retrieve credentials with automatic fallback from keyring to identity storage.
 	creds, err := m.loadCredentialsWithFallback(ctx, identityName)
 	if err != nil {

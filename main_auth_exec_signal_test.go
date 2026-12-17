@@ -23,6 +23,7 @@ import (
 )
 
 const (
+	authSignalCommandEnv    = "_ATMOS_AUTH_SIGNAL_COMMAND"
 	authExecSignalHelperEnv = "_ATMOS_AUTH_EXEC_SIGNAL_HELPER"
 	authExecSignalDirEnv    = "_ATMOS_AUTH_EXEC_SIGNAL_DIR"
 	authExecSignalExitEnv   = "_ATMOS_AUTH_EXEC_SIGNAL_EXIT"
@@ -47,6 +48,17 @@ type authExecSignalProcess struct {
 // These subprocesses exercise main's actual global signal handler, which skips
 // command defers when it exits directly instead of waiting for the child.
 func TestMainAuthExecSignalWaitsForChild(t *testing.T) {
+	t.Setenv(authSignalCommandEnv, "")
+	testMainAuthSignalWaitsForChild(t)
+}
+
+func TestMainAuthShellSignalWaitsForChild(t *testing.T) {
+	t.Setenv(authSignalCommandEnv, "shell")
+	testMainAuthSignalWaitsForChild(t)
+}
+
+func testMainAuthSignalWaitsForChild(t *testing.T) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("parent-only Unix signals cannot be delivered with os.Process.Signal on Windows")
 	}
@@ -75,6 +87,17 @@ func TestMainAuthExecSignalWaitsForChild(t *testing.T) {
 // A child that ignores graceful termination must be killed before credentials
 // are removed, and the actual child status must survive the main signal path.
 func TestMainAuthExecSignalKillsIgnoringChild(t *testing.T) {
+	t.Setenv(authSignalCommandEnv, "")
+	testMainAuthSignalKillsIgnoringChild(t)
+}
+
+func TestMainAuthShellSignalKillsIgnoringChild(t *testing.T) {
+	t.Setenv(authSignalCommandEnv, "shell")
+	testMainAuthSignalKillsIgnoringChild(t)
+}
+
+func testMainAuthSignalKillsIgnoringChild(t *testing.T) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("parent-only Unix signals cannot be delivered with os.Process.Signal on Windows")
 	}
@@ -97,7 +120,14 @@ func TestAuthExecSignalHelper(t *testing.T) {
 		binary, err := os.Executable()
 		require.NoError(t, err)
 		t.Setenv(authExecSignalHelperEnv, "child")
-		os.Args = []string{"atmos", "auth", "exec", "--identity=runner", "--", binary, "-test.run=^TestAuthExecSignalHelper$"}
+		if os.Getenv(authSignalCommandEnv) == "shell" {
+			os.Args = []string{
+				"atmos", "auth", "shell", "--identity=runner", "--shell=" + binary,
+				"--", "-test.run=^TestAuthExecSignalHelper$",
+			}
+		} else {
+			os.Args = []string{"atmos", "auth", "exec", "--identity=runner", "--", binary, "-test.run=^TestAuthExecSignalHelper$"}
+		}
 		main()
 		t.Fatal("main unexpectedly returned without exiting")
 	case "child":
@@ -243,6 +273,7 @@ auth:
       spec:
         endpoint_url: %q
 `, server.URL)
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "stacks"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.yaml"), []byte(config), 0o600))
 	return requests
 }
@@ -265,6 +296,7 @@ func authExecSignalEnvironment(t *testing.T, dir string, exitCode int, ignore bo
 		require.NoError(t, os.Mkdir(filepath.Join(dir, name), 0o700))
 	}
 	return append(environ,
+		authSignalCommandEnv+"="+os.Getenv(authSignalCommandEnv),
 		authExecSignalHelperEnv+"=parent", authExecSignalDirEnv+"="+dir,
 		authExecSignalExitEnv+"="+strconv.Itoa(exitCode), authExecSignalIgnoreEnv+"="+strconv.FormatBool(ignore),
 		"HOME="+filepath.Join(dir, "home"), "USERPROFILE="+filepath.Join(dir, "home"),
@@ -290,6 +322,11 @@ func readAuthExecSignalReady(t *testing.T, dir string, process *authExecSignalPr
 	privatePath, err := filepath.Rel(filepath.Join(dir, "tmp"), ready.PrivateDir)
 	require.NoError(t, err)
 	require.True(t, filepath.IsLocal(privatePath), "the invocation must use the isolated temporary root")
+	prefix := "atmos-auth-exec-"
+	if os.Getenv(authSignalCommandEnv) == "shell" {
+		prefix = "atmos-auth-shell-"
+	}
+	require.True(t, strings.HasPrefix(filepath.Base(ready.PrivateDir), prefix), "unexpected command scope %s", ready.PrivateDir)
 	assertAuthExecSignalFiles(t, ready)
 	return ready
 }

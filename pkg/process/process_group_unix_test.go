@@ -190,7 +190,7 @@ func TestSuccessfulShutdownLeaderHelper(t *testing.T) {
 	writePIDFile(os.Getenv(helperPIDDirEnv), "parent")
 	select {
 	case <-received:
-		os.Exit(0)
+		return
 	case <-time.After(pidWait):
 		t.Fatal("the leader did not receive shutdown")
 	}

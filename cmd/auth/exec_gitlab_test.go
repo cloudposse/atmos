@@ -23,6 +23,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/shell"
 )
 
@@ -171,7 +172,7 @@ func TestAuthExecGitLabOverlappingInvocations(t *testing.T) {
 		execCtx, err := prepareAuthenticatedEnv(cmd, viper.GetViper())
 		require.NoError(t, err)
 		contexts = append(contexts, execCtx)
-		t.Cleanup(func() { require.NoError(t, cleanupGitLabAuthExec(execCtx)) })
+		t.Cleanup(func() { require.NoError(t, cleanupAuthCredentialScope(execCtx)) })
 	}
 	require.NotEqual(t, contexts[0].credentialDir, contexts[1].credentialDir)
 	for _, execCtx := range contexts {
@@ -182,10 +183,10 @@ func TestAuthExecGitLabOverlappingInvocations(t *testing.T) {
 		}
 	}
 
-	require.NoError(t, cleanupGitLabAuthExec(contexts[0]))
+	require.NoError(t, cleanupAuthCredentialScope(contexts[0]))
 	assert.NoDirExists(t, contexts[0].credentialDir)
 	require.NoError(t, shell.RunCommand([]string{binary, "-test.run=^TestGitLabExecChildProcess$"}, contexts[1].envList))
-	require.NoError(t, cleanupGitLabAuthExec(contexts[1]))
+	require.NoError(t, cleanupAuthCredentialScope(contexts[1]))
 
 	assert.Equal(t, []string{"AssumeRoleWithWebIdentity", "AssumeRoleWithWebIdentity"}, actions(),
 		"each invocation must authenticate independently with the current job token")
@@ -228,6 +229,8 @@ func TestGitLabExecChildProcess(t *testing.T) {
 		return
 	}
 	profile := os.Getenv("ATMOS_TEST_GITLAB_EXEC_TARGET")
+	require.Equal(t, profile, os.Getenv("AWS_PROFILE"))
+	require.Empty(t, os.Getenv("AWS_ACCESS_KEY_ID"))
 	if os.Getenv("ATMOS_TEST_GITLAB_EXEC_EKS") == "1" {
 		eks.EksCmd.SetArgs([]string{"token", "--cluster-name=test", "--region=eu-west-1", "--identity=" + profile})
 		require.NoError(t, eks.EksCmd.Execute())
@@ -382,4 +385,42 @@ func assertGitLabExecSharedProfilesPreserved(t *testing.T, files *awsCloud.AWSFi
 			}
 		}
 	}
+}
+
+// TestAuthExecGitLabPolicyDenial verifies that scoped authentication retains the command path
+// and removes private files when policy rejects the environment before launching the child.
+func TestAuthExecGitLabPolicyDenial(t *testing.T) {
+	files, actions := setupGitLabExecFixture(t, false)
+	dir := t.TempDir()
+	t.Setenv("ATMOS_POLICY_DIR", dir)
+	policy := `apiVersion: atmos/v1
+kind: Policy
+metadata: {name: deny-runner}
+spec:
+  policies:
+    deny-runner:
+      on: credentials
+      action: deny
+      rule: >-
+        input.delivery == 'environment' &&
+        input.command_path == ['auth', 'exec'] &&
+        input.identity == 'runner'
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "exec.yaml"), []byte(policy), 0o600))
+	cmd := newIdentityFlowTestCmd(t)
+	cmd.SetContext(guard.WithCommandPath(t.Context(), []string{"auth", "exec"}))
+	child, err := os.Executable()
+	require.NoError(t, err)
+	report := filepath.Join(t.TempDir(), "child.json")
+	t.Setenv(authExecChildEnv, "1")
+	t.Setenv(authExecChildReportEnv, report)
+	t.Setenv(authExecChildExitEnv, "0")
+	require.NoError(t, cmd.ParseFlags([]string{"--identity=runner", "--", child}))
+
+	err = executeAuthExecCommand(cmd, nil)
+
+	require.ErrorIs(t, err, errUtils.ErrPolicyDenied)
+	require.NoFileExists(t, report)
+	assert.Equal(t, []string{"AssumeRoleWithWebIdentity"}, actions())
+	assertGitLabExecSharedProfilesPreserved(t, files)
 }

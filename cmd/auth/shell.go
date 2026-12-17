@@ -94,10 +94,6 @@ func executeAuthShellCommand(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Get shell args from SeparatedArgs (everything after "--").
-	// Cobra's ArgsLenAtDash() tells us where "--" was, and ParseFlags populates this.
-	shellArgs := getSeparatedArgs(cmd)
-
 	// Parse global flags and build ConfigAndStacksInfo to honor --base-path, --config, --config-path, --profile.
 	configAndStacksInfo := BuildConfigAndStacksInfo(cmd, v)
 
@@ -120,14 +116,39 @@ func executeAuthShellCommand(cmd *cobra.Command, args []string) error {
 		return maybeOfferProfileFallbackOnAuthConfigError(context.Background(), authManager, err)
 	}
 
-	// Authenticate and prepare shell environment.
-	shell := v.GetString(shellFlagName)
-	envList, providerName, err := prepareShellEnvironment(authManager, identityName, atmosConfigPtr)
+	return runAuthenticatedShell(cmd, v, authManager, identityName, atmosConfigPtr)
+}
+
+// runAuthenticatedShell owns temporary credentials until the shell has exited.
+func runAuthenticatedShell(cmd *cobra.Command, v *viper.Viper, authManager auth.AuthManager,
+	identityName string, atmosConfig *schema.AtmosConfiguration,
+) (resultErr error) {
+	scope := &authExecContext{ctx: cmd.Context(), authManager: authManager, identity: identityName}
+	setupComplete := false
+	defer func() {
+		if !setupComplete {
+			cleanupFailedAuthCredentialScope(scope, &resultErr)
+			return
+		}
+		if cleanupErr := cleanupAuthCredentialScope(scope); cleanupErr != nil {
+			resultErr = errors.Join(resultErr, cleanupErr)
+		}
+	}()
+	if err := prepareAuthCredentialScope(scope, atmosConfig, "atmos-auth-shell-"); err != nil {
+		return errUtils.EnsureAuthenticationFailed(err)
+	}
+	envList, providerName, err := prepareShellEnvironment(scope.ctx, scope.authManager, scope.identity, atmosConfig)
 	if err != nil {
 		return err
 	}
-
-	return exec.ExecAuthShellCommand(atmosConfigPtr, identityName, providerName, envList, shell, shellArgs)
+	var options []exec.ShellCommandOption
+	if scope.credentialDir != "" {
+		envList = envpkg.UpdateEnvVar(envList, auth.AuthExecCredentialFilesBasePathEnv, scope.credentialDir)
+		options = append(options, exec.WithProcessContext(scope.ctx))
+	}
+	setupComplete = true
+	return exec.ExecAuthShellCommand(atmosConfig, scope.identity, providerName, envList,
+		v.GetString(shellFlagName), getSeparatedArgs(cmd), options...)
 }
 
 // resolveIdentityNameForShell resolves the identity name from flags, viper, or prompts for selection.
@@ -165,12 +186,11 @@ func resolveIdentityNameForShell(cmd *cobra.Command, v *viper.Viper, authManager
 // prepareShellEnvironment authenticates and prepares the shell environment.
 // Returns the sanitized environment list (os.Environ + global env + auth vars,
 // with credential leaks removed) for use by ExecAuthShellCommand directly.
-func prepareShellEnvironment(authManager auth.AuthManager, identityName string, atmosConfig *schema.AtmosConfiguration) ([]string, string, error) {
+func prepareShellEnvironment(ctx context.Context, authManager auth.AuthManager, identityName string, atmosConfig *schema.AtmosConfiguration) ([]string, string, error) {
 	defer perf.Track(nil, "auth.shell.prepareShellEnvironment")()
 
 	// Try to use cached credentials first (passive check, no prompts).
 	// Only authenticate if cached credentials are not available or expired.
-	ctx := context.Background()
 	_, err := authManager.GetCachedCredentials(ctx, identityName)
 	if guard.IsCredentialPolicyFailure(err) {
 		return nil, "", err

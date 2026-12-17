@@ -11,6 +11,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	metricsprocess "github.com/cloudposse/atmos/pkg/metrics/process"
+	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 // Runner executes a task and returns the observed process result.
@@ -89,12 +90,14 @@ func NewDefaultRunner() Runner {
 }
 
 // Run executes spec with context-aware cancellation and exit-code preservation.
-func (r DefaultRunner) Run(ctx context.Context, spec TaskSpec) Result {
-	return r.run(ctx, spec, (*exec.Cmd).Wait)
+func (r DefaultRunner) Run(ctx context.Context, spec TaskSpec) Result { //nolint:gocritic // hugeParam: the public Runner interface takes TaskSpec by value.
+	defer perf.Track(nil, "process.DefaultRunner.Run")()
+
+	return r.run(ctx, &spec, (*exec.Cmd).Wait)
 }
 
 // run accepts the wait operation so tests can synchronize shutdown after reaping.
-func (r DefaultRunner) run(ctx context.Context, spec TaskSpec, wait func(*exec.Cmd) error) (result Result) {
+func (r DefaultRunner) run(ctx context.Context, spec *TaskSpec, wait func(*exec.Cmd) error) (result Result) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -112,7 +115,7 @@ func (r DefaultRunner) run(ctx context.Context, spec TaskSpec, wait func(*exec.C
 		return result
 	}
 
-	command, err := resolveCommand(&spec)
+	command, err := resolveCommand(spec)
 	if err == nil {
 		err = gracefulStartError(ctx, spec.Interrupt)
 	}
@@ -123,7 +126,7 @@ func (r DefaultRunner) run(ctx context.Context, spec TaskSpec, wait func(*exec.C
 	}
 	executionCtx, cancel := executionContext(ctx, spec.Interrupt)
 	defer cancel()
-	cmd := buildCommand(executionCtx, command, &spec)
+	cmd := buildCommand(executionCtx, command, spec)
 	var inputErrors, outputErrors *streamErrors
 	if spec.ForwardSignals {
 		inputErrors = trackInputErrors(cmd)

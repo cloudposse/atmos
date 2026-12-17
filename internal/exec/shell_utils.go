@@ -811,6 +811,7 @@ func authShellEnv(sanitizedEnv []string, identityName string, shellLevel int, gl
 // The sanitizedEnv parameter should be a complete, pre-sanitized environment from PrepareShellEnvironment.
 // It is used directly without re-reading os.Environ(), ensuring problematic vars (e.g., IRSA credentials)
 // that were removed during auth preparation are not reintroduced.
+// WithProcessContext retains the caller's shutdown ownership until the shell exits.
 func ExecAuthShellCommand(
 	atmosConfig *schema.AtmosConfiguration,
 	identityName string,
@@ -818,6 +819,7 @@ func ExecAuthShellCommand(
 	sanitizedEnv []string,
 	shellOverride string,
 	shellArgs []string,
+	opts ...ShellCommandOption,
 ) error {
 	defer perf.Track(atmosConfig, "exec.ExecAuthShellCommand")()
 
@@ -833,7 +835,17 @@ func ExecAuthShellCommand(
 	// The sanitizedEnv already includes os.Environ() (sanitized) + auth vars.
 	// Use UpdateEnvVar to replace-or-append each key, because os.StartProcess
 	// does not deduplicate — the first occurrence wins if duplicates exist.
-	shellEnv := authShellEnv(sanitizedEnv, identityName, atmosShellVal, atmosConfig.Env)
+	var options shellCommandConfig
+	for _, opt := range opts {
+		opt(&options)
+	}
+	globalEnv := atmosConfig.Env
+	if options.Ctx != nil {
+		// Scoped shells already merged global settings before authentication.
+		// Reapplying them could restore ambient credentials or override private AWS files.
+		globalEnv = nil
+	}
+	shellEnv := authShellEnv(sanitizedEnv, identityName, atmosShellVal, globalEnv)
 
 	log.Debug("Starting a new interactive shell with authentication environment variables (type 'exit' to go back)",
 		"identity", identityName)
@@ -858,7 +870,12 @@ func ExecAuthShellCommand(
 	log.Debug("Starting process", logFieldCommand, shellCommand, "args", shellCommandArgs)
 
 	// Execute the shell and wait for it to exit.
-	err := shell.StartInteractive(shellCommand, shellCommandArgs, mergedEnv)
+	var err error
+	if options.Ctx != nil {
+		_, err = shell.RunCommandContext(options.Ctx, append([]string{shellCommand}, shellCommandArgs...), mergedEnv)
+	} else {
+		err = shell.StartInteractive(shellCommand, shellCommandArgs, mergedEnv)
+	}
 
 	// Print user-facing message about exiting the shell.
 	printShellExitMessage(identityName, providerName)

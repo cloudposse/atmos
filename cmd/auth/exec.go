@@ -110,10 +110,10 @@ func executeAuthExecCommand(cmd *cobra.Command, args []string) (resultErr error)
 		return err
 	}
 
-	// Remove GitLab-derived credential files after the child finishes, preserving
+	// Remove invocation-owned credential files after the child finishes, preserving
 	// its exit status while also reporting any cleanup failure.
 	childHandledShutdown := false
-	defer func() { cleanupFinishedGitLabAuthExec(execCtx, &resultErr, childHandledShutdown) }()
+	defer func() { cleanupFinishedAuthExec(execCtx, &resultErr, childHandledShutdown) }()
 
 	// Revoke ephemeral (github/sts) tokens at command-end so brokered credentials
 	// don't outlive the command. Gated on CI and revoke_on_exit (default true);
@@ -209,60 +209,32 @@ func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (execCtx *authE
 		ctx:                 ctx,
 	}
 	// Capture setup state now: an error return sets the named execCtx to nil.
-	defer cleanupFailedGitLabAuthExec(execCtx, &resultErr)
+	defer cleanupFailedAuthCredentialScope(execCtx, &resultErr)
 
-	if err = prepareGitLabAuthExec(execCtx, &atmosConfig); err != nil {
+	if err = prepareAuthCredentialScope(execCtx, &atmosConfig, "atmos-auth-exec-"); err != nil {
 		return nil, errUtils.EnsureAuthenticationFailed(err)
 	}
-	identityName, authManager, ctx = execCtx.identity, execCtx.authManager, execCtx.ctx
-
-	if err := authenticateForExec(ctx, execCtx); err != nil {
+	if err := prepareExecEnvironment(execCtx, &atmosConfig); err != nil {
 		return nil, err
 	}
+	return execCtx, nil
+}
 
-	// Prepare shell environment with file-based credentials.
-	// Start with current OS environment + global env from atmos.yaml and let
-	// PrepareShellEnvironment configure auth. The returned env list is already
-	// sanitised (IRSA/credential leaks removed) — pass it through verbatim.
-	baseEnv := envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env)
-	envList, err := authManager.PrepareShellEnvironment(ctx, identityName, baseEnv)
+// prepareExecEnvironment shares shell authentication and handles failures before exec owns teardown.
+func prepareExecEnvironment(execCtx *authExecContext, atmosConfig *schema.AtmosConfiguration) error {
+	envList, _, err := prepareShellEnvironment(execCtx.ctx, execCtx.authManager, execCtx.identity, atmosConfig)
 	if err != nil {
-		revokeEphemeralAuthExec(execCtx)
-		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPrepareShellEnvironment, err)
+		// Authentication may already have published ephemeral integration tokens.
+		if errors.Is(err, errUtils.ErrPrepareShellEnvironment) {
+			revokeEphemeralAuthExec(execCtx)
+		}
+		return err
 	}
 
 	execCtx.envList = envList
 	if execCtx.credentialDir != "" {
 		execCtx.envList = envpkg.UpdateEnvVar(envList, auth.AuthExecCredentialFilesBasePathEnv, execCtx.credentialDir)
 	}
-	return execCtx, nil
-}
-
-// authenticateForExec keeps other providers' passive cache lookup while requiring
-// GitLab to authenticate through the current invocation's credential chain.
-func authenticateForExec(ctx context.Context, execCtx *authExecContext) error {
-	var err error
-
-	// GitLab must authenticate with the current job token, never a previous job's files.
-	// Every authentication of a GitLab chain exchanges the current job token.
-	if execCtx.credentialDir == "" {
-		_, err = execCtx.authManager.GetCachedCredentials(ctx, execCtx.identity)
-		if guard.IsCredentialPolicyFailure(err) {
-			return err
-		}
-	}
-	if execCtx.credentialDir != "" || err != nil {
-		log.Debug("Authenticating identity", "identity", execCtx.identity)
-		_, err = execCtx.authManager.Authenticate(ctx, execCtx.identity)
-		if err != nil {
-			// Check for user cancellation - return clean error without wrapping.
-			if errors.Is(err, errUtils.ErrUserAborted) {
-				return errUtils.ErrUserAborted
-			}
-			return errUtils.EnsureAuthenticationFailed(err)
-		}
-	}
-
 	return nil
 }
 

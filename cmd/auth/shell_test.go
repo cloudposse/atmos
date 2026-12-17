@@ -231,7 +231,7 @@ func TestPrepareShellEnvironment(t *testing.T) {
 			Return([]string{"AWS_REGION=us-east-1", "AWS_PROFILE=p"}, nil)
 		m.EXPECT().GetProviderForIdentity("id").Return("aws-sso")
 
-		envList, provider, err := prepareShellEnvironment(m, "id", emptyCfg)
+		envList, provider, err := prepareShellEnvironment(t.Context(), m, "id", emptyCfg)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"AWS_REGION=us-east-1", "AWS_PROFILE=p"}, envList)
 		assert.Equal(t, "aws-sso", provider)
@@ -250,7 +250,7 @@ func TestPrepareShellEnvironment(t *testing.T) {
 			Return([]string{"AWS_REGION=us-east-1"}, nil)
 		m.EXPECT().GetProviderForIdentity("id").Return("aws-sso")
 
-		envList, provider, err := prepareShellEnvironment(m, "id", emptyCfg)
+		envList, provider, err := prepareShellEnvironment(t.Context(), m, "id", emptyCfg)
 		require.NoError(t, err)
 		assert.NotEmpty(t, envList)
 		assert.Equal(t, "aws-sso", provider)
@@ -266,7 +266,7 @@ func TestPrepareShellEnvironment(t *testing.T) {
 		m.EXPECT().Authenticate(gomock.Any(), "id").
 			Return(nil, errUtils.ErrUserAborted)
 
-		envList, provider, err := prepareShellEnvironment(m, "id", emptyCfg)
+		envList, provider, err := prepareShellEnvironment(t.Context(), m, "id", emptyCfg)
 		require.Error(t, err)
 		assert.Nil(t, envList)
 		assert.Empty(t, provider)
@@ -285,7 +285,7 @@ func TestPrepareShellEnvironment(t *testing.T) {
 			Return(nil, errors.New("no cache"))
 		m.EXPECT().Authenticate(gomock.Any(), "id").Return(nil, boom)
 
-		_, _, err := prepareShellEnvironment(m, "id", emptyCfg)
+		_, _, err := prepareShellEnvironment(t.Context(), m, "id", emptyCfg)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, errUtils.ErrAuthenticationFailed)
 		assert.ErrorIs(t, err, boom, "original error must be preserved in the chain")
@@ -302,7 +302,7 @@ func TestPrepareShellEnvironment(t *testing.T) {
 		m.EXPECT().PrepareShellEnvironment(gomock.Any(), "id", gomock.Any()).
 			Return(nil, envErr)
 
-		_, _, err := prepareShellEnvironment(m, "id", emptyCfg)
+		_, _, err := prepareShellEnvironment(t.Context(), m, "id", emptyCfg)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, errUtils.ErrPrepareShellEnvironment,
 			"sentinel must be in the chain so callers can branch via errors.Is")
@@ -331,7 +331,7 @@ func TestPrepareShellEnvironment(t *testing.T) {
 			})
 		m.EXPECT().GetProviderForIdentity("id").Return("aws-sso")
 
-		_, _, err := prepareShellEnvironment(m, "id", cfgWithGlobalEnv)
+		_, _, err := prepareShellEnvironment(t.Context(), m, "id", cfgWithGlobalEnv)
 		require.NoError(t, err)
 		// The global env value from atmos.yaml must appear in the base env list
 		// passed to PrepareShellEnvironment (via MergeGlobalEnv).

@@ -384,3 +384,10 @@ func (m *Manager) MaybeOfferAnyProfileFallback(ctx context.Context) error {
 	}
 	return delegate.MaybeOfferAnyProfileFallback(ctx)
 }
+
+// RequiresFreshAuthentication forwards the optional resolved-identity policy.
+func (m *Manager) RequiresFreshAuthentication(identityName string) bool {
+	defer perf.Track(nil, "auth.deferred.Manager.RequiresFreshAuthentication")()
+	delegate, err := m.base()
+	return err == nil && types.ManagerRequiresFreshAuthentication(delegate, identityName)
+}

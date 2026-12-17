@@ -68,7 +68,7 @@ func TestRun_ShutdownPreservesInputReadFailure(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0o600))
 			result := awaitRun(t, done)
 			assert.True(t, result.ShutdownForwarded)
-			if tc.err == io.EOF {
+			if errors.Is(tc.err, io.EOF) {
 				require.NoError(t, result.Err)
 				assert.True(t, result.Success())
 			} else {
@@ -191,7 +191,7 @@ func TestRun_ShutdownAfterChildExitIsNotForwarded(t *testing.T) {
 	resume := make(chan struct{})
 	done := make(chan runOutcome, 1)
 	go func() {
-		done <- runOutcome{result: DefaultRunner{}.run(ctx, spec, func(cmd *exec.Cmd) error {
+		done <- runOutcome{result: DefaultRunner{}.run(ctx, &spec, func(cmd *exec.Cmd) error {
 			err := cmd.Wait()
 			close(waited)
 			<-resume

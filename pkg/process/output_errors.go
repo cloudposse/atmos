@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"reflect"
 	"sync"
+
+	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 // streamErrors preserves the first I/O failure independently of Cmd.Wait,
@@ -66,6 +68,8 @@ type inputErrorReader struct {
 }
 
 func (r inputErrorReader) Read(p []byte) (int, error) {
+	defer perf.Track(nil, "process.inputErrorReader.Read")()
+
 	n, err := r.reader.Read(p)
 	if err != io.EOF {
 		r.failures.record(err)
@@ -79,6 +83,8 @@ type outputErrorWriter struct {
 }
 
 func (w outputErrorWriter) Write(p []byte) (int, error) {
+	defer perf.Track(nil, "process.outputErrorWriter.Write")()
+
 	n, err := w.writer.Write(p)
 	observed := err
 	if observed == nil && n >= 0 && n < len(p) {

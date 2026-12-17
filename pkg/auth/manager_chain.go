@@ -62,10 +62,10 @@ func (m *manager) authenticateChain(ctx context.Context, identityName string) (t
 	//
 	// The key includes a fingerprint of each step's effective configuration; a chain whose
 	// configuration cannot be fingerprinted (empty key) also bypasses the cache.
-	// GitLab job tokens must be read on every authentication, including within one process.
+	// Sources requiring fresh authentication also bypass the process cache.
 	cacheKey := m.chainCacheKey()
 	skipProcessCache := (len(m.chain) == 1 && m.chainRootIsStandalone()) ||
-		m.chainRootHasPrivateCache() || m.chainRootIsGitLabOIDC() || cacheKey == ""
+		m.chainRootHasPrivateCache() || m.chainRootRequiresFreshAuthentication() || cacheKey == ""
 	if !skipProcessCache {
 		if cached := m.cachedChainCredentials(cacheKey); cached != nil {
 			return cached, nil

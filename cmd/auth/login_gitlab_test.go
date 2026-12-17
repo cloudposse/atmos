@@ -180,7 +180,7 @@ func TestAuthLoginGitLabCleanupFailure(t *testing.T) {
 
 			err := executeAuthLoginCommand(cmd, nil)
 
-			require.ErrorContains(t, err, "failed to clean up GitLab OIDC login credential directory")
+			require.ErrorIs(t, err, errUtils.ErrRemoveDirectory)
 			if failChain {
 				assert.ErrorContains(t, err, "test rejection", "cleanup must preserve the STS error")
 			}
@@ -205,7 +205,7 @@ func TestAuthLoginGitLabUnavailableTempDirectory(t *testing.T) {
 	err := executeAuthLoginCommand(cmd, nil)
 
 	require.Error(t, err)
-	assert.ErrorContains(t, err, "failed to create GitLab OIDC login credential directory")
+	assert.ErrorIs(t, err, errUtils.ErrCreateTempDir)
 	assert.Empty(t, actions())
 	assertGitLabExecSharedProfilesPreserved(t, files)
 }

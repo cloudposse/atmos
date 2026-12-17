@@ -14,6 +14,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	authTypes "github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/signals"
 	"github.com/cloudposse/atmos/pkg/telemetry"
 )
@@ -119,7 +120,7 @@ func TestAuthExecSignalDuringRevocation(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				done <- func() (resultErr error) {
-					defer cleanupFinishedGitLabAuthExec(execCtx, &resultErr, tc.handled)
+					defer cleanupFinishedAuthExec(execCtx, &resultErr, tc.handled)
 					defer revokeEphemeralAuthExec(execCtx)
 					if tc.code != 0 {
 						return errUtils.ExitCodeError{Code: tc.code}
@@ -141,6 +142,36 @@ func TestAuthExecSignalDuringRevocation(t *testing.T) {
 				require.Error(t, err, "interruption after child completion must not return success")
 				assert.Equal(t, 143, errUtils.GetExitCode(err))
 			}
+		})
+	}
+}
+
+// TestAuthExecRevokesOnEnvironmentFailure covers failure after authentication but before child launch.
+func TestAuthExecRevokesOnEnvironmentFailure(t *testing.T) {
+	t.Setenv("CI", "true")
+	for _, tc := range []struct {
+		name               string
+		environmentFailure bool
+	}{
+		{name: "environment rejected", environmentFailure: true},
+		{name: "authentication failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := authTypes.NewMockAuthManager(gomock.NewController(t))
+			scope := &authExecContext{authManager: manager, identity: "runner", ctx: t.Context()}
+			manager.EXPECT().GetCachedCredentials(scope.ctx, scope.identity).Return(nil, errUtils.ErrNoCredentialsFound)
+			if tc.environmentFailure {
+				manager.EXPECT().Authenticate(scope.ctx, scope.identity).Return(&authTypes.WhoamiInfo{}, nil)
+				manager.EXPECT().PrepareShellEnvironment(scope.ctx, scope.identity, gomock.Any()).Return(nil, assert.AnError)
+				manager.EXPECT().RevokeEphemeralIntegrations(gomock.Any(), scope.identity, gomock.Any()).Return(nil)
+			} else {
+				manager.EXPECT().Authenticate(scope.ctx, scope.identity).Return(nil, assert.AnError)
+			}
+
+			err := prepareExecEnvironment(scope, &schema.AtmosConfiguration{})
+
+			require.ErrorIs(t, err, assert.AnError)
+			assert.Empty(t, scope.envList)
 		})
 	}
 }

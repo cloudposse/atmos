@@ -21,9 +21,9 @@ func TestLoginAuthManagerAlreadyInterrupted(t *testing.T) {
 			defer release()
 			require.True(t, signals.HandleShutdownSignal(sig))
 			manager := types.NewMockAuthManager(gomock.NewController(t))
-			manager.EXPECT().GetProviderKindForIdentity("runner").Return(types.ProviderKindGitLabOIDC, nil)
+			fresh := freshPolicyManager{AuthManager: manager, fresh: true}
 
-			info, err := (&loginAuthManager{AuthManager: manager}).Authenticate(ctx, "runner")
+			info, err := (&loginAuthManager{AuthManager: fresh}).Authenticate(ctx, "runner")
 
 			assert.Nil(t, info)
 			require.ErrorIs(t, err, context.Canceled)
@@ -48,7 +48,8 @@ func TestFinishGitLabAuthLoginSignalAtRelease(t *testing.T) {
 			}
 			var resultErr error
 
-			finishGitLabAuthLogin(ctx, releaseSignals, &resultErr)
+			scope := &authExecContext{ctx: ctx, releaseSignals: releaseSignals}
+			finishAuthLogin(scope, &resultErr)
 
 			switch timing {
 			case "uninterrupted":

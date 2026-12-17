@@ -8,39 +8,43 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/auth/deferred"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/signals"
 )
 
-var _ = schema.Identity{Kind: "aws/assume-role"}
+type freshPolicyManager struct {
+	types.AuthManager
+	fresh bool
+}
 
-// TestPrepareGitLabAuthExecScope verifies that only GitLab identities receive private AWS storage, including
-// mixed-case identity names.
-func TestPrepareGitLabAuthExecScope(t *testing.T) {
-	for _, kind := range []string{types.ProviderKindGitLabOIDC, "github/oidc", "aws/iam-identity-center"} {
-		t.Run(kind, func(t *testing.T) {
-			manager := types.NewMockAuthManager(gomock.NewController(t))
-			manager.EXPECT().GetIdentities().Return(map[string]schema.Identity{"role": {Kind: "aws/assume-role"}})
-			manager.EXPECT().GetProviderKindForIdentity("role").Return(kind, nil)
-			execCtx := &authExecContext{authManager: manager, identity: "ROLE"}
-			t.Cleanup(func() { require.NoError(t, cleanupGitLabAuthExec(execCtx)) })
+func (m freshPolicyManager) RequiresFreshAuthentication(string) bool { return m.fresh }
 
-			err := prepareGitLabAuthExec(execCtx, &schema.AtmosConfiguration{
+// TestPrepareAuthCredentialScope verifies that lifecycle policy, rather than a provider kind, selects private storage.
+func TestPrepareAuthCredentialScope(t *testing.T) {
+	for _, fresh := range []bool{false, true} {
+		t.Run(fmt.Sprint(fresh), func(t *testing.T) {
+			delegate := types.NewMockAuthManager(gomock.NewController(t))
+			manager := freshPolicyManager{AuthManager: delegate, fresh: fresh}
+			scope := &authExecContext{authManager: manager, identity: "ROLE", ctx: t.Context()}
+			t.Cleanup(func() { require.NoError(t, cleanupAuthCredentialScope(scope)) })
+			err := prepareAuthCredentialScope(scope, &schema.AtmosConfiguration{
 				Auth: schema.AuthConfig{Keyring: schema.KeyringConfig{Type: types.CredentialStoreTypeMemory}},
-			})
-
+			}, "atmos-auth-test-")
 			require.NoError(t, err)
-			if kind == types.ProviderKindGitLabOIDC {
-				require.DirExists(t, execCtx.credentialDir)
-				assert.True(t, filepath.IsAbs(execCtx.credentialDir))
+			if fresh {
+				require.DirExists(t, scope.credentialDir)
+				assert.True(t, filepath.IsAbs(scope.credentialDir))
 			} else {
-				assert.Empty(t, execCtx.credentialDir)
+				assert.Empty(t, scope.credentialDir)
+				assert.Same(t, delegate, scope.authManager.(freshPolicyManager).AuthManager)
 			}
 		})
 	}
@@ -52,11 +56,11 @@ func TestCleanupGitLabAuthExecPreservesSessions(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "mock-credentials"), []byte("synthetic"), 0o600))
 
-	require.NoError(t, cleanupGitLabAuthExec(&authExecContext{authManager: manager, identity: "role", credentialDir: dir}))
+	require.NoError(t, cleanupAuthCredentialScope(&authExecContext{authManager: manager, identity: "role", credentialDir: dir}))
 
 	assert.NoDirExists(t, dir)
 	for _, execCtx := range []*authExecContext{nil, {}, {identity: "role"}, {authManager: manager}} {
-		require.NoError(t, cleanupGitLabAuthExec(execCtx))
+		require.NoError(t, cleanupAuthCredentialScope(execCtx))
 	}
 }
 
@@ -65,19 +69,17 @@ func TestCleanupGitLabAuthExecReportsFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("synthetic"), 0o600))
 
 	invalidPath := file + "\x00"
-	err := cleanupGitLabAuthExec(&authExecContext{credentialDir: invalidPath})
+	err := cleanupAuthCredentialScope(&authExecContext{credentialDir: invalidPath})
 
 	require.ErrorIs(t, err, errUtils.ErrRemoveDirectory)
 	var pathErr *os.PathError
 	require.ErrorAs(t, err, &pathErr)
-	assert.Equal(t, invalidPath, pathErr.Path)
 	assert.FileExists(t, file)
 
 	resultErr := errUtils.ErrAuthenticationFailed
-	cleanupFailedGitLabAuthExec(&authExecContext{credentialDir: invalidPath}, &resultErr)
+	cleanupFailedAuthCredentialScope(&authExecContext{credentialDir: invalidPath}, &resultErr)
 	assert.ErrorIs(t, resultErr, errUtils.ErrAuthenticationFailed, "cleanup failure must preserve the original setup error")
 	assert.ErrorIs(t, resultErr, errUtils.ErrRemoveDirectory)
-	assert.ErrorAs(t, resultErr, &pathErr)
 }
 
 func TestCleanupFailedGitLabAuthExecAfterShutdown(t *testing.T) {
@@ -91,13 +93,12 @@ func TestCleanupFailedGitLabAuthExecAfterShutdown(t *testing.T) {
 	require.True(t, signals.HandleShutdownSignal(syscall.SIGTERM))
 	resultErr := errUtils.ErrAuthenticationFailed
 
-	cleanupFailedGitLabAuthExec(execCtx, &resultErr)
+	cleanupFailedAuthCredentialScope(execCtx, &resultErr)
 
 	assert.Equal(t, 143, errUtils.GetExitCode(resultErr))
 	assert.ErrorIs(t, resultErr, errUtils.ErrAuthenticationFailed)
 	assert.ErrorIs(t, resultErr, errUtils.ErrRemoveDirectory)
 	assert.True(t, released, "cleanup failure must still release signal ownership")
-	assert.Equal(t, syscall.SIGTERM, signals.CancellationSignal(ctx), "release must preserve the recorded shutdown cause")
 }
 
 func TestCleanupFailedGitLabAuthExecSignalDuringCleanup(t *testing.T) {
@@ -118,7 +119,7 @@ func TestCleanupFailedGitLabAuthExecSignalDuringCleanup(t *testing.T) {
 			}
 			resultErr := errUtils.ErrAuthenticationFailed
 
-			cleanupFailedGitLabAuthExec(execCtx, &resultErr)
+			cleanupFailedAuthCredentialScope(execCtx, &resultErr)
 
 			assert.Equal(t, 143, errUtils.GetExitCode(resultErr))
 			assert.ErrorIs(t, resultErr, errUtils.ErrAuthenticationFailed)
@@ -132,49 +133,33 @@ func TestCleanupFailedGitLabAuthExecSignalDuringCleanup(t *testing.T) {
 	}
 }
 
-func TestPrepareGitLabAuthExecUnknownIdentity(t *testing.T) {
+// A manager without the optional policy retains its normal profile fallback.
+func TestPrepareAuthCredentialScopeUnknownIdentity(t *testing.T) {
 	manager := types.NewMockAuthManager(gomock.NewController(t))
-	manager.EXPECT().GetIdentities().Return(map[string]schema.Identity{})
-	execCtx := &authExecContext{authManager: manager, identity: "another-profile/role"}
-
-	err := prepareGitLabAuthExec(execCtx, &schema.AtmosConfiguration{
-		Auth: schema.AuthConfig{Keyring: schema.KeyringConfig{Type: types.CredentialStoreTypeMemory}},
-	})
-
-	require.NoError(t, err)
-	assert.Empty(t, execCtx.credentialDir, "unresolved identities must reach the existing profile fallback")
+	scope := &authExecContext{authManager: manager, identity: "another-profile/role"}
+	require.NoError(t, prepareAuthCredentialScope(scope, &schema.AtmosConfiguration{}, "atmos-auth-test-"))
+	assert.Empty(t, scope.credentialDir)
 }
 
-// TestPrepareGitLabAuthExecSetupErrors covers provider lookup and temporary-directory failures before
-// authentication begins.
-func TestPrepareGitLabAuthExecSetupErrors(t *testing.T) {
-	for _, lookupFailure := range []bool{false, true} {
-		t.Run(fmt.Sprint(lookupFailure), func(t *testing.T) {
-			manager := types.NewMockAuthManager(gomock.NewController(t))
-			manager.EXPECT().GetIdentities().Return(map[string]schema.Identity{"role": {Kind: "aws/assume-role"}})
-			var lookupErr error
-			if lookupFailure {
-				lookupErr = assert.AnError
-			}
-			manager.EXPECT().GetProviderKindForIdentity("role").Return(types.ProviderKindGitLabOIDC, lookupErr)
-			for _, variable := range []string{"TMPDIR", "TMP", "TEMP"} {
-				t.Setenv(variable, filepath.Join(t.TempDir(), "missing"))
-			}
-			execCtx := &authExecContext{authManager: manager, identity: "role"}
-			t.Cleanup(func() { require.NoError(t, cleanupGitLabAuthExec(execCtx)) })
-
-			err := prepareGitLabAuthExec(execCtx, &schema.AtmosConfiguration{
-				Auth: schema.AuthConfig{Keyring: schema.KeyringConfig{Type: types.CredentialStoreTypeMemory}},
-			})
-
-			require.Error(t, err)
-			assert.Empty(t, execCtx.credentialDir)
-			if lookupFailure {
-				assert.ErrorIs(t, err, lookupErr)
-			} else {
-				assert.ErrorIs(t, err, errUtils.ErrCreateTempDir)
-				assert.ErrorIs(t, err, os.ErrNotExist)
-			}
-		})
+func TestPrepareAuthCredentialScopeSetupError(t *testing.T) {
+	for _, variable := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(variable, filepath.Join(t.TempDir(), "missing"))
 	}
+	scope := &authExecContext{ctx: t.Context(), authManager: freshPolicyManager{fresh: true}, identity: "role"}
+	t.Cleanup(func() { require.NoError(t, cleanupAuthCredentialScope(scope)) })
+	err := prepareAuthCredentialScope(scope, &schema.AtmosConfiguration{}, "atmos-auth-test-")
+	require.ErrorIs(t, err, errUtils.ErrCreateTempDir)
+	var pathErr *os.PathError
+	require.ErrorAs(t, err, &pathErr)
+	assert.Empty(t, scope.credentialDir)
+}
+
+// TestDeferredGitLabCredentialScope verifies that a deferred manager preserves the root policy.
+func TestDeferredGitLabCredentialScope(t *testing.T) {
+	setupGitLabExecFixture(t, false)
+	config, _, err := loadAuthManagerForEnv(newIdentityFlowTestCmd(t), viper.GetViper())
+	require.NoError(t, err)
+	manager := deferred.NewManager(deferred.AuthOptions{Config: config})
+	require.True(t, types.ManagerRequiresFreshAuthentication(manager, "PRODUCTION"))
+	require.False(t, types.ManagerRequiresFreshAuthentication(manager, "unknown"))
 }

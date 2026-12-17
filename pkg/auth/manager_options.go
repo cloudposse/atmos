@@ -1,6 +1,10 @@
 package auth
 
-import "github.com/cloudposse/atmos/pkg/auth/types"
+import (
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/perf"
+)
 
 // AuthExecCredentialFilesBasePathEnv is an internal marker passed to child processes so
 // nested Atmos helpers share their auth exec invocation's credential file storage.
@@ -9,8 +13,8 @@ const AuthExecCredentialFilesBasePathEnv = "_ATMOS_AUTH_EXEC_CREDENTIAL_FILES_BA
 // ManagerOption configures an authentication manager for a single invocation.
 type ManagerOption func(*manager)
 
-// WithCredentialFilesBasePath scopes credential files of capable identities with ambient
-// providers to an invocation-owned directory. Each identity owns its file format and layout.
+// WithCredentialFilesBasePath scopes credential files of capable identities requiring
+// fresh authentication to an invocation-owned directory. Each identity owns its file format and layout.
 // The caller owns cleanup. Explicit options override the scope inherited from the environment.
 func WithCredentialFilesBasePath(basePath string) ManagerOption {
 	return func(m *manager) {
@@ -19,7 +23,7 @@ func WithCredentialFilesBasePath(basePath string) ManagerOption {
 }
 
 // usesScopedCredentialFiles reports whether an identity supports invocation-owned files
-// and its root provider resolves credentials from the environment.
+// and its root provider requires fresh authentication.
 func (m *manager) usesScopedCredentialFiles(identityName string) bool {
 	if m.credentialFilesBasePath == "" {
 		return false
@@ -27,8 +31,7 @@ func (m *manager) usesScopedCredentialFiles(identityName string) bool {
 	if _, ok := m.identities[identityName].(types.CredentialFilesIdentity); !ok {
 		return false
 	}
-	provider := m.providers[m.resolveProviderForIdentity(identityName)]
-	return types.ProviderIsAmbient(provider)
+	return m.RequiresFreshAuthentication(identityName)
 }
 
 // applyManagerOptions configures a newly constructed manager and propagates its final file scope to
@@ -44,7 +47,7 @@ func applyManagerOptions(authManager types.AuthManager, options ...ManagerOption
 }
 
 // configureScopedCredentialFiles delegates invocation-owned storage to capable identities
-// with ambient providers, preserving shared storage otherwise.
+// requiring fresh authentication, preserving shared storage otherwise.
 func (m *manager) configureScopedCredentialFiles() {
 	for name, identity := range m.identities {
 		if receiver, ok := identity.(types.CredentialFilesIdentity); ok {
@@ -55,4 +58,21 @@ func (m *manager) configureScopedCredentialFiles() {
 			receiver.SetCredentialFilesBasePath(basePath)
 		}
 	}
+}
+
+// RequiresFreshAuthentication reports the resolved identity's root-provider policy.
+func (m *manager) RequiresFreshAuthentication(identityName string) bool {
+	defer perf.Track(nil, "auth.Manager.RequiresFreshAuthentication")()
+	provider := m.providers[m.resolveProviderForIdentity(m.canonicalIdentityName(identityName))]
+	return types.ProviderRequiresFreshAuthentication(provider)
+}
+
+// requireCurrentAuthentication keeps passive environment export from exposing
+// credential files left by another invocation. It does not initiate authentication.
+func (m *manager) requireCurrentAuthentication(identityName string) error {
+	if !m.RequiresFreshAuthentication(identityName) || m.authenticatedIdentities[identityName] {
+		return nil
+	}
+	return errUtils.Build(errUtils.ErrNoCredentialsFound).
+		WithHint("Authenticate this identity in the current invocation. For environment export, use 'atmos auth env --login'.").Err()
 }

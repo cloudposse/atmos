@@ -24,6 +24,9 @@ func (m *manager) GetEnvironmentVariables(identityName string) (map[string]strin
 	if err := m.enforceAuthPolicy(context.Background(), identityName, nil); err != nil {
 		return nil, err
 	}
+	if err := m.requireCurrentAuthentication(identityName); err != nil {
+		return nil, err
+	}
 
 	// Verify identity exists.
 	identity, exists := m.identities[identityName]
@@ -64,6 +67,9 @@ func (m *manager) PrepareShellEnvironment(ctx context.Context, identityName stri
 	// `auth shell`, workflows, and custom-command `identity:` accept any casing.
 	identityName = m.canonicalIdentityName(identityName)
 	if err := m.enforceAuthPolicy(ctx, identityName, nil); err != nil {
+		return nil, err
+	}
+	if err := m.requireCurrentAuthentication(identityName); err != nil {
 		return nil, err
 	}
 

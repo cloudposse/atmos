@@ -128,22 +128,12 @@ func (g *childGroup) cancelSignal(sig os.Signal) (bool, error) {
 	// signaling, which can still succeed for descendants after the leader exits.
 	childRunning := g.cmd.Process.Signal(syscall.Signal(0)) == nil
 	pid := g.cmd.Process.Pid
-	// A foreground terminal already sends Ctrl-C to the child. Forwarding it
-	// again could interrupt the child's own shutdown handler a second time.
-	if value != syscall.SIGINT || g.grouped || !childSharesForegroundTerminal(g.cmd.Stdin, pid) {
-		var err error
-		if g.grouped {
-			err = signalChild(pid, true, value)
-		} else {
-			err = g.cmd.Process.Signal(value)
+	if err := g.forwardSignal(value); err != nil {
+		if errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrProcessDone) {
+			return false, os.ErrProcessDone
 		}
-		if err != nil {
-			if errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrProcessDone) {
-				return false, os.ErrProcessDone
-			}
-			killErr := g.cmd.Process.Kill()
-			return killErr == nil, killErr
-		}
+		killErr := g.cmd.Process.Kill()
+		return killErr == nil, killErr
 	}
 	if g.grouped {
 		finishChildCancellation(pid, true)
@@ -151,6 +141,18 @@ func (g *childGroup) cancelSignal(sig os.Signal) (bool, error) {
 		finishDirectChildCancellation(g.cmd.Process)
 	}
 	return childRunning, nil
+}
+
+// forwardSignal avoids a second interrupt when the foreground terminal delivers Ctrl-C.
+func (g *childGroup) forwardSignal(value syscall.Signal) error {
+	child := g.cmd.Process
+	if g.grouped {
+		return signalChild(child.Pid, true, value)
+	}
+	if value == syscall.SIGINT && childSharesForegroundTerminal(g.cmd.Stdin, child.Pid) {
+		return nil
+	}
+	return child.Signal(value)
 }
 
 // childSharesForegroundTerminal checks whether the terminal sends Ctrl-C to
