@@ -73,8 +73,7 @@ func LoadCache() (CacheConfig, error) {
 	}
 
 	var readErr error
-	lock := getCacheFileLock(cacheFile)
-	lockErr := lock.WithRLock(func() error {
+	read := func() error {
 		v := viper.New()
 		v.SetConfigFile(cacheFile)
 		if err := v.ReadInConfig(); err != nil {
@@ -91,12 +90,14 @@ func LoadCache() (CacheConfig, error) {
 			return nil
 		}
 		return nil
-	})
+	}
 
-	// Lock errors are non-critical for cache.
-	if lockErr != nil {
+	// Lock errors are non-critical for cache. The lock file cannot be created in a
+	// read-only directory, so read the existing cache without it.
+	lock := getCacheFileLock(cacheFile)
+	if lockErr := lock.WithRLock(read); lockErr != nil {
 		log.Trace("Failed to acquire cache lock (non-critical)", "error", lockErr, "file", cacheFile)
-		return cfg, nil
+		_ = read()
 	}
 
 	// On Windows, cache read errors are silently ignored because corrupted
