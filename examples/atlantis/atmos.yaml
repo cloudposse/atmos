@@ -56,6 +56,16 @@ commands:
         steps:
           - type: script
             source: scripts/approve.star
+      - name: test-approval
+        description: Race two approvals of the reviewed SHA and verify exactly one apply
+        flags:
+          - name: revision
+            type: string
+            default: ""
+            description: Full reviewed PR head SHA
+        steps:
+          - type: script
+            source: scripts/approval-test.star
       - name: down
         description: Atlantis lab down
         steps:

@@ -1,5 +1,5 @@
 load("gitea.star", "account", "compose", "repo", "request", "root", "run", "seed", "stack")
-load("lifecycle.star", "current", "start", "stop")
+load("lifecycle.star", "current", "in_project", "review_once", "start", "stop")
 
 recording = "../../.context/atlantis-recording/"
 
@@ -106,6 +106,9 @@ def _destroy(project):
     report("down", ["Remaining lab resources: " + ", ".join(["{} {}s".format(len(ids), kind) for kind, ids in remaining.items()])])
 
 def validate():
+    in_project(root, _validate)
+
+def _validate(project):
     source = request(repo + "/contents/" + stack, "author")
     changed = fs.read_file(seed + "/" + stack).replace("Hello from Atlantis", "Reviewed locally")
     commit = request(repo + "/contents/" + stack, "author", {"new_branch":"change", "sha":source["sha"], "content":encode(changed), "message":"Change demo greeting"}, "PUT")
@@ -114,12 +117,13 @@ def validate():
         fail("Unexpected PR head")
     review_plan(pr)
 
-def comments():
-    return [c["body"] for c in request(repo + "/issues/1/comments", "reviewer") if c["user"]["login"] == "robot"]
+def robot_feedback(comments, after):
+    return [c["body"] for c in comments if c["id"] > after and c["user"]["login"] == "robot"]
 
-def feedback(needle):
+def feedback(needle, after = 0):
     for i in range(30):
-        for body in comments():
+        comments = request(repo + "/issues/1/comments", "reviewer")
+        for body in robot_feedback(comments, after):
             if "qa-hello" in body or "Error" in body or "Failed" in body:
                 fail("Unexpected PR feedback. Check atmos lab logs")
             if needle in body and "demo-hello" in body:
@@ -142,16 +146,32 @@ def verify_revision(revision):
         fail("Unexpected demo change")
 
 def approve(revision):
-    if not revision or revision != fs.read_file(root + "revision"):
-        fail("Supply the full reviewed SHA from atmos lab validate")
-    verify_revision(revision)
-    if plan_digest() != fs.read_file(root + "digest"):
-        fail("The saved plan changed")
+    in_project(root, _approve, [revision])
+
+def _review(revision):
     review = request(repo + "/pulls/1/reviews", "reviewer", {"event":"APPROVED", "commit_id":revision, "body":"Reviewed demo greeting and saved plan for " + revision})
     if review["state"] != "APPROVED" or review["commit_id"] != revision:
         fail("Review does not match PR head")
-    comment = request(repo + "/issues/1/comments", "reviewer", {"body":"atlantis apply -p demo-hello"})
-    applied = feedback("Ran Apply")
+    return review
+
+def _apply():
+    return request(repo + "/issues/1/comments", "reviewer", {"body":"atlantis apply -p demo-hello"})
+
+def _approve(project, revision):
+    if os.getenv("ATLANTIS_LAB_PROJECT", project) != project:
+        fail("Lab changed during the approval test")
+    if not revision or revision != fs.read_file(root + "revision"):
+        fail("Supply the full reviewed SHA from atmos lab validate")
+    if fs.exists(root + "approval"):
+        fail("Approval already attempted. Start over.")
+    verify_revision(revision)
+    if plan_digest() != fs.read_file(root + "digest"):
+        fail("The saved plan changed")
+    result = review_once(root, project, lambda: _review(revision), _apply)
+    if not result:
+        fail("Lab changed or approval already attempted. Start over.")
+    review, comment = result
+    applied = feedback("Ran Apply", after = comment["id"])
     state = json.decode(server(["cat", "/state/demo-hello.tfstate"]))
     if state["outputs"]["message"]["value"] != "Reviewed locally (demo)" or server(["ls", "-A", "/state"]) != "demo-hello.tfstate":
         fail("Unexpected Terraform state")

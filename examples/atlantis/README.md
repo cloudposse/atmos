@@ -102,6 +102,15 @@ atmos lab logs
 atmos lab down
 ```
 
+Approval holds the lifecycle lock through the apply result. A concurrent approval fails immediately.
+Each lab accepts one approval attempt. If it is interrupted, inspect the PR and logs, then run
+`atmos lab down` and start fresh. Only bot comments newer than the apply request count as feedback.
+
+To test concurrency on a fresh validated PR, review the plan and substitute
+`atmos lab test-approval --revision=REVIEWED_SHA` for the approval command above.
+This **applies the plan**. Two approvals race, then a third tries again. The test checks that
+only one request reached Gitea and that Atlantis responded after it.
+
 Approval checks the checkout, changed files and saved plan again, submits a Gitea review at that
 commit and comments `atlantis apply -p demo-hello`. Expect `Reviewed locally (demo)` in demo state
 and no QA state. State survives checkout changes until teardown. Always run `atmos lab down`
