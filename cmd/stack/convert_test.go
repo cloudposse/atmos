@@ -44,6 +44,8 @@ func TestConvertEndpoints(t *testing.T) {
 		{"stack.yaml", "vars: {a: &base {}, b: *base}", "hcl"},
 		{"duplicate.yaml", "vars: {a: 1, a: 2}", "hcl"},
 		{"wrong.yaml", "name: dev", "unknown"},
+		{"unicode.yaml", "vars: {'e\u0301': one, 'é': two}", "hcl"},
+		{"duplicate.atmos.hcl", `vars = {region = "one", region = "two"}`, "yaml"},
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			path := filepath.Join(dir, test.path)

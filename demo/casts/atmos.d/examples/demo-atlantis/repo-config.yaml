@@ -71,28 +71,5 @@ commands:
     steps:
       - type: script
         name: validate
-        interpreter: python3
-        script: |
-          import os, sys
-          sys.path.insert(0, os.getcwd())
-          from cast_checks import load_text, strip_ansi, assert_no_experimental, assert_no_error_output, assert_no_local_paths
-          text = load_text("../../website/static/casts/examples/demo-atlantis/repo-config.cast")
-          plain = strip_ansi(text)
-          assert_no_experimental(text)
-          for needle in [
-              "atmos atlantis generate repo-config",
-              "name: demo-hello",
-              "name: qa-hello",
-              "atmos atlantis generate repo-config --label=atlantis:true",
-              'atmos terraform plan hello -s qa -input=false -out="$PLANFILE"',
-              'atmos terraform apply hello -s qa --planfile "$PLANFILE"',
-              'atmos terraform plan hello -s demo -input=false -out="$PLANFILE"',
-              'atmos terraform apply hello -s demo --planfile "$PLANFILE"',
-          ]:
-              if needle not in plain:
-                  raise SystemExit(f"demo-atlantis cast missing {needle!r}")
-          selected = plain.rsplit("grep 'name:' atlantis.yaml", 1)[-1]
-          if "name: demo-hello" not in selected or "name: qa-hello" in selected:
-              raise SystemExit("demo-atlantis cast must show only demo-hello after label selection")
-          assert_no_error_output(text)
-          assert_no_local_paths(text)
+        interpreter: starlark
+        script: !include scripts/validate-demo-atlantis.star

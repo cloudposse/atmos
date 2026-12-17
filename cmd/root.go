@@ -441,7 +441,7 @@ var RootCmd = &cobra.Command{
 				log.Debug("CLI configuration error (continuing for help)", "error", err)
 			} else if applyCIGitCloneBootstrap(cmd, args, &tmpConfig) {
 				log.Debug("CLI configuration error (continuing for CI git clone bootstrap)", "error", err)
-			} else if isBuiltinConfigValidationCommand(cmd, args) {
+			} else if isBuiltinConfigValidationCommand(cmd, args) && configValidationToleratesInitError(err) {
 				// The built-in config validation commands must run when config decoding
 				// fails; reporting that invalid configuration is their purpose.
 				log.Debug("CLI configuration error (continuing for config validation)", "error", err)
@@ -1496,7 +1496,7 @@ func handleConfigInitErrorWithArgs(initErr error, atmosConfig *schema.AtmosConfi
 		log.Debug("Warning: CLI configuration error (continuing for version command)", "error", initErr)
 		return nil
 	}
-	if isBuiltinConfigValidationArgs(args) {
+	if isBuiltinConfigValidationArgs(args) && configValidationToleratesInitError(initErr) {
 		// The built-in config validation commands must run when config decoding
 		// fails; reporting that invalid configuration is their purpose.
 		log.Debug("Warning: CLI configuration error (continuing for config validation)", "error", initErr)
@@ -1650,6 +1650,15 @@ func matchesLeadingTokens(args []string, tokens ...string) bool {
 		}
 	}
 	return true
+}
+
+// configValidationToleratesInitError reports whether the built-in config validation commands
+// may run despite a configuration load error. They exist to report invalid configuration, so a
+// decode failure is tolerated and validated against the schema. A required import
+// (skip_if_missing: false) that cannot load is not: the schema validator never sees the missing
+// file, so tolerating it would report a configuration every other command rejects as valid.
+func configValidationToleratesInitError(err error) bool {
+	return !errors.Is(err, errUtils.ErrRequiredImportFailed)
 }
 
 func isBuiltinConfigValidationCommand(cmd *cobra.Command, args []string) bool {
