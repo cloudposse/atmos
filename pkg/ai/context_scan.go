@@ -83,8 +83,8 @@ func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
 	case !inFlow && s.startsBlockScalar(i):
 		s.skippedStart, s.skippedEnd = lineEnd(s.text, i), blockScalarEnd(s.text, i)
 		s.pos = s.skippedEnd
-	case !inFlow && s.text[i] == '<':
-		s.stepHeredoc(i)
+	case s.text[i] == '<':
+		s.stepHeredoc(i, inFlow)
 	default:
 		s.stepFlowBracket(i, inFlow)
 	}
@@ -92,10 +92,11 @@ func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
 }
 
 // stepHeredoc moves past text[i]. When it opens an HCL heredoc, the body through the terminator
-// line is skipped as literal text, so a quote inside it cannot pair with a quote after it.
-func (s *syntaxScanner) stepHeredoc(i int) {
+// line is skipped as literal text, so a quote inside it cannot pair with a quote after it. This
+// applies inside braces too (inFlow), because HCL objects use them.
+func (s *syntaxScanner) stepHeredoc(i int, inFlow bool) {
 	m := heredocHeader.FindStringSubmatch(s.text[i:])
-	if m == nil || !s.startsValue(i, false) {
+	if m == nil || !s.startsValue(i, inFlow) {
 		s.pos++
 		return
 	}

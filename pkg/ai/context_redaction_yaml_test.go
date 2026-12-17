@@ -365,6 +365,13 @@ func TestRedactSecrets_QuoteInHeredocBody(t *testing.T) {
 			notContains: []string{"sentinel-body"},
 		},
 		{
+			name: "heredocs inside an HCL object",
+			input: "settings = {\n  note = <<EOT\n\"draft\nEOT\n  " + redactionTestKey + " = <<EOT\nsentinel-body\nEOT\n}\n" +
+				"region = \"us-east-2\"",
+			contains:    []string{`region = "us-east-2"`},
+			notContains: []string{"sentinel-body"},
+		},
+		{
 			name:        "indented heredoc terminator",
 			input:       "note = <<-EOT\n  \"draft\n  EOT\n" + redactionTestKey + " = <<-EOT\n  sentinel-body\n  EOT\nregion = \"us-east-2\"",
 			contains:    []string{`region = "us-east-2"`},
