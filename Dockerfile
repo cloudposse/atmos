@@ -1,24 +1,3 @@
-# Cross-compile on the builder so both platforms use the same patched Go
-# standard library. Upstream release binaries embed older dependencies.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS tools
-ENV GOTOOLCHAIN=local CGO_ENABLED=0
-WORKDIR /src
-# Keep the upstream local go-getter replacement from the full source tree.
-ADD --checksum=sha256:6e1de150ebe03deebaeeffbe8cf6250fa974c1701781f375f113ff59f8e76120 https://codeload.github.com/opentofu/opentofu/tar.gz/refs/tags/v1.12.14 /tmp/tofu.tar.gz
-RUN tar -xzf /tmp/tofu.tar.gz --strip-components=1 && \
-    go get github.com/go-jose/go-jose/v4@v4.1.6 github.com/klauspost/compress@v1.20.2 \
-        golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.83.2 oras.land/oras-go/v2@v2.6.2
-ARG TARGETARCH
-RUN GOOS=linux GOARCH="$TARGETARCH" go build -mod=mod -trimpath \
-    -ldflags="-s -w -X github.com/opentofu/opentofu/version.dev=no" -o /out/tofu ./cmd/tofu
-# Go verifies the pinned module and its dependencies via the checksum database.
-WORKDIR /kustomize
-RUN GOOS=linux GOARCH="$TARGETARCH" go install -trimpath -ldflags="-s -w" sigs.k8s.io/kustomize/kustomize/v5@v5.8.3 && \
-    # Go places cross-compiled binaries in a platform subdirectory.
-    bin=/go/bin && \
-    if [ "$TARGETARCH" != "$(go env GOARCH)" ]; then bin="$bin/linux_${TARGETARCH}"; fi && \
-    mv "$bin/kustomize" /out/kustomize
-
 # Use a target-platform base image.
 # trixie (glibc 2.41) is required so PyInstaller-bundled tools installed via the
 # Atmos toolchain — notably Checkov, which needs GLIBC_2.38+ — can load their
@@ -67,9 +46,26 @@ RUN set -ex; \
     # Clean up the package lists to keep the image clean
     rm -rf /var/lib/apt/lists/*
 
-COPY --from=tools /src/LICENSE /usr/share/doc/tofu/copyright
-COPY --from=tools /out/tofu /usr/bin/tofu
-COPY --from=tools /out/kustomize /usr/local/bin/kustomize
+# Verify official release artifacts before installation or extraction.
+RUN set -eu; \
+    TOFU_VERSION=1.13.12; \
+    KUSTOMIZE_VERSION=5.8.3; \
+    case "${TARGETPLATFORM}" in \
+        linux/amd64) \
+            TOFU_SHA256=0a2b01f6e6acc5080d875d38725718247b8a154d3afe1a04936372dceb665722; \
+            KUSTOMIZE_SHA256=cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61 ;; \
+        linux/arm64) \
+            TOFU_SHA256=9b892bc87a2c0fa3b8519d050f455741da163d7d82294ad7bf6fff688f3cf950; \
+            KUSTOMIZE_SHA256=9867b76482cfc6d25b546abc1d2b5a32bd137505aba640649b4b378f64f6d68f ;; \
+        *) echo "Unsupported platform: ${TARGETPLATFORM}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_${TARGETARCH}.deb" -o /tmp/tofu.deb; \
+    echo "${TOFU_SHA256}  /tmp/tofu.deb" | sha256sum -c -; \
+    dpkg -i /tmp/tofu.deb; \
+    curl -fsSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_${TARGETARCH}.tar.gz" -o /tmp/kustomize.tar.gz; \
+    echo "${KUSTOMIZE_SHA256}  /tmp/kustomize.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/kustomize.tar.gz -C /usr/local/bin kustomize; \
+    rm -f /tmp/tofu.deb /tmp/kustomize.tar.gz
 
 # Strip setuid/setgid bits from binaries Atmos never uses (user/password
 # management: su, passwd, chsh, chage, chfn, expiry, gpasswd, newgrp,
