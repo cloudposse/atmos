@@ -1,0 +1,107 @@
+name: local
+vars:
+  stage: local
+
+# Both emulators and the Atlantis server join only the network owned by this run.
+components:
+  emulator:
+    gitea:
+      driver: gitea
+      ephemeral: true
+      container:
+        image: gitea/gitea:28.3
+        pull: never
+        ports:
+          - host: "127.0.0.1:3002"
+            container: 3000
+        env:
+          GITEA__server__PUBLIC_URL_DETECTION: auto
+          GITEA__server__ROOT_URL: http://gitea:3000/
+          GITEA__server__OFFLINE_MODE: "true"
+          GITEA__webhook__ALLOWED_HOST_LIST: 10.243.125.10
+          GITEA__actions__ENABLED: "false"
+        run_args:
+          - --network
+          - !env ATLANTIS_NETWORK "atlantis-not-started"
+          - --network-alias=gitea
+          - --label
+          - !env ATLANTIS_OWNER "atlantis.owner=unset"
+          - --tmpfs=/data:rw,exec,size=256m
+          - --cpus=1
+          - --memory=1g
+          - --log-opt=max-size=5m
+          - --log-opt=max-file=2
+    atlantis-aws:
+      driver: floci/aws
+      region: us-east-1
+      ephemeral: true
+      container:
+        image: mirror.gcr.io/floci/floci:2.2.0
+        pull: never
+        ports:
+          - host: "127.0.0.1:0"
+            container: 4566
+        run_args:
+          - --network
+          - !env ATLANTIS_NETWORK "atlantis-not-started"
+          - --network-alias=aws
+          - --network-alias=atlantis-aws
+          - --label
+          - !env ATLANTIS_OWNER "atlantis.owner=unset"
+          - --tmpfs=/app/data:rw,size=128m
+          - --cpus=1
+          - --memory=1g
+          - --log-opt=max-size=5m
+          - --log-opt=max-file=2
+  container:
+    atlantis:
+      metadata:
+        component: .
+      image: ghcr.io/runatlantis/atlantis:v0.37.1
+      env:
+        ATLANTIS_GITEA_BASE_URL: http://gitea:3000
+        ATLANTIS_GITEA_USER: robot
+        ATLANTIS_REPO_ALLOWLIST: gitea/author/hello
+        ATLANTIS_REPO_CONFIG: /repos.yaml
+        ATLANTIS_CHECKOUT_STRATEGY: branch
+        ATLANTIS_DEFAULT_TF_VERSION: "1.13.5"
+        ATMOS_CHECK_FOR_UPDATES: "false"
+        ATMOS_TELEMETRY_ENABLED: "false"
+        CHECKPOINT_DISABLE: "1"
+        TF_CLI_CONFIG_FILE: /offline.tfrc
+        AWS_ACCESS_KEY_ID: test
+        AWS_SECRET_ACCESS_KEY: test
+        AWS_REGION: us-east-1
+        AWS_EC2_METADATA_DISABLED: "true"
+        AWS_ENDPOINT_URL: http://aws:4566
+      run:
+        command: server
+        ports:
+          - host: "127.0.0.1:4141"
+            container: 4141
+        mounts:
+          - source: ../../.context/atlantis-local/atmos
+            target: /usr/local/bin/atmos
+            read_only: true
+          - source: ../../.context/atlantis-local/mirror
+            target: /mirror
+            read_only: true
+          - source: offline.tfrc
+            target: /offline.tfrc
+            read_only: true
+          - source: repos.yaml
+            target: /repos.yaml
+            read_only: true
+        run_args:
+          - --pull=never
+          - --network
+          - !env ATLANTIS_NETWORK "atlantis-not-started"
+          - --network-alias=atlantis
+          - --ip=10.243.125.10
+          - --label
+          - !env ATLANTIS_OWNER "atlantis.owner=unset"
+          - --env-file=../../.context/atlantis-local/server.env
+          - --cpus=1
+          - --memory=1g
+          - --log-opt=max-size=5m
+          - --log-opt=max-file=2

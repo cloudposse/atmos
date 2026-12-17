@@ -1,6 +1,8 @@
 base_path: "./"
 
 components:
+  container:
+    base_path: .
   terraform:
     base_path: components/terraform
     auto_generate_backend_file: true
@@ -16,71 +18,78 @@ commands:
   - name: test
     description: Generate the example Atlantis projects
     steps:
-      - type: script
-        source: scripts/generate.star
-  - name: lab
-    description: Local Atlantis and Gitea
+      - <<: &starlark {type: script, interpreter: starlark}
+        script: module.load("scripts/atlantis.star").generate(".")
+  - name: atlantis
+    description: Manage Atlantis, Gitea and Floci on the local stack
     commands:
-      - name: test-lifecycle
-        description: Exercise overlapping teardowns without Docker
-        steps:
-          - type: script
-            source: scripts/lifecycle-test.star
-      - name: test-permissions
-        description: Verify Linux state isolation in the running lab
-        steps:
-          - type: script
-            source: scripts/permissions-test.star
       - name: setup
-        description: Atlantis lab setup
+        description: Cache the CLI, images and AWS provider for offline use
         steps:
-          - type: script
-            source: scripts/setup.star
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").setup()
       - name: up
-        description: Atlantis lab up
+        description: Start Gitea, Floci and Atlantis on a private network
         steps:
-          - type: script
-            source: scripts/up.star
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").up()
+      - name: open
+        description: Open Gitea and Atlantis in your browser
+        flags:
+          - name: headless
+            type: bool
+            default: false
+            description: Print the local URLs without launching a browser
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").open_browser(ctx.flags["headless"])
       - name: validate
-        description: Atlantis lab validate
+        description: Open the demo PR and verify the saved plan
         steps:
-          - type: script
-            source: scripts/validate.star
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").validate()
       - name: approve
         description: Review and apply the saved demo plan at a specific commit
-        flags:
+        flags: &reviewed_revision
           - name: revision
             type: string
             default: ""
             description: Full reviewed PR head SHA
         steps:
-          - type: script
-            source: scripts/approve.star
-      - name: test-approval
-        description: Race two approvals of the reviewed SHA and verify exactly one apply
-        flags:
-          - name: revision
-            type: string
-            default: ""
-            description: Full reviewed PR head SHA
-        steps:
-          - type: script
-            source: scripts/approval-test.star
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").approve(ctx.flags["revision"])
       - name: down
-        description: Atlantis lab down
+        description: Remove the disposable local stack
         steps:
-          - type: script
-            source: scripts/down.star
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").down()
       - name: status
-        description: Atlantis lab status
+        description: Discover the three native services
         steps:
-          - type: script
-            source: scripts/status.star
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").status()
       - name: logs
-        description: Atlantis lab logs
+        description: Show sanitized webhook and project events
         steps:
-          - type: script
-            source: scripts/logs.star
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").logs()
+
+      - name: test-lifecycle
+        internal: true
+        description: Exercise overlapping teardowns without Docker
+        steps:
+          - {type: script, source: scripts/lifecycle-test.star}
+      - name: test-seed
+        internal: true
+        description: Verify offline repository generation and private S3 backends
+        steps:
+          - {type: script, source: scripts/seed-test.star}
+      - name: test-approval
+        internal: true
+        description: Race two approvals of the reviewed SHA and verify exactly one apply
+        flags: *reviewed_revision
+        steps:
+          - {type: script, source: scripts/approval-test.star}
 
 integrations:
   atlantis:

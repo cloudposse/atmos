@@ -1,14 +1,17 @@
 package starlark
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	cockroach "github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -125,7 +128,7 @@ func TestFSLockContentionReleasesPartialAcquisitions(t *testing.T) {
 	_, err := runLockScript(t.Context(), dir, `fs.lock([env["B"], env["A"]], lambda: fail("must not run"))`,
 		map[string]string{"A": first, "B": second})
 	require.ErrorIs(t, err, errUtils.ErrFileLockHeld)
-	assert.Contains(t, err.Error(), second)
+	assert.Contains(t, err.Error(), filepath.Base(second))
 	requireLockFree(t, first)
 }
 
@@ -207,6 +210,27 @@ func TestFSLockRejectsSymlinkLoop(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrFileLockSymlinkLoop)
 }
 
+func TestFSLockContentionDiagnostic(t *testing.T) {
+	t.Parallel()
+	root := lockDir(t)
+	dir := filepath.Join(root, "examples", "atlantis")
+	path := filepath.Join(root, ".context", "atlantis-local", "lifecycle.lock")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	holdLock(t, path)
+
+	const relative = "../../.context/atlantis-local/lifecycle.lock"
+	for _, input := range []string{path, relative} {
+		_, err := runLockScript(t.Context(), dir, `fs.lock(env["LOCK"], lambda: 1)`, map[string]string{"LOCK": input})
+		require.ErrorIs(t, err, errUtils.ErrFileLockHeld)
+		assert.ErrorIs(t, err, errUtils.ErrStarlark)
+		assert.NotErrorIs(t, err, errUtils.ErrStarlarkInvalidArgument)
+		assert.EqualError(t, err, "Another operation holds the lock on "+relative+".")
+		assert.NotContains(t, strings.Join(cockroach.GetAllDetails(err), "\n"), "Traceback")
+		assert.Equal(t, []string{"Wait for the other operation to finish, then try again."}, cockroach.GetAllHints(err))
+	}
+}
+
 func TestFSLockWaitTimesOut(t *testing.T) {
 	t.Parallel()
 	dir := lockDir(t)
@@ -216,7 +240,8 @@ func TestFSLockWaitTimesOut(t *testing.T) {
 	start := time.Now()
 	_, err := runLockScript(t.Context(), dir, `fs.lock(env["LOCK"], lambda: 1, wait=True, timeout="100ms")`, map[string]string{"LOCK": path})
 	require.ErrorIs(t, err, errUtils.ErrFileLockHeld)
-	assert.Contains(t, err.Error(), "timed out")
+	assert.EqualError(t, err, "Timed out after 100ms waiting for the lock on busy.lock.")
+	assert.NotContains(t, strings.Join(cockroach.GetAllDetails(err), "\n"), "Traceback")
 	assert.GreaterOrEqual(t, time.Since(start), 100*time.Millisecond)
 }
 
@@ -252,6 +277,7 @@ func TestFSLockCannotCreateLockFile(t *testing.T) {
 	_, err := runLockScript(t.Context(), dir, `fs.lock("missing/dir/x.lock", lambda: 1)`, nil)
 	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
 	require.NotErrorIs(t, err, errUtils.ErrFileLockHeld)
+	assert.NotContains(t, err.Error(), dir)
 
 	_, err = runLockScript(t.Context(), dir, `fs.lock("missing/dir/x.lock", lambda: 1, wait=True, timeout="1s")`, nil)
 	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
@@ -312,7 +338,7 @@ func TestFSLockOrdersByFileIdentity(t *testing.T) {
 		for _, name := range names {
 			paths = append(paths, filepath.Join(dir, name))
 		}
-		plan, err := planLockFiles(paths)
+		plan, err := planLockFiles(dir, paths)
 		require.NoError(t, err)
 		ids := make([]lockFileID, 0, len(plan.paths))
 		for _, path := range plan.paths {
@@ -372,7 +398,7 @@ func TestFSLockRejectsAliasChangedDuringAcquire(t *testing.T) {
 
 	_, err := runLockScript(t.Context(), dir, `fs.lock(["b.lock", "a.lock"], lambda: fail("must not run"))`, nil)
 	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
-	assert.Contains(t, err.Error(), alias)
+	assert.Contains(t, err.Error(), filepath.Base(alias))
 	assert.Contains(t, err.Error(), "changed while the lock was being acquired")
 	assert.NotContains(t, err.Error(), "must not run")
 	requireLockFree(t, kept)
@@ -408,8 +434,8 @@ func TestFSLockRejectsRepresentativeChangedDuringAcquire(t *testing.T) {
 
 	_, err := runLockScript(t.Context(), dir, `fs.lock(["b.lock", "a.lock"], lambda: fail("must not run"))`, nil)
 	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
-	assert.Contains(t, err.Error(), alias)
-	assert.Contains(t, err.Error(), kept)
+	assert.Contains(t, err.Error(), filepath.Base(alias))
+	assert.Contains(t, err.Error(), filepath.Base(kept))
 	assert.NotContains(t, err.Error(), "must not run")
 	requireLockFree(t, kept)
 	requireLockFree(t, alias)
@@ -421,7 +447,7 @@ func TestFSLockRejectsRepresentativeChangedDuringAcquire(t *testing.T) {
 func TestFSLockCreatesLockFilesAndRejectsNonRegular(t *testing.T) {
 	t.Parallel()
 	dir := lockDir(t)
-	plan, err := planLockFiles([]string{filepath.Join(dir, "one.lock"), filepath.Join(dir, "two.lock")})
+	plan, err := planLockFiles(dir, []string{filepath.Join(dir, "one.lock"), filepath.Join(dir, "two.lock")})
 	require.NoError(t, err)
 	require.Len(t, plan.paths, 2)
 	for _, name := range []string{"one.lock", "two.lock"} {
@@ -432,4 +458,51 @@ func TestFSLockCreatesLockFilesAndRejectsNonRegular(t *testing.T) {
 	_, err = runLockScript(t.Context(), dir, `fs.lock("sub", lambda: 1)`, nil)
 	require.ErrorIs(t, err, errUtils.ErrFileLockFailed)
 	assert.ErrorIs(t, err, filelock.ErrNonRegularLockFile)
+}
+
+func TestFSLockProcessDiagnostic(t *testing.T) {
+	t.Parallel()
+	const record = "p123\ncatmos\nu501\nLerik\nf3\nl"
+	assert.Equal(t, "Lock held by atmos (PID 123, user erik).", describeLockProcess([]byte(record+"W\n")))
+	assert.Equal(t, "File open by atmos (PID 123, user erik).", describeLockProcess([]byte(record+" \n")))
+	assert.Equal(t, "Lock held by atmos (PID 123, UID 501).", describeLockProcess([]byte("p123\ncatmos\nu501\nf3\nlR\n")))
+	for _, invalid := range []string{"", record, record + "W\n" + record + " \n", "p123\ncatmos --secret\nu501\nf3\nlW\n"} {
+		assert.Empty(t, describeLockProcess([]byte(invalid)))
+	}
+}
+
+type lockProgressRecorder struct{ events []string }
+
+func (r *lockProgressRecorder) Start() { r.events = append(r.events, "start") }
+func (r *lockProgressRecorder) Stop()  { r.events = append(r.events, "stop") }
+
+func TestFSLockInteractiveProgress(t *testing.T) {
+	dir := lockDir(t)
+	path := filepath.Join(dir, "wait.lock")
+	opts := &lockArguments{dir: dir, paths: []string{path}, wait: true}
+	progress := &lockProgressRecorder{}
+	release, err := acquireWithProgress(t.Context(), opts, progress)
+	require.NoError(t, err)
+	defer release()
+	assert.Equal(t, []string{"start", "stop"}, progress.events)
+}
+
+func TestFSLockCancelledProgress(t *testing.T) {
+	dir := lockDir(t)
+	path := filepath.Join(dir, "wait.lock")
+	defer holdLock(t, path)()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	progress := &lockProgressRecorder{}
+	_, err := acquireWithProgress(ctx, &lockArguments{dir: dir, paths: []string{path}, wait: true}, progress)
+	require.Error(t, err)
+	assert.Equal(t, []string{"start", "stop"}, progress.events)
+}
+
+func TestFSLockWaitCapturedOutput(t *testing.T) {
+	var buf bytes.Buffer
+	result, err := New().Execute(t.Context(), script.Spec{WorkingDirectory: lockDir(t), Source: `output = fs.lock("quiet.lock", lambda: "ready", wait=True)`, Stderr: &buf, Stdout: &buf})
+	require.NoError(t, err)
+	assert.Equal(t, "ready", result.Value)
+	assert.Empty(t, buf.String())
 }

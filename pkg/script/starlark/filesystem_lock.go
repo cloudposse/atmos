@@ -8,17 +8,22 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"go.starlark.net/starlark"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/duration"
 	"github.com/cloudposse/atmos/pkg/filelock"
+	"github.com/cloudposse/atmos/pkg/terminal"
+	"github.com/cloudposse/atmos/pkg/ui/spinner"
 )
 
 // lockArguments are the validated arguments of fs.lock.
 type lockArguments struct {
+	dir      string
 	paths    []string
 	aliases  []lockAlias
 	function starlark.Callable
@@ -48,11 +53,11 @@ func (s *session) lockFiles(t *starlark.Thread, b *starlark.Builtin, args starla
 	if lockBeforeAcquireHook != nil {
 		lockBeforeAcquireHook()
 	}
-	release, err := acquireLocks(ctx, &opts)
+	release, err := s.acquireScriptLocks(ctx, t, &opts)
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyLockAliases(opts.aliases); err != nil {
+	if err := verifyLockAliases(opts.dir, opts.aliases); err != nil {
 		release()
 		return nil, err
 	}
@@ -99,7 +104,8 @@ func (s *session) lockArguments(t *starlark.Thread, b *starlark.Builtin, args st
 	if err != nil {
 		return opts, err
 	}
-	plan, err := planLockFiles(canonical)
+	opts.dir = s.executionScope(t).dir
+	plan, err := planLockFiles(opts.dir, canonical)
 	if err != nil {
 		return opts, err
 	}
@@ -167,9 +173,10 @@ func canonicalLockPaths(s *session, t *starlark.Thread, paths []string) ([]strin
 	seen := make(map[string]bool, len(paths))
 	result := make([]string, 0, len(paths))
 	for _, path := range paths {
-		canonical, err := canonicalLockPath(s.filesystemPath(t, path))
+		resolved := s.filesystemPath(t, path)
+		canonical, err := canonicalLockPath(resolved)
 		if err != nil {
-			return nil, failWith(errUtils.ErrFileLockFailed, err, "fs.lock: cannot resolve %s: %s", path, err)
+			return nil, lockFailure(s.executionScope(t).dir, resolved, err)
 		}
 		if !seen[canonical] {
 			seen[canonical] = true
@@ -212,6 +219,31 @@ func isSymlink(path string) bool {
 	return err == nil && info.Mode()&os.ModeSymlink != 0
 }
 
+// Finish the wait indicator before the callback takes over the terminal.
+// Nonblocking attempts and captured or parallel scripts never start a renderer.
+func (s *session) acquireScriptLocks(ctx context.Context, t *starlark.Thread, opts *lockArguments) (func(), error) {
+	if !opts.wait || !s.ownsTerminal(t) || ci.IsCI() {
+		return acquireLocks(ctx, opts)
+	}
+	term := terminal.New()
+	if !term.IsTTY(terminal.Stdout) || !term.IsTTY(terminal.Stderr) {
+		return acquireLocks(ctx, opts)
+	}
+	activity := spinner.New("Waiting for file lock")
+	activity.SetInterruptHandler(s.interrupt.request)
+	return acquireWithProgress(ctx, opts, activity)
+}
+
+func acquireWithProgress(ctx context.Context, opts *lockArguments, activity interface {
+	Start()
+	Stop()
+},
+) (func(), error) {
+	activity.Start()
+	defer activity.Stop()
+	return acquireLocks(ctx, opts)
+}
+
 // acquireLocks takes every lock in order. On failure it releases what it already holds, in reverse.
 func acquireLocks(ctx context.Context, opts *lockArguments) (func(), error) {
 	var releases []func()
@@ -243,11 +275,11 @@ func acquireLock(ctx, waitCtx context.Context, path string, opts *lockArguments)
 	if !opts.wait {
 		release, acquired, err := lock.TryExclusive()
 		if err != nil {
-			return nil, lockFailure(path, err)
+			return nil, lockFailure(opts.dir, path, err)
 		}
 		if !acquired {
-			return nil, withHint(fail(errUtils.ErrFileLockHeld, "fs.lock: %s is locked by another holder", path),
-				"Use wait=True, optionally with timeout=, to wait for the lock.")
+			err := fail(errUtils.ErrFileLockHeld, "Another operation holds the lock on %s.", lockDisplayPath(opts.dir, path))
+			return nil, withDetail(err, lockProcess(ctx, path))
 		}
 		return release, nil
 	}
@@ -259,13 +291,32 @@ func acquireLock(ctx, waitCtx context.Context, path string, opts *lockArguments)
 		return nil, ctxErr
 	}
 	if errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
-		return nil, fail(errUtils.ErrFileLockHeld, "fs.lock: timed out after %s waiting for %s", opts.timeout, path)
+		err := fail(errUtils.ErrFileLockHeld, "Timed out after %s waiting for the lock on %s.", opts.timeout, lockDisplayPath(opts.dir, path))
+		return nil, withDetail(err, lockProcess(ctx, path))
 	}
-	return nil, lockFailure(path, err)
+	return nil, lockFailure(opts.dir, path, err)
 }
 
-func lockFailure(path string, err error) error {
-	return failWith(errUtils.ErrFileLockFailed, err, "fs.lock: cannot lock %s: %s", path, err)
+// Only shorten paths for display. Locking and alias checks need the canonical path.
+func lockDisplayPath(dir, path string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	relative, err := filepath.Rel(dir, path)
+	if err != nil {
+		return filepath.Base(path)
+	}
+	return filepath.ToSlash(relative)
+}
+
+func lockFailure(dir, path string, err error) error {
+	name := lockDisplayPath(dir, path)
+	reason := strings.ReplaceAll(err.Error(), path, name)
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		reason = pathErr.Err.Error()
+	}
+	return failWith(errUtils.ErrFileLockFailed, err, "Cannot lock %s: %s", name, reason)
 }
 
 // lockFileMode is the permission of a lock file fs.lock creates: owner read and write only.
@@ -304,7 +355,7 @@ type lockPlan struct {
 // Ordering by path name is not enough: with a.lock and z.lock linked to one file and b.lock to
 // another, one caller would take [a, b] and another [b, z], and each could wait for the other.
 // Paths naming one file are locked once, through the smallest path; the others become aliases.
-func planLockFiles(canonical []string) (lockPlan, error) {
+func planLockFiles(dir string, canonical []string) (lockPlan, error) {
 	type entry struct {
 		path string
 		id   lockFileID
@@ -312,11 +363,11 @@ func planLockFiles(canonical []string) (lockPlan, error) {
 	entries := make([]entry, 0, len(canonical))
 	for _, path := range canonical {
 		if err := ensureLockFile(path); err != nil {
-			return lockPlan{}, lockFailure(path, err)
+			return lockPlan{}, lockFailure(dir, path, err)
 		}
 		id, err := lockFileIdentity(path)
 		if err != nil {
-			return lockPlan{}, lockFailure(path, err)
+			return lockPlan{}, lockFailure(dir, path, err)
 		}
 		entries = append(entries, entry{path: path, id: id})
 	}
@@ -367,17 +418,17 @@ func ensureLockFile(path string) error {
 // replaced in between names a file nobody locked, and a representative replaced in between means
 // the held file is not the one the alias names; either way running the function would leave the
 // alias's file unprotected.
-func verifyLockAliases(aliases []lockAlias) error {
+func verifyLockAliases(dir string, aliases []lockAlias) error {
 	for _, alias := range aliases {
 		held, err := lockFileIdentity(alias.representative)
 		if err != nil || held != alias.id {
 			return fail(errUtils.ErrFileLockFailed, "fs.lock: %s changed while the lock was being acquired, so the lock no longer covers its alias %s",
-				alias.representative, alias.path)
+				lockDisplayPath(dir, alias.representative), lockDisplayPath(dir, alias.path))
 		}
 		id, err := lockFileIdentity(alias.path)
 		if err != nil || id != alias.id {
 			return fail(errUtils.ErrFileLockFailed, "fs.lock: %s changed while the lock was being acquired, so it no longer names the file locked through %s",
-				alias.path, alias.representative)
+				lockDisplayPath(dir, alias.path), lockDisplayPath(dir, alias.representative))
 		}
 	}
 	return nil

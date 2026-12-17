@@ -146,6 +146,12 @@ func fenced(text string) string {
 	return "```text\n" + strings.TrimRight(text, "\n") + "\n```"
 }
 
+// Only simplify a primary contention error. A combined failure may also report failed cleanup.
+func lockContention(err error) bool {
+	var f *failure
+	return errors.As(err, &f) && errors.Is(f.kind, errUtils.ErrFileLockHeld)
+}
+
 // scriptError is the single place where ErrStarlark joins the chain. EvalErrors contribute
 // their one-line message plus a fenced backtrace for interpreter errors. Deliberate
 // rejections keep their native diagnostics and log the trace at debug level. Cancellation and
@@ -165,7 +171,9 @@ func scriptError(ctx context.Context, err error, projectRoot string) error {
 		cause = recursionFailure(cause)
 	}
 	builder := errUtils.Build(errUtils.ErrStarlark).WithCause(displayError(projectRoot, cause))
-	if raised(cause) {
+	if lockContention(cause) {
+		builder = errUtils.Build(cause).WithHint("Wait for the other operation to finish, then try again.")
+	} else if raised(cause) {
 		// The script intentionally rejected its input or check result. Keep its
 		// explanation and error chain without implying the interpreter broke.
 		builder = errUtils.Build(displayError(projectRoot, cause))
@@ -269,8 +277,11 @@ func evalMessage(err error) string {
 func evalDetail(err error, projectRoot string) string {
 	var eval *starlark.EvalError
 	if errors.As(err, &eval) {
-		if raised(err) {
+		if raised(err) || lockContention(err) {
 			log.Debug("Starlark failure traceback", "traceback", backtraceText(eval, projectRoot))
+			if lockContention(err) {
+				return joinDetails(err)
+			}
 			return ""
 		}
 		return fenced(backtraceText(eval, projectRoot))

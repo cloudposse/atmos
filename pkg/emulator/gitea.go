@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,12 +110,18 @@ func ensureGiteaAdmin(ctx context.Context, runtime giteaExecer, containerID stri
 // default branch so the git provisioner's clone-reconcile has something to clone.
 func ensureGiteaRepo(ctx context.Context, baseURL string) error {
 	endpoint := strings.TrimSuffix(baseURL, "/") + "/api/v1/user/repos"
-	body := fmt.Sprintf(`{"name":%q,"auto_init":true,"default_branch":"main","private":false}`, giteaDeploymentsRepo)
+	return retryGiteaRepo(ctx, func(ctx context.Context) (int, error) { return postGiteaRepo(ctx, endpoint, giteaRepoBody()) })
+}
 
+func giteaRepoBody() string {
+	return fmt.Sprintf(`{"name":%q,"auto_init":true,"default_branch":"main","private":false}`, giteaDeploymentsRepo)
+}
+
+func retryGiteaRepo(ctx context.Context, post func(context.Context) (int, error)) error {
 	deadline := time.Now().Add(giteaReadyTimeout)
 	var lastErr error
 	for {
-		status, rerr := postGiteaRepo(ctx, endpoint, body)
+		status, rerr := post(ctx)
 		done, lerr := classifyRepoCreate(status, rerr)
 		if done {
 			return nil
@@ -164,4 +171,76 @@ func postGiteaRepo(ctx context.Context, endpoint, body string) (int, error) {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return resp.StatusCode, nil
+}
+
+// Internal bridges can suppress host port publication. Only use loopback
+// when the runtime verifies the exact isolated instance and requested network.
+type isolatedGiteaRuntime interface {
+	giteaExecer
+	InternalInstanceID(ctx context.Context, id, instance, network string) (string, error)
+}
+
+func bootstrapInternalGitea(ctx context.Context, runtime giteaExecer, id, instance string, args []string) error {
+	isolated, ok := runtime.(isolatedGiteaRuntime)
+	network := explicitGiteaNetwork(args)
+	if !ok || network == "" {
+		return fmt.Errorf("%w: %s has no published HTTP port", errUtils.ErrEmulatorNotRunning, instance)
+	}
+	verified, err := isolated.InternalInstanceID(ctx, id, instance, network)
+	if err != nil {
+		return err
+	}
+	if err = ensureGiteaAdmin(ctx, runtime, verified); err != nil {
+		return err
+	}
+	return retryGiteaRepo(ctx, func(ctx context.Context) (int, error) {
+		return postInternalGiteaRepo(ctx, runtime, verified)
+	})
+}
+
+func explicitGiteaNetwork(args []string) string {
+	var network string
+	for i, arg := range args {
+		key, value, hasValue := strings.Cut(arg, "=")
+		if key != "--net" && key != "--network" {
+			continue
+		}
+		if network != "" {
+			return ""
+		}
+		if !hasValue && i+1 < len(args) {
+			value = args[i+1]
+		}
+		if value == "" || strings.HasPrefix(value, "-") {
+			return ""
+		}
+		network = value
+	}
+	return network
+}
+
+func postInternalGiteaRepo(ctx context.Context, runtime giteaExecer, id string) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, giteaHTTPTimeout)
+	defer cancel()
+	// Never place the API credential in argv or forward the response body.
+	cmd := []string{
+		"curl", "-q", "--noproxy", "*", "--silent", "--output", "/dev/null",
+		"--write-out", "%{http_code}", "--max-time", strconv.Itoa(int(giteaHTTPTimeout / time.Second)),
+		"--header", "Content-Type: application/json", "--data", giteaRepoBody(),
+		"--config", "-", "http://127.0.0.1:3000/api/v1/user/repos",
+	}
+	var out bytes.Buffer
+	err := runtime.Exec(ctx, id, cmd, &container.ExecOptions{
+		User: giteaRunAsUser, AttachStdin: true, AttachStdout: true, AttachStderr: true,
+		Stdin:  strings.NewReader(fmt.Sprintf("user = %q\n", giteaAdminUser+":"+giteaAdminPassword)),
+		Stdout: &out, Stderr: io.Discard,
+	})
+	if err != nil {
+		return 0, err
+	}
+	status, err := strconv.Atoi(strings.TrimSpace(out.String()))
+	if err != nil {
+		return 0, fmt.Errorf("%w: invalid Gitea response status", errUtils.ErrEmulatorConfigInvalid)
+	}
+	return status, nil
 }

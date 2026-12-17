@@ -1,0 +1,7 @@
+# No direct installation fallback. Setup pre-stages the pinned Linux archive.
+provider_installation {
+  filesystem_mirror {
+    path    = "/mirror"
+    include = ["registry.terraform.io/hashicorp/aws"]
+  }
+}

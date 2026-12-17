@@ -221,7 +221,7 @@ func (m *Manager) bootstrapGitIfNeeded(ctx context.Context, runtime container.Ru
 	}
 	baseURL := endpoint.URL("http")
 	if baseURL == "" {
-		return fmt.Errorf("%w: %s/emulator/%s has no published HTTP port", errUtils.ErrEmulatorNotRunning, stack, name)
+		return bootstrapInternalGitea(ctx, runtime, info.ID, container.InstanceAddress(stack, cfg.EmulatorComponentType, name), specContainerRunArgs(spec))
 	}
 	return bootstrapGitea(ctx, runtime, info.ID, baseURL)
 }
@@ -356,6 +356,10 @@ func mergeRunArgs(driverArgs, userArgs []string) []string {
 func (m *Manager) attachSharedNetwork(ctx context.Context, runtime container.Runtime, namedConfig *container.NamedConfig, stack, name string) {
 	defer perf.Track(nil, "emulator.Manager.attachSharedNetwork")()
 
+	// A second attachment could expose an explicitly isolated emulator to stack peers.
+	if container.HasExplicitNetworkOverride(namedConfig.RunArgs) {
+		return
+	}
 	container.AttachSharedNetwork(ctx, runtime, &namedConfig.Networks, stack, name)
 }
 
