@@ -7,7 +7,7 @@ WORKDIR /src
 ADD --checksum=sha256:6e1de150ebe03deebaeeffbe8cf6250fa974c1701781f375f113ff59f8e76120 https://codeload.github.com/opentofu/opentofu/tar.gz/refs/tags/v1.12.14 /tmp/tofu.tar.gz
 RUN tar -xzf /tmp/tofu.tar.gz --strip-components=1 && \
     go get github.com/go-jose/go-jose/v4@v4.1.6 github.com/klauspost/compress@v1.20.2 \
-        golang.org/x/net@v0.62.0 google.golang.org/grpc@v1.83.2 oras.land/oras-go/v2@v2.6.2
+        golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.83.2 oras.land/oras-go/v2@v2.6.2
 ARG TARGETARCH
 RUN GOOS=linux GOARCH="$TARGETARCH" go build -mod=mod -trimpath \
     -ldflags="-s -w -X github.com/opentofu/opentofu/version.dev=no" -o /out/tofu ./cmd/tofu
