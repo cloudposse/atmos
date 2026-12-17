@@ -10,6 +10,11 @@ type syntaxScanner struct {
 	text  string
 	pos   int // Every character before pos has been classified.
 	depth int // Flow collection depth at pos.
+
+	// The quoted scalar most recently measured: queries that stay inside it reuse its closing
+	// index instead of scanning from the opening quote again, which would be quadratic.
+	quoteOpen, quoteClose int
+	quoteKnown            bool
 }
 
 // quotedAt reports whether text[i] lies inside a quoted scalar that opens before i, and returns the
@@ -39,14 +44,19 @@ func (s *syntaxScanner) skipTo(pos int) {
 
 // step classifies the character at s.pos and moves past it. When that character opens a quoted
 // scalar that is still open at target, the scanner stays at the opening quote and reports it.
+// A YAML block scalar body (after | or >) is skipped whole, so a quote inside it cannot pair
+// with a quote outside it.
 func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
 	i := s.pos
+	inFlow := s.depth > 0
 	switch {
 	case startsComment(s.text, i):
 		s.pos = lineEnd(s.text, i)
-	case isQuote(s.text[i]) && startsValue(s.text, i):
+	case isQuote(s.text[i]) && startsValue(s.text, i, inFlow):
 		return s.stepQuoted(target)
-	case opensFlowCollection(s.text, i):
+	case !inFlow && startsBlockScalar(s.text, i):
+		s.pos = blockScalarEnd(s.text, i)
+	case opensFlowCollection(s.text, i, inFlow):
 		s.depth++
 		s.pos++
 	case s.depth > 0 && (s.text[i] == ']' || s.text[i] == '}'):
@@ -63,7 +73,7 @@ func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
 // treated as an ordinary character.
 func (s *syntaxScanner) stepQuoted(target int) (open, closing int, ok bool) {
 	i := s.pos
-	end := closingQuote(s.text, i)
+	end := s.closingQuoteFrom(i)
 	switch {
 	case end == len(s.text):
 		s.pos = i + 1
@@ -75,6 +85,15 @@ func (s *syntaxScanner) stepQuoted(target int) (open, closing int, ok bool) {
 	return 0, 0, false
 }
 
+// closingQuoteFrom returns closingQuote(s.text, open), remembering the result for the scalar that
+// opens at open.
+func (s *syntaxScanner) closingQuoteFrom(open int) int {
+	if !s.quoteKnown || s.quoteOpen != open {
+		s.quoteOpen, s.quoteClose, s.quoteKnown = open, closingQuote(s.text, open), true
+	}
+	return s.quoteClose
+}
+
 // startsComment reports whether text[i] starts a comment: a # at the start of the text or after
 // whitespace.
 func startsComment(text string, i int) bool {
@@ -83,17 +102,23 @@ func startsComment(text string, i int) bool {
 
 // opensFlowCollection reports whether text[i] is a [ or { that starts a value, which opens a JSON
 // array or object or a YAML flow collection. A bracket inside a plain scalar does not.
-func opensFlowCollection(text string, i int) bool {
-	return (text[i] == '[' || text[i] == '{') && startsValue(text, i)
+func opensFlowCollection(text string, i int, inFlow bool) bool {
+	return (text[i] == '[' || text[i] == '{') && startsValue(text, i, inFlow)
 }
 
 // startsValue reports whether text[i] begins a value rather than sitting inside a plain scalar: it
-// is the first character on its line, or it follows a key or flow separator (: = [ { ,), a sequence
-// or explicit key indicator (- ?), or a tag or anchor (such as !!str or &name) that starts a value.
-func startsValue(text string, i int) bool {
+// is the first character on its line, or it follows a key separator (: =), a sequence or explicit
+// key indicator (- ?), or a tag or anchor (such as !!str or &name) that starts a value. Inside a
+// flow collection (inFlow) the flow separators [ { , also start a value; in YAML block context
+// they are ordinary characters of a plain scalar, such as the comma in "see, {docs".
+func startsValue(text string, i int, inFlow bool) bool {
+	separators := ":=-?"
+	if inFlow {
+		separators = ":=[{,-?"
+	}
 	j := lastNonBlank(text, i)
 	for j >= 0 && text[j] != '\n' {
-		if strings.IndexByte(":=[{,-?", text[j]) >= 0 {
+		if strings.IndexByte(separators, text[j]) >= 0 {
 			return true
 		}
 		k := tokenStart(text, j)
@@ -103,6 +128,45 @@ func startsValue(text string, i int) bool {
 		j = lastNonBlank(text, k)
 	}
 	return true
+}
+
+// startsBlockScalar reports whether text[i] is the | or > header of a YAML block scalar: it
+// starts a value, and only indentation or chomping indicators and an optional comment follow it
+// on its line.
+func startsBlockScalar(text string, i int) bool {
+	if (text[i] != '|' && text[i] != '>') || !startsValue(text, i, false) {
+		return false
+	}
+	j := i + 1
+	for j < len(text) && strings.IndexByte("-+0123456789", text[j]) >= 0 {
+		j++
+	}
+	for j < len(text) && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r') {
+		j++
+	}
+	return j == len(text) || text[j] == '\n' || (text[j] == '#' && isBlank(text[j-1]))
+}
+
+// blockScalarEnd returns the index of the first line after the block scalar whose header is at
+// text[i]: the body is every following line that is blank or indented deeper than the header's
+// line. It returns len(text) when the body runs to the end.
+func blockScalarEnd(text string, i int) int {
+	lineStart := strings.LastIndexByte(text[:i], '\n') + 1
+	indent := 0
+	for lineStart+indent < len(text) && (text[lineStart+indent] == ' ' || text[lineStart+indent] == '\t') {
+		indent++
+	}
+	pos := lineEnd(text, i)
+	for pos < len(text) {
+		next := pos + 1
+		end := lineEnd(text, next)
+		line := text[next:end]
+		if strings.TrimSpace(line) != "" && len(line)-len(strings.TrimLeft(line, " \t")) <= indent {
+			return next
+		}
+		pos = end
+	}
+	return len(text)
 }
 
 // lastNonBlank returns the index of the last character before i that is not a space or a tab, or

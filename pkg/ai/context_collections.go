@@ -6,9 +6,10 @@ import (
 )
 
 // secretBracketKey matches a key that holds a secret and opens a JSON or flow collection ([ or {).
-// The match includes any quotes around the key and ends right after the opening bracket.
+// A YAML tag or anchor (such as !!seq or &keys) may come before the bracket, on the key's line or
+// the next. The match includes any quotes around the key and ends right after the opening bracket.
 // Group 1 is the key.
-var secretBracketKey = regexp.MustCompile(`(?i)(["']?[A-Za-z0-9_.-]*(?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)[ \t]*[:=][ \t\r\n]*[\[{]`)
+var secretBracketKey = regexp.MustCompile(`(?i)(["']?[A-Za-z0-9_.-]*(?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)[ \t]*[:=][ \t\r\n]*(?:[!&][^\s\[\]{},]*[ \t\r\n]+)*[\[{]`)
 
 // secretFlowMember matches a JSON null, number, or boolean member whose key holds a secret: a
 // double-quoted key, a colon, and the value up to the JSON value boundary (a comma that ends the
@@ -24,11 +25,12 @@ func redactBracketedCollections(text string) string {
 	scan := &syntaxScanner{text: text}
 	pos := 0
 	for {
-		start, open, ok := nextSecretCollection(scan, pos)
+		start, keyEnd, open, ok := nextSecretCollection(scan, pos)
 		if !ok {
 			break
 		}
-		key := strings.TrimRight(text[start:open], " \t\r\n:=")
+		// The key ends before the separator, so a tag or anchor is masked with the value.
+		key := text[start:keyEnd]
 		out.WriteString(text[pos:start])
 		out.WriteString(key + ": " + maskedValue)
 		pos = matchingBracketEnd(text, open)
@@ -39,24 +41,24 @@ func redactBracketedCollections(text string) string {
 }
 
 // nextSecretCollection finds the next secret key at or after pos whose value is a bracketed
-// collection. It returns the start of the key and the index of the opening bracket. Text inside a
+// collection. It returns the start and end of the key and the index of the opening bracket. Text inside a
 // quoted scalar, such as a password that contains "token: [", is not a key and is skipped, so the
 // scalar patterns can mask the whole value. The quoted scalar may span several lines.
-func nextSecretCollection(scan *syntaxScanner, pos int) (start, open int, ok bool) {
+func nextSecretCollection(scan *syntaxScanner, pos int) (start, keyEnd, open int, ok bool) {
 	for {
 		loc := secretBracketKey.FindStringSubmatchIndex(scan.text[pos:])
 		if loc == nil {
-			return 0, 0, false
+			return 0, 0, 0, false
 		}
-		keyEnd := pos + loc[3]
+		keyEnd = pos + loc[3]
 		start, open = pos+loc[0], pos+loc[1]-1
 		quoteOpen, quoteClose, inside := scan.quotedAt(start)
 		if !inside {
-			return start, open, true
+			return start, keyEnd, open, true
 		}
 		// The match is the end of a quoted key that contains a space, such as "db password".
 		if quoteClose == keyEnd-1 {
-			return quoteOpen, open, true
+			return quoteOpen, keyEnd, open, true
 		}
 		pos = quoteClose + 1
 	}

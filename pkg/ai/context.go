@@ -268,8 +268,10 @@ var secretRedactions = []secretRedaction{
 // RedactSecrets applies it last, after JSON members inside flow collections are masked. The closing
 // quote of a quoted key stays part of the key, so the replacement keeps JSON keys well formed. A
 // YAML tag or anchor before the value (such as !!str) is masked with it, so a quoted value after
-// one is matched through its closing quote, even across lines.
-var secretAssignment = regexp.MustCompile(`(?i)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)\s*[:=]\s*(?:[!&]\S*[ \t]+)*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s][^\n]*|["'][^\n]*)`)
+// one is matched through its closing quote, even across lines, including when the tag ends the
+// key's line and the quoted value starts on the next. A tag with no value on its line masks only
+// itself, so the next line, such as a sibling key, is kept.
+var secretAssignment = regexp.MustCompile(`(?i)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)\s*[:=]\s*(?:[!&]\S*[ \t]+)*(?:(?:[!&]\S*\s+)?(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')|[^"'\s][^\n]*|["'][^\n]*)`)
 
 // RedactSecrets replaces sensitive information with a masked value.
 func RedactSecrets(text string) string {

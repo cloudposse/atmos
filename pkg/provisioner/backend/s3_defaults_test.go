@@ -360,3 +360,35 @@ func TestApplyS3BucketDefaults_SkipUnsupportedTestOps(t *testing.T) {
 	assert.Nil(t, r.putEncryption)
 	assert.Nil(t, r.putTagging)
 }
+
+// When custom tags leave no room for a standard tag, the result says which standard tags were not
+// applied, so the operator can free capacity and retry.
+func TestApplyS3BucketDefaults_ReportsSkippedStandardTags(t *testing.T) {
+	tests := []struct {
+		name        string
+		existing    []types.Tag
+		wantSkipped string
+	}{
+		{name: "no room for either standard tag", existing: customTags(50), wantSkipped: "Name, ManagedBy"},
+		{name: "room for Name only", existing: customTags(49), wantSkipped: "ManagedBy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &defaultsRecorder{encryption: kmsEncryption(), tags: tt.existing}
+			warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
+			require.NoError(t, err)
+			require.Len(t, warnings, 2, "the existing-bucket warning and the skipped-tags warning")
+			assert.Contains(t, warnings[1], "Standard tags not applied to bucket `existing-bucket`: "+tt.wantSkipped)
+			assert.Contains(t, warnings[1], "50 tags")
+		})
+	}
+}
+
+// With room for both standard tags, no skipped-tags warning is returned.
+func TestApplyS3BucketDefaults_NoSkippedTagsWarningWhenTagsFit(t *testing.T) {
+	r := &defaultsRecorder{encryption: kmsEncryption(), tags: customTags(48)}
+	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
+	require.NoError(t, err)
+	require.Len(t, warnings, 1)
+	assert.NotContains(t, warnings[0], "not applied")
+}

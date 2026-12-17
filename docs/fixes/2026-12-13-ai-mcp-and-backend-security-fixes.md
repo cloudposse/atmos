@@ -38,6 +38,11 @@ All of these now behave as documented.
   - New non-interactive prompter denies tools that need confirmation, with a hint naming the setting to change.
   - Tool output is masked before it is returned to the model or the MCP client.
   - Skill `allowed_tools` / `restricted_tools` scope the tools offered in chat (`pkg/ai/tui/chat_ai.go`).
+    Each turn binds the scope of the skill active when it started (`toolTurn`), so a session or skill switch
+    that lands mid-turn cannot change the tools the turn offers or runs. The lists cover tools the chat
+    executor runs; CLI providers (Claude Code, Codex CLI) call MCP tools through their own client, which the
+    provider's approval policy and the MCP server's global `ai.tools` policy check, not the skill. The docs
+    state this limit.
 - MCP server (`cmd/mcp/server/start.go`, `pkg/mcp/adapter.go`):
   - Uses the shared checker in non-interactive mode. An unset `ai.tools.mode` means allow, but blocked tools
     are always refused and restricted tools are denied with a hint. `mode: yolo` restores the previous
@@ -61,7 +66,13 @@ All of these now behave as documented.
     block values such as `123}tail` or `"password": 123, "tail"` are masked whole. Text inside a quoted
     value that looks like a collection key (for example a password containing `token: [`) is not treated
     as a key, also when the quoted value spans several lines, so the whole value stays masked. A YAML tag
-    or anchor before a secret value (such as `!!str`) is masked with it. These rules come from a
+    or anchor before a secret value (such as `!!str`) is masked with it, also when the tag ends the key's
+    line and the quoted value starts on the next, and a tag or anchor before a collection (such as
+    `!!seq [`) still masks the whole collection without carrying the tag into the masked key. Quotes inside
+    a YAML block scalar body (after `|` or `>`) are part of that body and cannot pair with quotes outside
+    it, and a comma or bracket in a block plain scalar (such as `see, {docs`) does not open a flow
+    collection. The scan measures each quoted value once, so masking stays linear in the input size.
+    These rules come from a
     lightweight scan of quotes, comments, and brackets, not a full YAML parser. Each discovered context
     file is redacted on its own, so an unclosed quote or bracket in one file cannot change how the next
     file is read.
@@ -78,7 +89,10 @@ All of these now behave as documented.
 - S3 backend provisioning (`pkg/provisioner/backend/s3.go`, new `s3_defaults.go`): an existing bucket keeps
   its encryption configuration and its tags are merged with the Atmos defaults. This needs
   `s3:GetEncryptionConfiguration` and `s3:GetBucketTagging`. New errors `ErrReadBucketEncryption`,
-  `ErrReadBucketTags`.
+  `ErrReadBucketTags`. When the 50-tag S3 limit leaves no room for `Name` or `ManagedBy`, the provisioning
+  result carries a warning naming the skipped tags. `PutBucketTagging` replaces the whole tag set and has no
+  conditional write, so the tags are read immediately before the write and written only when a standard tag is
+  missing or different; a concurrent tag edit in that window can still be overwritten (documented).
 - Schema descriptions (`pkg/schema/ai.go`, `pkg/datafetcher/schema/atmos/config/1.0.json`) and docs for AI
   configuration, tools, skills, MCP server, providers, environment variables, global flags, auth providers,
   backend provisioning and the CloudFormation backend commands.

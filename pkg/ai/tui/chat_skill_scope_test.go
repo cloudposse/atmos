@@ -54,28 +54,28 @@ func toolNames(list []tools.Tool) []string {
 
 func TestChatModel_AvailableTools_FollowsSkillAllowedTools(t *testing.T) {
 	model, _ := newSkillScopeModel(t, &skills.Skill{Name: "auditor", AllowedTools: []string{"read_file"}})
-	assert.Equal(t, []string{"read_file"}, toolNames(model.availableTools()))
+	assert.Equal(t, []string{"read_file"}, toolNames(model.availableTools(model.toolScope())))
 
 	model, _ = newSkillScopeModel(t, &skills.Skill{Name: "general"})
-	assert.ElementsMatch(t, []string{"read_file", "execute_bash_command"}, toolNames(model.availableTools()),
+	assert.ElementsMatch(t, []string{"read_file", "execute_bash_command"}, toolNames(model.availableTools(model.toolScope())),
 		"a skill with no allowed tools offers every tool")
 
 	model, _ = newSkillScopeModel(t, nil)
-	assert.ElementsMatch(t, []string{"read_file", "execute_bash_command"}, toolNames(model.availableTools()),
+	assert.ElementsMatch(t, []string{"read_file", "execute_bash_command"}, toolNames(model.availableTools(model.toolScope())),
 		"no active skill offers every tool")
 }
 
 func TestChatModel_AvailableTools_NilExecutor(t *testing.T) {
 	model, _ := newSkillScopeModel(t, &skills.Skill{AllowedTools: []string{"read_file"}})
 	model.executor = nil
-	assert.Empty(t, model.availableTools())
+	assert.Empty(t, model.availableTools(model.toolScope()))
 }
 
 func TestChatModel_ExecuteToolCalls_SkillAllowedTools(t *testing.T) {
 	calls := []types.ToolCall{{Name: "read_file", ID: "1"}, {Name: "execute_bash_command", ID: "2"}}
 
 	model, ran := newSkillScopeModel(t, &skills.Skill{Name: "auditor", AllowedTools: []string{"read_file"}})
-	results := model.executeToolCalls(context.Background(), calls)
+	results := model.executeToolCalls(context.Background(), calls, model.toolScope())
 
 	require.Len(t, results, 2)
 	assert.True(t, results[0].Success)
@@ -86,7 +86,7 @@ func TestChatModel_ExecuteToolCalls_SkillAllowedTools(t *testing.T) {
 
 	// Negative path: a skill without allowed tools runs both.
 	model, ran = newSkillScopeModel(t, &skills.Skill{Name: "general"})
-	results = model.executeToolCalls(context.Background(), calls)
+	results = model.executeToolCalls(context.Background(), calls, model.toolScope())
 	require.Len(t, results, 2)
 	assert.True(t, results[0].Success)
 	assert.True(t, results[1].Success)
@@ -97,7 +97,7 @@ func TestChatModel_ExecuteToolCalls_SkillRestrictedTools(t *testing.T) {
 	calls := []types.ToolCall{{Name: "read_file", ID: "1"}}
 
 	model, ran := newSkillScopeModel(t, &skills.Skill{Name: "careful", RestrictedTools: []string{"read_file"}})
-	results := model.executeToolCalls(context.Background(), calls)
+	results := model.executeToolCalls(context.Background(), calls, model.toolScope())
 
 	require.Len(t, results, 1)
 	assert.False(t, results[0].Success)
@@ -106,7 +106,7 @@ func TestChatModel_ExecuteToolCalls_SkillRestrictedTools(t *testing.T) {
 
 	// Negative path: the same tool is not restricted by a skill that does not list it.
 	model, ran = newSkillScopeModel(t, &skills.Skill{Name: "careful", RestrictedTools: []string{"edit_file"}})
-	results = model.executeToolCalls(context.Background(), calls)
+	results = model.executeToolCalls(context.Background(), calls, model.toolScope())
 	require.Len(t, results, 1)
 	assert.True(t, results[0].Success)
 	assert.True(t, ran["read_file"])
@@ -135,7 +135,7 @@ func TestChatModel_SkillPromptSentWhenSkillFiltersEveryTool(t *testing.T) {
 			return "done", nil
 		}).AnyTimes()
 	model.client = client
-	require.Empty(t, model.availableTools(), "the skill allows only a tool that is not registered")
+	require.Empty(t, model.availableTools(model.toolScope()), "the skill allows only a tool that is not registered")
 
 	msg := model.getAIResponseWithContext("hello", context.Background())()
 
@@ -144,4 +144,42 @@ func TestChatModel_SkillPromptSentWhenSkillFiltersEveryTool(t *testing.T) {
 	assert.Contains(t, systemPrompts[0], "SKILL-INSTRUCTIONS")
 	assert.Equal(t, []int{0}, toolCounts, "disallowed tools are not restored")
 	assert.Zero(t, historyCalls)
+}
+
+// TestChatModel_TurnKeepsSkillScopeAcrossSkillSwitch verifies that a turn is authorized by the
+// skill that was active when it started: a session or skill switch that lands while the turn is
+// running does not widen which tools the turn may run.
+func TestChatModel_TurnKeepsSkillScopeAcrossSkillSwitch(t *testing.T) {
+	model, ran := newSkillScopeModel(t, &skills.Skill{Name: "auditor", AllowedTools: []string{"read_file"}})
+	var offered [][]string
+	calls := 0
+	ctrl := gomock.NewController(t)
+	client := airegistry.NewMockClient(ctrl)
+	client.EXPECT().GetModel().Return("test-model").AnyTimes()
+	client.EXPECT().GetMaxTokens().Return(4096).AnyTimes()
+	client.EXPECT().
+		SendMessageWithSystemPromptAndTools(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, _, _ string, _ []types.Message, availableTools []tools.Tool) (*types.Response, error) {
+			calls++
+			offered = append(offered, toolNames(availableTools))
+			if calls == 1 {
+				// A pending session switch replaces the active skill before the tool runs.
+				model.currentSkill = &skills.Skill{Name: "general"}
+				return &types.Response{
+					StopReason: types.StopReasonToolUse,
+					ToolCalls:  []types.ToolCall{{ID: "1", Name: "execute_bash_command", Input: map[string]interface{}{}}},
+				}, nil
+			}
+			return &types.Response{Content: "done", StopReason: types.StopReasonEndTurn}, nil
+		}).AnyTimes()
+	model.client = client
+
+	cmd := model.getAIResponseWithContext("hello", context.Background())
+	msg := cmd()
+
+	assert.IsType(t, aiResponseMsg{}, msg)
+	assert.False(t, ran["execute_bash_command"], "a tool outside the turn's skill must not run after a skill switch")
+	require.Len(t, offered, 2)
+	assert.Equal(t, []string{"read_file"}, offered[0])
+	assert.Equal(t, []string{"read_file"}, offered[1], "follow-up requests keep the turn's tool list")
 }

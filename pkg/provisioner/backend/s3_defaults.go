@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -77,8 +78,12 @@ func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket strin
 	}
 
 	// 4. Apply standard tags, merged into the existing tags of an existing bucket.
-	if err := ensureStandardTags(ctx, client, bucket, alreadyExisted); err != nil {
+	skipped, err := ensureStandardTags(ctx, client, bucket, alreadyExisted)
+	if err != nil {
 		return nil, err
+	}
+	if len(skipped) > 0 {
+		warnings = append(warnings, skippedTagsWarning(bucket, skipped))
 	}
 
 	return warnings, nil
@@ -91,6 +96,15 @@ func existingBucketWarning(bucket string) string {
 		"- Public access will be BLOCKED (all 4 settings)\n"+
 		"- Existing default encryption is kept; AES-256 is applied only if the bucket has none\n"+
 		"- Tags Name and ManagedBy=Atmos will be added or updated; other tags are kept", bucket)
+}
+
+// skippedTagsWarning reports the standard tags that were not applied because the bucket has no
+// room for them, so operators can free capacity and run the provisioning again.
+func skippedTagsWarning(bucket string, skipped []string) string {
+	return fmt.Sprintf("Standard tags not applied to bucket `%s`: %s\n\n"+
+		"S3 allows at most %d tags per bucket and the existing custom tags were kept. "+
+		"Remove unused tags and run the provisioning again to add them.",
+		bucket, strings.Join(skipped, ", "), maxBucketTags)
 }
 
 // ensureDefaultEncryption applies AES-256 default encryption to a new bucket, or to an existing
@@ -134,30 +148,37 @@ func hasDefaultEncryption(ctx context.Context, client S3ClientAPI, bucket string
 }
 
 // ensureStandardTags sets the Name and ManagedBy tags. On an existing bucket the existing tags are
-// read first and kept, so user tags are never removed.
-func ensureStandardTags(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted bool) error {
+// read first and kept, so user tags are never removed. It returns the keys of the standard tags
+// that were not applied because the bucket has no room for them.
+//
+// S3 replaces the whole tag set on write and offers no conditional write, so the tags are read
+// immediately before the write, and the write happens only when a standard tag is missing or has
+// a different value. A tag change another writer makes between the read and the write can still
+// be overwritten.
+func ensureStandardTags(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted bool) ([]string, error) {
 	var existing []types.Tag
 	if alreadyExisted {
 		tags, err := bucketTags(ctx, client, bucket)
 		if err != nil {
-			return fmt.Errorf(errFormat, errUtils.ErrReadBucketTags, err)
+			return nil, fmt.Errorf(errFormat, errUtils.ErrReadBucketTags, err)
 		}
 		existing = tags
 	}
 
 	merged := mergeStandardTags(existing, bucket)
-	if len(merged) < len(existing)+missingStandardTagCount(existing) {
-		log.Warn("Bucket has no room for all standard tags; custom tags were kept", "bucket", bucket, "limit", maxBucketTags)
+	skipped := missingStandardTags(merged)
+	if len(skipped) > 0 {
+		log.Warn("Bucket has no room for all standard tags; custom tags were kept", "bucket", bucket, "limit", maxBucketTags, "skipped", skipped)
 	}
 	if len(existing) > 0 && !tagsDiffer(existing, merged) {
 		// Nothing to add or update.
-		return nil
+		return skipped, nil
 	}
 
 	if err := applyTags(ctx, client, bucket, merged); err != nil {
-		return fmt.Errorf(errFormat, errUtils.ErrApplyTags, err)
+		return nil, fmt.Errorf(errFormat, errUtils.ErrApplyTags, err)
 	}
-	return nil
+	return skipped, nil
 }
 
 // bucketTags returns the bucket's tags, or none when the bucket has no tag set.
@@ -175,19 +196,19 @@ func bucketTags(ctx context.Context, client S3ClientAPI, bucket string) ([]types
 	return out.TagSet, nil
 }
 
-// missingStandardTagCount returns how many standard tag keys the existing tags do not have.
-func missingStandardTagCount(existing []types.Tag) int {
-	missing := 0
+// missingStandardTags returns the standard tag keys the tags do not have.
+func missingStandardTags(tags []types.Tag) []string {
+	var missing []string
 	for _, key := range []string{tagKeyName, tagKeyManagedBy} {
 		found := false
-		for _, tag := range existing {
+		for _, tag := range tags {
 			if aws.ToString(tag.Key) == key {
 				found = true
 				break
 			}
 		}
 		if !found {
-			missing++
+			missing = append(missing, key)
 		}
 	}
 	return missing
