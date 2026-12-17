@@ -53,9 +53,9 @@ ci:
 | Variable | Type | Description |
 |----------|------|-------------|
 | `has_changes` | `true`/`false` | Whether the plan has any changes |
-| `has_additions` | `true`/`false` | Whether the plan creates resources |
-| `has_destructions` | `true`/`false` | Whether the plan destroys resources |
-| `plan_summary` | string | Human-readable plan summary (e.g., "3 to add, 1 to change") |
+| `has_additions` | `true`/`false` | Whether the plan creates resources (replacements included) |
+| `has_destructions` | `true`/`false` | Whether the plan destroys resources (replacements included) |
+| `plan_summary` | string | The plan summary line (e.g., "Plan: 3 to add, 1 to change, 0 to destroy.") |
 | `artifact_key` | string | Planfile storage key (when storage is configured) |
 
 ### Aggregate Multi-component Plan Variables

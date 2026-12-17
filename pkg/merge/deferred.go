@@ -17,9 +17,12 @@ type DeferredValue struct {
 
 // DeferredMergeContext tracks all deferred values during the merge process.
 type DeferredMergeContext struct {
-	deferredValues map[string][]*DeferredValue // Key is path joined with ".".
-	explicitTags   bool
-	precedence     int // Current precedence counter.
+	// FieldConversions are applied by the consumer after deferred evaluation, once the
+	// final field values are available. The map is immutable after structural merging.
+	FieldConversions map[string]func(value any, secretsMaskOnly bool) (any, error)
+	deferredValues   map[string][]*DeferredValue // Key is path joined with ".".
+	explicitTags     bool
+	precedence       int // Current precedence counter.
 }
 
 // NewDeferredMergeContext creates a new deferred merge context for tracking deferred values.
@@ -74,9 +77,10 @@ func (dmc *DeferredMergeContext) Clone() *DeferredMergeContext {
 	}
 
 	newDmc := &DeferredMergeContext{
-		deferredValues: make(map[string][]*DeferredValue, len(dmc.deferredValues)),
-		precedence:     dmc.precedence,
-		explicitTags:   dmc.explicitTags,
+		deferredValues:   make(map[string][]*DeferredValue, len(dmc.deferredValues)),
+		precedence:       dmc.precedence,
+		explicitTags:     dmc.explicitTags,
+		FieldConversions: dmc.FieldConversions,
 	}
 
 	for key, values := range dmc.deferredValues {

@@ -108,7 +108,7 @@ var varfileCmd = &cobra.Command{
 	Long:               `Generate a varfile for a Terraform component. This command is deprecated in favor of 'terraform generate varfile'.`,
 	Args:               cobra.ExactArgs(1),
 	Deprecated:         "use 'atmos terraform generate varfile' instead",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runVarfileCommand(cmd, args[0], varfileParser, "'terraform varfile' is deprecated, use 'terraform generate varfile' instead")
 	},
@@ -122,7 +122,7 @@ var writeVarfileCmd = &cobra.Command{
 	Long:               `Generate a varfile for a Terraform component. This command is deprecated in favor of 'terraform generate varfile'.`,
 	Args:               cobra.ExactArgs(1),
 	Deprecated:         "use 'atmos terraform generate varfile' instead",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runVarfileCommand(cmd, args[0], writeVarfileParser, "'terraform write varfile' is deprecated, use 'terraform generate varfile' instead")
 	},

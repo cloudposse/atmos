@@ -18,7 +18,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/pager"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 // DescribeLocalsArgs holds the arguments for the describe locals command.
@@ -87,7 +88,7 @@ func (d *describeLocalsExec) Execute(atmosConfig *schema.AtmosConfiguration, arg
 
 	// Apply query if specified.
 	if args.Query != "" {
-		res, err = u.EvaluateYqExpression(atmosConfig, res, args.Query)
+		res, err = atmosYaml.EvaluateYqExpressionWithSources(atmosConfig, res, args.Query)
 		if err != nil {
 			return err
 		}
@@ -131,8 +132,10 @@ func (d *describeLocalsExec) executeForComponent(
 	componentType := getComponentType(componentSection)
 	componentLocals := extractComponentLocals(componentSection)
 
+	// A stack without stack-level locals is fine when the component defines its own:
+	// buildComponentLocalsResult reports ErrStackHasNoLocals only when neither has any.
 	stackLocals, err := d.executeDescribeLocals(atmosConfig, args.FilterByStack)
-	if err != nil {
+	if err != nil && !errors.Is(err, errUtils.ErrStackHasNoLocals) {
 		return nil, err
 	}
 
@@ -515,7 +518,18 @@ func deriveStackNameFromTemplate(
 		"vars": varsSection,
 	}
 
-	stackName, err := ProcessTmpl(atmosConfig, "describe-locals-name-template", atmosConfig.Stacks.NameTemplate, templateData, atmosConfig.Templates.Settings.IgnoreMissingTemplateValues)
+	delims, err := delimiters.ForStackName(atmosConfig)
+	if err != nil {
+		log.Debug("Failed to select name template delimiters", "file", stackFileName, "error", err)
+		return ""
+	}
+	stackName, err := processTmpl(atmosConfig, &tmplInput{
+		name:          "describe-locals-name-template",
+		value:         atmosConfig.Stacks.NameTemplate,
+		data:          templateData,
+		delims:        delims,
+		ignoreMissing: atmosConfig.Templates.Settings.IgnoreMissingTemplateValues,
+	})
 	if err != nil {
 		log.Debug("Failed to evaluate name template for stack", "file", stackFileName, "error", err)
 		return ""
@@ -525,9 +539,8 @@ func deriveStackNameFromTemplate(
 		return ""
 	}
 
-	// If vars contain unresolved templates (e.g., "{{ .locals.* }}"), the result
-	// will contain raw template markers. Fall back to empty (use filename).
-	if strings.Contains(stackName, "{{") || strings.Contains(stackName, "}}") {
+	// Unresolved name expressions use the active delimiters. Inactive syntax is literal.
+	if delims.ContainsAny(stackName) {
 		log.Debug("Name template result contains unresolved templates, using filename", "file", stackFileName, "result", stackName)
 		return ""
 	}

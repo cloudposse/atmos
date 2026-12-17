@@ -1449,3 +1449,14 @@ func TestGetComponentDependencies_ListFormDependsOn(t *testing.T) {
 		assert.Equal(t, "prod", deps[0].Stage)
 	})
 }
+
+func TestSortDependentsWithCollidingSlugs(t *testing.T) {
+	t.Parallel()
+	a := schema.Dependent{StackSlug: "same", Component: "web", Stack: "dev", ComponentType: "helmfile"}
+	b, c := a, a
+	b.ComponentType = "terraform"
+	c.Stack = "prod"
+	deps := []schema.Dependent{c, b, a}
+	sortDependentsByStackSlug(deps)
+	require.Equal(t, []schema.Dependent{a, b, c}, deps)
+}

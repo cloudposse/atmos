@@ -13,7 +13,7 @@ var varfileCmd = &cobra.Command{
 	Use:                "varfile",
 	Short:              "Generate a values file for a Helmfile component",
 	Long:               "This command generates a values file for a specified Helmfile component.",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE:               e.ExecuteHelmfileGenerateVarfileCmd,
 }
 

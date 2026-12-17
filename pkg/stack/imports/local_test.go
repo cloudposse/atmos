@@ -120,3 +120,16 @@ func TestResolveLocalWithLiteralGlobCharactersInBase(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveLocalHCL(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeFiles(t, root, "catalog/base.atmos.hcl", "catalog/base.hcl", "catalog/terragrunt.hcl")
+	for _, path := range []string{"catalog/base", "catalog/base.atmos.hcl", "catalog/*.hcl"} {
+		matches, err := ResolveLocal(path, "", root)
+		require.NoError(t, err)
+		require.Equal(t, []string{filepath.Join(root, "catalog", "base.atmos.hcl")}, matches)
+	}
+	_, err := ResolveLocal("catalog/base.hcl", "", root)
+	require.ErrorIs(t, err, errUtils.ErrStackImportNotFound)
+}

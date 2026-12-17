@@ -302,19 +302,19 @@ func (mr *MockOperationServicesMockRecorder) ProcessStacks(atmosConfig, configAn
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProcessStacks", reflect.TypeOf((*MockOperationServices)(nil).ProcessStacks), atmosConfig, configAndStacksInfo, checkStack, processTemplates, processYamlFunctions, skip, authManager)
 }
 
-// ProcessTmpl mocks base method.
-func (m *MockOperationServices) ProcessTmpl(atmosConfig *schema.AtmosConfiguration, tmplName, tmplValue string, tmplData any, ignoreMissingTemplateValues bool) (string, error) {
+// ProcessStackNameTmpl mocks base method.
+func (m *MockOperationServices) ProcessStackNameTmpl(atmosConfig *schema.AtmosConfiguration, tmplName, tmplValue string, tmplData any, ignoreMissingTemplateValues bool) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ProcessTmpl", atmosConfig, tmplName, tmplValue, tmplData, ignoreMissingTemplateValues)
+	ret := m.ctrl.Call(m, "ProcessStackNameTmpl", atmosConfig, tmplName, tmplValue, tmplData, ignoreMissingTemplateValues)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// ProcessTmpl indicates an expected call of ProcessTmpl.
-func (mr *MockOperationServicesMockRecorder) ProcessTmpl(atmosConfig, tmplName, tmplValue, tmplData, ignoreMissingTemplateValues any) *gomock.Call {
+// ProcessStackNameTmpl indicates an expected call of ProcessStackNameTmpl.
+func (mr *MockOperationServicesMockRecorder) ProcessStackNameTmpl(atmosConfig, tmplName, tmplValue, tmplData, ignoreMissingTemplateValues any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProcessTmpl", reflect.TypeOf((*MockOperationServices)(nil).ProcessTmpl), atmosConfig, tmplName, tmplValue, tmplData, ignoreMissingTemplateValues)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProcessStackNameTmpl", reflect.TypeOf((*MockOperationServices)(nil).ProcessStackNameTmpl), atmosConfig, tmplName, tmplValue, tmplData, ignoreMissingTemplateValues)
 }
 
 // ProcessTmplWithDatasources mocks base method.

@@ -41,6 +41,10 @@ type NoOptDefValPreprocessor struct {
 	// command is never folded into the preceding flag, so "--pager terraform plan" keeps "terraform"
 	// as the command. An explicit "--flag=terraform" is unaffected.
 	isCommand func(string) bool
+	// commandIsValue reports whether a command name that follows the flag is nevertheless the
+	// flag's value, given the token after it. It resolves "--profile ci terraform plan", where the
+	// profile is named like the ci command, but terraform cannot follow ci.
+	commandIsValue func(candidate, next string) bool
 }
 
 // NoOptDefValOption configures a NoOptDefValPreprocessor.
@@ -54,6 +58,20 @@ func WithCommandMatcher(isCommand func(string) bool) NoOptDefValOption {
 	return func(p *NoOptDefValPreprocessor) {
 		if isCommand != nil {
 			p.isCommand = isCommand
+		}
+	}
+}
+
+// WithCommandValueMatcher tells the preprocessor when a command name that follows a NoOptDefVal
+// flag is the flag's value instead of the command. The matcher receives that name and the token
+// after it, and returns true when the two cannot form a command line, for example when the next
+// token starts another command that the first one has no subcommand for. A nil matcher is ignored.
+func WithCommandValueMatcher(commandIsValue func(candidate, next string) bool) NoOptDefValOption {
+	defer perf.Track(nil, "preprocess.WithCommandValueMatcher")()
+
+	return func(p *NoOptDefValPreprocessor) {
+		if commandIsValue != nil {
+			p.commandIsValue = commandIsValue
 		}
 	}
 }
@@ -169,8 +187,12 @@ func (p *NoOptDefValPreprocessor) hasValueFollowing(args []string, i int, comman
 	if i+1 >= len(args) || isFlagArg(args[i+1]) {
 		return false
 	}
-	// Before the command, a command name is the next command, not this flag's value.
-	return commandSeen || p.isCommand == nil || !p.isCommand(args[i+1])
+	if commandSeen || p.isCommand == nil || !p.isCommand(args[i+1]) {
+		return true
+	}
+	// Before the command, a command name is the next command, not this flag's value, unless the
+	// token after it shows that the name cannot be the command.
+	return p.commandIsValue != nil && i+2 < len(args) && !isFlagArg(args[i+2]) && p.commandIsValue(args[i+1], args[i+2])
 }
 
 // isFlagArg returns true if the arg looks like a flag (starts with - or --).

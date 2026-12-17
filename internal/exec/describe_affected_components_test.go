@@ -701,6 +701,7 @@ func TestAddCloudFormationSectionAffected(t *testing.T) {
 		{"notification_arns", sectionNameNotificationArns, []any{"arn:aws:sns:a"}, []any{"arn:aws:sns:b"}, affectedReasonStackNotificationArns},
 		{"disable_rollback", sectionNameDisableRollback, true, false, affectedReasonStackDisableRollback},
 		{"termination_protection", sectionNameTerminationProtection, true, false, affectedReasonStackTerminationProtection},
+		{"timeout", sectionNameTimeout, "30m", "1h", affectedReasonStackTimeout},
 		{"timeout_in_minutes", sectionNameTimeoutInMinutes, 10, 20, affectedReasonStackTimeoutInMinutes},
 	}
 

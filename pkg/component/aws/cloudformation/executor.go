@@ -246,7 +246,7 @@ func runWithHooks(ctx *component.ExecutionContext, atmosConfig *schema.AtmosConf
 		ciParams.commandErr = err
 		return err
 	}
-	if err := hookSet.RunAll(before, atmosConfig, info, nil, nil); err != nil {
+	if err := runHookEvent(hookSet, before, atmosConfig, info); err != nil {
 		ciParams.commandErr = err
 		return err
 	}
@@ -274,7 +274,7 @@ func runWithHooks(ctx *component.ExecutionContext, atmosConfig *schema.AtmosConf
 	// user-hook and CI-hook calls. The CI hook is fire-and-forget (errors are
 	// logged, not returned; see runCIHook), so it never masks opErr or the
 	// after-hooks error below.
-	afterErr := hookSet.RunAll(after, atmosConfig, info, nil, nil)
+	afterErr := runHookEvent(hookSet, after, atmosConfig, info)
 	// opErr takes precedence in the command return below, but the CI summary
 	// retains both failures. An after-hook-only failure must not report success.
 	ciParams.summary = summary
@@ -287,6 +287,18 @@ func runWithHooks(ctx *component.ExecutionContext, atmosConfig *schema.AtmosConf
 		return opErr
 	}
 	return afterErr
+}
+
+// runHookEvent runs the user hooks for one lifecycle event. Operations without
+// lifecycle events (render, fmt, changeset list/delete, and the observability
+// verbs) map to an empty event; RunAll would treat it as matching every hook
+// that declares no `events:`, so those hooks would run before and after a verb
+// that documents no hooks at all.
+func runHookEvent(hookSet *hooks.Hooks, event hooks.HookEvent, atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) error {
+	if event == "" {
+		return nil
+	}
+	return hookSet.RunAll(event, atmosConfig, info, nil, nil)
 }
 
 // eventsFor maps an Operation to its before/after hook events.
@@ -349,14 +361,14 @@ var operationHandlers = map[Operation]operationHandler{
 		return runGetPolicy(octx.Ctx, client, spec.StackName, summary)
 	},
 	OperationStackSetCreate: func(octx *opContext, client CloudFormationClient, spec *stackSpec, summary map[string]any) (map[string]any, error) {
-		ssCfg, err := resolveStackSetTargetFromContext(octx)
+		ssCfg, err := prepareStackSetTemplate(octx, spec, summary)
 		if err != nil {
 			return summary, err
 		}
 		return runStackSetCreate(octx.Ctx, client, spec, ssCfg, summary)
 	},
 	OperationStackSetUpdate: func(octx *opContext, client CloudFormationClient, spec *stackSpec, summary map[string]any) (map[string]any, error) {
-		ssCfg, err := resolveStackSetTargetFromContext(octx)
+		ssCfg, err := prepareStackSetTemplate(octx, spec, summary)
 		if err != nil {
 			return summary, err
 		}
@@ -412,7 +424,7 @@ func runOperation(octx *opContext, operation Operation, spec *stackSpec) (map[st
 
 	if operation == OperationRender {
 		summary["template"] = spec.TemplateBody
-		return summary, data.Write(spec.TemplateBody)
+		return summary, writeRenderedTemplate(octx.Flags, spec.TemplateBody)
 	}
 
 	// Even diff/validate can write remote changesets or packaged templates.
@@ -455,7 +467,7 @@ func runRemoteOperation(octx *opContext, operation Operation, client CloudFormat
 	if !ok {
 		return summary, fmt.Errorf("%w: %q", errUtils.ErrInvalidSpecificAwsCloudFormationComponent, operation)
 	}
-	if spec.Timeout > 0 {
+	if spec.Timeout > 0 && operationHonorsTimeout(operation, octx.Flags) {
 		bounded := *octx
 		var cancel context.CancelFunc
 		bounded.Ctx, cancel = context.WithTimeout(octx.Ctx, spec.Timeout)
@@ -463,6 +475,18 @@ func runRemoteOperation(octx *opContext, operation Operation, client CloudFormat
 		return handler(&bounded, client, spec, summary)
 	}
 	return handler(octx, client, spec, summary)
+}
+
+// operationHonorsTimeout reports whether the configured component timeout bounds
+// the operation. `logs --follow` streams until the user interrupts it, so a
+// deadline would only end an open-ended stream at an arbitrary point. Every other
+// operation, including watch, finishes on its own and is bounded.
+func operationHonorsTimeout(operation Operation, flags map[string]any) bool {
+	if operation != OperationLogs {
+		return true
+	}
+	follow, _ := flags["follow"].(bool)
+	return !follow
 }
 
 // runDiff creates a changeset, renders the predicted changes, then deletes the

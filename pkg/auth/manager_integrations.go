@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -176,6 +178,7 @@ func (m *manager) IntegrationFailures() error {
 
 // findIntegrationsForIdentity returns integration names that reference the given identity.
 // If autoProvisionOnly is true, only returns integrations with auto_provision enabled (defaults to true).
+// The names are sorted, so the order is the same on every invocation.
 func (m *manager) findIntegrationsForIdentity(identityName string, autoProvisionOnly bool) []string {
 	if m.config == nil || m.config.Integrations == nil {
 		return nil
@@ -215,6 +218,10 @@ func (m *manager) findIntegrationsForIdentity(identityName string, autoProvision
 
 		result = append(result, name)
 	}
+	// Map iteration order is random. Sort by name so the integrations run, and contribute
+	// their environment, in the same order on every invocation: with several kubeconfig
+	// files, the first one supplies the current context.
+	sort.Strings(result)
 	return result
 }
 
@@ -245,6 +252,9 @@ func (m *manager) EnsureIdentityEnvironment(ctx context.Context, identityName st
 
 	// Prefer cached credentials; only authenticate when none are valid.
 	whoami, err := m.GetCachedCredentials(ctx, identityName)
+	if guard.IsCredentialPolicyFailure(err) {
+		return nil, err
+	}
 	if err != nil {
 		log.Debug("No valid cached credentials for identity, authenticating", logKeyIdentity, identityName, "error", err)
 		// Authenticate runs login-time integration triggers itself, so the returned whoami

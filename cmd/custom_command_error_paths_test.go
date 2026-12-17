@@ -13,7 +13,9 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/policy/admission"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/taskgraph/adapters"
 )
 
 // registerAndRunCustomCommand registers testCommand as a top-level custom command (not anyone's
@@ -415,6 +417,55 @@ func TestCustomCommandIntegration_EnvValueCommandFailureExits(t *testing.T) {
 
 	assert.True(t, exited, "a failing valueCommand must exit the command")
 	assert.NoFileExists(t, marker, "no step should run once a valueCommand fails")
+}
+
+func TestCustomCommandValueCommandCredentialAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rule string
+	}{
+		{name: "allowed", rule: "false"},
+		{name: "denied", rule: "input.delivery == 'environment'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "credentials.yaml"), []byte(fmt.Sprintf(`apiVersion: atmos/v1
+kind: Policy
+metadata: {name: value-command}
+spec:
+  policies:
+    gate:
+      on: credentials
+      action: deny
+      rule: %q
+`, tc.rule)), 0o600))
+			t.Setenv("ATMOS_POLICY_DIR", dir)
+			restore, err := admission.BeginInvocation()
+			require.NoError(t, err)
+			t.Cleanup(restore)
+
+			helperMarker := filepath.Join(dir, "helper-ran")
+			stepMarker := filepath.Join(dir, "step-ran")
+			config := &schema.Command{
+				Name:  "value-command-admission",
+				Env:   []schema.CommandEnv{{Key: "BENIGN_VALUE", ValueCommand: customCommandWriteHelperCommand(t, helperMarker, "helper")}},
+				Steps: schema.Tasks{{Type: "shell", Command: customCommandWriteHelperCommand(t, stepMarker, "step")}},
+			}
+			command := &cobra.Command{Use: config.Name, Annotations: map[string]string{}}
+			command.SetContext(dependencyContext(t).Context())
+			executeCustomCommand(schema.AtmosConfiguration{BasePath: dir}, command, nil, &cobra.Command{Use: "atmos"}, config)
+
+			if tc.name == "denied" {
+				require.ErrorIs(t, adapters.DependencyError(command), errUtils.ErrPolicyDenied)
+				assert.NoFileExists(t, helperMarker)
+				assert.NoFileExists(t, stepMarker)
+				return
+			}
+			require.NoError(t, adapters.DependencyError(command))
+			assert.FileExists(t, helperMarker)
+			assert.FileExists(t, stepMarker)
+		})
+	}
 }
 
 // TestCustomCommandIntegration_EnvValueTemplateErrorExits verifies that a command-level env

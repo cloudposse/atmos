@@ -32,9 +32,12 @@ func TestParallelExecDocument(t *testing.T) {
 		got, err := exec.ProcessCustomYamlTags(config, input, "test", nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]any{"vars": map[string]any{"one": "first", "nested": []any{[]any{float64(1), float64(2)}, "!env MUST_NOT_BE_EVALUATED"}}}, got)
-		skipped, err := exec.ProcessCustomYamlTags(config, input, "test", []string{"exec"}, nil)
-		require.NoError(t, err)
-		assert.Equal(t, input, skipped)
+		// Both spellings of the skip entry leave every command unevaluated, including in batch mode.
+		for _, skip := range []string{"exec", u.AtmosYamlFuncExec} {
+			skipped, err := exec.ProcessCustomYamlTags(config, input, "test", []string{skip}, nil)
+			require.NoError(t, err)
+			assert.Equal(t, input, skipped, "skip %q with max_concurrency %d", skip, limit)
+		}
 	}
 }
 

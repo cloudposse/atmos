@@ -2,7 +2,10 @@ package utils
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"hash/maphash"
 	"maps"
 	"os"
@@ -12,6 +15,7 @@ import (
 
 	yaml "gopkg.in/yaml.v3"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	pkgdata "github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	atmosGit "github.com/cloudposse/atmos/pkg/git"
@@ -606,13 +610,14 @@ func PrintAsYAMLSimple(atmosConfig *schema.AtmosConfiguration, data any) error {
 // `acct=$(atmos describe component ... --query .vars.acct)` captures the bare value. Maps and lists,
 // as well as non-string scalars (integers, floats, booleans, null), keep their regular YAML encoding,
 // which already prints them as plain scalars. Strings nested inside maps and lists are still quoted
-// when the quoting is required to preserve their type.
+// when the quoting is required to preserve their type. An unevaluated YAML function is printed as
+// its "!tag argument" expression, as yq prints a tagged scalar's text.
 func rawScalarOutput(data any) (string, bool) {
 	str, ok := data.(string)
 	if !ok {
 		return "", false
 	}
-	return str + "\n", true
+	return yamlsource.Expression(str) + "\n", true
 }
 
 // convertToYAMLOutput converts data to display text for a describe-style result.
@@ -621,6 +626,7 @@ func convertToYAMLOutput(data any, opts YAMLOptions) (string, error) {
 	if raw, ok := rawScalarOutput(data); ok {
 		return raw, nil
 	}
+	opts.EmbeddedFunctionExpressions = true
 	return ConvertToYAML(data, opts)
 }
 
@@ -639,7 +645,7 @@ func GetHighlightedYAML(atmosConfig *schema.AtmosConfiguration, data any) (strin
 		return raw, nil
 	}
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: getIndentFromConfig(atmosConfig)})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: getIndentFromConfig(atmosConfig), EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return "", err
 	}
@@ -659,7 +665,7 @@ func PrintAsYAMLToFileDescriptor(atmosConfig *schema.AtmosConfiguration, data an
 	}
 
 	indent := getIndentFromConfig(atmosConfig)
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent, EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return err
 	}
@@ -675,7 +681,7 @@ func PrintAsYAMLToFileDescriptor(atmosConfig *schema.AtmosConfiguration, data an
 func WriteToFileAsYAML(filePath string, data any, fileMode os.FileMode) error {
 	defer perf.Track(nil, "utils.WriteToFileAsYAML")()
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: DefaultYAMLIndent})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: DefaultYAMLIndent, EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return err
 	}
@@ -697,7 +703,7 @@ func WriteToFileAsYAMLWithConfig(atmosConfig *schema.AtmosConfiguration, filePat
 	indent := getIndentFromConfig(atmosConfig)
 	log.Debug("WriteToFileAsYAMLWithConfig", "tabWidth", indent, "filePath", filePath)
 
-	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent})
+	y, err := ConvertToYAML(data, YAMLOptions{Indent: indent, EmbeddedFunctionExpressions: true})
 	if err != nil {
 		return err
 	}
@@ -713,6 +719,11 @@ type YAMLOptions struct {
 	Indent int
 	// PreserveFunctionSources is for internal template/serialization passes only.
 	PreserveFunctionSources bool
+	// EmbeddedFunctionExpressions writes each unevaluated YAML function that is left inside larger
+	// text, which cannot be a tag, as its "!tag argument" expression instead of the internal source
+	// transport. Set it for YAML that leaves Atmos (command output and files that Atmos writes);
+	// Atmos must not parse such YAML again to evaluate functions, so internal passes leave it unset.
+	EmbeddedFunctionExpressions bool
 }
 
 // LongString is a string type that encodes as a YAML folded scalar (>).
@@ -818,6 +829,9 @@ func ConvertToYAML(data any, opts ...YAMLOptions) (string, error) {
 		}
 	}
 	yamlsource.RestoreTags(outputNode)
+	if len(opts) > 0 && opts[0].EmbeddedFunctionExpressions {
+		yamlsource.ShowEmbedded(outputNode)
+	}
 	if err := encoder.Encode(outputNode); err != nil {
 		return "", err
 	}
@@ -944,9 +958,34 @@ func scanTagsAndLiteralFieldsKey(node *yaml.Node) (tagged, hasLiteralFieldsKey b
 	return false, hasLiteralFieldsKey
 }
 
-// UnmarshalYAML unmarshals YAML into a Go type.
+// UnmarshalYAML unmarshals YAML into a Go type for callers outside the configuration pipeline.
+//
+// PUBLIC API - DO NOT REMOVE. Programs that embed Atmos (for example
+// terraform-provider-utils, data "utils_deep_merge_yaml") call it. An explicit YAML
+// function tag that is not resolved while decoding is returned as a yamlsource.Unevaluated
+// value (see yamlsource.Public), never as the pipeline's internal source transport, which
+// holds a per-process id and the manifest path. On an edition before explicit YAML tags it
+// stays the legacy "!tag argument" string (see yamlsource.Unevaluated). Atmos code that re-parses rendered
+// configuration uses yaml.UnmarshalWithSources (pkg/yaml) to keep tag identity.
 func UnmarshalYAML[T any](input string) (T, error) {
-	return UnmarshalYAMLFromFile[T](&schema.AtmosConfiguration{}, input, "")
+	defer perf.Track(nil, "utils.UnmarshalYAML")()
+
+	value, err := UnmarshalYAMLFromFile[T](&schema.AtmosConfiguration{}, input, "")
+	if err != nil {
+		return value, err
+	}
+	// Convert through a pointer, so the target type decides the form: an unevaluated
+	// function held as any becomes yamlsource.Unevaluated, one held as a string stays text.
+	// Public returns a pointer of the same type.
+	result := yamlsource.Public(&value).(*T)
+	// Public cannot convert a field it could only reach by changing the caller's value, such
+	// as a promoted field of an unexported embedded pointer that a custom UnmarshalYAML
+	// filled. Fail rather than return the internal transport.
+	if yamlsource.HoldsTransport(result) {
+		var zero T
+		return zero, fmt.Errorf("%w: decode the function into an exported field or a value of type any", errUtils.ErrPublicYAMLUnconvertibleFunction)
+	}
+	return *result, nil
 }
 
 // UnmarshalYAMLFromFile unmarshals YAML downloaded from a file into a Go type.
@@ -971,6 +1010,98 @@ func UnmarshalYAMLFromFile[T any](atmosConfig *schema.AtmosConfiguration, input 
 	}
 
 	return decodeYAMLNode[T](atmosConfig, &node, file)
+}
+
+// decodeVariableNumbers lets yaml.v3 handle aliases, merges, duplicate keys and expansion limits.
+// During a dynamic decode it carries otherwise lossy explicit numbers through
+// the native decoder as private strings and restores them before returning.
+func decodeVariableNumbers[T any](node *yaml.Node, dst *T) error {
+	switch any(dst).(type) {
+	case *map[string]any, *[]any, *any:
+	default:
+		return node.Decode(dst)
+	}
+	if !hasExactNumber(node) {
+		return node.Decode(dst)
+	}
+	node, numbers := prepareNumberDecode(node)
+	err := node.Decode(dst)
+	if err == nil && any(*dst) != nil {
+		*dst = restoreNumbers(*dst, numbers).(T)
+	}
+	return err
+}
+
+func prepareNumberDecode(node *yaml.Node) (*yaml.Node, map[string]scalar.Number) {
+	copies := make(map[*yaml.Node]*yaml.Node)
+	root := copyYAMLNodeGraph(node, copies)
+	prefix := rand.Text()
+	numbers := make(map[string]scalar.Number)
+	for original, copied := range copies {
+		// Decode keys against the original graph, even when a key aliases a
+		// rewritten value. Value aliases stay on the copy to preserve precision.
+		if original.Kind == yaml.MappingNode {
+			for i := 0; i < len(original.Content); i += 2 {
+				copied.Content[i] = original.Content[i]
+			}
+		} else if isExactNumber(original) {
+			copied.Tag = "!!str"
+			copied.Value = prefix + original.Value
+			numbers[copied.Value] = scalar.Number(original.Value)
+		}
+	}
+	return root, numbers
+}
+
+func hasExactNumber(node *yaml.Node) bool {
+	if isExactNumber(node) {
+		return true
+	}
+	for _, child := range node.Content {
+		if hasExactNumber(child) {
+			return true
+		}
+	}
+	return false
+}
+
+func restoreNumbers(v any, numbers map[string]scalar.Number) any {
+	switch value := v.(type) {
+	case string:
+		if n, ok := numbers[value]; ok {
+			return n
+		}
+	case map[string]any:
+		for k, c := range value {
+			value[k] = restoreNumbers(c, numbers)
+		}
+	case map[any]any:
+		for k, c := range value {
+			value[k] = restoreNumbers(c, numbers)
+		}
+	case []any:
+		for i, c := range value {
+			value[i] = restoreNumbers(c, numbers)
+		}
+	}
+	return v
+}
+
+// isExactNumber reports whether decoding this explicitly typed numeric scalar into
+// native YAML types would alter its JSON value.
+func isExactNumber(n *yaml.Node) bool {
+	if n.Kind != yaml.ScalarNode || n.Style&yaml.TaggedStyle == 0 || (n.Tag != "!!float" && n.Tag != "!!int") {
+		return false
+	}
+	var number json.Number
+	if json.Unmarshal([]byte(n.Value), &number) != nil || number == "" || number.String() != n.Value {
+		return false
+	}
+	if n.Tag == "!!int" && strings.ContainsAny(n.Value, ".eE") {
+		return false
+	}
+	_, exact := scalar.NativeNumber(number).(scalar.Number)
+	return exact
 }
 
 // UnmarshalYAMLFromNode decodes an already parsed YAML node into a Go type, resolving Atmos YAML
@@ -1001,7 +1132,7 @@ func decodeYAMLNode[T any](atmosConfig *schema.AtmosConfiguration, node *yaml.No
 
 	// Decode the yaml.Node into the desired type T.
 	var data T
-	if err := node.Decode(&data); err != nil {
+	if err := decodeVariableNumbers(node, &data); err != nil {
 		return zeroValue, err
 	}
 
@@ -1084,7 +1215,7 @@ func UnmarshalYAMLFromFileWithPositions[T any](atmosConfig *schema.AtmosConfigur
 
 	// Decode the yaml.Node into the desired type T.
 	var data T
-	if err := node.Decode(&data); err != nil {
+	if err := decodeVariableNumbers(node, &data); err != nil {
 		return zeroValue, nil, err
 	}
 

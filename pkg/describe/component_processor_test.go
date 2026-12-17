@@ -406,12 +406,12 @@ func TestProcessComponentInStackYamlFunctionsDisabledOnly(t *testing.T) {
 	require.True(t, ok, "result should contain 'vars' section")
 
 	// With YAML functions disabled, !template tags should NOT be resolved —
-	// the raw tag + value should be preserved as a string
-	assert.Equal(t, "!template hello-world", yamlsource.Display(vars["simple_string"]),
+	// the raw tag + value should be preserved as an unevaluated function.
+	assert.Equal(t, yamlsource.Unevaluated{Tag: "!template", Arg: "hello-world"}, vars["simple_string"],
 		"with WithProcessYamlFunctions(false), !template should NOT decode the value")
-	// json_number: !template '42' — when not processed, should remain as raw "!template 42"
-	assert.Equal(t, "!template 42", yamlsource.Display(vars["json_number"]),
-		"with WithProcessYamlFunctions(false), !template '42' should remain as raw string")
+	// json_number: !template '42' — when not processed, should remain as the unevaluated "!template 42"
+	assert.Equal(t, yamlsource.Unevaluated{Tag: "!template", Arg: "42"}, vars["json_number"],
+		"with WithProcessYamlFunctions(false), !template '42' should remain unevaluated")
 }
 
 func TestProcessComponentInStackYamlFunctionsEnabledOnly(t *testing.T) {

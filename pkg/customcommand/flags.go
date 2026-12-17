@@ -61,6 +61,9 @@ func ValidateFlag(commandName string, flag *schema.CommandFlag) error {
 			WithContext("type", flag.Type).
 			Err()
 	}
+	if err := validateFlagLifecycle(commandName, flag); err != nil {
+		return err
+	}
 	if err := validateScalarDefault(commandName, flag, flagType); err != nil {
 		return err
 	}
@@ -195,4 +198,27 @@ func ParseIntFlagValue(name, value string) (int, error) {
 		return 0, fmt.Errorf("%w: flag --%s: %w", errUtils.ErrInvalidFlag, name, err)
 	}
 	return parsed, nil
+}
+
+// validateFlagLifecycle rejects lifecycle settings that contradict `required`: a required flag
+// cannot be deprecated, because every run would have to use the flag that is going away, and a
+// required flag can be internal only when an `env` variable can supply the value it hides.
+func validateFlagLifecycle(commandName string, flag *schema.CommandFlag) error {
+	switch {
+	case flag.Required && flag.Deprecated != "":
+		return errUtils.Build(errUtils.ErrCustomCommandFlagConflict).
+			WithExplanationf("Custom command '%s' declares flag '--%s' as both `required` and `deprecated`.", commandName, flag.Name).
+			WithHint("Every run would have to use the flag that is going away. Make it optional and read its replacement as a fallback, or remove `deprecated`.").
+			WithContext("command", commandName).
+			WithContext("flag", flag.Name).
+			Err()
+	case flag.Required && flag.Internal && flag.Env == "":
+		return errUtils.Build(errUtils.ErrCustomCommandFlagConflict).
+			WithExplanationf("Custom command '%s' declares flag '--%s' as both `required` and `internal`.", commandName, flag.Name).
+			WithHint("Every run would need a flag that help never shows. Give it an `env` variable that supplies the value, make it optional, or remove `internal`.").
+			WithContext("command", commandName).
+			WithContext("flag", flag.Name).
+			Err()
+	}
+	return nil
 }

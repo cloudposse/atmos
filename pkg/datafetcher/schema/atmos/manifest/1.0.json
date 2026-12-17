@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "timeout": {
-      "type": ["string", "number"],
+      "$ref": "#/definitions/aws_cloudformation_timeout",
       "description": "Default CloudFormation operation timeout using Atmos duration syntax; bare numbers mean seconds."
     },
     "timeout_in_minutes": {
@@ -382,6 +382,8 @@
                   "path": {
                     "type": "string"
                   },
+                  "deployment": {"type": "string", "minLength": 1},
+                  "inputs": {"type": "object"},
                   "skip_templates_processing": {
                     "type": "boolean"
                   },
@@ -1583,7 +1585,7 @@
               "x-atmos-replacement": "timeout (use a duration such as 30m)"
             },
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "region": {
@@ -1641,6 +1643,27 @@
         }
       ]
     },
+    "aws_cloudformation_timeout": {
+      "title": "aws_cloudformation_timeout",
+      "description": "Positive CloudFormation operation deadline using Atmos duration syntax: a Go duration such as 30m or 1h30m, days such as 2d, a keyword (minute, hourly, daily, weekly, monthly, yearly), or an ISO-8601 duration such as PT15M. Bare numbers mean seconds. Zero and negative values are rejected. Go templates and YAML functions are checked after they are evaluated.",
+      "anyOf": [
+        {
+          "type": "string",
+          "allOf": [
+            {
+              "pattern": "^\\s*(?:(?i:minute|hourly|daily|weekly|monthly|yearly)|\\+?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)d)?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))*)|(?i:p(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[ymwd])*(?:t(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[hms])+)?))\\s*$|\\{\\{|^\\s*!"
+            },
+            {
+              "pattern": "[1-9]|^\\s*(?i:minute|hourly|daily|weekly|monthly|yearly)\\s*$|\\{\\{|^\\s*!"
+            }
+          ]
+        },
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      ]
+    },
     "aws_cloudformation_component_manifest": {
       "title": "aws_cloudformation_component_manifest",
       "description": "aws/cloudformation component manifest",
@@ -1654,7 +1677,7 @@
           "additionalProperties": false,
           "properties": {
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "overrides": {
@@ -1702,10 +1725,19 @@
               }
             },
             "tags": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
+              "description": "Stack tags: a map of tag names to scalar values (numbers and booleans are sent as strings), or a YAML function such as !labels or !include that produces one.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*!"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": ["string", "number", "boolean"]
+                  }
+                }
+              ]
             },
             "stack_policy": {
               "type": "object",
@@ -2212,10 +2244,7 @@
               "type": "string",
               "description": "Cache time-to-live as a Go duration string (e.g., '24h'). Overrides the global default; a JIT-vendored source cache older than this is re-fetched."
             }
-          },
-          "required": [
-            "uri"
-          ]
+          }
         }
       ]
     },
@@ -2554,9 +2583,6 @@
                     "description": "Name of the declared aws/s3 target used to package a CloudFormation deployment template"
                   }
                 },
-                "required": [
-                  "kind"
-                ],
                 "additionalProperties": true
               }
             }
@@ -2743,9 +2769,20 @@
       ],
       "additionalProperties": false
     },
+    "dependency_path": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["literal"],
+          "properties": { "literal": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
     "dependencies_files": {
       "title": "dependencies_files",
-      "description": "List of file paths whose changes mark the declaring component as affected by `atmos describe affected`. Each entry is a file path string. Replaces the legacy `kind: file` entries inside `dependencies.components`.",
+      "description": "List of file paths whose changes mark the declaring component as affected by `atmos describe affected`. Use a path pattern or an object with a literal path. Replaces the legacy `kind: file` entries inside `dependencies.components`.",
       "oneOf": [
         {
           "type": "string",
@@ -2753,16 +2790,13 @@
         },
         {
           "type": "array",
-          "items": {
-            "type": "string",
-            "description": "File path (relative to the repository root). Changes to this file mark the declaring component as affected."
-          }
+          "items": { "$ref": "#/definitions/dependency_path" }
         }
       ]
     },
     "dependencies_folders": {
       "title": "dependencies_folders",
-      "description": "List of folder paths whose contents (recursive) mark the declaring component as affected by `atmos describe affected`. Each entry is a folder path string. Replaces the legacy `kind: folder` entries inside `dependencies.components`.",
+      "description": "List of folder paths whose contents (recursive) mark the declaring component as affected by `atmos describe affected`. Use a path pattern or an object with a literal path. Replaces the legacy `kind: folder` entries inside `dependencies.components`.",
       "oneOf": [
         {
           "type": "string",
@@ -2770,10 +2804,7 @@
         },
         {
           "type": "array",
-          "items": {
-            "type": "string",
-            "description": "Folder path (relative to the repository root). Changes to any file under this folder mark the declaring component as affected."
-          }
+          "items": { "$ref": "#/definitions/dependency_path" }
         }
       ]
     },
@@ -3438,7 +3469,7 @@
               "x-atmos-replacement": "timeout (use a duration such as 30m)"
             },
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "region": {
@@ -4118,6 +4149,13 @@
                 "type": "string"
               },
               "description": "Glob patterns for this step's expected output files."
+            },
+            "images": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Container image references this step is expected to publish. Before the step runs, each reference is checked against its registry; a missing image forces a rerun regardless of checksum.changed/timestamp.changed. With no 'inputs', existence alone decides."
             }
           }
         },
@@ -4379,13 +4417,78 @@
           "description": "Foreground color for the style step type."
         },
         "background": {
-          "description": "Style background color (string) for the style step type, or a boolean async marker (`background: true`) for container step types.",
+          "description": "Style background color (string) for the style step type, or a boolean async marker (`background: true`) for container and shell step types.",
           "oneOf": [
             {
               "type": "string"
             },
             {
               "type": "boolean"
+            }
+          ]
+        },
+        "ready": {
+          "description": "Readiness check of a `background: true` shell step: a regex matched against the combined output (stdout then stderr), or a mapping of stdout, stderr, and output to patterns. The step is ready the first time its output matches; wait, wait-all, and the implicit gate before the next foreground step block until then.",
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "not": {
+                "properties": {
+                  "stdout": {"type": "array", "maxItems": 0},
+                  "stderr": {"type": "array", "maxItems": 0},
+                  "output": {"type": "array", "maxItems": 0}
+                }
+              },
+              "properties": {
+                "stdout": {
+                  "description": "Regex patterns; stdout must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "stderr": {
+                  "description": "Regex patterns; stderr must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "output": {
+                  "description": "Regex patterns; stdout followed by stderr must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -4518,24 +4621,85 @@
           },
           "description": "Form/JSON body parameters for the http step type; mutually exclusive with body."
         },
+        "response_file": {
+          "type": "string",
+          "description": "Path that receives the streamed response body for the http step type (relative to the working directory). The file is written privately and replaced only when the request succeeds."
+        },
+        "checksum": {
+          "type": "string",
+          "description": "Expected digest of the response_file body for the http step type, as <algorithm>:<hex> with md5, sha1, sha256, or sha512."
+        },
+        "check": {
+          "type": "boolean",
+          "description": "Whether an unexpected status or transport error fails the http step (default true). When false, the outcome returns as the result, with status_code 0 and error metadata when no response arrived."
+        },
         "expect": {
           "type": "object",
           "additionalProperties": true,
-          "description": "Success criteria for the http step type; defaults to any 2xx response.",
+          "description": "Success criteria. An http step uses status and response and defaults to any 2xx response; a shell step uses stdout, stderr, and output, which apply after the command exits with code 0. A mismatch is retried only when the step sets retry.",
           "properties": {
             "status": {
               "type": "array",
               "items": {
                 "type": "integer"
               },
-              "description": "Acceptable HTTP status codes."
+              "description": "Acceptable HTTP status codes (http step)."
             },
             "response": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Regex patterns; the response body must match at least one."
+              "description": "A regex pattern or a list of regex patterns; the response body must match at least one (http step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "stdout": {
+              "description": "A regex pattern or a list of regex patterns; the command's stdout must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "stderr": {
+              "description": "A regex pattern or a list of regex patterns; the command's stderr must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "output": {
+              "description": "A regex pattern or a list of regex patterns; the command's stdout followed by stderr must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
             }
           }
         },

@@ -58,10 +58,10 @@ type processTargetsParams struct {
 	Source       *schema.AtmosVendorSource
 	TemplateData struct{ Component, Version string }
 	// SourceBasePath is the directory that a relative local `source` is resolved against: the
-	// directory of the manifest that declared it. See resolveVendorSourceBasePath.
+	// directory of the manifest that declared it. See vendor.ResolveSourceBasePath.
 	SourceBasePath string
 	// TargetBasePath is the directory that relative `targets` paths are resolved against.
-	// See resolveVendorTargetBasePath.
+	// See vendor.ResolveTargetBasePath.
 	TargetBasePath    string
 	URI               string
 	SourceTemplate    string // Raw un-templated source URL for per-target version re-resolution.
@@ -92,6 +92,14 @@ type executeVendorOptions struct {
 	lockEnforcement string
 }
 
+// basePath returns the resolved Atmos base path when a configuration is available.
+func (p *executeVendorOptions) basePath() string {
+	if p.atmosConfig == nil {
+		return ""
+	}
+	return getBasePathToUse(p.atmosConfig)
+}
+
 type vendorSourceParams struct {
 	ctx                  context.Context
 	atmosConfig          *schema.AtmosConfiguration
@@ -101,7 +109,7 @@ type vendorSourceParams struct {
 	vendorConfigFileName string
 	vendorConfigFilePath string
 	// targetBasePath is the directory that relative `targets` paths are resolved against -- see
-	// resolveVendorTargetBasePath.
+	// vendor.ResolveTargetBasePath.
 	targetBasePath string
 	// refreshLock forces fresh semver-range version resolution (bypassing any matching
 	// vendor.lock.yaml receipt) for range-declared `version:` sources -- see resolveEffectiveVersion.
@@ -203,7 +211,7 @@ func mergeVendorConfigFiles(configFiles []string) (schema.AtmosVendorConfig, err
 			}
 			// Record which manifest declared this source before it's merged into the flat list, so a
 			// relative local `source` can be anchored to that manifest's directory. Set here rather
-			// than in processVendorImports because a single import can name a directory of
+			// than in ProcessVendorImports because a single import can name a directory of
 			// manifests, and each file in it anchors its own sources.
 			source.BasePath = filepath.Dir(configFile)
 			if source.File == "" {
@@ -232,7 +240,7 @@ func ExecuteAtmosVendorInternal(params *executeVendorOptions) error {
 	if err != nil {
 		return err
 	}
-	targetBasePath := resolveVendorTargetBasePath(params.atmosConfig, params.vendorConfigFileName, declaringFileAnchors)
+	targetBasePath := vendor.ResolveTargetBasePath(params.atmosConfig, params.basePath(), params.vendorConfigFileName, declaringFileAnchors)
 
 	// logInitialMessage applies displayPath to what it prints; params.vendorConfigFileName itself
 	// stays untouched (and possibly absolute) for the actual file/source resolution below.
@@ -242,18 +250,18 @@ func ExecuteAtmosVendorInternal(params *executeVendorOptions) error {
 	}
 	// Process imports and return all sources from all the imports and from `vendor.yaml`. Root
 	// sources keep the root anchor; only imported sources carry their declaring manifest's directory.
-	sources, _, err := processVendorImports(
+	sources, _, err := ProcessVendorImports(
 		params.atmosConfig,
 		params.vendorConfigFileName,
 		params.atmosVendorSpec.Imports,
-		rootManifestSources(params.atmosVendorSpec.Sources),
+		vendor.RootManifestSources(params.atmosVendorSpec.Sources),
 		[]string{params.vendorConfigFileName},
 	)
 	if err != nil {
 		return err
 	}
 	if !declaringFileAnchors {
-		anchorSourcesToRootManifest(sources)
+		vendor.AnchorSourcesToRootManifest(sources)
 	}
 
 	if len(sources) == 0 {
@@ -381,7 +389,7 @@ func processAtmosVendorSourceEntry(params *vendorSourceParams, indexSource int) 
 
 	// Anchor a relative local `source` to the manifest that declared it, which is not necessarily
 	// the root manifest: sources merged in from `spec.imports` carry their own provenance.
-	sourceBasePath := resolveVendorSourceBasePath(&params.sources[indexSource], params.vendorConfigFilePath)
+	sourceBasePath := vendor.ResolveSourceBasePath(&params.sources[indexSource], params.vendorConfigFilePath)
 
 	// Process each target within the source.
 	pkgs, err = processTargets(&processTargetsParams{
@@ -455,10 +463,10 @@ func resolveAtmosVendorSource(params *vendorSourceParams, indexSource int) (*atm
 	uri = normalizeVendorURI(uri)
 
 	// Anchor a relative local `source` to the manifest that declared it (imported manifests carry
-	// their own provenance), not the root manifest -- see resolveVendorSourceBasePath.
-	sourceBasePath := resolveVendorSourceBasePath(src, params.vendorConfigFilePath)
+	// their own provenance), not the root manifest -- see vendor.ResolveSourceBasePath.
+	sourceBasePath := vendor.ResolveSourceBasePath(src, params.vendorConfigFilePath)
 
-	st, err := determineSourceType(&uri, sourceBasePath)
+	st, err := vendor.DetermineSourceType(&uri, sourceBasePath)
 	if err != nil {
 		return nil, err
 	}
@@ -526,7 +534,7 @@ func resolveTargetOverride(params *processTargetsParams, indexTarget int, tgt sc
 
 	// Recompute source classification from the re-resolved URI, since per-target version
 	// overrides may produce a URI with a different scheme or locality than the source-level URI.
-	st, err := determineSourceType(&effectiveURI, params.SourceBasePath)
+	st, err := vendor.DetermineSourceType(&effectiveURI, params.SourceBasePath)
 	if err != nil {
 		return nil, err
 	}
@@ -580,7 +588,7 @@ func processTargets(params *processTargetsParams) ([]install.VendorPackage, erro
 			return nil, err
 		}
 		// Resolve the target against its base path; absolute targets are honored as-is.
-		targetPath := resolveVendorTargetPath(params.TargetBasePath, target)
+		targetPath := vendor.ResolveTargetPath(params.TargetBasePath, target)
 		// Resolve to absolute so the vendor lock's target-containment check (pkg/vendoring/lockfile)
 		// compares two absolute paths; a relative TargetBasePath otherwise makes targetPath relative
 		// to CWD, which the lock validation cannot reliably relate back to BasePath.
@@ -608,14 +616,19 @@ func processTargets(params *processTargetsParams) ([]install.VendorPackage, erro
 	return packages, nil
 }
 
-// processVendorImports processes all imports recursively and returns a list of sources.
-func processVendorImports(
+// ProcessVendorImports processes all imports recursively and returns a list of sources: every
+// source declared in the imported manifests (in import order), followed by sources. The allImports argument is
+// the import chain seen so far (start it with the root manifest path), used to reject cycles.
+// Both `atmos vendor pull` and `atmos list vendor` resolve manifest imports through it.
+func ProcessVendorImports(
 	atmosConfig *schema.AtmosConfiguration,
 	vendorConfigFile string,
 	imports []string,
 	sources []schema.AtmosVendorSource,
 	allImports []string,
 ) ([]schema.AtmosVendorSource, []string, error) {
+	defer perf.Track(atmosConfig, "exec.ProcessVendorImports")()
+
 	var mergedSources []schema.AtmosVendorSource
 	for _, imp := range imports {
 		if slices.Contains(allImports, imp) {
@@ -642,7 +655,7 @@ func processVendorImports(
 			return nil, nil, fmt.Errorf("%w '%s'", ErrMissingVendorConfigDefinition, displayPath(imp))
 		}
 
-		mergedSources, allImports, err = processVendorImports(atmosConfig, imp, vendorConfig.Spec.Imports, mergedSources, allImports)
+		mergedSources, allImports, err = ProcessVendorImports(atmosConfig, imp, vendorConfig.Spec.Imports, mergedSources, allImports)
 		if err != nil {
 			return nil, nil, err
 		}

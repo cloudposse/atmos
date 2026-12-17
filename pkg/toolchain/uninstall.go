@@ -120,7 +120,7 @@ func uninstallToolVersion(installer *Installer, owner, repo, version string) err
 	actualVersion, err := installer.ReadLatestFile(owner, repo)
 	if err != nil {
 		// If the latest file does not exist, return error (test expects this)
-		latestFilePath := filepath.Join(installer.GetBinDir(), owner, repo, latestVersion)
+		latestFilePath := filepath.Join(installer.GetToolDir(owner, repo), latestVersion)
 		return errUtils.Build(errUtils.ErrLatestFileNotFound).
 			WithExplanationf("Tool `%s/%s@latest` is not installed", owner, repo).
 			WithHint("Install with `atmos toolchain install "+repo+"@latest`").
@@ -136,23 +136,14 @@ func uninstallToolVersion(installer *Installer, owner, repo, version string) err
 
 // uninstallLatestVersion uninstalls the "latest" version and cleans up the latest file.
 func uninstallLatestVersion(installer *Installer, owner, repo, version string) error {
-	// Check if the versioned binary exists
-	binaryPath := installer.GetBinaryPath(owner, repo, version, "")
-	latestFilePath := filepath.Join(installer.GetBinDir(), owner, repo, latestVersion)
-	toolDir := filepath.Join(installer.GetBinDir(), owner, repo)
-
-	if _, statErr := os.Stat(binaryPath); os.IsNotExist(statErr) {
-		// Binary does not exist, but latest file does: delete latest file and return success
-		_ = os.Remove(latestFilePath)
-		_ = os.Remove(toolDir) // will only remove if empty
-		return nil
+	latestFilePath := filepath.Join(installer.GetToolDir(owner, repo), latestVersion)
+	toolDir := installer.GetToolDir(owner, repo)
+	if err := uninstallSingleTool(installer, owner, repo, version, true); err != nil {
+		return err
 	}
-
-	// Both binary and latest file exist: uninstall binary, delete latest file, return nil
-	err := uninstallSingleTool(installer, owner, repo, version, true)
 	_ = os.Remove(latestFilePath)
 	_ = os.Remove(toolDir) // will only remove if empty
-	return err
+	return nil
 }
 
 // Keep the original runUninstall for CLI usage.
@@ -162,19 +153,15 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 
 // Change uninstallSingleTool to accept showProgressBar.
 func uninstallSingleTool(installer *Installer, owner, repo, version string, showProgressBar bool) error {
-	// Check if the tool is actually installed first
-	_, err := installer.FindBinaryPath(owner, repo, version)
-	if err != nil {
-		return handleToolNotFound(owner, repo, version, err, showProgressBar)
-	}
-
 	if showProgressBar {
 		showUninstallProgress()
 	}
 
 	// Perform uninstallation
-	err = installer.Uninstall(owner, repo, version)
-	if err != nil {
+	if err := installer.Uninstall(owner, repo, version); err != nil {
+		if errors.Is(err, ErrToolNotFound) || os.IsNotExist(err) {
+			return handleToolNotFound(owner, repo, version, err, showProgressBar)
+		}
 		return handleUninstallError(owner, repo, version, err, showProgressBar)
 	}
 
@@ -434,7 +421,7 @@ func getVersionsToUninstall(toolDir string) ([]string, error) {
 }
 
 func uninstallAllVersionsOfTool(installer *Installer, owner, repo string) error {
-	toolDir := filepath.Join(installer.GetBinDir(), owner, repo)
+	toolDir := installer.GetToolDir(owner, repo)
 
 	// Check if the tool directory exists.
 	if _, err := os.Stat(toolDir); os.IsNotExist(err) {

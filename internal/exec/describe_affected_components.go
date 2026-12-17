@@ -80,6 +80,7 @@ const (
 	affectedReasonStackDisableRollback       = "stack.disable_rollback"
 	affectedReasonStackTerminationProtection = "stack.termination_protection"
 	affectedReasonStackTimeoutInMinutes      = "stack.timeout_in_minutes"
+	affectedReasonStackTimeout               = "stack.timeout"
 )
 
 // Deletion type constants.
@@ -121,6 +122,7 @@ const (
 	sectionNameDisableRollback       = "disable_rollback"
 	sectionNameTerminationProtection = "termination_protection"
 	sectionNameTimeoutInMinutes      = "timeout_in_minutes"
+	sectionNameTimeout               = "timeout"
 )
 
 // AffectedFilter narrows which components `describe affected` reports.
@@ -433,7 +435,7 @@ func processTerraformComponentsIndexed(
 
 // simpleAffectedComponentTypes are the non-Terraform component types whose affected-detection has no
 // type-specific logic, so they all share processSimpleComponentsIndexed. Terraform, Kubernetes, and
-// Helm are handled by dedicated processors (Spacelift/Atlantis, Kubernetes manifests, Helm values
+// Helm are handled by dedicated processors (Terraform integrations, Kubernetes manifests, Helm values
 // files) and are intentionally absent here. See #3203.
 var simpleAffectedComponentTypes = []string{
 	cfg.HelmfileComponentType,
@@ -448,7 +450,7 @@ var simpleAffectedComponentTypes = []string{
 // component's source folder changed (a no-op for types with no filesystem source, e.g. emulator),
 // compares the shared component sections (vars, env, source, provision, ...), and checks
 // settings/dependencies. Terraform, Kubernetes, and Helm have dedicated processors with extra logic
-// (Spacelift/Atlantis wiring, Kubernetes manifests, Helm values files); every other
+// (Terraform integrations wiring, Kubernetes manifests, Helm values files); every other
 // affected-eligible type (helmfile, packer, ansible, container, emulator) routes here. See #3203.
 //
 //nolint:funlen // Straightforward per-component checks; splitting would reduce readability.
@@ -951,7 +953,7 @@ func checkCloudFormationSettingsAffected(
 // sections together with aws/cloudformation-specific first-class sections
 // (stack_name, template, path, parameters, capabilities, tags,
 // stack_policy, role_arn, notification_arns, disable_rollback,
-// termination_protection, timeout_in_minutes) for inline config changes
+// termination_protection, timeout, timeout_in_minutes) for inline config changes
 // between the remote and current stacks, mirroring addHelmSectionAffected.
 func addCloudFormationSectionAffected(
 	affected *[]schema.Affected,
@@ -983,6 +985,7 @@ func addCloudFormationSectionAffected(
 		{sectionNameNotificationArns, affectedReasonStackNotificationArns},
 		{sectionNameDisableRollback, affectedReasonStackDisableRollback},
 		{sectionNameTerminationProtection, affectedReasonStackTerminationProtection},
+		{sectionNameTimeout, affectedReasonStackTimeout},
 		{sectionNameTimeoutInMinutes, affectedReasonStackTimeoutInMinutes},
 	}
 

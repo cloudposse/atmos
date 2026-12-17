@@ -27,6 +27,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/store/authbridge"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 type DescribeComponentParams struct {
@@ -76,7 +77,7 @@ func NewDescribeComponentExec() DescribeComponentCmdExec {
 		pageCreator:              pager.New(),
 		initCliConfig:            cfg.InitCliConfig,
 		executeDescribeComponent: ExecuteDescribeComponent,
-		evaluateYqExpression:     u.EvaluateYqExpression,
+		evaluateYqExpression:     atmosYaml.EvaluateYqExpressionWithSources,
 	}
 }
 
@@ -93,6 +94,10 @@ func (d *DescribeComponentExec) ExecuteDescribeComponentCmd(describeComponentPar
 	file := describeComponentParams.File
 	provenance := describeComponentParams.Provenance
 	errOptions, collector := ErrorOptionsFromMode(describeComponentParams.ErrorMode)
+
+	if err := checkDescribeComponentProvenanceFormat(&describeComponentParams); err != nil {
+		return err
+	}
 
 	var err error
 	var atmosConfig schema.AtmosConfiguration
@@ -172,6 +177,7 @@ func (d *DescribeComponentExec) ExecuteDescribeComponentCmd(describeComponentPar
 	// journaled in pkg/edition): only the sections a stack manifest can define.
 	// "full" restores every computed internal field. Queries always run against
 	// the full section so existing yq expressions keep working.
+	provenanceSection := componentSection
 	if query == "" && describeComponentFilter(&atmosConfig) == describeComponentFilterSchema {
 		componentSection = FilterComputedFields(componentSection)
 	}
@@ -193,7 +199,7 @@ func (d *DescribeComponentExec) ExecuteDescribeComponentCmd(describeComponentPar
 		if !ok {
 			return fmt.Errorf("%w: provenance rendering requires a map, got %T", errUtils.ErrInvalidComponent, res)
 		}
-		if err = d.renderProvenance(resMap, mergeContext, &atmosConfig, stackFile, file); err != nil {
+		if err = d.renderProvenance(resMap, provenanceSection, mergeContext, &atmosConfig, stackFile, file); err != nil {
 			return err
 		}
 		PrintErrorModeSummary(describeComponentParams.ErrorMode, collector)
@@ -313,6 +319,7 @@ func ExecuteDescribeComponent(params *ExecuteDescribeComponentParams) (map[strin
 		Skip:                 params.Skip,
 		AuthManager:          params.AuthManager,
 		AuthDisabled:         params.AuthDisabled,
+		StaticTemplatesOnly:  params.StaticTemplatesOnly,
 		ErrorOptions:         params.ErrorOptions,
 		CommandPath:          params.CommandPath,
 	})
@@ -333,13 +340,12 @@ func writeOutputToFile(file string, output string) error {
 
 // renderProvenance renders component configuration with provenance tracking.
 func (d *DescribeComponentExec) renderProvenance(
-	res map[string]any,
+	res, componentSection map[string]any,
 	mergeContext *m.MergeContext,
 	atmosConfig *schema.AtmosConfiguration,
-	stackFile string,
-	file string,
+	stackFile, file string,
 ) error {
-	output := p.RenderInlineProvenanceWithStackFile(res, mergeContext, atmosConfig, stackFile)
+	output := p.RenderComponentProvenance(res, mergeContext, atmosConfig, stackFile, componentSection)
 
 	// Write to file if specified, otherwise print to stdout
 	if file != "" {
@@ -479,6 +485,8 @@ type DescribeComponentContextParams struct {
 	AuthManager          auth.AuthManager // Optional: Auth manager for credential management.
 	AuthDisabled         bool
 	ErrorOptions         DescribeStacksErrorOptions
+	// StaticTemplatesOnly renders Go templates without template functions that read live data.
+	StaticTemplatesOnly bool
 	// CommandPath names the CLI command that needs the component for admission.
 	// Empty means `describe component`.
 	CommandPath []string
@@ -611,6 +619,7 @@ func ExecuteDescribeComponentWithContext(params DescribeComponentContextParams) 
 	configAndStacksInfo.ComponentSection = make(map[string]any)
 	configAndStacksInfo.AuthDisabled = params.AuthDisabled
 	configAndStacksInfo.UseMocks = params.UseMocks
+	configAndStacksInfo.StaticTemplatesOnly = params.StaticTemplatesOnly
 
 	var err error
 	atmosConfig := params.AtmosConfig
@@ -737,6 +746,16 @@ func FilterComputedFields(componentSection map[string]any) map[string]any {
 		cfg.ValuesSectionName:       true,
 		cfg.ValuesFilesSectionName:  true,
 		cfg.RepositoriesSectionName: true,
+		// Native Helm release settings (the release name, the release policy, the chart
+		// version and repository, and the target namespace) are stack-defined too.
+		cfg.NameSectionName:                true,
+		cfg.HelmReleaseSectionName:         true,
+		cfg.VersionSectionName:             true,
+		cfg.HelmRepositorySectionName:      true,
+		cfg.HelmNamespaceSectionName:       true,
+		cfg.HelmCreateNamespaceSectionName: true,
+		cfg.HelmKubeVersionSectionName:     true,
+		cfg.HelmAPIVersionsSectionName:     true,
 		// Kubernetes-specific sections.
 		cfg.ProviderSectionName:  true,
 		cfg.PathsSectionName:     true,

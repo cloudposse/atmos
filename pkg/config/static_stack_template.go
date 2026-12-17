@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"text/template/parse"
 
 	"github.com/cloudposse/atmos/pkg/function/literalsource"
@@ -17,6 +18,7 @@ type staticNameInputs struct {
 	delims          delimiters.Delimiters
 	legacyFunctions bool
 	contextKnown    bool
+	partialVars     bool
 }
 
 func (s staticNameInputs) unresolvedNode(node parse.Node) bool {
@@ -28,17 +30,34 @@ func (s staticNameInputs) unresolvedNode(node parse.Node) bool {
 	case *parse.ActionNode:
 		return s.unresolvedNode(node.Pipe)
 	case *parse.PipeNode:
+		var previous *parse.CommandNode
 		for _, command := range node.Cmds {
-			if s.unresolvedNode(command) {
+			if s.unresolvedCommand(command, previous) {
 				return true
 			}
+			previous = command
 		}
 	case *parse.CommandNode:
-		return s.unresolvedNodes(node.Args)
+		return s.unresolvedCommand(node, nil)
 	default:
 		return s.unresolvedReference(node)
 	}
 	return false
+}
+
+func (s staticNameInputs) unresolvedCommand(node, previous *parse.CommandNode) bool {
+	args := node.Args
+	if previous != nil && len(previous.Args) == 1 {
+		// Go templates pass the piped value after the explicit arguments.
+		// The traversal has already checked nonliteral inputs.
+		if key, ok := previous.Args[0].(*parse.StringNode); ok {
+			args = append(slices.Clone(args), key)
+		}
+	}
+	if path, rest, ok := s.staticIndexPath(args); ok {
+		return s.unresolvedField(path) || s.unresolvedNodes(rest)
+	}
+	return s.unresolvedNodes(node.Args)
 }
 
 func (s staticNameInputs) unresolvedReference(node parse.Node) bool {
@@ -48,9 +67,14 @@ func (s staticNameInputs) unresolvedReference(node parse.Node) bool {
 	case *parse.VariableNode:
 		return len(node.Ident) > 0 && node.Ident[0] == "$" && s.unresolvedField(node.Ident[1:])
 	case *parse.ChainNode:
+		if s.partialVars {
+			if path, ok := s.staticReferencePath(node); ok {
+				return s.unresolvedField(path)
+			}
+		}
 		return s.unresolvedNode(node.Node)
 	case *parse.DotNode:
-		return !s.contextKnown && s.unresolvedValue(s.section)
+		return !s.contextKnown && s.unresolvedField(nil)
 	default:
 		return s.unresolvedBranch(node)
 	}
@@ -97,6 +121,20 @@ func (s staticNameInputs) unresolvedContextBranch(node *parse.BranchNode) bool {
 }
 
 func (s staticNameInputs) unresolvedField(path []string) bool {
+	if s.partialVars {
+		if len(path) == 0 {
+			return true
+		}
+		if path[0] != "vars" {
+			return false
+		}
+		if len(path) == 1 {
+			return true
+		}
+		vars, _ := s.section["vars"].(map[string]any)
+		_, known := vars[path[1]]
+		return !known
+	}
 	var value any = s.section
 	for _, field := range path {
 		values, ok := value.(map[string]any)

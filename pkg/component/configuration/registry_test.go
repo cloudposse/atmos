@@ -97,7 +97,7 @@ func TestConfigurationImportRouting(t *testing.T) {
 		runtime.EXPECT().ImportComponents(gomock.Any(), "terragrunt://live").Return(map[string]any{"app": map[string]any{}}, true, nil),
 		runtime.EXPECT().ImportComponents(gomock.Any(), "terragrunt://live").Return(map[string]any{"app": map[string]any{}}, true, registration),
 	)
-	fragment, handled, err := ImportComponents(config, "terragrunt://live", &schema.StackImport{}, false)
+	fragment, handled, err := ImportComponents(config, "terragrunt://live", nil, false)
 	require.NoError(t, err)
 	require.True(t, handled)
 	require.Equal(t, map[string]any{"components": map[string]any{"terraform": map[string]any{"app": map[string]any{}}}}, fragment)

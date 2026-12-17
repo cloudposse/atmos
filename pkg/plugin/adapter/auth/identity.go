@@ -121,7 +121,7 @@ func (i *identity) Authenticate(ctx context.Context, upstream types.ICredentials
 		if err != nil {
 			return err
 		}
-		result, err = i.definition.Credentials.Decode(envelope, i.definition.Outputs)
+		result, err = i.definition.decodeCredentialHandoff(envelope, i.Kind())
 		return err
 	})
 	return result, err

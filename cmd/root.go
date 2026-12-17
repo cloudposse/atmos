@@ -441,7 +441,7 @@ var RootCmd = &cobra.Command{
 				log.Debug("CLI configuration error (continuing for help)", "error", err)
 			} else if applyCIGitCloneBootstrap(cmd, args, &tmpConfig) {
 				log.Debug("CLI configuration error (continuing for CI git clone bootstrap)", "error", err)
-			} else if isBuiltinConfigValidationCommand(cmd, args) {
+			} else if isBuiltinConfigValidationCommand(cmd, args) && configValidationToleratesInitError(err) {
 				// The built-in config validation commands must run when config decoding
 				// fails; reporting that invalid configuration is their purpose.
 				log.Debug("CLI configuration error (continuing for config validation)", "error", err)
@@ -573,36 +573,9 @@ var RootCmd = &cobra.Command{
 		// For example, "atmos devcontainer list" should trigger the devcontainer warning.
 		experimentalCmd := findExperimentalParent(cmd)
 		if experimentalCmd != "" {
-			experimentalMode := tmpConfig.Settings.Experimental
-			if experimentalMode == "" {
-				experimentalMode = "warn-daily" // Default.
-			}
-
-			switch experimentalMode {
-			case "silence":
-				// Do nothing - completely silent.
-			case "disable":
-				// Command is registered but disabled at runtime.
-				errUtils.CheckErrorPrintAndExit(
-					errUtils.Build(errUtils.ErrExperimentalDisabled).
-						WithContext("command", experimentalCmd).
-						WithHint("Enable with settings.experimental: warn").
-						Err(),
-					"", "",
-				)
-			case "warn", "warn-daily":
-				if shouldShowExperimentalWarning(experimentalWarningKey(cmd, experimentalCmd), experimentalMode) {
-					showExperimentalCommandNotice(cmd, experimentalCmd)
-				}
-			case "error":
-				showExperimentalCommandNotice(cmd, experimentalCmd)
-				errUtils.CheckErrorPrintAndExit(
-					errUtils.Build(errUtils.ErrExperimentalRequiresIn).
-						WithContext("command", experimentalCmd).
-						WithHint("Enable with settings.experimental: warn").
-						Err(),
-					"", "",
-				)
+			key := experimentalWarningKey(cmd, experimentalCmd)
+			if err := experimentalCommandError(cmd, experimentalCmd, key, tmpConfig.Settings.Experimental); err != nil {
+				errUtils.CheckErrorPrintAndExit(err, "", "")
 			}
 		}
 
@@ -1523,7 +1496,7 @@ func handleConfigInitErrorWithArgs(initErr error, atmosConfig *schema.AtmosConfi
 		log.Debug("Warning: CLI configuration error (continuing for version command)", "error", initErr)
 		return nil
 	}
-	if isBuiltinConfigValidationArgs(args) {
+	if isBuiltinConfigValidationArgs(args) && configValidationToleratesInitError(initErr) {
 		// The built-in config validation commands must run when config decoding
 		// fails; reporting that invalid configuration is their purpose.
 		log.Debug("Warning: CLI configuration error (continuing for config validation)", "error", initErr)
@@ -1679,6 +1652,15 @@ func matchesLeadingTokens(args []string, tokens ...string) bool {
 	return true
 }
 
+// configValidationToleratesInitError reports whether the built-in config validation commands
+// may run despite a configuration load error. They exist to report invalid configuration, so a
+// decode failure is tolerated and validated against the schema. A required import
+// (skip_if_missing: false) that cannot load is not: the schema validator never sees the missing
+// file, so tolerating it would report a configuration every other command rejects as valid.
+func configValidationToleratesInitError(err error) bool {
+	return !errors.Is(err, errUtils.ErrRequiredImportFailed)
+}
+
 func isBuiltinConfigValidationCommand(cmd *cobra.Command, args []string) bool {
 	switch cmd.CommandPath() {
 	case "atmos config validate", "atmos validate config":
@@ -1794,6 +1776,8 @@ func Execute() error {
 	// Dispatch before configuration, project init, authentication, or tool installation.
 	// Flag arity comes from the registered root flags, so any root flag may precede the command.
 	if index, ok := doctorcmd.InvocationIndex(os.Args[1:], RootCmd.PersistentFlags()); ok {
+		// Rewrite `--help=<topic>` before Cobra parses the boolean help flag, as for every other command.
+		preprocessHelpTopicArgs()
 		// Other commands get this folding in preprocessArgs, which runs after configuration
 		// loading; without it Cobra reads the value of "--no-color false doctor" as a command.
 		if args := preprocessDoctorArgs(os.Args[1:], index); !slicesEqual(args, os.Args[1:]) {
@@ -1804,6 +1788,8 @@ func Execute() error {
 	}
 	// Policy authoring commands deliberately do not load or execute project configuration.
 	if policycmd.IsInspection(RootCmd, os.Args[1:]) {
+		// Rewrite `--help=<topic>` before Cobra parses the boolean help flag, as for every other command.
+		preprocessHelpTopicArgs()
 		RootCmd.SilenceErrors = true
 		RootCmd.SilenceUsage = true
 		_, err := RootCmd.ExecuteC()
@@ -2169,12 +2155,7 @@ func preprocessDoctorArgs(args []string, doctorIndex int) []string {
 
 // isRootCommandToken reports whether token names a command registered on the root command, or one of its aliases.
 func isRootCommandToken(token string) bool {
-	for _, c := range RootCmd.Commands() {
-		if c.Name() == token || slices.Contains(c.Aliases, token) {
-			return true
-		}
-	}
-	return false
+	return findRootCommand(token) != nil
 }
 
 // preprocessNoOptDefValFlags rewrites space-separated NoOptDefVal flags to equals syntax.
@@ -2185,29 +2166,40 @@ func isRootCommandToken(token string) bool {
 // This function rewrites: --identity value → --identity=value
 // So that Cobra properly assigns "value" to the identity flag.
 func preprocessNoOptDefValFlags(args []string) []string {
-	registry := flags.GlobalFlagsRegistry()
-	if registry == nil {
-		return args
-	}
+	return flags.GlobalFlagsRegistry().ValuePreprocessor(isRootCommandToken,
+		preprocess.WithCommandValueMatcher(rootCommandNameIsFlagValue)).Run(args)
+}
 
-	// Convert flags.Flag to preprocess.FlagInfo for the preprocessor.
-	// The flags.Flag interface satisfies preprocess.FlagInfo.
-	allFlags := registry.All()
-	flagInfos := make([]preprocess.FlagInfo, len(allFlags))
-	for i, f := range allFlags {
-		flagInfos[i] = f
+// rootCommandNameIsFlagValue reports whether candidate, a root command name that follows a
+// leading optional-value flag, is that flag's value rather than the command. That is the case
+// when next names another root command that candidate cannot take: candidate is a command group
+// that does not run on its own and has no subcommand named next. For example, in
+// "--profile ci terraform plan" the profile is named "ci", because "atmos ci terraform" is not a
+// command. Commands that run with arguments (such as help) keep the command reading.
+func rootCommandNameIsFlagValue(candidate, next string) bool {
+	if !isRootCommandToken(next) {
+		return false
 	}
+	group := findRootCommand(candidate)
+	if group == nil || group.Runnable() || !group.HasSubCommands() {
+		return false
+	}
+	for _, sub := range group.Commands() {
+		if sub.Name() == next || slices.Contains(sub.Aliases, next) {
+			return false
+		}
+	}
+	return true
+}
 
-	// Use the preprocess pipeline for native flag preprocessing.
-	// A registered command name or alias directly after an optional-value flag stays the command:
-	// "--pager terraform plan" must not become "--pager=terraform plan".
-	pipeline := preprocess.NewPipeline(
-		preprocess.NewNoOptDefValPreprocessor(flagInfos, preprocess.WithCommandMatcher(isRootCommandToken)),
-		// Fold "--bool-flag true|false" into "--bool-flag=true|false" so the literal
-		// is not left behind as a stray positional argument.
-		preprocess.NewBoolValuePreprocessor(flagInfos),
-	)
-	return pipeline.Run(args)
+// findRootCommand returns the root command named token (or with token as an alias), or nil.
+func findRootCommand(token string) *cobra.Command {
+	for _, c := range RootCmd.Commands() {
+		if c.Name() == token || slices.Contains(c.Aliases, token) {
+			return c
+		}
+	}
+	return nil
 }
 
 // preprocessCommandBoolFlags rewrites "--flag true|false" to "--flag=true|false" for the
@@ -2228,7 +2220,7 @@ func preprocessCommandBoolFlags(args []string) []string {
 
 	boolFlags := make(map[string]bool)
 	collect := func(f *pflag.Flag) {
-		if f.Value.Type() != "bool" && f != RootCmd.PersistentFlags().Lookup("docs") {
+		if !flags.AcceptsBoolLiteral(f, RootCmd) {
 			return
 		}
 		boolFlags[f.Name] = true

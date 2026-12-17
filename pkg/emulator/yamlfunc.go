@@ -116,7 +116,7 @@ func envValue(profile *Profile, name string) string {
 func scalarValue(endpoint *Endpoint, key string) (string, bool) {
 	switch key {
 	case "endpoint", "url":
-		return endpoint.URL("http"), true
+		return endpoint.BaseURL(), true
 	case "host":
 		return endpoint.Host, true
 	case "region":

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-github/v59/github"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -48,12 +50,11 @@ func TestGetArtifactNameForPlatform(t *testing.T) {
 			assert.ErrorIs(t, err, ErrNoArtifactForPlatform)
 		}
 	case "darwin":
+		assert.NoError(t, err)
 		if runtime.GOARCH == "arm64" {
-			assert.NoError(t, err)
 			assert.Equal(t, "build-artifacts-macos", artifactName)
 		} else {
-			assert.Error(t, err)
-			assert.ErrorIs(t, err, ErrNoArtifactForPlatform)
+			assert.Equal(t, "build-artifacts-macos-intel", artifactName)
 		}
 	case "windows":
 		if runtime.GOARCH == "amd64" {
@@ -72,10 +73,55 @@ func TestGetArtifactNameForPlatform(t *testing.T) {
 func TestSupportedPRPlatforms(t *testing.T) {
 	platforms := SupportedPRPlatforms()
 
-	assert.Len(t, platforms, 3)
+	assert.Len(t, platforms, 4)
 	assert.Contains(t, platforms, "linux/amd64")
 	assert.Contains(t, platforms, "darwin/arm64")
+	assert.Contains(t, platforms, "darwin/amd64")
 	assert.Contains(t, platforms, "windows/amd64")
+}
+
+// TestArtifactNameFor verifies the mapping for every platform, independent of the host running the test.
+func TestArtifactNameFor(t *testing.T) {
+	tests := []struct {
+		goos    string
+		goarch  string
+		want    string
+		wantErr error
+	}{
+		{goos: "linux", goarch: "amd64", want: "build-artifacts-linux"},
+		{goos: "darwin", goarch: "arm64", want: "build-artifacts-macos"},
+		{goos: "darwin", goarch: "amd64", want: "build-artifacts-macos-intel"},
+		{goos: "windows", goarch: "amd64", want: "build-artifacts-windows"},
+		{goos: "linux", goarch: "arm64", wantErr: ErrNoArtifactForPlatform},
+		{goos: "windows", goarch: "arm64", wantErr: ErrNoArtifactForPlatform},
+		{goos: "freebsd", goarch: "amd64", wantErr: errUtils.ErrUnsupportedPlatform},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.goos+"/"+tt.goarch, func(t *testing.T) {
+			got, err := artifactNameFor(tt.goos, tt.goarch)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+				assert.Empty(t, got)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestSupportedPRPlatforms_MatchArtifactNames guarantees that every platform advertised in the
+// error hint has an artifact name, so the list and the mapping cannot drift apart.
+func TestSupportedPRPlatforms_MatchArtifactNames(t *testing.T) {
+	for _, platform := range SupportedPRPlatforms() {
+		goos, goarch, ok := strings.Cut(platform, "/")
+		require.True(t, ok, "platform %q must be os/arch", platform)
+
+		name, err := artifactNameFor(goos, goarch)
+		assert.NoError(t, err, platform)
+		assert.NotEmpty(t, name, platform)
+	}
 }
 
 func TestIsNotFoundError(t *testing.T) {
@@ -854,7 +900,7 @@ func TestArtifactFetcherGetArtifactDownloadURL_APIError(t *testing.T) {
 // --- Mock-based unit tests for ArtifactFetcher.GetPRArtifactInfo ---.
 
 // skipIfUnsupportedPlatform skips the test if the current platform does not have
-// a valid artifact name mapping (e.g., darwin/amd64 is not built in CI).
+// a valid artifact name mapping (e.g., linux/arm64 is not built in CI).
 func skipIfUnsupportedPlatform(t *testing.T) string {
 	t.Helper()
 	artifactName, err := getArtifactNameForPlatform()

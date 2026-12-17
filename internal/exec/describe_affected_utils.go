@@ -112,7 +112,7 @@ func executeDescribeAffected(
 	log.Debug("Current", "BASE", remoteRepoHead)
 
 	currentStacks, err := ExecuteDescribeStacksWithOptions(
-		atmosConfig,
+		affectedInventoryConfig(atmosConfig),
 		stack,
 		nil,
 		nil,
@@ -219,7 +219,7 @@ func executeDescribeAffected(
 	atmosConfig.StackConfigFilesAbsolutePaths = remoteStackFiles.AbsolutePaths
 
 	remoteStacks, err := ExecuteDescribeStacksWithOptions(
-		atmosConfig,
+		affectedInventoryConfig(atmosConfig),
 		stack,
 		nil,
 		nil,
@@ -328,6 +328,14 @@ func executeDescribeAffected(
 	}
 
 	return affected, localRepoHead, remoteRepoHead, nil
+}
+
+// affectedInventoryConfig retains live evaluation of authored functions. Adapter-generated
+// dependency inputs identify a producer in the revision and need no live state.
+func affectedInventoryConfig(config *schema.AtmosConfiguration) *schema.AtmosConfiguration {
+	copyConfig := *config
+	copyConfig.CompareComponentOutputs = true
+	return &copyConfig
 }
 
 // findAffected returns a list of all affected components in all stacks.

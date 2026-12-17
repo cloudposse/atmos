@@ -108,7 +108,7 @@ func (p *provider) Authenticate(ctx context.Context) (types.ICredentials, error)
 		if err != nil {
 			return err
 		}
-		result, err = p.definition.Credentials.Decode(envelope, p.definition.Outputs)
+		result, err = p.definition.decodeCredentialHandoff(envelope, p.Kind())
 		return err
 	})
 	return result, err

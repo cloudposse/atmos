@@ -345,7 +345,7 @@ func ExecuteShellCommand(
 		ctx = context.Background()
 	}
 
-	result := shellProcessRunner.Run(ctx, process.TaskSpec{
+	spec := process.TaskSpec{
 		Command: command,
 		Args:    args,
 		Dir:     dir,
@@ -356,7 +356,8 @@ func ExecuteShellCommand(
 			Stderr: stderr,
 		},
 		Interrupt: cfg.Interrupt,
-	})
+	}
+	result := runShellProcess(ctx, cfg.Launch, &spec)
 	flushStreamMaskers(streamMaskers)
 	emitProcessEndDiagnostics(diagConfig, diagID, diagStartedAt, &result)
 	if cfg.MetricsCallback != nil && result.Metrics != nil {
@@ -378,6 +379,22 @@ func ExecuteShellCommand(
 		return errUtils.ExitCodeError{Code: result.ExitCode}
 	}
 	return result.Err
+}
+
+func runShellProcess(ctx context.Context, launch func(context.Context, []string, func([]string) error) error, spec *process.TaskSpec) process.Result {
+	defer perf.Track(nil, "exec.runShellProcess")()
+
+	if launch == nil {
+		return shellProcessRunner.Run(ctx, *spec)
+	}
+	result := process.Result{ExitCode: -1}
+	resultErr := launch(ctx, spec.Env, func(checked []string) error {
+		spec.Env = checked
+		result = shellProcessRunner.Run(ctx, *spec)
+		return result.Err
+	})
+	result.Err = resultErr
+	return result
 }
 
 // flushStreamMaskers releases the tail held by each streaming masker. Maskers are flushed in
@@ -511,6 +528,7 @@ type ExecuteShellSpec struct {
 	DryRun  bool
 	Stdout  io.Writer
 	Stderr  io.Writer
+	Launch  func(context.Context, []string, func([]string) error) error
 }
 
 // ExecuteShell runs a shell script.
@@ -578,15 +596,21 @@ func ExecuteShellWithWriters(spec *ExecuteShellSpec) error {
 		return nil
 	}
 
-	return u.ShellRunnerWithWriters(&u.ShellRunnerSpec{
-		Context: spec.Context,
-		Command: spec.Command,
-		Name:    spec.Name,
-		Dir:     spec.Dir,
-		Env:     mergedEnv,
-		Stdout:  spec.Stdout,
-		Stderr:  spec.Stderr,
-	})
+	run := func(checked []string) error {
+		return u.ShellRunnerWithWriters(&u.ShellRunnerSpec{
+			Context: spec.Context,
+			Command: spec.Command,
+			Name:    spec.Name,
+			Dir:     spec.Dir,
+			Env:     checked,
+			Stdout:  spec.Stdout,
+			Stderr:  spec.Stderr,
+		})
+	}
+	if spec.Launch != nil {
+		return spec.Launch(spec.Context, mergedEnv, run)
+	}
+	return run(mergedEnv)
 }
 
 // parseEnvVarKey extracts the key from an environment variable string (KEY=value).
@@ -755,6 +779,32 @@ func execTerraformShellCommand(
 	return nil
 }
 
+// kubeconfigEnvVar is the path list Kubernetes clients read their kubeconfig files from.
+const kubeconfigEnvVar = "KUBECONFIG"
+
+// authShellEnv builds the environment of an `atmos auth shell` session from the prepared
+// authentication environment, the shell-specific variables and the global `env` section of
+// atmos.yaml.
+//
+// The prepared KUBECONFIG is kept. It is a path list that already holds the paths of a global
+// `env.KUBECONFIG` next to the identity's kubeconfig files, so replacing it with the global value
+// would remove the identity's clusters from the shell.
+func authShellEnv(sanitizedEnv []string, identityName string, shellLevel int, globalEnv map[string]string) []string {
+	shellEnv := append([]string{}, sanitizedEnv...)
+	shellEnv = envpkg.UpdateEnvVar(shellEnv, "ATMOS_IDENTITY", identityName)
+	shellEnv = envpkg.UpdateEnvVar(shellEnv, shell.LevelEnvVar, strconv.Itoa(shellLevel))
+
+	// Append global env from atmos.yaml.
+	_, preparedKubeconfig := envpkg.SliceToMap(shellEnv)[kubeconfigEnvVar]
+	for k, v := range globalEnv {
+		if preparedKubeconfig && k == kubeconfigEnvVar {
+			continue
+		}
+		shellEnv = envpkg.UpdateEnvVar(shellEnv, k, v)
+	}
+	return shellEnv
+}
+
 // ExecAuthShellCommand starts a new interactive shell with the provided authentication environment variables.
 // It increments ATMOS_SHLVL for the session, sets ATMOS_IDENTITY plus the supplied auth env vars into the shell environment, prints enter/exit messages, and launches the resolved shell command; returns an error if no suitable shell is found or if the shell process fails.
 //
@@ -783,14 +833,7 @@ func ExecAuthShellCommand(
 	// The sanitizedEnv already includes os.Environ() (sanitized) + auth vars.
 	// Use UpdateEnvVar to replace-or-append each key, because os.StartProcess
 	// does not deduplicate — the first occurrence wins if duplicates exist.
-	shellEnv := append([]string{}, sanitizedEnv...)
-	shellEnv = envpkg.UpdateEnvVar(shellEnv, "ATMOS_IDENTITY", identityName)
-	shellEnv = envpkg.UpdateEnvVar(shellEnv, shell.LevelEnvVar, strconv.Itoa(atmosShellVal))
-
-	// Append global env from atmos.yaml.
-	for k, v := range atmosConfig.Env {
-		shellEnv = envpkg.UpdateEnvVar(shellEnv, k, v)
-	}
+	shellEnv := authShellEnv(sanitizedEnv, identityName, atmosShellVal, atmosConfig.Env)
 
 	log.Debug("Starting a new interactive shell with authentication environment variables (type 'exit' to go back)",
 		"identity", identityName)

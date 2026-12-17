@@ -134,6 +134,24 @@ func TestSessionRejectsInvalidScope(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrDuplicatePluginExtension)
 }
 
+// configuration.Attach gives a section named after a mixed-case export (recorded in lowercase) the
+// export's exact name as its provider. The session must load and address the provider by that name.
+func TestSessionLoadsTheSelectedProviderName(t *testing.T) {
+	config := enabledConfig(t)
+	settings := config.Components.Terraform.ConfigurationProviders["terragrunt"]
+	settings.Provider = "Acme/HCL"
+	config.Components.Terraform.ConfigurationProviders = map[string]schema.ComponentConfiguration{"acme/hcl": settings}
+	var loaded []string
+	session, err := New(t.Context(), config, "list", func(_ context.Context, names []string) (map[string]Provider, error) {
+		loaded = names
+		return nil, errUtils.ErrPluginUnsupportedExtension
+	})
+	require.NoError(t, err)
+	_, err = session.Discover(t.Context())
+	require.ErrorIs(t, err, errUtils.ErrPluginUnsupportedExtension)
+	require.Equal(t, []string{"Acme/HCL"}, loaded)
+}
+
 // Enabling discovery without included_paths scopes it to the whole project instead of failing.
 func TestDiscoveryWithoutIncludedPathsDefaultsToTheProject(t *testing.T) {
 	config := enabledConfig(t)

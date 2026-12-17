@@ -28,7 +28,7 @@ var execCmd = &cobra.Command{
   # Run a tool that reads secrets from the environment
   atmos secret exec --stack=prod --component=api -- ./deploy.sh`,
 	Args:               cobra.MinimumNArgs(0), // Validated after the "--" separator.
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE:               runSecretExec,
 }
 

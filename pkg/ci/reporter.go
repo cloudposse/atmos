@@ -57,6 +57,8 @@ type Receipt struct {
 	Local bool
 	// Gate is set when a detected provider was skipped because this switch is off.
 	Gate Feature
+	// OutputUnavailable is set when the active CI provider has no output destination.
+	OutputUnavailable bool
 	// Comment is set by Comment.
 	Comment *Comment
 	// Check is set by Check and UpdateCheck.
@@ -423,9 +425,20 @@ func (r *reporter) RenderComment(name string, data any) (string, error) {
 func (r *reporter) Output(key, value string) (Receipt, error) {
 	defer perf.Track(r.cfg, "ci.Reporter.Output")()
 
-	return r.write(FeatureOutput, OutputEnabled, errUtils.ErrCIOutputWriteFailed, func(w provider.OutputWriter) error {
-		return w.WriteOutput(key, value)
-	})
+	p, receipt := r.target(FeatureOutput, OutputEnabled)
+	if p == nil {
+		receipt.OutputUnavailable = !receipt.Local
+		return receipt, nil
+	}
+	writer := p.OutputWriter()
+	switch w := writer.(type) {
+	case nil, *provider.NoopOutputWriter:
+		receipt.OutputUnavailable = !receipt.Local
+		return receipt, nil
+	case *provider.FileOutputWriter:
+		receipt.OutputUnavailable = !receipt.Local && w.OutputPath == ""
+	}
+	return receipt, wrapErr(errUtils.ErrCIOutputWriteFailed, writer.WriteOutput(key, value))
 }
 
 // write sends a write through the provider's OutputWriter.

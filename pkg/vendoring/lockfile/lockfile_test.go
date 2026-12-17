@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -323,14 +324,17 @@ func TestCleanSelected_PruneLockDryRunKeepsEntry(t *testing.T) {
 	assert.Contains(t, loaded.Artifacts, "id-second", "dry run must not write the lock")
 }
 
-// TestCleanSelected_PruneLockNoMatchIsNoop verifies PruneLock with a selector matching no artifact
-// forgets nothing and leaves every entry intact (covers the empty-selection guard).
-func TestCleanSelected_PruneLockNoMatchIsNoop(t *testing.T) {
-	config, _, _ := twoArtifactLock(t)
+// TestCleanSelected_PruneLockNoMatchErrors verifies PruneLock with a selector matching no artifact
+// is reported as an error and forgets nothing, leaving every entry and file intact.
+func TestCleanSelected_PruneLockNoMatchErrors(t *testing.T) {
+	config, first, second := twoArtifactLock(t)
 
 	report, err := CleanSelectedContext(context.Background(), config, []string{"does-not-exist"}, CleanOptions{PruneLock: true})
-	require.NoError(t, err)
-	assert.Empty(t, report.Forgotten)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrVendorSelectorNoLockMatch)
+	assert.Nil(t, report)
+	assert.FileExists(t, filepath.Join(first, "a.txt"))
+	assert.FileExists(t, filepath.Join(second, "b.txt"))
 
 	loaded, err := Load(config)
 	require.NoError(t, err)

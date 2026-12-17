@@ -30,7 +30,7 @@ var helmfileCmd = &cobra.Command{
 	Aliases:            []string{"hf"},
 	Short:              "Manage Helmfile-based Kubernetes deployments",
 	Long:               `This command runs Helmfile commands to manage Kubernetes deployments using Helmfile.`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	Args:               cobra.NoArgs,
 }
 

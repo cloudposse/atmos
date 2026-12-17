@@ -1,0 +1,30 @@
+---
+slug: terraform-stacks-hcl
+title: "Bring your Terraform Stacks HCL configuration to Atmos"
+authors: [osterman]
+tags: [feature, experimental]
+---
+
+We built the [experimental Stack Adapter](/components/terraform/hcl-stacks) so you can reuse supported Terraform Stacks HCL syntax when migrating to Atmos. It maps local deployment declarations to Atmos stacks and component blocks to component instances. It can’t automatically import HCP Terraform deployment state. To manage existing infrastructure with fresh per-component state, you must [import existing resources](https://developer.hashicorp.com/terraform/cli/import) into the appropriate component’s state.
+
+<!--truncate-->
+
+## What Atmos can discover
+
+The adapter reads `deployment` blocks in `*.tfdeploy.hcl` files and `component` blocks in `*.tfcomponent.hcl` files. For example, if two deployments each use the same two components, Atmos can discover four component instances. This mapping shows what the files declare. The adapter can’t tell what HCP deployed, synchronize HCP state, or run the HCP orchestrator.
+
+With [discovery enabled](/components/terraform/hcl-stacks#discover-deployments-or-import-them-by-name), run [`atmos list instances`](/cli/commands/list/list-instances#usage) to see the mapping. Use [`atmos describe component <component> -s <stack>`](/cli/commands/describe/component#usage) to inspect the inputs available locally. An [HCP-only input](/components/terraform/hcl-stacks#limits-and-provider-actions), such as an identity token, can remain unknown and prevent execution even when Atmos lists the component.
+
+## How state differs
+
+[HCP Terraform Stacks keeps one state file per deployment](https://developer.hashicorp.com/terraform/cloud-docs/stacks/state). That file covers every component in the deployment. In Atmos, [each component instance has its own state](/components/terraform/workspaces).
+
+By default, the adapter only discovers configuration. Execution requires an explicit [`managed_stacks` entry](/components/terraform/hcl-stacks#state-ownership-and-dependencies) for the stack and a state destination for each component. Neither importing the configuration nor setting `managed_stacks` binds existing resources to Terraform addresses.
+
+To rebuild state, coordinate the transition so only one system manages each resource at a time. Check which resources your provider supports importing. For each supported resource, match the existing object to its Terraform resource address and import it into the correct component’s state and workspace. Review plans for unintended creates or replacements before applying any changes.
+
+If you need help migrating your Terraform state, [reach out to Cloud Posse for a free consultation](https://cloudposse.com/meet/free-consultation).
+
+## Get Involved
+
+Which Terraform Stacks feature would you need for your migration? [Share your use case](https://github.com/cloudposse/atmos/discussions).

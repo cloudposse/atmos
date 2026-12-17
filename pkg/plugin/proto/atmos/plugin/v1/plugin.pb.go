@@ -364,8 +364,11 @@ type Credentials struct {
 	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	Data          *structpb.Struct       `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
 	SensitiveKeys []string               `protobuf:"bytes,4,rep,name=sensitive_keys,json=sensitiveKeys,proto3" json:"sensitive_keys,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Optional, non-secret target the plugin verified for these exact credentials.
+	// Omit if verification was unavailable. The host supplies source provenance.
+	VerifiedTarget *VerifiedCredentialTarget `protobuf:"bytes,5,opt,name=verified_target,json=verifiedTarget,proto3" json:"verified_target,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Credentials) Reset() {
@@ -422,6 +425,13 @@ func (x *Credentials) GetData() *structpb.Struct {
 func (x *Credentials) GetSensitiveKeys() []string {
 	if x != nil {
 		return x.SensitiveKeys
+	}
+	return nil
+}
+
+func (x *Credentials) GetVerifiedTarget() *VerifiedCredentialTarget {
+	if x != nil {
+		return x.VerifiedTarget
 	}
 	return nil
 }
@@ -2585,11 +2595,15 @@ func (x *ComponentSource) GetReason() string {
 }
 
 type ComponentDependency struct {
-	state         protoimpl.MessageState   `protogen:"open.v1"`
-	Target        *ComponentAddress        `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
-	Kind          ComponentDependency_Kind `protobuf:"varint,2,opt,name=kind,proto3,enum=atmos.plugin.v1.ComponentDependency_Kind" json:"kind,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state  protoimpl.MessageState   `protogen:"open.v1"`
+	Target *ComponentAddress        `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	Kind   ComponentDependency_Kind `protobuf:"varint,2,opt,name=kind,proto3,enum=atmos.plugin.v1.ComponentDependency_Kind" json:"kind,omitempty"`
+	// On an OUTPUT edge, Atmos resolves component_output_inputs using the producer's
+	// state. If the provider also reads that producer it must report a separate
+	// OUTPUT edge with host_reads_output unset for the provider's state guard.
+	HostReadsOutput bool `protobuf:"varint,3,opt,name=host_reads_output,json=hostReadsOutput,proto3" json:"host_reads_output,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ComponentDependency) Reset() {
@@ -2634,6 +2648,13 @@ func (x *ComponentDependency) GetKind() ComponentDependency_Kind {
 		return x.Kind
 	}
 	return ComponentDependency_KIND_UNSPECIFIED
+}
+
+func (x *ComponentDependency) GetHostReadsOutput() bool {
+	if x != nil {
+		return x.HostReadsOutput
+	}
+	return false
 }
 
 type DiscoveredComponent struct {
@@ -4253,6 +4274,58 @@ func (x *ResolveComponentStateResponse) GetLogs() []*LogEntry {
 	return nil
 }
 
+type VerifiedCredentialTarget struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifiedCredentialTarget) Reset() {
+	*x = VerifiedCredentialTarget{}
+	mi := &file_atmos_plugin_v1_plugin_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifiedCredentialTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifiedCredentialTarget) ProtoMessage() {}
+
+func (x *VerifiedCredentialTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_atmos_plugin_v1_plugin_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifiedCredentialTarget.ProtoReflect.Descriptor instead.
+func (*VerifiedCredentialTarget) Descriptor() ([]byte, []int) {
+	return file_atmos_plugin_v1_plugin_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *VerifiedCredentialTarget) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *VerifiedCredentialTarget) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
 var File_atmos_plugin_v1_plugin_proto protoreflect.FileDescriptor
 
 const file_atmos_plugin_v1_plugin_proto_rawDesc = "" +
@@ -4273,13 +4346,14 @@ const file_atmos_plugin_v1_plugin_proto_rawDesc = "" +
 	" \x01(\tR\blogLevel\x1a>\n" +
 	"\x10EnvironmentEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb0\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x84\x02\n" +
 	"\vCredentials\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x129\n" +
 	"\n" +
 	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12+\n" +
 	"\x04data\x18\x03 \x01(\v2\x17.google.protobuf.StructR\x04data\x12%\n" +
-	"\x0esensitive_keys\x18\x04 \x03(\tR\rsensitiveKeys\"S\n" +
+	"\x0esensitive_keys\x18\x04 \x03(\tR\rsensitiveKeys\x12R\n" +
+	"\x0fverified_target\x18\x05 \x01(\v2).atmos.plugin.v1.VerifiedCredentialTargetR\x0everifiedTarget\"S\n" +
 	"\x13ServiceVersionRange\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x10\n" +
 	"\x03min\x18\x02 \x01(\rR\x03min\x12\x10\n" +
@@ -4451,10 +4525,11 @@ const file_atmos_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\b\n" +
 	"\x04FILE\x10\x01\x12\r\n" +
 	"\tDIRECTORY\x10\x02\x12\b\n" +
-	"\x04GLOB\x10\x03\"\xc4\x01\n" +
+	"\x04GLOB\x10\x03\"\xf0\x01\n" +
 	"\x13ComponentDependency\x129\n" +
 	"\x06target\x18\x01 \x01(\v2!.atmos.plugin.v1.ComponentAddressR\x06target\x12=\n" +
-	"\x04kind\x18\x02 \x01(\x0e2).atmos.plugin.v1.ComponentDependency.KindR\x04kind\"3\n" +
+	"\x04kind\x18\x02 \x01(\x0e2).atmos.plugin.v1.ComponentDependency.KindR\x04kind\x12*\n" +
+	"\x11host_reads_output\x18\x03 \x01(\bR\x0fhostReadsOutput\"3\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\t\n" +
 	"\x05ORDER\x10\x01\x12\n" +
@@ -4618,7 +4693,10 @@ const file_atmos_plugin_v1_plugin_proto_rawDesc = "" +
 	"\x05state\x18\x01 \x01(\v2'.atmos.plugin.v1.ComponentStateIdentityR\x05state\x12:\n" +
 	"\asources\x18\x02 \x03(\v2 .atmos.plugin.v1.ComponentSourceR\asources\x12=\n" +
 	"\vdiagnostics\x18\x03 \x03(\v2\x1b.atmos.plugin.v1.DiagnosticR\vdiagnostics\x12-\n" +
-	"\x04logs\x18\x04 \x03(\v2\x19.atmos.plugin.v1.LogEntryR\x04logs*\x8c\x01\n" +
+	"\x04logs\x18\x04 \x03(\v2\x19.atmos.plugin.v1.LogEntryR\x04logs\">\n" +
+	"\x18VerifiedCredentialTarget\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id*\x8c\x01\n" +
 	"\bLogLevel\x12\x19\n" +
 	"\x15LOG_LEVEL_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fLOG_LEVEL_TRACE\x10\x01\x12\x13\n" +
@@ -4675,7 +4753,7 @@ func file_atmos_plugin_v1_plugin_proto_rawDescGZIP() []byte {
 
 var (
 	file_atmos_plugin_v1_plugin_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-	file_atmos_plugin_v1_plugin_proto_msgTypes  = make([]protoimpl.MessageInfo, 66)
+	file_atmos_plugin_v1_plugin_proto_msgTypes  = make([]protoimpl.MessageInfo, 67)
 	file_atmos_plugin_v1_plugin_proto_goTypes   = []any{
 		LogLevel(0),                             // 0: atmos.plugin.v1.LogLevel
 		Severity(0),                             // 1: atmos.plugin.v1.Severity
@@ -4735,171 +4813,173 @@ var (
 		(*ComponentExclude)(nil),                // 55: atmos.plugin.v1.ComponentExclude
 		(*ComponentIam)(nil),                    // 56: atmos.plugin.v1.ComponentIam
 		(*ResolveComponentStateResponse)(nil),   // 57: atmos.plugin.v1.ResolveComponentStateResponse
-		nil,                                     // 58: atmos.plugin.v1.Invocation.EnvironmentEntry
-		nil,                                     // 59: atmos.plugin.v1.ConfigureRequest.BrokerIdsEntry
-		nil,                                     // 60: atmos.plugin.v1.Interaction.FieldsEntry
-		nil,                                     // 61: atmos.plugin.v1.LogEntry.FieldsEntry
-		nil,                                     // 62: atmos.plugin.v1.EnvironmentResponse.EnvironmentEntry
-		nil,                                     // 63: atmos.plugin.v1.PrepareEnvironmentRequest.EnvironmentEntry
-		nil,                                     // 64: atmos.plugin.v1.IdentityPrepareRequest.EnvironmentEntry
-		nil,                                     // 65: atmos.plugin.v1.ComponentOperation.OptionsEntry
-		nil,                                     // 66: atmos.plugin.v1.ComponentExtraArguments.EnvironmentEntry
-		nil,                                     // 67: atmos.plugin.v1.PrepareComponentResponse.InputOriginsEntry
-		nil,                                     // 68: atmos.plugin.v1.PrepareComponentResponse.FeatureFlagsEntry
-		nil,                                     // 69: atmos.plugin.v1.ComponentIgnorePolicy.SignalsEntry
-		(*timestamppb.Timestamp)(nil),           // 70: google.protobuf.Timestamp
-		(*structpb.Struct)(nil),                 // 71: google.protobuf.Struct
-		(*emptypb.Empty)(nil),                   // 72: google.protobuf.Empty
+		(*VerifiedCredentialTarget)(nil),        // 58: atmos.plugin.v1.VerifiedCredentialTarget
+		nil,                                     // 59: atmos.plugin.v1.Invocation.EnvironmentEntry
+		nil,                                     // 60: atmos.plugin.v1.ConfigureRequest.BrokerIdsEntry
+		nil,                                     // 61: atmos.plugin.v1.Interaction.FieldsEntry
+		nil,                                     // 62: atmos.plugin.v1.LogEntry.FieldsEntry
+		nil,                                     // 63: atmos.plugin.v1.EnvironmentResponse.EnvironmentEntry
+		nil,                                     // 64: atmos.plugin.v1.PrepareEnvironmentRequest.EnvironmentEntry
+		nil,                                     // 65: atmos.plugin.v1.IdentityPrepareRequest.EnvironmentEntry
+		nil,                                     // 66: atmos.plugin.v1.ComponentOperation.OptionsEntry
+		nil,                                     // 67: atmos.plugin.v1.ComponentExtraArguments.EnvironmentEntry
+		nil,                                     // 68: atmos.plugin.v1.PrepareComponentResponse.InputOriginsEntry
+		nil,                                     // 69: atmos.plugin.v1.PrepareComponentResponse.FeatureFlagsEntry
+		nil,                                     // 70: atmos.plugin.v1.ComponentIgnorePolicy.SignalsEntry
+		(*timestamppb.Timestamp)(nil),           // 71: google.protobuf.Timestamp
+		(*structpb.Struct)(nil),                 // 72: google.protobuf.Struct
+		(*emptypb.Empty)(nil),                   // 73: google.protobuf.Empty
 	}
 )
 
 var file_atmos_plugin_v1_plugin_proto_depIdxs = []int32{
-	70,  // 0: atmos.plugin.v1.Invocation.deadline:type_name -> google.protobuf.Timestamp
-	58,  // 1: atmos.plugin.v1.Invocation.environment:type_name -> atmos.plugin.v1.Invocation.EnvironmentEntry
-	70,  // 2: atmos.plugin.v1.Credentials.expires_at:type_name -> google.protobuf.Timestamp
-	71,  // 3: atmos.plugin.v1.Credentials.data:type_name -> google.protobuf.Struct
-	6,   // 4: atmos.plugin.v1.DescribeRequest.host_supported:type_name -> atmos.plugin.v1.ServiceVersionRange
-	6,   // 5: atmos.plugin.v1.DescribeResponse.services:type_name -> atmos.plugin.v1.ServiceVersionRange
-	7,   // 6: atmos.plugin.v1.DescribeResponse.exports:type_name -> atmos.plugin.v1.Export
-	59,  // 7: atmos.plugin.v1.ConfigureRequest.broker_ids:type_name -> atmos.plugin.v1.ConfigureRequest.BrokerIdsEntry
-	71,  // 8: atmos.plugin.v1.ConfigureRequest.settings:type_name -> google.protobuf.Struct
-	4,   // 9: atmos.plugin.v1.ProviderRequest.invocation:type_name -> atmos.plugin.v1.Invocation
-	71,  // 10: atmos.plugin.v1.ProviderRequest.spec:type_name -> google.protobuf.Struct
-	4,   // 11: atmos.plugin.v1.IdentityRequest.invocation:type_name -> atmos.plugin.v1.Invocation
-	71,  // 12: atmos.plugin.v1.IdentityRequest.spec:type_name -> google.protobuf.Struct
-	71,  // 13: atmos.plugin.v1.IdentityRequest.principal:type_name -> google.protobuf.Struct
-	60,  // 14: atmos.plugin.v1.Interaction.fields:type_name -> atmos.plugin.v1.Interaction.FieldsEntry
-	13,  // 15: atmos.plugin.v1.AuthenticateEvent.progress:type_name -> atmos.plugin.v1.Progress
-	14,  // 16: atmos.plugin.v1.AuthenticateEvent.interaction:type_name -> atmos.plugin.v1.Interaction
-	5,   // 17: atmos.plugin.v1.AuthenticateEvent.result:type_name -> atmos.plugin.v1.Credentials
-	0,   // 18: atmos.plugin.v1.LogEntry.level:type_name -> atmos.plugin.v1.LogLevel
-	61,  // 19: atmos.plugin.v1.LogEntry.fields:type_name -> atmos.plugin.v1.LogEntry.FieldsEntry
-	70,  // 20: atmos.plugin.v1.LogEntry.time:type_name -> google.protobuf.Timestamp
-	17,  // 21: atmos.plugin.v1.LogRequest.entries:type_name -> atmos.plugin.v1.LogEntry
-	16,  // 22: atmos.plugin.v1.ErrorDetail.location:type_name -> atmos.plugin.v1.SourceLocation
-	1,   // 23: atmos.plugin.v1.ErrorDetail.severity:type_name -> atmos.plugin.v1.Severity
-	17,  // 24: atmos.plugin.v1.ErrorDetail.logs:type_name -> atmos.plugin.v1.LogEntry
-	19,  // 25: atmos.plugin.v1.Diagnostic.detail:type_name -> atmos.plugin.v1.ErrorDetail
-	20,  // 26: atmos.plugin.v1.ValidateResponse.diagnostics:type_name -> atmos.plugin.v1.Diagnostic
-	11,  // 27: atmos.plugin.v1.RefreshRequest.provider:type_name -> atmos.plugin.v1.ProviderRequest
-	5,   // 28: atmos.plugin.v1.RefreshRequest.current:type_name -> atmos.plugin.v1.Credentials
-	5,   // 29: atmos.plugin.v1.RefreshResponse.credentials:type_name -> atmos.plugin.v1.Credentials
-	22,  // 30: atmos.plugin.v1.RefreshResponse.unsupported:type_name -> atmos.plugin.v1.Unsupported
-	62,  // 31: atmos.plugin.v1.EnvironmentResponse.environment:type_name -> atmos.plugin.v1.EnvironmentResponse.EnvironmentEntry
-	11,  // 32: atmos.plugin.v1.PrepareEnvironmentRequest.provider:type_name -> atmos.plugin.v1.ProviderRequest
-	63,  // 33: atmos.plugin.v1.PrepareEnvironmentRequest.environment:type_name -> atmos.plugin.v1.PrepareEnvironmentRequest.EnvironmentEntry
-	27,  // 34: atmos.plugin.v1.PathsResponse.paths:type_name -> atmos.plugin.v1.CredentialPath
-	12,  // 35: atmos.plugin.v1.IdentityAuthenticateRequest.identity:type_name -> atmos.plugin.v1.IdentityRequest
-	5,   // 36: atmos.plugin.v1.IdentityAuthenticateRequest.upstream:type_name -> atmos.plugin.v1.Credentials
-	12,  // 37: atmos.plugin.v1.IdentityPrepareRequest.identity:type_name -> atmos.plugin.v1.IdentityRequest
-	64,  // 38: atmos.plugin.v1.IdentityPrepareRequest.environment:type_name -> atmos.plugin.v1.IdentityPrepareRequest.EnvironmentEntry
-	4,   // 39: atmos.plugin.v1.CommandRequest.invocation:type_name -> atmos.plugin.v1.Invocation
-	71,  // 40: atmos.plugin.v1.CommandRequest.settings:type_name -> google.protobuf.Struct
-	32,  // 41: atmos.plugin.v1.CommandEvent.exit:type_name -> atmos.plugin.v1.CommandExit
-	35,  // 42: atmos.plugin.v1.ComponentValue.sensitive_paths:type_name -> atmos.plugin.v1.ComponentValuePath
-	36,  // 43: atmos.plugin.v1.ComponentValuePath.steps:type_name -> atmos.plugin.v1.ComponentValueStep
-	34,  // 44: atmos.plugin.v1.ComponentValueStep.index:type_name -> atmos.plugin.v1.ComponentValue
-	2,   // 45: atmos.plugin.v1.ComponentSource.kind:type_name -> atmos.plugin.v1.ComponentSource.Kind
-	37,  // 46: atmos.plugin.v1.ComponentDependency.target:type_name -> atmos.plugin.v1.ComponentAddress
-	3,   // 47: atmos.plugin.v1.ComponentDependency.kind:type_name -> atmos.plugin.v1.ComponentDependency.Kind
-	37,  // 48: atmos.plugin.v1.DiscoveredComponent.address:type_name -> atmos.plugin.v1.ComponentAddress
-	34,  // 49: atmos.plugin.v1.DiscoveredComponent.configuration:type_name -> atmos.plugin.v1.ComponentValue
-	38,  // 50: atmos.plugin.v1.DiscoveredComponent.sources:type_name -> atmos.plugin.v1.ComponentSource
-	39,  // 51: atmos.plugin.v1.DiscoveredComponent.dependencies:type_name -> atmos.plugin.v1.ComponentDependency
-	65,  // 52: atmos.plugin.v1.ComponentOperation.options:type_name -> atmos.plugin.v1.ComponentOperation.OptionsEntry
-	4,   // 53: atmos.plugin.v1.DiscoverComponentsRequest.invocation:type_name -> atmos.plugin.v1.Invocation
-	42,  // 54: atmos.plugin.v1.DiscoverComponentsRequest.operation:type_name -> atmos.plugin.v1.ComponentOperation
-	41,  // 55: atmos.plugin.v1.DiscoverComponentsRequest.effects:type_name -> atmos.plugin.v1.ComponentEffects
-	34,  // 56: atmos.plugin.v1.DiscoverComponentsRequest.provider_configuration:type_name -> atmos.plugin.v1.ComponentValue
-	40,  // 57: atmos.plugin.v1.DiscoverComponentsResponse.components:type_name -> atmos.plugin.v1.DiscoveredComponent
-	20,  // 58: atmos.plugin.v1.DiscoverComponentsResponse.diagnostics:type_name -> atmos.plugin.v1.Diagnostic
-	17,  // 59: atmos.plugin.v1.DiscoverComponentsResponse.logs:type_name -> atmos.plugin.v1.LogEntry
-	4,   // 60: atmos.plugin.v1.ComponentRequest.invocation:type_name -> atmos.plugin.v1.Invocation
-	37,  // 61: atmos.plugin.v1.ComponentRequest.address:type_name -> atmos.plugin.v1.ComponentAddress
-	42,  // 62: atmos.plugin.v1.ComponentRequest.operation:type_name -> atmos.plugin.v1.ComponentOperation
-	41,  // 63: atmos.plugin.v1.ComponentRequest.effects:type_name -> atmos.plugin.v1.ComponentEffects
-	34,  // 64: atmos.plugin.v1.ComponentRequest.configuration:type_name -> atmos.plugin.v1.ComponentValue
-	34,  // 65: atmos.plugin.v1.ComponentRequest.provider_configuration:type_name -> atmos.plugin.v1.ComponentValue
-	34,  // 66: atmos.plugin.v1.ComponentStateIdentity.backend:type_name -> atmos.plugin.v1.ComponentValue
-	49,  // 67: atmos.plugin.v1.ComponentExecutionConfiguration.extra_arguments:type_name -> atmos.plugin.v1.ComponentExtraArguments
-	50,  // 68: atmos.plugin.v1.ComponentExecutionConfiguration.before_hooks:type_name -> atmos.plugin.v1.ComponentHook
-	50,  // 69: atmos.plugin.v1.ComponentExecutionConfiguration.after_hooks:type_name -> atmos.plugin.v1.ComponentHook
-	50,  // 70: atmos.plugin.v1.ComponentExecutionConfiguration.error_hooks:type_name -> atmos.plugin.v1.ComponentHook
-	48,  // 71: atmos.plugin.v1.ComponentExecutionConfiguration.apply:type_name -> atmos.plugin.v1.ComponentExecutionConfiguration
-	66,  // 72: atmos.plugin.v1.ComponentExtraArguments.environment:type_name -> atmos.plugin.v1.ComponentExtraArguments.EnvironmentEntry
-	34,  // 73: atmos.plugin.v1.PrepareComponentResponse.inputs:type_name -> atmos.plugin.v1.ComponentValue
-	46,  // 74: atmos.plugin.v1.PrepareComponentResponse.state:type_name -> atmos.plugin.v1.ComponentStateIdentity
-	47,  // 75: atmos.plugin.v1.PrepareComponentResponse.files:type_name -> atmos.plugin.v1.ComponentGeneratedFile
-	39,  // 76: atmos.plugin.v1.PrepareComponentResponse.dependencies:type_name -> atmos.plugin.v1.ComponentDependency
-	38,  // 77: atmos.plugin.v1.PrepareComponentResponse.sources:type_name -> atmos.plugin.v1.ComponentSource
-	20,  // 78: atmos.plugin.v1.PrepareComponentResponse.diagnostics:type_name -> atmos.plugin.v1.Diagnostic
-	48,  // 79: atmos.plugin.v1.PrepareComponentResponse.execution:type_name -> atmos.plugin.v1.ComponentExecutionConfiguration
-	67,  // 80: atmos.plugin.v1.PrepareComponentResponse.input_origins:type_name -> atmos.plugin.v1.PrepareComponentResponse.InputOriginsEntry
-	52,  // 81: atmos.plugin.v1.PrepareComponentResponse.errors:type_name -> atmos.plugin.v1.ComponentErrorsConfiguration
-	55,  // 82: atmos.plugin.v1.PrepareComponentResponse.exclude:type_name -> atmos.plugin.v1.ComponentExclude
-	56,  // 83: atmos.plugin.v1.PrepareComponentResponse.iam:type_name -> atmos.plugin.v1.ComponentIam
-	34,  // 84: atmos.plugin.v1.PrepareComponentResponse.encryption:type_name -> atmos.plugin.v1.ComponentValue
-	68,  // 85: atmos.plugin.v1.PrepareComponentResponse.feature_flags:type_name -> atmos.plugin.v1.PrepareComponentResponse.FeatureFlagsEntry
-	17,  // 86: atmos.plugin.v1.PrepareComponentResponse.logs:type_name -> atmos.plugin.v1.LogEntry
-	34,  // 87: atmos.plugin.v1.PrepareComponentResponse.module_source_authorization:type_name -> atmos.plugin.v1.ComponentValue
-	53,  // 88: atmos.plugin.v1.ComponentErrorsConfiguration.retry:type_name -> atmos.plugin.v1.ComponentRetryPolicy
-	54,  // 89: atmos.plugin.v1.ComponentErrorsConfiguration.ignore:type_name -> atmos.plugin.v1.ComponentIgnorePolicy
-	69,  // 90: atmos.plugin.v1.ComponentIgnorePolicy.signals:type_name -> atmos.plugin.v1.ComponentIgnorePolicy.SignalsEntry
-	34,  // 91: atmos.plugin.v1.ComponentIam.web_identity_token:type_name -> atmos.plugin.v1.ComponentValue
-	46,  // 92: atmos.plugin.v1.ResolveComponentStateResponse.state:type_name -> atmos.plugin.v1.ComponentStateIdentity
-	38,  // 93: atmos.plugin.v1.ResolveComponentStateResponse.sources:type_name -> atmos.plugin.v1.ComponentSource
-	20,  // 94: atmos.plugin.v1.ResolveComponentStateResponse.diagnostics:type_name -> atmos.plugin.v1.Diagnostic
-	17,  // 95: atmos.plugin.v1.ResolveComponentStateResponse.logs:type_name -> atmos.plugin.v1.LogEntry
-	34,  // 96: atmos.plugin.v1.ComponentOperation.OptionsEntry.value:type_name -> atmos.plugin.v1.ComponentValue
-	16,  // 97: atmos.plugin.v1.PrepareComponentResponse.InputOriginsEntry.value:type_name -> atmos.plugin.v1.SourceLocation
-	34,  // 98: atmos.plugin.v1.ComponentIgnorePolicy.SignalsEntry.value:type_name -> atmos.plugin.v1.ComponentValue
-	8,   // 99: atmos.plugin.v1.Info.Describe:input_type -> atmos.plugin.v1.DescribeRequest
-	10,  // 100: atmos.plugin.v1.Info.Configure:input_type -> atmos.plugin.v1.ConfigureRequest
-	18,  // 101: atmos.plugin.v1.Log.Write:input_type -> atmos.plugin.v1.LogRequest
-	11,  // 102: atmos.plugin.v1.AuthProvider.Validate:input_type -> atmos.plugin.v1.ProviderRequest
-	11,  // 103: atmos.plugin.v1.AuthProvider.Authenticate:input_type -> atmos.plugin.v1.ProviderRequest
-	23,  // 104: atmos.plugin.v1.AuthProvider.Refresh:input_type -> atmos.plugin.v1.RefreshRequest
-	11,  // 105: atmos.plugin.v1.AuthProvider.Logout:input_type -> atmos.plugin.v1.ProviderRequest
-	11,  // 106: atmos.plugin.v1.AuthProvider.Environment:input_type -> atmos.plugin.v1.ProviderRequest
-	11,  // 107: atmos.plugin.v1.AuthProvider.Paths:input_type -> atmos.plugin.v1.ProviderRequest
-	26,  // 108: atmos.plugin.v1.AuthProvider.PrepareEnvironment:input_type -> atmos.plugin.v1.PrepareEnvironmentRequest
-	12,  // 109: atmos.plugin.v1.AuthIdentity.Validate:input_type -> atmos.plugin.v1.IdentityRequest
-	29,  // 110: atmos.plugin.v1.AuthIdentity.Authenticate:input_type -> atmos.plugin.v1.IdentityAuthenticateRequest
-	12,  // 111: atmos.plugin.v1.AuthIdentity.Logout:input_type -> atmos.plugin.v1.IdentityRequest
-	12,  // 112: atmos.plugin.v1.AuthIdentity.Environment:input_type -> atmos.plugin.v1.IdentityRequest
-	12,  // 113: atmos.plugin.v1.AuthIdentity.Paths:input_type -> atmos.plugin.v1.IdentityRequest
-	30,  // 114: atmos.plugin.v1.AuthIdentity.PrepareEnvironment:input_type -> atmos.plugin.v1.IdentityPrepareRequest
-	31,  // 115: atmos.plugin.v1.Commands.Run:input_type -> atmos.plugin.v1.CommandRequest
-	43,  // 116: atmos.plugin.v1.ComponentDiscovery.Discover:input_type -> atmos.plugin.v1.DiscoverComponentsRequest
-	45,  // 117: atmos.plugin.v1.ComponentValidation.Validate:input_type -> atmos.plugin.v1.ComponentRequest
-	45,  // 118: atmos.plugin.v1.ComponentPreparation.Prepare:input_type -> atmos.plugin.v1.ComponentRequest
-	45,  // 119: atmos.plugin.v1.ComponentState.Resolve:input_type -> atmos.plugin.v1.ComponentRequest
-	9,   // 120: atmos.plugin.v1.Info.Describe:output_type -> atmos.plugin.v1.DescribeResponse
-	72,  // 121: atmos.plugin.v1.Info.Configure:output_type -> google.protobuf.Empty
-	72,  // 122: atmos.plugin.v1.Log.Write:output_type -> google.protobuf.Empty
-	21,  // 123: atmos.plugin.v1.AuthProvider.Validate:output_type -> atmos.plugin.v1.ValidateResponse
-	15,  // 124: atmos.plugin.v1.AuthProvider.Authenticate:output_type -> atmos.plugin.v1.AuthenticateEvent
-	24,  // 125: atmos.plugin.v1.AuthProvider.Refresh:output_type -> atmos.plugin.v1.RefreshResponse
-	72,  // 126: atmos.plugin.v1.AuthProvider.Logout:output_type -> google.protobuf.Empty
-	25,  // 127: atmos.plugin.v1.AuthProvider.Environment:output_type -> atmos.plugin.v1.EnvironmentResponse
-	28,  // 128: atmos.plugin.v1.AuthProvider.Paths:output_type -> atmos.plugin.v1.PathsResponse
-	25,  // 129: atmos.plugin.v1.AuthProvider.PrepareEnvironment:output_type -> atmos.plugin.v1.EnvironmentResponse
-	21,  // 130: atmos.plugin.v1.AuthIdentity.Validate:output_type -> atmos.plugin.v1.ValidateResponse
-	15,  // 131: atmos.plugin.v1.AuthIdentity.Authenticate:output_type -> atmos.plugin.v1.AuthenticateEvent
-	72,  // 132: atmos.plugin.v1.AuthIdentity.Logout:output_type -> google.protobuf.Empty
-	25,  // 133: atmos.plugin.v1.AuthIdentity.Environment:output_type -> atmos.plugin.v1.EnvironmentResponse
-	28,  // 134: atmos.plugin.v1.AuthIdentity.Paths:output_type -> atmos.plugin.v1.PathsResponse
-	25,  // 135: atmos.plugin.v1.AuthIdentity.PrepareEnvironment:output_type -> atmos.plugin.v1.EnvironmentResponse
-	33,  // 136: atmos.plugin.v1.Commands.Run:output_type -> atmos.plugin.v1.CommandEvent
-	44,  // 137: atmos.plugin.v1.ComponentDiscovery.Discover:output_type -> atmos.plugin.v1.DiscoverComponentsResponse
-	21,  // 138: atmos.plugin.v1.ComponentValidation.Validate:output_type -> atmos.plugin.v1.ValidateResponse
-	51,  // 139: atmos.plugin.v1.ComponentPreparation.Prepare:output_type -> atmos.plugin.v1.PrepareComponentResponse
-	57,  // 140: atmos.plugin.v1.ComponentState.Resolve:output_type -> atmos.plugin.v1.ResolveComponentStateResponse
-	120, // [120:141] is the sub-list for method output_type
-	99,  // [99:120] is the sub-list for method input_type
-	99,  // [99:99] is the sub-list for extension type_name
-	99,  // [99:99] is the sub-list for extension extendee
-	0,   // [0:99] is the sub-list for field type_name
+	71,  // 0: atmos.plugin.v1.Invocation.deadline:type_name -> google.protobuf.Timestamp
+	59,  // 1: atmos.plugin.v1.Invocation.environment:type_name -> atmos.plugin.v1.Invocation.EnvironmentEntry
+	71,  // 2: atmos.plugin.v1.Credentials.expires_at:type_name -> google.protobuf.Timestamp
+	72,  // 3: atmos.plugin.v1.Credentials.data:type_name -> google.protobuf.Struct
+	58,  // 4: atmos.plugin.v1.Credentials.verified_target:type_name -> atmos.plugin.v1.VerifiedCredentialTarget
+	6,   // 5: atmos.plugin.v1.DescribeRequest.host_supported:type_name -> atmos.plugin.v1.ServiceVersionRange
+	6,   // 6: atmos.plugin.v1.DescribeResponse.services:type_name -> atmos.plugin.v1.ServiceVersionRange
+	7,   // 7: atmos.plugin.v1.DescribeResponse.exports:type_name -> atmos.plugin.v1.Export
+	60,  // 8: atmos.plugin.v1.ConfigureRequest.broker_ids:type_name -> atmos.plugin.v1.ConfigureRequest.BrokerIdsEntry
+	72,  // 9: atmos.plugin.v1.ConfigureRequest.settings:type_name -> google.protobuf.Struct
+	4,   // 10: atmos.plugin.v1.ProviderRequest.invocation:type_name -> atmos.plugin.v1.Invocation
+	72,  // 11: atmos.plugin.v1.ProviderRequest.spec:type_name -> google.protobuf.Struct
+	4,   // 12: atmos.plugin.v1.IdentityRequest.invocation:type_name -> atmos.plugin.v1.Invocation
+	72,  // 13: atmos.plugin.v1.IdentityRequest.spec:type_name -> google.protobuf.Struct
+	72,  // 14: atmos.plugin.v1.IdentityRequest.principal:type_name -> google.protobuf.Struct
+	61,  // 15: atmos.plugin.v1.Interaction.fields:type_name -> atmos.plugin.v1.Interaction.FieldsEntry
+	13,  // 16: atmos.plugin.v1.AuthenticateEvent.progress:type_name -> atmos.plugin.v1.Progress
+	14,  // 17: atmos.plugin.v1.AuthenticateEvent.interaction:type_name -> atmos.plugin.v1.Interaction
+	5,   // 18: atmos.plugin.v1.AuthenticateEvent.result:type_name -> atmos.plugin.v1.Credentials
+	0,   // 19: atmos.plugin.v1.LogEntry.level:type_name -> atmos.plugin.v1.LogLevel
+	62,  // 20: atmos.plugin.v1.LogEntry.fields:type_name -> atmos.plugin.v1.LogEntry.FieldsEntry
+	71,  // 21: atmos.plugin.v1.LogEntry.time:type_name -> google.protobuf.Timestamp
+	17,  // 22: atmos.plugin.v1.LogRequest.entries:type_name -> atmos.plugin.v1.LogEntry
+	16,  // 23: atmos.plugin.v1.ErrorDetail.location:type_name -> atmos.plugin.v1.SourceLocation
+	1,   // 24: atmos.plugin.v1.ErrorDetail.severity:type_name -> atmos.plugin.v1.Severity
+	17,  // 25: atmos.plugin.v1.ErrorDetail.logs:type_name -> atmos.plugin.v1.LogEntry
+	19,  // 26: atmos.plugin.v1.Diagnostic.detail:type_name -> atmos.plugin.v1.ErrorDetail
+	20,  // 27: atmos.plugin.v1.ValidateResponse.diagnostics:type_name -> atmos.plugin.v1.Diagnostic
+	11,  // 28: atmos.plugin.v1.RefreshRequest.provider:type_name -> atmos.plugin.v1.ProviderRequest
+	5,   // 29: atmos.plugin.v1.RefreshRequest.current:type_name -> atmos.plugin.v1.Credentials
+	5,   // 30: atmos.plugin.v1.RefreshResponse.credentials:type_name -> atmos.plugin.v1.Credentials
+	22,  // 31: atmos.plugin.v1.RefreshResponse.unsupported:type_name -> atmos.plugin.v1.Unsupported
+	63,  // 32: atmos.plugin.v1.EnvironmentResponse.environment:type_name -> atmos.plugin.v1.EnvironmentResponse.EnvironmentEntry
+	11,  // 33: atmos.plugin.v1.PrepareEnvironmentRequest.provider:type_name -> atmos.plugin.v1.ProviderRequest
+	64,  // 34: atmos.plugin.v1.PrepareEnvironmentRequest.environment:type_name -> atmos.plugin.v1.PrepareEnvironmentRequest.EnvironmentEntry
+	27,  // 35: atmos.plugin.v1.PathsResponse.paths:type_name -> atmos.plugin.v1.CredentialPath
+	12,  // 36: atmos.plugin.v1.IdentityAuthenticateRequest.identity:type_name -> atmos.plugin.v1.IdentityRequest
+	5,   // 37: atmos.plugin.v1.IdentityAuthenticateRequest.upstream:type_name -> atmos.plugin.v1.Credentials
+	12,  // 38: atmos.plugin.v1.IdentityPrepareRequest.identity:type_name -> atmos.plugin.v1.IdentityRequest
+	65,  // 39: atmos.plugin.v1.IdentityPrepareRequest.environment:type_name -> atmos.plugin.v1.IdentityPrepareRequest.EnvironmentEntry
+	4,   // 40: atmos.plugin.v1.CommandRequest.invocation:type_name -> atmos.plugin.v1.Invocation
+	72,  // 41: atmos.plugin.v1.CommandRequest.settings:type_name -> google.protobuf.Struct
+	32,  // 42: atmos.plugin.v1.CommandEvent.exit:type_name -> atmos.plugin.v1.CommandExit
+	35,  // 43: atmos.plugin.v1.ComponentValue.sensitive_paths:type_name -> atmos.plugin.v1.ComponentValuePath
+	36,  // 44: atmos.plugin.v1.ComponentValuePath.steps:type_name -> atmos.plugin.v1.ComponentValueStep
+	34,  // 45: atmos.plugin.v1.ComponentValueStep.index:type_name -> atmos.plugin.v1.ComponentValue
+	2,   // 46: atmos.plugin.v1.ComponentSource.kind:type_name -> atmos.plugin.v1.ComponentSource.Kind
+	37,  // 47: atmos.plugin.v1.ComponentDependency.target:type_name -> atmos.plugin.v1.ComponentAddress
+	3,   // 48: atmos.plugin.v1.ComponentDependency.kind:type_name -> atmos.plugin.v1.ComponentDependency.Kind
+	37,  // 49: atmos.plugin.v1.DiscoveredComponent.address:type_name -> atmos.plugin.v1.ComponentAddress
+	34,  // 50: atmos.plugin.v1.DiscoveredComponent.configuration:type_name -> atmos.plugin.v1.ComponentValue
+	38,  // 51: atmos.plugin.v1.DiscoveredComponent.sources:type_name -> atmos.plugin.v1.ComponentSource
+	39,  // 52: atmos.plugin.v1.DiscoveredComponent.dependencies:type_name -> atmos.plugin.v1.ComponentDependency
+	66,  // 53: atmos.plugin.v1.ComponentOperation.options:type_name -> atmos.plugin.v1.ComponentOperation.OptionsEntry
+	4,   // 54: atmos.plugin.v1.DiscoverComponentsRequest.invocation:type_name -> atmos.plugin.v1.Invocation
+	42,  // 55: atmos.plugin.v1.DiscoverComponentsRequest.operation:type_name -> atmos.plugin.v1.ComponentOperation
+	41,  // 56: atmos.plugin.v1.DiscoverComponentsRequest.effects:type_name -> atmos.plugin.v1.ComponentEffects
+	34,  // 57: atmos.plugin.v1.DiscoverComponentsRequest.provider_configuration:type_name -> atmos.plugin.v1.ComponentValue
+	40,  // 58: atmos.plugin.v1.DiscoverComponentsResponse.components:type_name -> atmos.plugin.v1.DiscoveredComponent
+	20,  // 59: atmos.plugin.v1.DiscoverComponentsResponse.diagnostics:type_name -> atmos.plugin.v1.Diagnostic
+	17,  // 60: atmos.plugin.v1.DiscoverComponentsResponse.logs:type_name -> atmos.plugin.v1.LogEntry
+	4,   // 61: atmos.plugin.v1.ComponentRequest.invocation:type_name -> atmos.plugin.v1.Invocation
+	37,  // 62: atmos.plugin.v1.ComponentRequest.address:type_name -> atmos.plugin.v1.ComponentAddress
+	42,  // 63: atmos.plugin.v1.ComponentRequest.operation:type_name -> atmos.plugin.v1.ComponentOperation
+	41,  // 64: atmos.plugin.v1.ComponentRequest.effects:type_name -> atmos.plugin.v1.ComponentEffects
+	34,  // 65: atmos.plugin.v1.ComponentRequest.configuration:type_name -> atmos.plugin.v1.ComponentValue
+	34,  // 66: atmos.plugin.v1.ComponentRequest.provider_configuration:type_name -> atmos.plugin.v1.ComponentValue
+	34,  // 67: atmos.plugin.v1.ComponentStateIdentity.backend:type_name -> atmos.plugin.v1.ComponentValue
+	49,  // 68: atmos.plugin.v1.ComponentExecutionConfiguration.extra_arguments:type_name -> atmos.plugin.v1.ComponentExtraArguments
+	50,  // 69: atmos.plugin.v1.ComponentExecutionConfiguration.before_hooks:type_name -> atmos.plugin.v1.ComponentHook
+	50,  // 70: atmos.plugin.v1.ComponentExecutionConfiguration.after_hooks:type_name -> atmos.plugin.v1.ComponentHook
+	50,  // 71: atmos.plugin.v1.ComponentExecutionConfiguration.error_hooks:type_name -> atmos.plugin.v1.ComponentHook
+	48,  // 72: atmos.plugin.v1.ComponentExecutionConfiguration.apply:type_name -> atmos.plugin.v1.ComponentExecutionConfiguration
+	67,  // 73: atmos.plugin.v1.ComponentExtraArguments.environment:type_name -> atmos.plugin.v1.ComponentExtraArguments.EnvironmentEntry
+	34,  // 74: atmos.plugin.v1.PrepareComponentResponse.inputs:type_name -> atmos.plugin.v1.ComponentValue
+	46,  // 75: atmos.plugin.v1.PrepareComponentResponse.state:type_name -> atmos.plugin.v1.ComponentStateIdentity
+	47,  // 76: atmos.plugin.v1.PrepareComponentResponse.files:type_name -> atmos.plugin.v1.ComponentGeneratedFile
+	39,  // 77: atmos.plugin.v1.PrepareComponentResponse.dependencies:type_name -> atmos.plugin.v1.ComponentDependency
+	38,  // 78: atmos.plugin.v1.PrepareComponentResponse.sources:type_name -> atmos.plugin.v1.ComponentSource
+	20,  // 79: atmos.plugin.v1.PrepareComponentResponse.diagnostics:type_name -> atmos.plugin.v1.Diagnostic
+	48,  // 80: atmos.plugin.v1.PrepareComponentResponse.execution:type_name -> atmos.plugin.v1.ComponentExecutionConfiguration
+	68,  // 81: atmos.plugin.v1.PrepareComponentResponse.input_origins:type_name -> atmos.plugin.v1.PrepareComponentResponse.InputOriginsEntry
+	52,  // 82: atmos.plugin.v1.PrepareComponentResponse.errors:type_name -> atmos.plugin.v1.ComponentErrorsConfiguration
+	55,  // 83: atmos.plugin.v1.PrepareComponentResponse.exclude:type_name -> atmos.plugin.v1.ComponentExclude
+	56,  // 84: atmos.plugin.v1.PrepareComponentResponse.iam:type_name -> atmos.plugin.v1.ComponentIam
+	34,  // 85: atmos.plugin.v1.PrepareComponentResponse.encryption:type_name -> atmos.plugin.v1.ComponentValue
+	69,  // 86: atmos.plugin.v1.PrepareComponentResponse.feature_flags:type_name -> atmos.plugin.v1.PrepareComponentResponse.FeatureFlagsEntry
+	17,  // 87: atmos.plugin.v1.PrepareComponentResponse.logs:type_name -> atmos.plugin.v1.LogEntry
+	34,  // 88: atmos.plugin.v1.PrepareComponentResponse.module_source_authorization:type_name -> atmos.plugin.v1.ComponentValue
+	53,  // 89: atmos.plugin.v1.ComponentErrorsConfiguration.retry:type_name -> atmos.plugin.v1.ComponentRetryPolicy
+	54,  // 90: atmos.plugin.v1.ComponentErrorsConfiguration.ignore:type_name -> atmos.plugin.v1.ComponentIgnorePolicy
+	70,  // 91: atmos.plugin.v1.ComponentIgnorePolicy.signals:type_name -> atmos.plugin.v1.ComponentIgnorePolicy.SignalsEntry
+	34,  // 92: atmos.plugin.v1.ComponentIam.web_identity_token:type_name -> atmos.plugin.v1.ComponentValue
+	46,  // 93: atmos.plugin.v1.ResolveComponentStateResponse.state:type_name -> atmos.plugin.v1.ComponentStateIdentity
+	38,  // 94: atmos.plugin.v1.ResolveComponentStateResponse.sources:type_name -> atmos.plugin.v1.ComponentSource
+	20,  // 95: atmos.plugin.v1.ResolveComponentStateResponse.diagnostics:type_name -> atmos.plugin.v1.Diagnostic
+	17,  // 96: atmos.plugin.v1.ResolveComponentStateResponse.logs:type_name -> atmos.plugin.v1.LogEntry
+	34,  // 97: atmos.plugin.v1.ComponentOperation.OptionsEntry.value:type_name -> atmos.plugin.v1.ComponentValue
+	16,  // 98: atmos.plugin.v1.PrepareComponentResponse.InputOriginsEntry.value:type_name -> atmos.plugin.v1.SourceLocation
+	34,  // 99: atmos.plugin.v1.ComponentIgnorePolicy.SignalsEntry.value:type_name -> atmos.plugin.v1.ComponentValue
+	8,   // 100: atmos.plugin.v1.Info.Describe:input_type -> atmos.plugin.v1.DescribeRequest
+	10,  // 101: atmos.plugin.v1.Info.Configure:input_type -> atmos.plugin.v1.ConfigureRequest
+	18,  // 102: atmos.plugin.v1.Log.Write:input_type -> atmos.plugin.v1.LogRequest
+	11,  // 103: atmos.plugin.v1.AuthProvider.Validate:input_type -> atmos.plugin.v1.ProviderRequest
+	11,  // 104: atmos.plugin.v1.AuthProvider.Authenticate:input_type -> atmos.plugin.v1.ProviderRequest
+	23,  // 105: atmos.plugin.v1.AuthProvider.Refresh:input_type -> atmos.plugin.v1.RefreshRequest
+	11,  // 106: atmos.plugin.v1.AuthProvider.Logout:input_type -> atmos.plugin.v1.ProviderRequest
+	11,  // 107: atmos.plugin.v1.AuthProvider.Environment:input_type -> atmos.plugin.v1.ProviderRequest
+	11,  // 108: atmos.plugin.v1.AuthProvider.Paths:input_type -> atmos.plugin.v1.ProviderRequest
+	26,  // 109: atmos.plugin.v1.AuthProvider.PrepareEnvironment:input_type -> atmos.plugin.v1.PrepareEnvironmentRequest
+	12,  // 110: atmos.plugin.v1.AuthIdentity.Validate:input_type -> atmos.plugin.v1.IdentityRequest
+	29,  // 111: atmos.plugin.v1.AuthIdentity.Authenticate:input_type -> atmos.plugin.v1.IdentityAuthenticateRequest
+	12,  // 112: atmos.plugin.v1.AuthIdentity.Logout:input_type -> atmos.plugin.v1.IdentityRequest
+	12,  // 113: atmos.plugin.v1.AuthIdentity.Environment:input_type -> atmos.plugin.v1.IdentityRequest
+	12,  // 114: atmos.plugin.v1.AuthIdentity.Paths:input_type -> atmos.plugin.v1.IdentityRequest
+	30,  // 115: atmos.plugin.v1.AuthIdentity.PrepareEnvironment:input_type -> atmos.plugin.v1.IdentityPrepareRequest
+	31,  // 116: atmos.plugin.v1.Commands.Run:input_type -> atmos.plugin.v1.CommandRequest
+	43,  // 117: atmos.plugin.v1.ComponentDiscovery.Discover:input_type -> atmos.plugin.v1.DiscoverComponentsRequest
+	45,  // 118: atmos.plugin.v1.ComponentValidation.Validate:input_type -> atmos.plugin.v1.ComponentRequest
+	45,  // 119: atmos.plugin.v1.ComponentPreparation.Prepare:input_type -> atmos.plugin.v1.ComponentRequest
+	45,  // 120: atmos.plugin.v1.ComponentState.Resolve:input_type -> atmos.plugin.v1.ComponentRequest
+	9,   // 121: atmos.plugin.v1.Info.Describe:output_type -> atmos.plugin.v1.DescribeResponse
+	73,  // 122: atmos.plugin.v1.Info.Configure:output_type -> google.protobuf.Empty
+	73,  // 123: atmos.plugin.v1.Log.Write:output_type -> google.protobuf.Empty
+	21,  // 124: atmos.plugin.v1.AuthProvider.Validate:output_type -> atmos.plugin.v1.ValidateResponse
+	15,  // 125: atmos.plugin.v1.AuthProvider.Authenticate:output_type -> atmos.plugin.v1.AuthenticateEvent
+	24,  // 126: atmos.plugin.v1.AuthProvider.Refresh:output_type -> atmos.plugin.v1.RefreshResponse
+	73,  // 127: atmos.plugin.v1.AuthProvider.Logout:output_type -> google.protobuf.Empty
+	25,  // 128: atmos.plugin.v1.AuthProvider.Environment:output_type -> atmos.plugin.v1.EnvironmentResponse
+	28,  // 129: atmos.plugin.v1.AuthProvider.Paths:output_type -> atmos.plugin.v1.PathsResponse
+	25,  // 130: atmos.plugin.v1.AuthProvider.PrepareEnvironment:output_type -> atmos.plugin.v1.EnvironmentResponse
+	21,  // 131: atmos.plugin.v1.AuthIdentity.Validate:output_type -> atmos.plugin.v1.ValidateResponse
+	15,  // 132: atmos.plugin.v1.AuthIdentity.Authenticate:output_type -> atmos.plugin.v1.AuthenticateEvent
+	73,  // 133: atmos.plugin.v1.AuthIdentity.Logout:output_type -> google.protobuf.Empty
+	25,  // 134: atmos.plugin.v1.AuthIdentity.Environment:output_type -> atmos.plugin.v1.EnvironmentResponse
+	28,  // 135: atmos.plugin.v1.AuthIdentity.Paths:output_type -> atmos.plugin.v1.PathsResponse
+	25,  // 136: atmos.plugin.v1.AuthIdentity.PrepareEnvironment:output_type -> atmos.plugin.v1.EnvironmentResponse
+	33,  // 137: atmos.plugin.v1.Commands.Run:output_type -> atmos.plugin.v1.CommandEvent
+	44,  // 138: atmos.plugin.v1.ComponentDiscovery.Discover:output_type -> atmos.plugin.v1.DiscoverComponentsResponse
+	21,  // 139: atmos.plugin.v1.ComponentValidation.Validate:output_type -> atmos.plugin.v1.ValidateResponse
+	51,  // 140: atmos.plugin.v1.ComponentPreparation.Prepare:output_type -> atmos.plugin.v1.PrepareComponentResponse
+	57,  // 141: atmos.plugin.v1.ComponentState.Resolve:output_type -> atmos.plugin.v1.ResolveComponentStateResponse
+	121, // [121:142] is the sub-list for method output_type
+	100, // [100:121] is the sub-list for method input_type
+	100, // [100:100] is the sub-list for extension type_name
+	100, // [100:100] is the sub-list for extension extendee
+	0,   // [0:100] is the sub-list for field type_name
 }
 
 func init() { file_atmos_plugin_v1_plugin_proto_init() }
@@ -4931,7 +5011,7 @@ func file_atmos_plugin_v1_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_atmos_plugin_v1_plugin_proto_rawDesc), len(file_atmos_plugin_v1_plugin_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   66,
+			NumMessages:   67,
 			NumExtensions: 0,
 			NumServices:   9,
 		},

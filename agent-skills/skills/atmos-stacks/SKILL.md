@@ -13,7 +13,7 @@ Stacks are YAML configuration files that define which components to deploy, with
 
 ## What Stacks Are
 
-A stack manifest is a YAML file that declares components and their configuration for a specific combination of organization, tenant, account, region, and stage. Atmos discovers stack manifests based on `included_paths` and `excluded_paths` in `atmos.yaml`, then deep-merges all imported configurations to produce the final resolved state for each component.
+A stack manifest is a YAML or `*.atmos.hcl` file that declares components and their configuration for a specific combination of organization, tenant, account, region, and stage. Atmos discovers stack manifests based on `included_paths` and `excluded_paths` in `atmos.yaml`, then deep-merges all imported configurations to produce the final resolved state for each component.
 
 Stacks are not Terraform workspaces, although Atmos derives workspace names from stack names. A single stack manifest can configure multiple components, and a single component can appear across many stacks with different variable values.
 
@@ -392,7 +392,7 @@ Rules for `stack deploy` and `stack destroy`:
 - Comparison flags (`--base`, `--ref`, `--sha`, `--repo-path`, `--ssh-key`, `--ssh-key-password`, `--clone-target-ref`) require `--affected`.
 - A `--stack` that names no existing stack is an error.
 - `--include-dependencies` and `--include-dependents` expand without a limit when bare; use the `=N` form to limit depth.
-- Supported kinds: Terraform, Helmfile (deploy runs `helmfile apply`, which needs the helm-diff plugin), Helm, Kubernetes, AWS CloudFormation, and custom kinds whose custom commands define `deploy`/`destroy` with `component.type`. `--affected` does not select custom kinds yet. Packer and kinds without a handler are excluded with a notice.
+- Supported kinds: Terraform, Helmfile (deploy runs `helmfile apply`, which needs the helm-diff plugin), Helm, Kubernetes, AWS CloudFormation, and custom kinds whose custom commands define `deploy`/`destroy` with `component.type`. `--affected` does not select custom kinds yet. Deploy also runs Packer `build` and Ansible `playbook` unless a custom deploy handler overrides that kind. Neither has a native destroy handler. Kinds without a handler are excluded with a notice.
 - Locked components (`metadata.locked`) are excluded. A selected component whose required dependency has no handler fails before execution. Cycles are reported as readable paths.
 - `destroy` runs in reverse dependency order and fails before execution when a component outside the selection still requires a destroyed one. Add `--include-dependents` or widen `--stack`. Consumers of kinds without a `destroy` operation (such as Packer) do not block; they are reported in a notice.
 - `--auto-approve` passes each handler's approval arguments. Terraform and CloudFormation destroy prompt otherwise; Helm, Kubernetes, and Helmfile deletes do not. Concurrent destroys that would prompt are rejected unless `--auto-approve` is set.

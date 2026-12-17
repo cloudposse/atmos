@@ -112,7 +112,11 @@ func assembleComponentEnvVars(atmosConfig *schema.AtmosConfiguration, info *sche
 
 	// Toolchain PATH must come last so it takes precedence over all other PATH entries.
 	if tenv != nil {
-		info.ComponentEnvList = append(info.ComponentEnvList, toolchainPathEnv(info, tenv)...)
+		pathEnv, err := toolchainPathEnv(info, tenv)
+		if err != nil {
+			return err
+		}
+		info.ComponentEnvList = append(info.ComponentEnvList, pathEnv...)
 	}
 
 	if len(info.ComponentEnvList) > 0 {
@@ -131,24 +135,25 @@ func assembleComponentEnvVars(atmosConfig *schema.AtmosConfiguration, info *sche
 // (the stack or component env section, or the identity's sanitized environment) must not be
 // discarded by it, so the toolchain directories are prepended to that PATH instead. Without a
 // component-specific PATH this is exactly the toolchain PATH.
-func toolchainPathEnv(info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment) []string {
+func toolchainPathEnv(info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment) ([]string, error) {
 	return toolchainPathEnvForGOOS(info, tenv, runtime.GOOS)
 }
 
 // toolchainPathEnvForGOOS is toolchainPathEnv parameterized by GOOS so the Windows
 // case-insensitive PATH name (Path, PATH) can be unit-tested from any host platform.
-func toolchainPathEnvForGOOS(info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment, goos string) []string {
-	if tenv.PATH() == "" {
-		return tenv.EnvVars()
-	}
+func toolchainPathEnvForGOOS(info *schema.ConfigAndStacksInfo, tenv *dependencies.ToolchainEnvironment, goos string) ([]string, error) {
 	selected, ok := lastEnvListValue(info.ComponentEnvList, envPath, goos)
 	if !ok {
 		selected, ok = lastEnvListValue(info.SanitizedEnv, envPath, goos)
 	}
 	if !ok {
-		return tenv.EnvVars()
+		return tenv.EnvVars(), nil
 	}
-	return []string{envPath + envAssign + tenv.PrependToPath(selected)}
+	path, err := tenv.RebasePath(selected)
+	if err != nil || (path == selected && tenv.PATH() == "") {
+		return nil, err
+	}
+	return []string{envPath + envAssign + path}, nil
 }
 
 // envNamesEqual reports whether two environment variable names are the same variable on goos.
