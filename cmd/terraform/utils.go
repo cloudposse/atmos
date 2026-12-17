@@ -746,7 +746,14 @@ func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, 
 	notChanges := execErr != nil && (!errUtils.IsDetailedPlanChanges(execErr) || isPrerequisiteError(execErr))
 
 	// `apply -destroy` is a destroy, which this shape does not cover, so it is not recorded as an apply.
-	data := buildTerraformExecDataWithProvenance(execution.CommandName(n.subCommand, info.AdditionalArgsAndFlags), ansi.Strip(output), info.ComponentFromArg, info.Stack, exitCode, notChanges)
+	data := buildTerraformExecDataWithProvenance(terraformExecInput{
+		subCommand: execution.CommandName(n.subCommand, info.AdditionalArgsAndFlags),
+		output:     ansi.Strip(output),
+		component:  info.ComponentFromArg,
+		stack:      info.Stack,
+		exitCode:   exitCode,
+		notChanges: notChanges,
+	})
 	if data == nil {
 		return
 	}
@@ -1039,13 +1046,34 @@ func nonNilChanges(v []execNodeResult) []execNodeResult {
 // than Data being omitted (research.md Decision 29) — exit_code must remain
 // available precisely in the case it's needed most.
 func buildTerraformExecData(subCommand, output, component, stack string, exitCode int) any {
-	return buildTerraformExecDataWithProvenance(subCommand, output, component, stack, exitCode, false)
+	return buildTerraformExecDataWithProvenance(terraformExecInput{
+		subCommand: subCommand,
+		output:     output,
+		component:  component,
+		stack:      stack,
+		exitCode:   exitCode,
+	})
+}
+
+// terraformExecInput groups the inputs for building Terraform execution data.
+// The notChanges field marks an exit code 2 that is known not to be a genuine
+// detailed-plan changes result.
+type terraformExecInput struct {
+	subCommand string
+	output     string
+	component  string
+	stack      string
+	exitCode   int
+	notChanges bool
 }
 
 // buildTerraformExecDataWithProvenance is buildTerraformExecData plus whether an exit code 2
 // is known not to be a genuine detailed-plan changes result (for example a before-plan
 // prerequisite failure), so it classifies as failed instead of out_of_sync.
-func buildTerraformExecDataWithProvenance(subCommand, output, component, stack string, exitCode int, notChanges bool) any {
+func buildTerraformExecDataWithProvenance(in terraformExecInput) any {
+	subCommand, output, component, stack := in.subCommand, in.output, in.component, in.stack
+	exitCode, notChanges := in.exitCode, in.notChanges
+
 	if !terraformCoveredSubcommand(subCommand) {
 		return nil
 	}

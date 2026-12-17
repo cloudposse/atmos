@@ -1,5 +1,7 @@
 package ci
 
+//go:generate go run go.uber.org/mock/mockgen -typed -destination=mock_event_metadata_test.go -package=ci github.com/cloudposse/atmos/pkg/ci/internal/provider EventMetadataReader
+
 import (
 	"errors"
 	"testing"
@@ -10,13 +12,11 @@ import (
 )
 
 // readerProvider is a provider that also reads event metadata directly.
+// The embedded MockProvider rejects any unexpected ResolveBase call.
 type readerProvider struct {
 	*MockProvider
-	meta *EventMetadata
-	err  error
+	*MockEventMetadataReader
 }
-
-func (r *readerProvider) EventMetadata() (*EventMetadata, error) { return r.meta, r.err }
 
 func TestLookupEventMetadata_NilProvider(t *testing.T) {
 	meta, err := LookupEventMetadata(nil)
@@ -26,9 +26,12 @@ func TestLookupEventMetadata_NilProvider(t *testing.T) {
 
 func TestLookupEventMetadata_PrefersReaderWithoutResolvingBase(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	mock := NewMockProvider(ctrl) // Any ResolveBase call fails the test: no expectation is set.
+	reader := NewMockEventMetadataReader(ctrl)
+	reader.EXPECT().EventMetadata().Return(&EventMetadata{HeadSHA: "head"}, nil)
+	// Any ResolveBase call fails the test: no expectation is set on the provider mock.
+	provider := &readerProvider{MockProvider: NewMockProvider(ctrl), MockEventMetadataReader: reader}
 
-	meta, err := LookupEventMetadata(&readerProvider{MockProvider: mock, meta: &EventMetadata{HeadSHA: "head"}})
+	meta, err := LookupEventMetadata(provider)
 
 	require.NoError(t, err)
 	require.NotNil(t, meta)
@@ -39,7 +42,11 @@ func TestLookupEventMetadata_ReaderError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	want := errors.New("boom")
 
-	meta, err := LookupEventMetadata(&readerProvider{MockProvider: NewMockProvider(ctrl), err: want})
+	reader := NewMockEventMetadataReader(ctrl)
+	reader.EXPECT().EventMetadata().Return(nil, want)
+	provider := &readerProvider{MockProvider: NewMockProvider(ctrl), MockEventMetadataReader: reader}
+
+	meta, err := LookupEventMetadata(provider)
 
 	require.ErrorIs(t, err, want)
 	assert.Nil(t, meta)
