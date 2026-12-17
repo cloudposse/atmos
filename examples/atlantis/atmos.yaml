@@ -74,22 +74,26 @@ commands:
           - <<: *starlark
             script: module.load("scripts/atlantis.star").logs()
 
-      - name: test-lifecycle
+      - name: test
         internal: true
-        description: Exercise overlapping teardowns without Docker
-        steps:
-          - {type: script, source: scripts/lifecycle-test.star}
-      - name: test-seed
-        internal: true
-        description: Verify offline repository generation and private S3 backends
-        steps:
-          - {type: script, source: scripts/seed-test.star}
-      - name: test-approval
-        internal: true
-        description: Race two approvals of the reviewed SHA and verify exactly one apply
-        flags: *reviewed_revision
-        steps:
-          - {type: script, source: scripts/approval-test.star}
+        description: Run the Atlantis example checks
+        commands:
+          - name: lifecycle
+            internal: true
+            description: Exercise overlapping teardowns without Docker
+            steps:
+              - {type: script, source: scripts/lifecycle-test.star}
+          - name: seed
+            internal: true
+            description: Verify offline repository generation and private S3 backends
+            steps:
+              - {type: script, source: scripts/seed-test.star}
+          - name: approval
+            internal: true
+            description: Race two approvals of the reviewed SHA and verify exactly one apply
+            flags: *reviewed_revision
+            steps:
+              - {type: script, source: scripts/approval-test.star}
 
 integrations:
   atlantis:
