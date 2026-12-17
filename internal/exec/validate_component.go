@@ -3,7 +3,9 @@ package exec
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -152,7 +154,9 @@ func ExecuteValidateComponent(
 	configAndStacksInfo.ComponentFromArg = componentName
 	configAndStacksInfo.Stack = stack
 
-	configAndStacksInfo, err := processStacksForValidatedComponent(atmosConfig, &configAndStacksInfo)
+	configAndStacksInfo, err := processValidateComponentStacks(atmosConfig, &configAndStacksInfo, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+		return ProcessStacks(atmosConfig, info, true, true, true, nil, nil)
+	})
 	if err != nil {
 		return false, err
 	}
@@ -173,32 +177,44 @@ var validateComponentTypes = []string{
 	cfg.CloudFormationComponentType,
 }
 
-// processStacksForValidatedComponent finds the component under the first native
-// component type that defines it. When no type defines it, the first error that is
-// not "component not found" is returned, so a real failure in the type that
-// defines the component is not hidden behind a later type's lookup miss.
+// processValidateComponentStacks processes the component under each type in
+// validateComponentTypes until one defines it. "Component not found for this type"
+// (ErrInvalidComponent) moves on to the next type. So does a stack identity error
+// (ErrStarlarkStackIdentity): it can come from a manifest that only defines the component under
+// another type, so it is returned only when no type finds the component. Any other error, such
+// as a policy denial or an invalid stack manifest, is returned at once so it is not hidden
+// behind a misleading "component not found" error from a later type.
 // The caller's info is not modified; the lookup works on a copy.
-func processStacksForValidatedComponent(atmosConfig *schema.AtmosConfiguration, in *schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
-	var info schema.ConfigAndStacksInfo
-	var firstErr, lastErr error
+func processValidateComponentStacks(
+	atmosConfig *schema.AtmosConfiguration,
+	info *schema.ConfigAndStacksInfo,
+	process func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error),
+) (schema.ConfigAndStacksInfo, error) {
+	defer perf.Track(atmosConfig, "exec.processValidateComponentStacks")()
+
+	var result schema.ConfigAndStacksInfo
+	var err, identityErr error
 	for _, componentType := range validateComponentTypes {
 		// Each attempt starts from the original input, so a component name rewritten by a
 		// failed attempt (for example a path reduced to its name) never leaks into the next type.
-		attempt := *in
-		attempt.ComponentType = componentType
-		result, err := ProcessStacks(atmosConfig, attempt, true, true, true, nil, nil)
-		if err == nil {
+		current := *info
+		current.ComponentType = componentType
+		result, err = process(current)
+		switch {
+		case err == nil:
 			return result, nil
-		}
-		info, lastErr = result, err
-		if firstErr == nil && !errors.Is(err, errUtils.ErrInvalidComponent) {
-			firstErr = err
+		case errors.Is(err, errUtils.ErrStarlarkStackIdentity):
+			if identityErr == nil {
+				identityErr = err
+			}
+		case !errors.Is(err, errUtils.ErrInvalidComponent):
+			return result, err
 		}
 	}
-	if firstErr != nil {
-		return info, firstErr
+	if identityErr != nil {
+		return result, identityErr
 	}
-	return info, lastErr
+	return result, err
 }
 
 // ValidateComponent validates the component config using JsonSchema or OPA schema documents.
@@ -229,7 +245,10 @@ func ValidateComponent(
 			return false, err
 		}
 
-		for _, v := range validations {
+		// Run the validations in name order so the result, and the first reported
+		// failure, are the same on every run (map iteration order is random).
+		for _, name := range slices.Sorted(maps.Keys(validations)) {
+			v := validations[name]
 			if v.Disabled {
 				continue
 			}
