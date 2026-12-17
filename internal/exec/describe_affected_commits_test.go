@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -107,7 +108,7 @@ func TestExecute_SendsCommitsInVersion2Extension(t *testing.T) {
 
 			err := d.Execute(&DescribeAffectedCmdArgs{
 				Format:           "matrix",
-				GithubOutputFile: t.TempDir() + "/github_output",
+				GithubOutputFile: filepath.Join(t.TempDir(), "github_output"),
 				CLIConfig:        atmosConfig,
 				HeadSHAOverride:  tt.headOverride,
 			})
@@ -165,7 +166,7 @@ func TestExecute_UnknownBaseFailsButRecordsKnownHead(t *testing.T) {
 
 	err := d.Execute(&DescribeAffectedCmdArgs{
 		Format:           "matrix",
-		GithubOutputFile: t.TempDir() + "/github_output",
+		GithubOutputFile: filepath.Join(t.TempDir(), "github_output"),
 		CLIConfig:        atmosConfig,
 		HeadSHAOverride:  testPRHeadSHA,
 	})
