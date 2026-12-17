@@ -42,3 +42,40 @@ func TestPrivateInventory(t *testing.T) {
 		require.ErrorIs(t, Save(other, "demo", i), ErrInvalid)
 	}
 }
+
+func TestReopenProtectedInventory(t *testing.T) {
+	base := t.TempDir()
+	i := &Inventory{Schema: protocol.Version, Source: Source{Name: "sites", Package: "example/sites", Version: "1"}, Organization: "example", Report: protocol.Report{Endpoint: "fixture://sites", Units: []protocol.Unit{{Kind: "site", ID: "one", Name: "docs"}}, Gaps: []protocol.Gap{{Scope: "one", Code: "unknown"}}}}
+	_, err := Load(base, "demo")
+	require.Error(t, err)
+	require.NoError(t, Save(base, "demo", i))
+	got, err := Load(base, "demo")
+	require.NoError(t, err)
+	require.Equal(t, i, got)
+	path := filepath.Join(base, ".atmos", "migrations", "demo", "inventory.json")
+	for _, data := range []string{"invalid", `{"schema":1}`, `{"secret":true}`} {
+		require.NoError(t, os.WriteFile(path, []byte(data), privateFile))
+		_, err = Load(base, "demo")
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+	require.NoError(t, os.Remove(path))
+	_, err = Load(base, "demo")
+	require.Error(t, err)
+	i.Gaps[0].Scope = "../unsafe"
+	require.ErrorIs(t, i.Normalize(), ErrInvalid)
+	i.Gaps[0].Scope = "one"
+	for _, bad := range []protocol.Unit{{Status: "invalid/"}, {NoState: true, Revision: "sv"}, {Tags: []string{"bad/tag"}}} {
+		bad.Name, bad.ID, bad.Kind = "docs", "one", "site"
+		i.Units[0] = bad
+		require.ErrorIs(t, i.Normalize(), ErrInvalid)
+	}
+}
+
+func TestInvalidStorageRoot(t *testing.T) {
+	base := t.TempDir()
+	_, err := storage(base, "../bad", false)
+	require.ErrorIs(t, err, ErrInvalid)
+	require.NoError(t, os.WriteFile(filepath.Join(base, ".atmos"), nil, privateFile))
+	_, err = storage(base, "demo", true)
+	require.Error(t, err)
+}

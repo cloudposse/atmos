@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 )
 
 // A description identifies only the scope to reconcile. Provider names,
 // values and private state are intentionally outside this decoder.
-func objects(data []byte) ([]protocol.Object, error) {
+func objects(data []byte) ([]adoption.Object, error) {
 	var d struct {
 		Format    string `json:"format_version"`
 		Instances []struct {
@@ -20,10 +20,10 @@ func objects(data []byte) ([]protocol.Object, error) {
 	if json.Unmarshal(data, &d) != nil || d.Format != "1" || len(d.Instances) == 0 {
 		return nil, errScope
 	}
-	seen := map[protocol.Object]bool{}
-	var out []protocol.Object
+	seen := map[adoption.Object]bool{}
+	var out []adoption.Object
 	for _, item := range d.Instances {
-		o := protocol.Object{Component: item.Component, Address: item.Address}
+		o := adoption.Object{Component: item.Component, Address: item.Address}
 		if seen[o] || strings.TrimSpace(o.Component) == "" || strings.TrimSpace(o.Address) == "" {
 			return nil, errScope
 		}

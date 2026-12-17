@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"encoding/json"
@@ -6,13 +6,14 @@ import (
 	"os"
 	"path/filepath"
 
+	core "github.com/cloudposse/atmos/pkg/migration"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 // Session deliberately has no token, import ID, configuration body or authorization.
 // A digest records an observation. It never grants permission to execute.
 type Session struct {
-	Source                          Source
+	Source                          core.Source
 	Host, Pin, Organization         string
 	Workspaces, Stacks, Deployments []string
 	Destination                     Destination
@@ -44,8 +45,8 @@ func LoadSession(base string) (*Session, error) {
 func readSession(path string) (*Session, error) {
 	data, err := os.ReadFile(path)
 	var s Session
-	if err != nil || Decode(data, &s) != nil || !ValidID(s.Organization) || s.Pin == "" || len(s.Originals) == 0 {
-		return nil, ErrInvalid
+	if err != nil || core.Decode(data, &s) != nil || !core.ValidID(s.Organization) || s.Pin == "" || len(s.Originals) == 0 {
+		return nil, core.ErrInvalid
 	}
 	return &s, nil
 }

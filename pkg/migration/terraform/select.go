@@ -1,10 +1,11 @@
-package migration
+package terraform
 
 import (
 	"errors"
 	"slices"
 
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -24,7 +25,7 @@ type Selection struct {
 
 // Select restricts deployments to the selected Stacks. A Stack alone never
 // authorizes its children. Workspace selection is independent.
-func (i *Inventory) Select(s *Selection) ([]protocol.Selection, error) {
+func (i *Inventory) Select(s *Selection) ([]adoption.Selection, error) {
 	defer perf.Track(nil, "migration.Inventory.Select")()
 	stacks, err := i.matches("stacks", s.Stacks, nil)
 	if err != nil {
@@ -45,8 +46,8 @@ func (i *Inventory) Select(s *Selection) ([]protocol.Selection, error) {
 	return i.resolve(map[string]map[string]bool{"workspaces": workspaces, "stack-deployments": deployments})
 }
 
-func (i *Inventory) resolve(selected map[string]map[string]bool) ([]protocol.Selection, error) {
-	var out []protocol.Selection
+func (i *Inventory) resolve(selected map[string]map[string]bool) ([]adoption.Selection, error) {
+	var out []adoption.Selection
 	for idx := range i.Units {
 		u := &i.Units[idx]
 		if !selected[u.Kind][u.ID] {
@@ -56,7 +57,7 @@ func (i *Inventory) resolve(selected map[string]map[string]bool) ([]protocol.Sel
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, protocol.Selection{Kind: u.Kind, ID: u.ID, Name: u.Name, Parent: u.Parent, Revision: rev})
+		out = append(out, adoption.Selection{Kind: u.Kind, ID: u.ID, Name: u.Name, Parent: u.Parent, Revision: rev})
 	}
 	return out, nil
 }

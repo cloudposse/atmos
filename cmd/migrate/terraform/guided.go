@@ -1,16 +1,17 @@
-package migrate
+package terraform
 
 import (
 	"context"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 
-	"github.com/cloudposse/atmos/pkg/migration"
-	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	"github.com/cloudposse/atmos/cmd/migrate"
+	core "github.com/cloudposse/atmos/pkg/migration"
+	migration "github.com/cloudposse/atmos/pkg/migration/terraform"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 	"github.com/cloudposse/atmos/pkg/plugin/bootstrap"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/telemetry"
@@ -73,10 +74,14 @@ func (o *migrationFlags) run(cmd *cobra.Command, cfg *schema.AtmosConfiguration)
 		return migration.ErrSelection
 	}
 	base := bootstrap.ProjectDirectory(cfg)
-	inv, err := migration.Load(base, o.project)
+	report, err := core.Load(base, o.project)
 	if err != nil {
 		return err
 	}
+	if report.Source.Adapter != migration.Adapter {
+		return migrate.ErrUnsupportedAdapter
+	}
+	inv := (*migration.Inventory)(report)
 	if err = o.settings(cmd, inv, base); err != nil {
 		return err
 	}
@@ -158,36 +163,15 @@ func (o *migrationFlags) fetch(cmd *cobra.Command, cfg *schema.AtmosConfiguratio
 		if o.stdin {
 			input = cmd.InOrStdin()
 		}
-		token, err := source.ReadGrant(input)
+		token, err := source.ReadGrant(input, migration.Login)
 		if err != nil {
 			return nil, err
 		}
-		return func(ctx context.Context, q *protocol.Request) (*protocol.Evidence, error) {
-			return source.Evidence(ctx, cfg, token, q)
+		return func(ctx context.Context, q *adoption.Request) (*adoption.Evidence, error) {
+			return migration.Evidence(ctx, cfg, source, token, q)
 		}, nil
 	}
-	return nil, errUnknownSource
-}
-
-func askMigration(cmd *cobra.Command, field huh.Field) error {
-	accessible, _ := cmd.Flags().GetBool("accessible")
-	return huh.NewForm(huh.NewGroup(field)).WithAccessible(accessible).WithInput(cmd.InOrStdin()).WithOutput(cmd.ErrOrStderr()).RunWithContext(cmd.Context())
-}
-
-func migrationOptions(i *migration.Inventory, kind string, parents []string) []huh.Option[string] {
-	var options []huh.Option[string]
-	for idx := range i.Units {
-		u := &i.Units[idx]
-		if u.Kind != kind || len(parents) != 0 && !slices.Contains(parents, u.Parent) {
-			continue
-		}
-		value := u.ID
-		if kind == "organizations" {
-			value = u.Name
-		}
-		options = append(options, huh.NewOption(u.Name+" ("+u.ID+") "+u.Parent, value))
-	}
-	return options
+	return nil, migrate.ErrUnknownSource
 }
 
 func (o *migrationFlags) choose(cmd *cobra.Command, i *migration.Inventory) error {
@@ -207,12 +191,12 @@ func (o *migrationFlags) choose(cmd *cobra.Command, i *migration.Inventory) erro
 				continue
 			}
 		}
-		opts := migrationOptions(i, field.kind, parents)
+		opts := migrate.Options((*core.Inventory)(i), field.kind, parents)
 		if len(opts) == 0 {
 			continue
 		}
 		form := huh.NewMultiSelect[string]().Title("Select " + field.kind).Filterable(true).Options(opts...).Value(&field.filter.IDs)
-		if err := askMigration(cmd, form); err != nil {
+		if err := migrate.Ask(cmd, form); err != nil {
 			return err
 		}
 	}
@@ -229,7 +213,7 @@ func (o *migrationFlags) settings(cmd *cobra.Command, i *migration.Inventory, ba
 	}
 	if o.interactive {
 		if o.stdin {
-			return errMigrationScope
+			return migrate.ErrMigrationScope
 		}
 		if err = o.choose(cmd, i); err != nil {
 			return err
@@ -243,7 +227,7 @@ func (o *migrationFlags) backend(cmd *cobra.Command, existing *migration.Destina
 		o.dest.Backend = existing.Backend
 	}
 	if o.dest.Backend == "" && o.interactive {
-		if err := askMigration(cmd, huh.NewSelect[string]().Title("State destination").Options(huh.NewOptions("local", "s3", azureDestination)...).Value(&o.dest.Backend)); err != nil {
+		if err := migrate.Ask(cmd, huh.NewSelect[string]().Title("State destination").Options(huh.NewOptions("local", "s3", azureDestination)...).Value(&o.dest.Backend)); err != nil {
 			return err
 		}
 	}
@@ -272,7 +256,7 @@ func (o *migrationFlags) fill(cmd *cobra.Command, e *migration.Destination) erro
 		}
 		*field.dest = field.value
 		if *field.dest == "" && o.interactive {
-			if err := askMigration(cmd, huh.NewInput().Title(field.title).Value(field.dest)); err != nil {
+			if err := migrate.Ask(cmd, huh.NewInput().Title(field.title).Value(field.dest)); err != nil {
 				return err
 			}
 		}

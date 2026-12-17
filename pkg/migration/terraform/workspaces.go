@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"cmp"
@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -154,12 +155,12 @@ func (p *Plan) reserve(t *Target, owners map[string]bool) error {
 	return nil
 }
 
-func (p *Plan) assess(ctx context.Context, u *protocol.Selection, fetch Fetch) error {
+func (p *Plan) assess(ctx context.Context, u *adoption.Selection, fetch Fetch) error {
 	if u.Kind == workspaceUnit && u.Revision == "" {
 		p.NoState = append(p.NoState, u.ID)
 		return nil
 	}
-	ev, err := fetch(ctx, &protocol.Request{Organization: p.Organization, Selection: *u, History: p.Destination.History && u.Kind == workspaceUnit})
+	ev, err := fetch(ctx, &adoption.Request{Organization: p.Organization, Selection: *u, History: p.Destination.History && u.Kind == workspaceUnit})
 	if err != nil {
 		return err
 	}
@@ -175,7 +176,7 @@ func (p *Plan) assess(ctx context.Context, u *protocol.Selection, fetch Fetch) e
 	return p.archives(ctx, u, ev, fetch)
 }
 
-func (p *Plan) archives(ctx context.Context, u *protocol.Selection, ev *protocol.Evidence, fetch Fetch) error {
+func (p *Plan) archives(ctx context.Context, u *adoption.Selection, ev *adoption.Evidence, fetch Fetch) error {
 	active := p.Targets[len(p.Targets)-1]
 	active.State = ev.State
 	active.Identity = ev.Identity
@@ -183,12 +184,12 @@ func (p *Plan) archives(ctx context.Context, u *protocol.Selection, ev *protocol
 	if ev.State == nil || ev.State.ID != u.Revision {
 		return ErrChanged
 	}
-	slices.SortFunc(ev.History, func(a, b protocol.StateVersion) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(ev.History, func(a, b adoption.StateVersion) int { return cmp.Compare(a.ID, b.ID) })
 	for _, old := range ev.History {
 		if !p.Destination.History || !safeSegment.MatchString(old.ID) || old.ID == u.Revision {
 			return ErrChanged
 		}
-		got, err := fetch(ctx, &protocol.Request{Organization: p.Organization, Selection: *u, Archive: old.ID})
+		got, err := fetch(ctx, &adoption.Request{Organization: p.Organization, Selection: *u, Archive: old.ID})
 		if errors.Is(sourceProblem(got), ErrLimited) {
 			return ErrLimited
 		}
@@ -230,15 +231,15 @@ func (i *Inventory) MetadataPreview(s *Selection, d *Destination) (*Plan, error)
 			p.NoState = append(p.NoState, u.ID)
 			continue
 		}
-		if err = p.addGroups(map[string][]protocol.Object{"": nil}, u, ""); err != nil {
+		if err = p.addGroups(map[string][]adoption.Object{"": nil}, u, ""); err != nil {
 			return nil, err
 		}
 	}
 	return p, p.render()
 }
 
-func (t *Target) request(org string, include bool) *protocol.Request {
-	req := &protocol.Request{Organization: org, Selection: t.Selection, IncludeSnapshot: include}
+func (t *Target) request(org string, include bool) *adoption.Request {
+	req := &adoption.Request{Organization: org, Selection: t.Selection, IncludeSnapshot: include}
 	if t.Method == archiveMethod {
 		req.Archive = t.State.ID
 	}
@@ -250,11 +251,11 @@ func (t *Target) metadata() []byte {
 	return data
 }
 
-func validArchive(u *protocol.Selection, got *protocol.Evidence, old *protocol.StateVersion) bool {
+func validArchive(u *adoption.Selection, got *adoption.Evidence, old *adoption.StateVersion) bool {
 	return validEvidence(u, got) && got.State != nil && *got.State == *old
 }
 
-func sourceProblem(ev *protocol.Evidence) error {
+func sourceProblem(ev *adoption.Evidence) error {
 	if ev == nil {
 		return ErrChanged
 	}

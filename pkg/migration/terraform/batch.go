@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"context"
@@ -7,17 +7,17 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 )
 
 const maxParallel = 4
 
 // A retry can narrow an existing selection but never extend it.
-func (s *Selection) narrow(items []protocol.Selection) ([]protocol.Selection, []Mapping, error) {
+func (s *Selection) narrow(items []adoption.Selection) ([]adoption.Selection, []Mapping, error) {
 	if len(s.Retry) == 0 {
 		return items, s.Inputs, nil
 	}
-	var selected []protocol.Selection
+	var selected []adoption.Selection
 	for _, u := range items {
 		if slices.Contains(s.Retry, u.ID) {
 			selected = append(selected, u)
@@ -37,7 +37,7 @@ func (s *Selection) narrow(items []protocol.Selection) ([]protocol.Selection, []
 
 // Limit concurrent source reads. Preserve inventory order independently of
 // completion order and reject the entire write set on a partial assessment.
-func (p *Plan) batch(ctx context.Context, items []protocol.Selection, parallel int, fetch Fetch) error {
+func (p *Plan) batch(ctx context.Context, items []adoption.Selection, parallel int, fetch Fetch) error {
 	if parallel < 0 || parallel > maxParallel {
 		return ErrSelection
 	}

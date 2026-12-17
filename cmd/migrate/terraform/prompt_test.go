@@ -1,17 +1,20 @@
-package migrate
+package terraform
 
 import (
 	"bytes"
 	"strings"
 	"testing"
 
+	"github.com/cloudposse/atmos/cmd/migrate"
+	core "github.com/cloudposse/atmos/pkg/migration"
+
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
-	"github.com/cloudposse/atmos/pkg/migration"
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	migration "github.com/cloudposse/atmos/pkg/migration/terraform"
 )
 
 func TestMigrationAccessibleMissingSettings(t *testing.T) {
@@ -46,7 +49,7 @@ func TestMigrationNativeSelectAllWithinParent(t *testing.T) {
 		{Kind: "stack-deployments", ID: "c", Parent: "selected"},
 		{Kind: "workspaces", ID: "d", Parent: "selected"},
 	}}}
-	options := migrationOptions(inv, "stack-deployments", []string{"selected"})
+	options := migrate.Options((*core.Inventory)(inv), "stack-deployments", []string{"selected"})
 	var ids []string
 	field := huh.NewMultiSelect[string]().Filterable(true).Options(options...).Value(&ids)
 	huh.NewForm(huh.NewGroup(field))

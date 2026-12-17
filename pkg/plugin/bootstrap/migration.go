@@ -210,10 +210,11 @@ func migrationExports(alias string, entry *config.Selection, registry *extension
 		if b.Capability != protocol.Capability {
 			continue
 		}
+		adapter, _ := b.Metadata["adapter"].(string)
 		host, _ := b.Metadata["credential_host"].(string)
 		sources = append(sources, MigrationSource{
 			credentialHost: host,
-			Source:         migration.Source{Name: b.Name, Package: def.Metadata.Name, Version: def.Metadata.Version},
+			Source:         migration.Source{Adapter: adapter, Name: b.Name, Package: def.Metadata.Name, Version: def.Metadata.Version},
 			alias:          alias, selection: *entry, description: desc, executable: selectedExecutable(entry, def),
 		})
 	}
@@ -224,6 +225,13 @@ func migrationExports(alias string, entry *config.Selection, registry *extension
 // additional credentials, paths or commands through this capability.
 func validateMigration(binding extension.Binding) error {
 	expected := 1
+	if value, exists := binding.Metadata["adapter"]; exists {
+		name, ok := value.(string)
+		if !ok || !migration.ValidID(name) {
+			return errUtils.ErrPluginInvalidConfig
+		}
+		expected++
+	}
 	if v, ok := binding.Metadata["credential_host"]; ok {
 		host, ok := v.(string)
 		if !ok || !migration.ValidID(host) || strings.ContainsAny(host, ":_") {
@@ -237,7 +245,7 @@ func validateMigration(binding extension.Binding) error {
 	return extension.ValidateCommand(binding)
 }
 
-func (s *MigrationSource) invoke(ctx context.Context, atmos *schema.AtmosConfiguration, org, token string, request *protocol.Request) ([]byte, error) {
+func (s *MigrationSource) invoke(ctx context.Context, atmos *schema.AtmosConfiguration, org, token string, request any) ([]byte, error) {
 	if !s.trusted() {
 		return nil, ErrMigrationTrust
 	}
@@ -275,16 +283,18 @@ func (s *MigrationSource) invoke(ctx context.Context, atmos *schema.AtmosConfigu
 	return out.Bytes(), nil
 }
 
-// Evidence retrieves one reviewed revision through a pinned read-only source.
-func (s *MigrationSource) Evidence(ctx context.Context, atmos *schema.AtmosConfiguration, token string, request *protocol.Request) (*protocol.Evidence, error) {
+// EvidenceRequest binds an adapter-specific payload to its discovery scope.
+type EvidenceRequest struct {
+	Adapter, Organization string
+	Selection             any
+}
+
+// Evidence transports an adapter request over the pinned source channel.
+// Only the matching host adapter interprets the request and returned evidence.
+func (s *MigrationSource) Evidence(ctx context.Context, atmos *schema.AtmosConfiguration, token string, request EvidenceRequest) ([]byte, error) {
 	defer perf.Track(atmos, "bootstrap.MigrationSource.Evidence")()
-	raw, err := s.invoke(ctx, atmos, request.Organization, token, request)
-	if err != nil {
-		return nil, err
-	}
-	var result protocol.Evidence
-	if migration.Decode(raw, &result) != nil || result.Revision != request.Selection.Revision {
+	if request.Adapter == "" || request.Adapter != s.Adapter || request.Selection == nil || !migration.ValidID(request.Organization) {
 		return nil, ErrDiscovery
 	}
-	return &result, nil
+	return s.invoke(ctx, atmos, request.Organization, token, request.Selection)
 }

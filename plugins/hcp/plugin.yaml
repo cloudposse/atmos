@@ -33,5 +33,6 @@ spec:
     migration:
       discovery:
         hcp:
+          adapter: terraform
           credential_host: app.terraform.io
           description: Inventory visible HCP Terraform workspaces and Stack deployments

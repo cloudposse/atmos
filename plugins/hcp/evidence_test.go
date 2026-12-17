@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 )
 
 func TestRevisionRechecked(t *testing.T) {
@@ -26,7 +26,7 @@ func TestRevisionRechecked(t *testing.T) {
 		fixture(w, r)
 	}))
 	defer server.Close()
-	q := protocol.Request{Organization: "acme", Selection: protocol.Selection{Kind: "stack-deployments", ID: "std-api", Parent: "st-dev", Name: "api", Revision: "sts-1"}}
+	q := adoption.Request{Organization: "acme", Selection: adoption.Selection{Kind: "stack-deployments", ID: "std-api", Parent: "st-dev", Name: "api", Revision: "sts-1"}}
 	raw, err := json.Marshal(q)
 	if err != nil {
 		t.Fatal(err)

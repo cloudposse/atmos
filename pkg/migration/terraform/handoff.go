@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"bytes"
@@ -9,7 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	core "github.com/cloudposse/atmos/pkg/migration"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -94,7 +95,7 @@ func (p *Plan) ownership(r *Run, t *Target, acquire bool) (ownership, error) {
 		data, _ := json.Marshal(record)
 		return record, createFile(r.Base, name, data)
 	}
-	if err != nil || Decode(b, &record) != nil || !ValidID(record.Reason) {
+	if err != nil || core.Decode(b, &record) != nil || !core.ValidID(record.Reason) {
 		return record, ErrExclusive
 	}
 	return record, nil
@@ -108,7 +109,7 @@ func (p *Plan) exclusive(ctx context.Context, r *Run, t *Target, acquire bool) e
 	if err != nil {
 		return err
 	}
-	q := &protocol.Request{Organization: p.Organization, Selection: t.Selection, Reason: record.Reason, Owner: record.Owner, Action: "check"}
+	q := &adoption.Request{Organization: p.Organization, Selection: t.Selection, Reason: record.Reason, Owner: record.Owner, Action: "check"}
 	if record.Owner == "" {
 		if !acquire {
 			return ErrExclusive
@@ -171,8 +172,8 @@ func (t *Target) checkMetadata(ctx context.Context, r *Run, create bool) error {
 	return nil
 }
 
-func validOwner(ev *protocol.Evidence, t *Target) bool {
-	return ev != nil && ev.Problem == "" && ValidID(ev.Owner) && ev.Revision == t.Selection.Revision
+func validOwner(ev *adoption.Evidence, t *Target) bool {
+	return ev != nil && ev.Problem == "" && core.ValidID(ev.Owner) && ev.Revision == t.Selection.Revision
 }
 
 func metadataOptional(b []byte, create bool, r *Run) bool {

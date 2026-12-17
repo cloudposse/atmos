@@ -10,18 +10,18 @@ import (
 	"os"
 	"testing"
 
-	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 )
 
-func workspaceRequest() protocol.Request {
-	return protocol.Request{Organization: "acme", Selection: protocol.Selection{Kind: workspaceKind, Parent: "acme", ID: "ws-z", Name: "z", Revision: "sv-1"}}
+func workspaceRequest() adoption.Request {
+	return adoption.Request{Organization: "acme", Selection: adoption.Selection{Kind: workspaceKind, Parent: "acme", ID: "ws-z", Name: "z", Revision: "sv-1"}}
 }
 
 func TestWorkspaceHistoryAndOwnership(t *testing.T) {
 	t.Chdir(t.TempDir())
 	server := httptest.NewServer(http.HandlerFunc(fixture))
 	defer server.Close()
-	read := func(q protocol.Request) *protocol.Evidence {
+	read := func(q adoption.Request) *adoption.Evidence {
 		t.Helper()
 		raw, err := json.Marshal(q)
 		if err != nil {
@@ -31,7 +31,7 @@ func TestWorkspaceHistoryAndOwnership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return value.(*protocol.Evidence)
+		return value.(*adoption.Evidence)
 	}
 	write := func(name string, b []byte) {
 		t.Helper()
@@ -117,7 +117,7 @@ func TestInvalidWorkspaceResponses(t *testing.T) {
 	if _, err := r.acquire(t.Context(), "workspaces/ws-z", &q); err == nil {
 		t.Fatal("accepted unavailable lock")
 	}
-	if _, err := r.exclusive(t.Context(), &protocol.Request{}); err == nil {
+	if _, err := r.exclusive(t.Context(), &adoption.Request{}); err == nil {
 		t.Fatal("unscoped lock")
 	}
 }
@@ -143,11 +143,11 @@ func TestVersionEvidenceChanges(t *testing.T) {
 	}
 	after := row
 	after.Attributes.MD5 = "changed"
-	if !errors.Is(row.validateDownload(&after, &meta, nil, &protocol.Evidence{}, false), errPayload) {
+	if !errors.Is(row.validateDownload(&after, &meta, nil, &adoption.Evidence{}, false), errPayload) {
 		t.Fatal("accepted changed checksum")
 	}
 	after.Attributes.Lineage = "../invalid"
-	if !errors.Is(row.validateDownload(&after, &meta, nil, &protocol.Evidence{}, false), errScope) {
+	if !errors.Is(row.validateDownload(&after, &meta, nil, &adoption.Evidence{}, false), errScope) {
 		t.Fatal("accepted malformed metadata")
 	}
 	after.Attributes.Intermediate = true
@@ -215,10 +215,10 @@ func TestFailedSourceReads(t *testing.T) {
 	if _, err := r.download(t.Context(), r.endpoint, false); err == nil {
 		t.Fatal("accepted invalid URL")
 	}
-	if _, err := r.acquire(t.Context(), "workspaces/ws-z", &protocol.Request{}); err == nil {
+	if _, err := r.acquire(t.Context(), "workspaces/ws-z", &adoption.Request{}); err == nil {
 		t.Fatal("accepted invalid lock URL")
 	}
-	if _, err := r.fetch(t.Context(), &protocol.Request{}); err == nil {
+	if _, err := r.fetch(t.Context(), &adoption.Request{}); err == nil {
 		t.Fatal("accepted unknown kind")
 	}
 }

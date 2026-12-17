@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"encoding/json"
@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	core "github.com/cloudposse/atmos/pkg/migration"
+
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,7 +22,7 @@ func TestReviewedOriginal(t *testing.T) {
 	for _, file := range []string{"a.tfstate", "terraform.tfvars", ".env", "credentials.tfrc.json"} {
 		require.NoError(t, os.WriteFile(filepath.Join(src, file), []byte("sensitive"), 0o600))
 	}
-	p := Plan{Files: map[string]string{}, Targets: []Target{{Directory: "payments", Selection: protocol.Selection{ID: "ws"}}}}
+	p := Plan{Files: map[string]string{}, Targets: []Target{{Directory: "payments", Selection: adoption.Selection{ID: "ws"}}}}
 	inputs := []Original{{Unit: "ws", Path: src, Directory: "payments"}}
 	require.NoError(t, p.BindOriginals(base, inputs))
 	require.NoDirExists(t, filepath.Join(base, "components"))
@@ -46,7 +48,7 @@ func TestReviewedOriginal(t *testing.T) {
 
 func TestGuidedSessionBoundaries(t *testing.T) {
 	base := t.TempDir()
-	s := Session{Source: Source{Name: "source"}, Organization: "demo", Pin: "pin", Originals: []Original{{Unit: "ws", Directory: "demo"}}}
+	s := Session{Source: core.Source{Name: "source"}, Organization: "demo", Pin: "pin", Originals: []Original{{Unit: "ws", Directory: "demo"}}}
 	require.NoError(t, s.Save(base))
 	loaded, err := LoadSession(base)
 	require.NoError(t, err)

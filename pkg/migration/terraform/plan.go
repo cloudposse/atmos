@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"cmp"
@@ -16,7 +16,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	core "github.com/cloudposse/atmos/pkg/migration"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -56,7 +57,7 @@ type Destination struct {
 	ResourceGroup   string `json:"resource_group,omitempty"`
 }
 
-type Fetch func(context.Context, *protocol.Request) (*protocol.Evidence, error)
+type Fetch func(context.Context, *adoption.Request) (*adoption.Evidence, error)
 
 type Plan struct {
 	staged       map[string]*stagedRoot
@@ -65,7 +66,7 @@ type Plan struct {
 	MetadataOnly bool              `json:"metadata_only,omitempty"`
 	Schema       int               `json:"schema"`
 	Project      string            `json:"project"`
-	Source       Source            `json:"source"`
+	Source       core.Source       `json:"source"`
 	Organization string            `json:"organization"`
 	Endpoint     string            `json:"endpoint"`
 	Destination  Destination       `json:"destination"`
@@ -80,8 +81,8 @@ type Target struct {
 	Identity            string                 `json:"identity,omitempty"`
 	Workspace           string                 `json:"terraform_workspace"`
 	BackendKey          string                 `json:"backend_key"`
-	State               *protocol.StateVersion `json:"state,omitempty"`
-	Selection           protocol.Selection     `json:"selection"`
+	State               *adoption.StateVersion `json:"state,omitempty"`
+	Selection           adoption.Selection     `json:"selection"`
 	Component           string                 `json:"component,omitempty"`
 	Name                string                 `json:"name"`
 	Key                 string                 `json:"key"`
@@ -105,7 +106,7 @@ func (d *Destination) valid() bool {
 	case localBackend:
 		return true
 	case s3Backend:
-		return ValidID(d.Bucket) && ValidID(d.Region)
+		return core.ValidID(d.Bucket) && core.ValidID(d.Region)
 	case azureBackend:
 		return validAzure(d)
 	default:
@@ -117,7 +118,7 @@ func (d *Destination) valid() bool {
 // plugin output is interpreted as an executable, path or configuration fragment.
 func (i *Inventory) Preview(ctx context.Context, project string, filter *Selection, d *Destination, fetch Fetch) (*Plan, error) {
 	defer perf.Track(nil, "migration.Inventory.Preview")()
-	if !ValidProject(project) || !d.valid() {
+	if !core.ValidProject(project) || !d.valid() {
 		return nil, ErrTarget
 	}
 	selected, err := i.Select(filter)
@@ -146,11 +147,11 @@ func (i *Inventory) Preview(ctx context.Context, project string, filter *Selecti
 	return p, nil
 }
 
-func (p *Plan) expand(s *protocol.Selection, ev *protocol.Evidence) error {
+func (p *Plan) expand(s *adoption.Selection, ev *adoption.Evidence) error {
 	if !validEvidence(s, ev) {
 		return ErrChanged
 	}
-	groups := map[string][]protocol.Object{}
+	groups := map[string][]adoption.Object{}
 	if s.Kind == "workspaces" && len(ev.Objects) == 0 {
 		groups[""] = nil
 	} else if s.Kind != "stack-deployments" || len(ev.Objects) == 0 {
@@ -165,10 +166,10 @@ func (p *Plan) expand(s *protocol.Selection, ev *protocol.Evidence) error {
 	return p.addGroups(groups, s, ev.Digest)
 }
 
-func (p *Plan) addGroups(groups map[string][]protocol.Object, s *protocol.Selection, fingerprint string) error {
+func (p *Plan) addGroups(groups map[string][]adoption.Object, s *adoption.Selection, fingerprint string) error {
 	for _, component := range slices.Sorted(maps.Keys(groups)) {
 		objects := groups[component]
-		slices.SortFunc(objects, func(a, b protocol.Object) int { return cmp.Compare(a.Address, b.Address) })
+		slices.SortFunc(objects, func(a, b adoption.Object) int { return cmp.Compare(a.Address, b.Address) })
 		identity := strings.Join([]string{p.Source.Package, p.Endpoint, p.Organization, s.Kind, s.ID, component}, "/")
 		name := "adopt-" + digest([]byte(identity))[:nameLength]
 		key := "atmos/" + name + "/terraform.tfstate"
@@ -269,10 +270,10 @@ func (p *Plan) BindProject(base string) error {
 }
 
 func validAzure(d *Destination) bool {
-	return ValidID(d.Account) && ValidID(d.Container) && ValidID(d.Subscription) && ValidID(d.ResourceGroup)
+	return core.ValidID(d.Account) && core.ValidID(d.Container) && core.ValidID(d.Subscription) && core.ValidID(d.ResourceGroup)
 }
 
-func validEvidence(s *protocol.Selection, ev *protocol.Evidence) bool {
+func validEvidence(s *adoption.Selection, ev *adoption.Evidence) bool {
 	if ev == nil || ev.Revision != s.Revision || len(ev.Digest) != sha256.Size*2 || len(ev.Snapshot) != 0 {
 		return false
 	}

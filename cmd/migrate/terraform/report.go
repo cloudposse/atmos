@@ -1,4 +1,4 @@
-package migrate
+package terraform
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/cloudposse/atmos/pkg/migration"
+	migration "github.com/cloudposse/atmos/pkg/migration/terraform"
 )
 
 // Reconstruct an allowlisted review command, never the process arguments,

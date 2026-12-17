@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"cmp"
@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 
+	core "github.com/cloudposse/atmos/pkg/migration"
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
@@ -48,7 +49,7 @@ func ReadInputs(path string) ([]Mapping, error) {
 	}
 	b, err := os.ReadFile(path)
 	var inputs []Mapping
-	if err != nil || Decode(b, &inputs) != nil || len(inputs) == 0 {
+	if err != nil || core.Decode(b, &inputs) != nil || len(inputs) == 0 {
 		return nil, ErrInputs
 	}
 	return inputs, nil
@@ -59,7 +60,7 @@ func (p *Plan) bindInputs(inputs []Mapping) error {
 	for i := range inputs {
 		m := &inputs[i]
 		dir := strings.ToLower(m.Directory)
-		if !ValidProject(m.Directory) || used[dir] {
+		if !core.ValidProject(m.Directory) || used[dir] {
 			return ErrInputs
 		}
 		target, err := p.findTarget(m)

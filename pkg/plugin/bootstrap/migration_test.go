@@ -15,6 +15,9 @@ import (
 func TestMigrationManifest(t *testing.T) {
 	binding := extension.Binding{Name: "sites", Metadata: map[string]any{"description": "Inventory static sites"}}
 	require.NoError(t, validateMigration(binding))
+	binding.Metadata["adapter"] = "../unexpected"
+	require.ErrorIs(t, validateMigration(binding), errUtils.ErrPluginInvalidConfig)
+	delete(binding.Metadata, "adapter")
 	binding.Metadata["credentials"] = []string{"admin"}
 	require.ErrorIs(t, validateMigration(binding), errUtils.ErrPluginInvalidConfig)
 	registry, err := Descriptors()
@@ -37,4 +40,7 @@ func TestMigrationSourceCollision(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
 	require.Equal(t, "hcp", sources[0].Name)
+	require.Equal(t, "terraform", sources[0].Adapter)
+	_, err = sources[0].Evidence(t.Context(), cfg, "", EvidenceRequest{Adapter: "other", Organization: "org", Selection: struct{}{}})
+	require.ErrorIs(t, err, ErrDiscovery)
 }

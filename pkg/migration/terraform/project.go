@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"errors"
@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	core "github.com/cloudposse/atmos/pkg/migration"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -114,7 +115,7 @@ func inferBackend(raw []byte, d *Destination) error {
 		settings := unit.Config[unit.Kind]
 		next := Destination{Backend: unit.Kind}
 		for k, p := range map[string]*string{"bucket": &next.Bucket, "region": &next.Region, "container_name": &next.Container, "storage_account_name": &next.Account, "resource_group_name": &next.ResourceGroup, "subscription_id": &next.Subscription} {
-			if v, ok := settings[k].(string); ok && ValidID(v) {
+			if v, ok := settings[k].(string); ok && core.ValidID(v) {
 				*p = v
 			}
 		}

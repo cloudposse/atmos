@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"bytes"
@@ -15,6 +15,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/provisioner/backend/statestore"
 )
@@ -275,7 +276,7 @@ func (p *Plan) candidate(ctx context.Context, r *Run, t *Target) ([]byte, error)
 	return candidate, r.check(ctx, p, t, candidate)
 }
 
-func (p *Plan) refresh(ctx context.Context, r *Run, t *Target, include bool) (*protocol.Evidence, error) {
+func (p *Plan) refresh(ctx context.Context, r *Run, t *Target, include bool) (*adoption.Evidence, error) {
 	ev, err := r.Fetch(ctx, t.request(p.Organization, include))
 	if err != nil || ev == nil || ev.Digest != t.Fingerprint || ev.Revision != t.Selection.Revision || ev.Identity != t.Identity || !reflect.DeepEqual(ev.State, t.State) {
 		return nil, ErrChanged

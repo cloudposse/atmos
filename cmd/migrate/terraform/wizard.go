@@ -1,27 +1,20 @@
-package migrate
+package terraform
 
 import (
-	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
-	"github.com/cloudposse/atmos/pkg/migration"
+	"github.com/cloudposse/atmos/cmd/migrate"
+	core "github.com/cloudposse/atmos/pkg/migration"
+	migration "github.com/cloudposse/atmos/pkg/migration/terraform"
 	"github.com/cloudposse/atmos/pkg/plugin/bootstrap"
 	"github.com/cloudposse/atmos/pkg/schema"
-	"github.com/cloudposse/atmos/pkg/telemetry"
-)
-
-var (
-	errTerminal = errors.New("guided migration requires an interactive terminal. Use migrate discover and migrate plan for automation")
-	errPaused   = errors.New("migration stopped without further approval. Run atmos migrate to review again")
 )
 
 const guidedProject = "guided"
@@ -34,19 +27,19 @@ type wizard struct {
 	options migrationFlags
 }
 
-func guidedMigration(parent *cobra.Command, cfg *schema.AtmosConfiguration) {
-	parent.Short = "Guide an assessment, rehearse a migration and verify the reviewed copy"
-	parent.Args = cobra.NoArgs
-	parent.Flags().Bool("accessible", false, "Use plain text prompts")
-	parent.Flags().Bool("no-input", false, "Disable the interactive migration")
-	parent.RunE = func(cmd *cobra.Command, _ []string) error {
-		noInput, _ := cmd.Flags().GetBool("no-input")
-		if noInput || telemetry.IsCI() || !term.IsTerminal(int(os.Stdin.Fd())) {
-			return errTerminal
-		}
-		w := wizard{cmd: cmd, cfg: cfg, base: bootstrap.ProjectDirectory(cfg), options: migrationFlags{interactive: true, project: guidedProject}}
-		return w.start()
+// Adapter registers the Terraform and OpenTofu workflow.
+func Adapter() migrate.Adapter {
+	return migrate.Adapter{Name: migration.Adapter, Login: migration.Login, Resume: resume, Guide: guide, Commands: func(cfg *schema.AtmosConfiguration) []*cobra.Command {
+		return []*cobra.Command{migrationStep(cfg, "plan"), migrationStep(cfg, "rehearse"), migrationStep(cfg, "adopt"), migrationStep(cfg, "verify")}
+	}}
+}
+
+func resume(base string) (*migrate.Checkpoint, error) {
+	previous, err := migration.LoadSession(base)
+	if previous == nil || err != nil {
+		return nil, err
 	}
+	return &migrate.Checkpoint{Source: previous.Source, Pin: previous.Pin, Host: previous.Host, Organization: previous.Organization, Phase: previous.Phase}, nil
 }
 
 func (w *wizard) note(format string, args ...any) {
@@ -54,42 +47,39 @@ func (w *wizard) note(format string, args ...any) {
 }
 
 func (w *wizard) input(title string, value *string) error {
-	if err := askMigration(w.cmd, huh.NewInput().Title(title).Value(value)); err != nil {
+	if err := migrate.Ask(w.cmd, huh.NewInput().Title(title).Value(value)); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*value) == "" {
-		return errPaused
+		return migrate.ErrPaused
 	}
 	return nil
 }
 
 func (w *wizard) confirm(title string) error {
 	var yes bool
-	if err := askMigration(w.cmd, huh.NewConfirm().Title(title).Affirmative("Continue").Negative("Stop").Value(&yes)); err != nil {
+	if err := migrate.Ask(w.cmd, huh.NewConfirm().Title(title).Affirmative("Continue").Negative("Stop").Value(&yes)); err != nil {
 		return err
 	}
 	if !yes {
-		return errPaused
+		return migrate.ErrPaused
 	}
 	return nil
 }
 
-func (w *wizard) start() error {
+func guide(cmd *cobra.Command, cfg *schema.AtmosConfiguration, source *bootstrap.MigrationSource) error {
+	w := wizard{cmd: cmd, cfg: cfg, base: bootstrap.ProjectDirectory(cfg), options: migrationFlags{interactive: true, project: guidedProject}}
 	previous, err := migration.LoadSession(w.base)
 	if err != nil {
 		return err
 	}
-	w.session = previous
 	if previous != nil {
-		w.note("Saved %s assessment for %q on %q. Checkpoint %s. No saved approval.", previous.Source.Name, previous.Organization, previous.Host, previous.Phase)
-		if err = w.confirm("Resume these choices and recheck the source?"); err != nil {
-			return err
+		pin, _ := source.MigrationTrust()
+		if pin != previous.Pin || source.Host() != previous.Host || source.Source != previous.Source {
+			return bootstrap.ErrMigrationTrust
 		}
 	}
-	source, err := w.source()
-	if err != nil {
-		return err
-	}
+	w.session = previous
 	inv, err := w.discover(source)
 	if err != nil {
 		return err
@@ -121,78 +111,12 @@ func (w *wizard) assess(inv *migration.Inventory, fresh bool) error {
 	return w.review(plan, fetch)
 }
 
-func (w *wizard) source() (*bootstrap.MigrationSource, error) {
-	items, err := bootstrap.MigrationSources(w.cmd.Context(), w.cfg)
-	if err != nil {
-		return nil, err
-	}
-	return w.pickSource(items)
-}
-
-func (w *wizard) pickSource(items []bootstrap.MigrationSource) (*bootstrap.MigrationSource, error) {
-	var options []huh.Option[int]
-	for j := range items {
-		pin, _ := items[j].MigrationTrust()
-		if pin == "" {
-			continue
-		}
-		if w.session != nil {
-			if w.pinned(&items[j]) {
-				return &items[j], nil
-			}
-			continue
-		}
-		options = append(options, huh.NewOption(items[j].Name+" on "+items[j].Host(), j))
-	}
-	if w.session != nil {
-		return nil, bootstrap.ErrMigrationTrust
-	}
-	if len(options) == 0 {
-		return w.setup()
-	}
-	index := options[0].Value
-	if len(options) > 1 {
-		if err := askMigration(w.cmd, huh.NewSelect[int]().Title("Trusted migration source").Options(options...).Value(&index)); err != nil {
-			return nil, err
-		}
-	}
-	return &items[index], nil
-}
-
-func (w *wizard) setup() (*bootstrap.MigrationSource, error) {
-	w.note("No pinned source. Obtain a reviewed native plugin package and its executable SHA-256 from a trusted build. No download or automatic trust.")
-	var path, hash, host string
-	if err := w.input("Absolute plugin directory containing plugin.yaml", &path); err != nil {
-		return nil, err
-	}
-	source, err := bootstrap.InspectMigrationPackage(w.cmd.Context(), w.cfg, path)
-	if err != nil {
-		return nil, err
-	}
-	_, host = source.MigrationTrust()
-	w.note("Package %q version %q, source %q", source.Package, source.Version, source.Name)
-	if err = w.input("Credential host", &host); err != nil {
-		return nil, err
-	}
-	if err = w.input("Independently verified executable SHA-256", &hash); err != nil {
-		return nil, err
-	}
-	w.note("Trust %q at %q with login for %q only. SHA-256 %q", source.Name, path, host, hash)
-	if err = w.confirm("Create your private plugin policy and grant this login?"); err != nil {
-		return nil, err
-	}
-	if err = source.PinMigrationPackage(host, hash); err != nil {
-		return nil, err
-	}
-	return &source, nil
-}
-
 func (w *wizard) discover(s *bootstrap.MigrationSource) (*migration.Inventory, error) {
 	w.options.host = s.Host()
 	if err := s.SelectHost(s.Host()); err != nil {
 		return nil, err
 	}
-	token, err := s.ReadGrant(nil)
+	token, err := s.ReadGrant(nil, migration.Login)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +135,7 @@ func (w *wizard) discover(s *bootstrap.MigrationSource) (*migration.Inventory, e
 	for _, gap := range inv.Gaps {
 		w.note("Visibility gap %q in %q", gap.Code, gap.Scope)
 	}
-	return inv, migration.Save(w.base, guidedProject, inv)
+	return (*migration.Inventory)(inv), core.Save(w.base, guidedProject, inv)
 }
 
 func (w *wizard) settings(i *migration.Inventory) error {
@@ -219,7 +143,7 @@ func (w *wizard) settings(i *migration.Inventory) error {
 	if err := o.settings(w.cmd, i, w.base); err != nil {
 		return err
 	}
-	if err := askMigration(w.cmd, huh.NewSelect[string]().Title("Installed engine").Options(huh.NewOptions("terraform", "tofu")...).Value(&o.dest.Engine)); err != nil {
+	if err := migrate.Ask(w.cmd, huh.NewSelect[string]().Title("Installed engine").Options(huh.NewOptions("terraform", "tofu")...).Value(&o.dest.Engine)); err != nil {
 		return err
 	}
 	if o.dest.Backend == "s3" {
@@ -400,15 +324,15 @@ func (w *wizard) verify(p *migration.Plan, fetch migration.Fetch) error {
 	return nil
 }
 
-func (w *wizard) organization(s *bootstrap.MigrationSource, catalogue *migration.Inventory) error {
-	options := migrationOptions(catalogue, "organizations", nil)
+func (w *wizard) organization(s *bootstrap.MigrationSource, catalogue *core.Inventory) error {
+	options := migrate.Options(catalogue, "organizations", nil)
 	if len(options) == 0 {
-		return errMigrationScope
+		return migrate.ErrMigrationScope
 	}
 	if w.session == nil {
 		pin, _ := s.MigrationTrust()
 		w.session = &migration.Session{Source: s.Source, Pin: pin, Host: s.Host()}
-		if err := askMigration(w.cmd, huh.NewSelect[string]().Title("Source organization").Options(options...).Value(&w.session.Organization)); err != nil {
+		if err := migrate.Ask(w.cmd, huh.NewSelect[string]().Title("Source organization").Options(options...).Value(&w.session.Organization)); err != nil {
 			return err
 		}
 	}
@@ -417,20 +341,20 @@ func (w *wizard) organization(s *bootstrap.MigrationSource, catalogue *migration
 		visible = visible || o.Value == w.session.Organization
 	}
 	if !visible {
-		return errMigrationScope
+		return migrate.ErrMigrationScope
 	}
 	return nil
 }
 
 func (w *wizard) s3() error {
 	o := &w.options
-	if err := askMigration(w.cmd, huh.NewInput().Title("AWS profile (blank for default credentials)").Value(&o.dest.Profile)); err != nil {
+	if err := migrate.Ask(w.cmd, huh.NewInput().Title("AWS profile (blank for default credentials)").Value(&o.dest.Profile)); err != nil {
 		return err
 	}
 	if len(o.filter.Deployments.IDs) > 0 {
 		return nil
 	}
-	return askMigration(w.cmd, huh.NewConfirm().Title("Final S3 keys with retained source locks? Choose No for evaluation keys.").Value(&o.dest.Final))
+	return migrate.Ask(w.cmd, huh.NewConfirm().Title("Final S3 keys with retained source locks? Choose No for evaluation keys.").Value(&o.dest.Final))
 }
 
 func (w *wizard) original(m *migration.Mapping) error {
@@ -452,11 +376,6 @@ func (w *wizard) original(m *migration.Mapping) error {
 	}
 	w.session.Originals = append(w.session.Originals, migration.Original{Path: path, Directory: m.Directory, Unit: m.Unit, Component: m.Component})
 	return nil
-}
-
-func (w *wizard) pinned(source *bootstrap.MigrationSource) bool {
-	pin, _ := source.MigrationTrust()
-	return source.Source == w.session.Source && source.Host() == w.session.Host && pin == w.session.Pin
 }
 
 func (w *wizard) preview(p *migration.Plan) {

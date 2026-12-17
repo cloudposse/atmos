@@ -17,14 +17,14 @@ import (
 )
 
 var (
-	errUnknownSource  = errors.New("unknown migration source, run atmos migrate sources")
-	errMigrationScope = errors.New("provide a valid --project and discovery organization")
+	ErrUnknownSource  = errors.New("unknown migration source, run atmos migrate sources")
+	ErrMigrationScope = errors.New("provide a valid --project and discovery organization")
 )
 
 // NewCommand builds the migration CLI using the root command's shared configuration.
-func NewCommand(cfg *schema.AtmosConfiguration) *cobra.Command {
+func NewCommand(cfg *schema.AtmosConfiguration, adapters ...Adapter) *cobra.Command {
 	parent := &cobra.Command{Use: "migrate", Short: "Assess existing deployments without changing them"}
-	guidedMigration(parent, cfg)
+	guidedMigration(parent, cfg, adapters)
 	var project, org string
 
 	sources := &cobra.Command{Use: "sources", Args: cobra.NoArgs, Short: "List installed discovery sources", RunE: func(cmd *cobra.Command, _ []string) error {
@@ -39,7 +39,7 @@ func NewCommand(cfg *schema.AtmosConfiguration) *cobra.Command {
 	}}
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, Short: "Read a saved assessment offline", RunE: func(cmd *cobra.Command, _ []string) error {
 		if !migration.ValidProject(project) {
-			return errMigrationScope
+			return ErrMigrationScope
 		}
 		i, err := migration.Load(bootstrap.ProjectDirectory(cfg), project)
 		if err != nil {
@@ -48,7 +48,7 @@ func NewCommand(cfg *schema.AtmosConfiguration) *cobra.Command {
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(i)
 	}}
 	discover := &cobra.Command{Use: "discover SOURCE", Args: cobra.ExactArgs(1), Short: "Save a read-only assessment of one organization", RunE: func(cmd *cobra.Command, args []string) error {
-		return runMigrationDiscovery(cmd, cfg, args[0], project, org)
+		return registry(adapters).discover(cmd, cfg, args[0], project, org)
 	}}
 	discover.Flags().String("host", "", "Trusted source hostname from your user policy")
 	discover.Flags().Bool("accessible", false, "Use plain text interactive prompts")
@@ -59,13 +59,18 @@ func NewCommand(cfg *schema.AtmosConfiguration) *cobra.Command {
 	for _, c := range []*cobra.Command{list, discover} {
 		c.Flags().StringVar(&project, "project", "migration", "Local assessment name")
 	}
-	parent.AddCommand(sources, discover, list, migrationStep(cfg, "plan"), migrationStep(cfg, "rehearse"), migrationStep(cfg, "adopt"), migrationStep(cfg, "verify"))
+	parent.AddCommand(sources, discover, list)
+	for _, a := range adapters {
+		parent.AddCommand(a.Commands(cfg)...)
+	}
 	return parent
 }
 
-func runMigrationDiscovery(cmd *cobra.Command, cfg *schema.AtmosConfiguration, name, project, org string) error {
+type registry []Adapter
+
+func (adapters registry) discover(cmd *cobra.Command, cfg *schema.AtmosConfiguration, name, project, org string) error {
 	if !migration.ValidProject(project) || org != "" && !migration.ValidID(org) {
-		return errMigrationScope
+		return ErrMigrationScope
 	}
 	items, err := bootstrap.MigrationSources(cmd.Context(), cfg)
 	if err != nil {
@@ -84,14 +89,21 @@ func runMigrationDiscovery(cmd *cobra.Command, cfg *schema.AtmosConfiguration, n
 		if stdin, _ := cmd.Flags().GetBool("token-stdin"); stdin {
 			reader = cmd.InOrStdin()
 		}
-		token, err := s.ReadGrant(reader)
+		token, err := s.ReadGrant(reader, adapters.login(s.Adapter))
 		if err != nil {
 			return err
 		}
 		d := migrationDiscovery{cmd: cmd, cfg: cfg, source: s, token: token, stdin: reader != nil}
 		return d.run(org, project)
 	}
-	return errUnknownSource
+	return ErrUnknownSource
+}
+
+func (adapters registry) login(name string) func(string) (string, error) {
+	if adapter := adapters.lookup(name); adapter != nil {
+		return adapter.Login
+	}
+	return nil
 }
 
 type migrationDiscovery struct {
@@ -130,11 +142,11 @@ func (d *migrationDiscovery) organization() (string, error) {
 	if !interactive || noInput || telemetry.IsCI() {
 		return "", json.NewEncoder(d.cmd.OutOrStdout()).Encode(catalog)
 	}
-	opts := migrationOptions(catalog, "organizations", nil)
+	opts := Options(catalog, "organizations", nil)
 	if d.stdin || len(opts) == 0 {
-		return "", errMigrationScope
+		return "", ErrMigrationScope
 	}
 	var org string
-	err = askMigration(d.cmd, huh.NewSelect[string]().Title("Source organization").Options(opts...).Value(&org))
+	err = Ask(d.cmd, huh.NewSelect[string]().Title("Source organization").Options(opts...).Value(&org))
 	return org, err
 }

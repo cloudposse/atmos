@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 )
 
 const workspaceKind = "workspaces"
@@ -75,22 +76,22 @@ func readEvidence(body io.Reader) ([]byte, error) {
 	return b, nil
 }
 
-func affects(g protocol.Gap, s *protocol.Selection) bool {
+func affects(g protocol.Gap, s *adoption.Selection) bool {
 	if s.Kind == workspaceKind {
 		return strings.HasPrefix(g.Code, "workspaces-")
 	}
 	return strings.HasPrefix(g.Code, "stacks-") || g.Scope == s.Parent && (strings.HasPrefix(g.Code, "stack-states-") || strings.HasPrefix(g.Code, "stack-deployments-"))
 }
 
-func sameDeployment(s *protocol.Selection, u *protocol.Unit) bool {
+func sameDeployment(s *adoption.Selection, u *protocol.Unit) bool {
 	return s.Kind == "stack-deployments" && u.Kind == "stack-states" && u.Parent == s.Parent && u.Name == s.Name
 }
 
-func matchesUnit(u *protocol.Unit, s *protocol.Selection) bool {
+func matchesUnit(u *protocol.Unit, s *adoption.Selection) bool {
 	return u.Name == s.Name && u.Parent == s.Parent && (u.Kind != workspaceKind || u.Revision == s.Revision)
 }
 
-func matches(report *protocol.Report, s *protocol.Selection) bool {
+func matches(report *protocol.Report, s *adoption.Selection) bool {
 	found := 0
 	for _, g := range report.Gaps {
 		if affects(g, s) {
@@ -109,7 +110,7 @@ func matches(report *protocol.Report, s *protocol.Selection) bool {
 	return found == 1 && (s.Kind == workspaceKind || matchesState(report, s))
 }
 
-func matchesState(report *protocol.Report, s *protocol.Selection) bool {
+func matchesState(report *protocol.Report, s *adoption.Selection) bool {
 	current := 0
 	for n := range report.Units {
 		u := &report.Units[n]
@@ -131,7 +132,7 @@ func matchesState(report *protocol.Report, s *protocol.Selection) bool {
 
 func evidence(endpoint string) func(context.Context, string, string, json.RawMessage) (any, error) {
 	return func(ctx context.Context, org, token string, raw json.RawMessage) (any, error) {
-		var request protocol.Request
+		var request adoption.Request
 		if json.Unmarshal(raw, &request) != nil || request.Organization != org || !validPath.MatchString(org) || token == "" {
 			return nil, errScope
 		}
@@ -139,7 +140,7 @@ func evidence(endpoint string) func(context.Context, string, string, json.RawMes
 	}
 }
 
-func readSelected(ctx context.Context, endpoint, org, token string, request *protocol.Request) (any, error) {
+func readSelected(ctx context.Context, endpoint, org, token string, request *adoption.Request) (any, error) {
 	s := request.Selection
 	if !validPath.MatchString(s.Revision) {
 		return nil, errScope
@@ -151,13 +152,13 @@ func readSelected(ctx context.Context, endpoint, org, token string, request *pro
 	r := reader{endpoint: endpoint, token: token, client: &http.Client{Timeout: requestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	result, err := r.fetch(ctx, request)
 	if errors.Is(err, errPayload) {
-		return &protocol.Evidence{Revision: s.Revision, Problem: "payload-mismatch"}, nil
+		return &adoption.Evidence{Revision: s.Revision, Problem: "payload-mismatch"}, nil
 	}
 	if errors.Is(err, errRate) {
-		return &protocol.Evidence{Revision: s.Revision, Problem: "rate-limited"}, nil
+		return &adoption.Evidence{Revision: s.Revision, Problem: "rate-limited"}, nil
 	}
 	if err != nil && request.Action != "" {
-		return &protocol.Evidence{Revision: s.Revision, Problem: "exclusivity-unconfirmed"}, nil
+		return &adoption.Evidence{Revision: s.Revision, Problem: "exclusivity-unconfirmed"}, nil
 	}
 	if err != nil {
 		return nil, errScope
@@ -169,9 +170,9 @@ func readSelected(ctx context.Context, endpoint, org, token string, request *pro
 	return result, nil
 }
 
-func (r *reader) fetch(ctx context.Context, q *protocol.Request) (*protocol.Evidence, error) {
+func (r *reader) fetch(ctx context.Context, q *adoption.Request) (*adoption.Evidence, error) {
 	s := q.Selection
-	result := &protocol.Evidence{Revision: s.Revision}
+	result := &adoption.Evidence{Revision: s.Revision}
 	if q.Action != "" {
 		if q.Action != lockAction && q.Action != checkAction {
 			return nil, errScope

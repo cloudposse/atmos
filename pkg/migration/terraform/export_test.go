@@ -1,6 +1,6 @@
 //go:build integration
 
-package migration
+package terraform
 
 import (
 	"context"

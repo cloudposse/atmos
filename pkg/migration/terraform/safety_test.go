@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"context"
@@ -10,36 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
-
-func TestReopenProtectedInventory(t *testing.T) {
-	base := t.TempDir()
-	i := &Inventory{Schema: protocol.Version, Source: Source{Name: "sites", Package: "example/sites", Version: "1"}, Organization: "example", Report: protocol.Report{Endpoint: "fixture://sites", Units: []protocol.Unit{{Kind: "site", ID: "one", Name: "docs"}}, Gaps: []protocol.Gap{{Scope: "one", Code: "unknown"}}}}
-	_, err := Load(base, "demo")
-	require.Error(t, err)
-	require.NoError(t, Save(base, "demo", i))
-	got, err := Load(base, "demo")
-	require.NoError(t, err)
-	require.Equal(t, i, got)
-	path := filepath.Join(base, ".atmos", "migrations", "demo", "inventory.json")
-	for _, data := range []string{"invalid", `{"schema":1}`, `{"secret":true}`} {
-		require.NoError(t, os.WriteFile(path, []byte(data), privateFile))
-		_, err = Load(base, "demo")
-		require.ErrorIs(t, err, ErrInvalid)
-	}
-	require.NoError(t, os.Remove(path))
-	_, err = Load(base, "demo")
-	require.Error(t, err)
-	i.Gaps[0].Scope = "../unsafe"
-	require.ErrorIs(t, i.Normalize(), ErrInvalid)
-	i.Gaps[0].Scope = "one"
-	for _, bad := range []protocol.Unit{{Status: "invalid/"}, {NoState: true, Revision: "sv"}, {Tags: []string{"bad/tag"}}} {
-		bad.Name, bad.ID, bad.Kind = "docs", "one", "site"
-		i.Units[0] = bad
-		require.ErrorIs(t, i.Normalize(), ErrInvalid)
-	}
-}
 
 func TestProjectAndStateCollisions(t *testing.T) {
 	base := t.TempDir()
@@ -136,17 +109,17 @@ func TestInvalidReviewInputs(t *testing.T) {
 }
 
 func TestArchiveEvidenceBoundaries(t *testing.T) {
-	u := protocol.Selection{Revision: "sv"}
+	u := adoption.Selection{Revision: "sv"}
 	p := Plan{Targets: []Target{{}}}
-	ev := protocol.Evidence{}
+	ev := adoption.Evidence{}
 	require.ErrorIs(t, p.archives(t.Context(), &u, &ev, nil), ErrChanged)
-	ev.State = &protocol.StateVersion{ID: "sv"}
-	ev.History = []protocol.StateVersion{{ID: "old"}, {ID: "older"}}
+	ev.State = &adoption.StateVersion{ID: "sv"}
+	ev.History = []adoption.StateVersion{{ID: "old"}, {ID: "older"}}
 	require.ErrorIs(t, p.archives(t.Context(), &u, &ev, nil), ErrChanged)
 	p.Destination.History = true
 	for _, problem := range []string{"rate-limited", "unknown", ""} {
-		fetch := func(context.Context, *protocol.Request) (*protocol.Evidence, error) {
-			return &protocol.Evidence{Problem: problem}, nil
+		fetch := func(context.Context, *adoption.Request) (*adoption.Evidence, error) {
+			return &adoption.Evidence{Problem: problem}, nil
 		}
 		err := p.archives(t.Context(), &u, &ev, fetch)
 		if problem == "rate-limited" {
@@ -172,9 +145,9 @@ func TestRefuseUnreviewedHandoff(t *testing.T) {
 	p.Destination = Destination{Backend: "s3", Final: true}
 	require.ErrorIs(t, p.authorize(r), ErrExclusive)
 	target := &p.Targets[0]
-	target.Selection = protocol.Selection{Kind: "workspaces", ID: "ws", Revision: "sv"}
+	target.Selection = adoption.Selection{Kind: "workspaces", ID: "ws", Revision: "sv"}
 	require.ErrorIs(t, p.exclusive(ctx, r, target, false), ErrExclusive)
-	r.Fetch = func(context.Context, *protocol.Request) (*protocol.Evidence, error) { return nil, ErrLimited }
+	r.Fetch = func(context.Context, *adoption.Request) (*adoption.Evidence, error) { return nil, ErrLimited }
 	require.ErrorIs(t, p.exclusive(ctx, r, target, true), ErrExclusive)
 	require.ErrorIs(t, p.exclusive(ctx, r, target, false), ErrExclusive)
 	p.Project = "../../../../outside"
@@ -185,7 +158,7 @@ func TestPartialOriginalCopy(t *testing.T) {
 	src, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	base := t.TempDir()
-	p := Plan{Targets: []Target{{Directory: "app", Selection: protocol.Selection{ID: "ws"}}}}
+	p := Plan{Targets: []Target{{Directory: "app", Selection: adoption.Selection{ID: "ws"}}}}
 	inputs := []Original{{Directory: "app", Unit: "ws", Path: src}}
 	require.Error(t, p.BindOriginals(base, inputs))
 	require.NoError(t, createFile(src, "main.tf", []byte("terraform {")))
@@ -220,8 +193,6 @@ func TestMigrationSymlinkGuards(t *testing.T) {
 	require.ErrorIs(t, err, ErrCollision)
 	p := Plan{Targets: []Target{{Directory: "app"}}}
 	require.ErrorIs(t, p.BindProject(base), ErrCollision)
-	_, err = storage(base, "../bad", false)
-	require.ErrorIs(t, err, ErrInvalid)
 }
 
 func TestStorageAndEngineRejections(t *testing.T) {
@@ -235,9 +206,7 @@ func TestStorageAndEngineRejections(t *testing.T) {
 	require.Equal(t, "store", d.settings("key")["storage_account_name"])
 	require.ErrorIs(t, (&Destination{Backend: "local", KeyTemplate: "../key"}).setPhysicalKey(&Target{Key: "../key"}, nil), ErrTarget)
 	require.NoError(t, createFile(base, ".atmos", nil))
-	_, err := storage(base, "demo", true)
-	require.Error(t, err)
 	require.NoError(t, createFile(base, "inputs", []byte("invalid")))
-	_, err = ReadInputs(filepath.Join(base, "inputs"))
+	_, err := ReadInputs(filepath.Join(base, "inputs"))
 	require.Error(t, err)
 }

@@ -28,7 +28,7 @@ func InspectMigrationPackage(ctx context.Context, cfg *schema.AtmosConfiguration
 	if err != nil {
 		return MigrationSource{}, err
 	}
-	if len(sources) != 1 || sources[0].selection.Path != resolved || sources[0].credentialHost == "" {
+	if len(sources) != 1 || sources[0].selection.Path != resolved {
 		return MigrationSource{}, ErrMigrationTrust
 	}
 	return sources[0], nil
@@ -37,7 +37,7 @@ func InspectMigrationPackage(ctx context.Context, cfg *schema.AtmosConfiguration
 // PinMigrationPackage creates a first policy only, with an independently supplied digest.
 func (s *MigrationSource) PinMigrationPackage(host, expected string) error {
 	defer perf.Track(nil, "bootstrap.MigrationSource.PinMigrationPackage")()
-	if host == "" || expected == "" {
+	if (host == "") != (s.credentialHost == "") || expected == "" {
 		return ErrMigrationTrust
 	}
 	s.pin = migrationPin{Source: s.Name, Path: s.selection.Path, Host: host, SHA256: expected}

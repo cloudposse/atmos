@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,8 +18,8 @@ func TestPlanBoundaries(t *testing.T) {
 	base := t.TempDir()
 	inv := Inventory{Report: protocol.Report{Units: []protocol.Unit{{Kind: "workspaces", ID: "ws", Revision: "sv"}}}}
 	sel := Selection{Workspaces: Filter{All: true}}
-	ev := protocol.Evidence{Identity: "serial-and-lineage", State: &protocol.StateVersion{ID: "sv"}, Revision: "sv", Digest: strings.Repeat("a", 64)}
-	fetch := func(ctx context.Context, _ *protocol.Request) (*protocol.Evidence, error) { return &ev, ctx.Err() }
+	ev := adoption.Evidence{Identity: "serial-and-lineage", State: &adoption.StateVersion{ID: "sv"}, Revision: "sv", Digest: strings.Repeat("a", 64)}
+	fetch := func(ctx context.Context, _ *adoption.Request) (*adoption.Evidence, error) { return &ev, ctx.Err() }
 	dest := Destination{Backend: "local", Engine: "terraform"}
 	preview := func() (*Plan, error) { return inv.Preview(ctx, "demo", &sel, &dest, fetch) }
 	p, err := preview()
@@ -28,7 +29,7 @@ func TestPlanBoundaries(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(raw), "opaque-snapshot")
 	require.NoFileExists(t, filepath.Join(base, "atmos.yaml"))
-	ev.Objects = []protocol.Object{{Address: "unsupported"}}
+	ev.Objects = []adoption.Object{{Address: "unsupported"}}
 	_, err = preview()
 	require.ErrorIs(t, err, ErrUnsupported)
 	ev.Objects = nil
@@ -75,7 +76,7 @@ func TestReviewedImportCoverage(t *testing.T) {
 	const address = `module.child[0].example_resource.name["east"]`
 	item := Mapping{Unit: "deployment", Component: "component.app", Directory: "app", Imports: []Import{{Address: address, ID: "independent-review"}}}
 	preview := func(inputs ...Mapping) (*Plan, error) {
-		p := &Plan{Targets: []Target{{Selection: protocol.Selection{ID: item.Unit}, Component: item.Component, Addresses: []string{address}}}}
+		p := &Plan{Targets: []Target{{Selection: adoption.Selection{ID: item.Unit}, Component: item.Component, Addresses: []string{address}}}}
 		return p, p.bindInputs(inputs)
 	}
 	p, err := preview(item)

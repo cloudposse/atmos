@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 )
 
 var errRate = errors.New("source rate limited")
@@ -37,15 +38,15 @@ type versionRecord struct {
 	} `json:"attributes"`
 }
 
-func (v *versionRecord) metadata() (protocol.StateVersion, error) {
+func (v *versionRecord) metadata() (adoption.StateVersion, error) {
 	a := &v.Attributes
 	if !validPath.MatchString(v.ID) || a.Serial == nil || *a.Serial < 0 || a.Status != "finalized" || a.Intermediate {
-		return protocol.StateVersion{}, errScope
+		return adoption.StateVersion{}, errScope
 	}
 	if a.Lineage != "" && !validPath.MatchString(a.Lineage) || a.Version != "" && !validPath.MatchString(a.Version) {
-		return protocol.StateVersion{}, errScope
+		return adoption.StateVersion{}, errScope
 	}
-	return protocol.StateVersion{ID: v.ID, Serial: *a.Serial, Lineage: a.Lineage, EngineVersion: a.Version, Format: a.Format}, nil
+	return adoption.StateVersion{ID: v.ID, Serial: *a.Serial, Lineage: a.Lineage, EngineVersion: a.Version, Format: a.Format}, nil
 }
 
 type pagination struct {
@@ -89,9 +90,9 @@ func (r *reader) pages(ctx context.Context, path string, params url.Values, visi
 	return errScope
 }
 
-func (r *reader) history(ctx context.Context, q *protocol.Request) (map[string]protocol.StateVersion, error) {
+func (r *reader) history(ctx context.Context, q *adoption.Request) (map[string]adoption.StateVersion, error) {
 	params := url.Values{"filter[workspace][name]": {q.Selection.Name}, "filter[organization][name]": {q.Organization}, "filter[status]": {"finalized"}}
-	versions := map[string]protocol.StateVersion{}
+	versions := map[string]adoption.StateVersion{}
 	err := r.pages(ctx, "state-versions", params, func(raw json.RawMessage) error {
 		var row versionRecord
 		if json.Unmarshal(raw, &row) != nil {
@@ -113,7 +114,7 @@ func (r *reader) history(ctx context.Context, q *protocol.Request) (map[string]p
 	return versions, nil
 }
 
-func (r *reader) workspace(ctx context.Context, q *protocol.Request, result *protocol.Evidence) error {
+func (r *reader) workspace(ctx context.Context, q *adoption.Request, result *adoption.Evidence) error {
 	id := q.Selection.Revision
 	if !q.History && q.Archive == "" {
 		return r.snapshot(ctx, id, nil, result, q.IncludeSnapshot)
@@ -136,7 +137,7 @@ func (r *reader) workspace(ctx context.Context, q *protocol.Request, result *pro
 	return r.snapshot(ctx, id, versions, result, q.IncludeSnapshot)
 }
 
-func (r *reader) snapshot(ctx context.Context, id string, versions map[string]protocol.StateVersion, result *protocol.Evidence, include bool) error {
+func (r *reader) snapshot(ctx context.Context, id string, versions map[string]adoption.StateVersion, result *adoption.Evidence, include bool) error {
 	row, err := r.version(ctx, id)
 	if err != nil {
 		return err
@@ -156,7 +157,7 @@ func (r *reader) snapshot(ctx context.Context, id string, versions map[string]pr
 	return row.validateDownload(after, &meta, snapshot, result, include)
 }
 
-func (row *versionRecord) validateDownload(after *versionRecord, meta *protocol.StateVersion, snapshot []byte, result *protocol.Evidence, include bool) error {
+func (row *versionRecord) validateDownload(after *versionRecord, meta *adoption.StateVersion, snapshot []byte, result *adoption.Evidence, include bool) error {
 	current, err := after.metadata()
 	if err != nil || current != *meta {
 		return errScope
@@ -202,7 +203,7 @@ type workspaceLock struct {
 	} `json:"relationships"`
 }
 
-func (r *reader) exclusive(ctx context.Context, q *protocol.Request) (string, error) {
+func (r *reader) exclusive(ctx context.Context, q *adoption.Request) (string, error) {
 	if q.Selection.Kind != workspaceKind || !validPath.MatchString(q.Selection.ID) || !validPath.MatchString(q.Reason) {
 		return "", errScope
 	}
@@ -224,7 +225,7 @@ func (r *reader) exclusive(ctx context.Context, q *protocol.Request) (string, er
 	return r.resolveLock(ctx, path, w, q)
 }
 
-func (r *reader) resolveLock(ctx context.Context, path string, w *workspaceLock, q *protocol.Request) (string, error) {
+func (r *reader) resolveLock(ctx context.Context, path string, w *workspaceLock, q *adoption.Request) (string, error) {
 	if w.ID != q.Selection.ID || w.Attributes.Locked == nil || w.Relationships.State.Data.ID != q.Selection.Revision {
 		return "", errScope
 	}
@@ -234,7 +235,7 @@ func (r *reader) resolveLock(ctx context.Context, path string, w *workspaceLock,
 	return w.owned(q)
 }
 
-func (w *workspaceLock) owned(q *protocol.Request) (string, error) {
+func (w *workspaceLock) owned(q *adoption.Request) (string, error) {
 	owner := w.Relationships.Owner.Data.ID
 	if !*w.Attributes.Locked || w.Attributes.Reason != q.Reason || !validPath.MatchString(owner) || q.Owner != "" && owner != q.Owner {
 		return "", errScope
@@ -257,7 +258,7 @@ func terminalRun(raw json.RawMessage) error {
 
 // A successful lock is deliberately retained for manual handoff or recovery.
 // This client has no unlock, force-unlock or run-write operation.
-func (r *reader) acquire(ctx context.Context, path string, q *protocol.Request) (string, error) {
+func (r *reader) acquire(ctx context.Context, path string, q *adoption.Request) (string, error) {
 	body, _ := json.Marshal(map[string]string{"reason": q.Reason})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint+"/api/v2/"+path+"/actions/lock", bytes.NewReader(body))
 	if err != nil {

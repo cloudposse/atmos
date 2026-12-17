@@ -22,6 +22,7 @@ var (
 )
 
 type Source struct {
+	Adapter string `json:"adapter,omitempty"`
 	Name    string `json:"name"`
 	Package string `json:"package"`
 	Version string `json:"version"`
@@ -71,7 +72,7 @@ func (i *Inventory) Normalize() error {
 }
 
 func (i *Inventory) validHeader() bool {
-	return i.Schema == protocol.Version && ValidID(i.Source.Name) && i.Source.Version != "" && i.Source.Package != "" &&
+	return (i.Source.Adapter == "" || ValidID(i.Source.Adapter)) && i.Schema == protocol.Version && ValidID(i.Source.Name) && i.Source.Version != "" && i.Source.Package != "" &&
 		ValidID(i.Organization) && validEndpoint(i.Endpoint) && i.Pages >= 0 && i.Units != nil && i.Complete == (len(i.Gaps) == 0)
 }
 

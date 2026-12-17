@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 
+	core "github.com/cloudposse/atmos/pkg/migration"
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
@@ -188,7 +189,7 @@ func (p *Plan) matchesOriginal(base string, o Original) bool {
 
 func separateRoot(base string, o Original) bool {
 	project, err := filepath.Abs(base)
-	if err != nil || !ValidProject(o.Directory) {
+	if err != nil || !core.ValidProject(o.Directory) {
 		return false
 	}
 	project, err = filepath.EvalSymlinks(project)

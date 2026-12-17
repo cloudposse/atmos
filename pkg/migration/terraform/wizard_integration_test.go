@@ -1,6 +1,6 @@
 //go:build integration && !windows
 
-package migration_test
+package terraform_test
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/require"
 
-	"github.com/cloudposse/atmos/pkg/migration"
+	migration "github.com/cloudposse/atmos/pkg/migration/terraform"
 )
 
 type terminalCase struct {
@@ -137,7 +137,7 @@ func TestGuidedTerminal(t *testing.T) {
 	}
 	binary := filepath.Join(t.TempDir(), "atmos")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
-	build.Dir = "../.."
+	build.Dir = "../../.."
 	output, err := build.CombinedOutput()
 	require.NoError(t, err, string(output))
 	plugin, err := filepath.EvalSymlinks(fixturePackage(t))

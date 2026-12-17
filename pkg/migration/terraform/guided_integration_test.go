@@ -1,6 +1,6 @@
 //go:build integration
 
-package migration_test
+package terraform_test
 
 import (
 	"bytes"
@@ -18,14 +18,16 @@ import (
 	"testing"
 	"time"
 
+	core "github.com/cloudposse/atmos/pkg/migration"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/auth/identities/emulator"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/filelock"
-	"github.com/cloudposse/atmos/pkg/migration"
-	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	migration "github.com/cloudposse/atmos/pkg/migration/terraform"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 	"github.com/cloudposse/atmos/pkg/plugin/bootstrap"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -41,7 +43,7 @@ func fixturePackage(t *testing.T) string {
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin", runtime.GOOS+"-"+runtime.GOARCH, "plugin")
 	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", bin, ".")
-	build.Dir = "../../plugins/hcp"
+	build.Dir = "../../../plugins/hcp"
 	out, err := build.CombinedOutput()
 	require.NoError(t, err, string(out))
 	manifest, err := os.ReadFile(filepath.Join(build.Dir, "plugin.yaml"))
@@ -197,13 +199,14 @@ func TestGuided(t *testing.T) {
 					require.NoError(t, err)
 					require.Len(t, sources, 1)
 					source := sources[0]
-					token, err := source.ReadGrant(nil)
+					token, err := source.ReadGrant(nil, migration.Login)
 					require.NoError(t, err)
-					inv, err := source.Discover(ctx, cfg, "acme", token)
+					report, err := source.Discover(ctx, cfg, "acme", token)
+					inv := (*migration.Inventory)(report)
 					require.NoError(t, err)
-					require.NoError(t, migration.Save(base, "demo", inv))
-					fetch := func(ctx context.Context, q *protocol.Request) (*protocol.Evidence, error) {
-						return source.Evidence(ctx, cfg, token, q)
+					require.NoError(t, core.Save(base, "demo", report))
+					fetch := func(ctx context.Context, q *adoption.Request) (*adoption.Evidence, error) {
+						return migration.Evidence(ctx, cfg, &source, token, q)
 					}
 					if kind == "local" {
 						copyOnly(t, inv, fetch, bin)
@@ -239,8 +242,8 @@ func TestGuided(t *testing.T) {
 					require.True(t, ok)
 					require.ErrorIs(t, p.Execute(ctx, r), migration.ErrLocked)
 					unlock()
-					r.Fetch = func(context.Context, *protocol.Request) (*protocol.Evidence, error) {
-						return &protocol.Evidence{Revision: "changed"}, nil
+					r.Fetch = func(context.Context, *adoption.Request) (*adoption.Evidence, error) {
+						return &adoption.Evidence{Revision: "changed"}, nil
 					}
 					require.ErrorIs(t, p.Execute(ctx, r), migration.ErrChanged)
 					require.NoFileExists(t, filepath.Join(base, "atmos.yaml"))
@@ -375,7 +378,7 @@ func copyOnly(t *testing.T, inv *migration.Inventory, fetch migration.Fetch, bin
 	t.Helper()
 	ctx := t.Context()
 	base := t.TempDir()
-	require.NoError(t, migration.Save(base, "copy", inv))
+	require.NoError(t, core.Save(base, "copy", (*core.Inventory)(inv)))
 	sel := migration.Selection{Workspaces: migration.Filter{IDs: []string{"ws-z"}}}
 	dest := migration.Destination{Backend: "local", Engine: bin}
 	store, err := dest.OpenStore(ctx, base, &schema.AtmosConfiguration{})
@@ -395,7 +398,7 @@ func copyOnly(t *testing.T, inv *migration.Inventory, fetch migration.Fetch, bin
 	require.NoError(t, p.Execute(ctx, run))
 	copied, err := store.Read(ctx, p.Targets[0].Key)
 	require.NoError(t, err)
-	ev, err := fetch(ctx, &protocol.Request{Organization: inv.Organization, Selection: p.Targets[0].Selection, IncludeSnapshot: true})
+	ev, err := fetch(ctx, &adoption.Request{Organization: inv.Organization, Selection: p.Targets[0].Selection, IncludeSnapshot: true})
 	require.NoError(t, err)
 	require.True(t, bytes.Equal(ev.Snapshot, copied))
 	run.Store.Create = func(context.Context, string, []byte) error { t.Fatal("unexpected state rewrite"); return nil }
@@ -421,7 +424,7 @@ func rejectUnsupportedImport(t *testing.T, inv *migration.Inventory, fetch migra
 	t.Helper()
 	ctx := t.Context()
 	base := t.TempDir()
-	require.NoError(t, migration.Save(base, "bad", inv))
+	require.NoError(t, core.Save(base, "bad", (*core.Inventory)(inv)))
 	dest := migration.Destination{Backend: "local", Engine: bin}
 	sel := migration.Selection{Stacks: migration.Filter{IDs: []string{"st-dev"}}, Deployments: migration.Filter{All: true}}
 	p, err := inv.Preview(ctx, "bad", &sel, &dest, fetch)
@@ -456,13 +459,14 @@ func finalCopy(t *testing.T, root, bin, endpoint string) {
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
 	source := sources[0]
-	token, err := source.ReadGrant(nil)
+	token, err := source.ReadGrant(nil, migration.Login)
 	require.NoError(t, err)
-	inv, err := source.Discover(ctx, cfg, "acme", token)
+	report, err := source.Discover(ctx, cfg, "acme", token)
+	inv := (*migration.Inventory)(report)
 	require.NoError(t, err)
-	require.NoError(t, migration.Save(base, "demo", inv))
-	fetch := func(ctx context.Context, q *protocol.Request) (*protocol.Evidence, error) {
-		return source.Evidence(ctx, cfg, token, q)
+	require.NoError(t, core.Save(base, "demo", report))
+	fetch := func(ctx context.Context, q *adoption.Request) (*adoption.Evidence, error) {
+		return migration.Evidence(ctx, cfg, &source, token, q)
 	}
 	dest := migration.Destination{Backend: "s3", Engine: bin, Bucket: "final-" + bin, Region: "us-east-1", ExpectedAccount: "000000000000", History: true, Final: true, KeyTemplate: "live/{workspace}/state", Workspace: "{workspace}", WorkspacePrefix: "teams"}
 	sel := migration.Selection{Workspaces: migration.Filter{All: true}, Tags: []string{"infra"}, Include: []string{"z*"}, Inputs: originals(t, base)[:1]}

@@ -2,7 +2,13 @@
 
 **Status** — Development checkpoint, December 2026. See the [operator guide](../../website/docs/migration/hcp-terraform.mdx) and [provenance record](migration-provenance.md). The broader workflow below remains proposed.
 
-## Guided migration
+## Source and adoption boundaries
+
+`atmos migrate` selects a trusted source, saves its inventory and routes supported operations to a host adapter. A source can provide discovery alone. For example, a stateless site inventory needs no engine, state store or login. An unknown adapter cannot authorize adoption.
+
+The HCP plugin declares `adapter: terraform` in its discovery capability. The host registers the Terraform and OpenTofu workflow separately. That adapter owns the login file, workspace and Stack selection, evidence format, configuration staging, backend settings, engine calls and verification. The generic inventory records the adapter name with the source identity. Older assessments without that binding remain readable. Discover again before adoption.
+
+## Guided Terraform migration
 
 The interactive entry point is `atmos migrate` after login from a private directory. A trusted source package and independently verified executable digest are prerequisites until a signed distribution exists. The first run can create a host-bound user pin after explicit consent. It does not replace existing policy or run an unverified source. The same inventory, per-unit selection, destination detection, plan, provider-independent transfer and engine checks serve the automation commands.
 

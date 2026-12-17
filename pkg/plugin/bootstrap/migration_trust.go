@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -82,7 +81,7 @@ func (s *MigrationSource) trusted() bool {
 
 // ReadGrant returns only the exact configured host's token. No credentials helper,
 // project environment or executable is consulted.
-func (s *MigrationSource) ReadGrant(stdin io.Reader) (string, error) {
+func (s *MigrationSource) ReadGrant(stdin io.Reader, login func(string) (string, error)) (string, error) {
 	defer perf.Track(nil, "bootstrap.MigrationSource.ReadGrant")()
 	if stdin == nil && s.pin.Host == "" {
 		return "", nil
@@ -93,7 +92,10 @@ func (s *MigrationSource) ReadGrant(stdin io.Reader) (string, error) {
 	if stdin != nil {
 		return stdinGrant(stdin)
 	}
-	return loginGrant(s.pin.Host)
+	if login == nil {
+		return "", ErrMigrationLogin
+	}
+	return login(s.pin.Host)
 }
 
 func stdinGrant(stdin io.Reader) (string, error) {
@@ -104,23 +106,6 @@ func stdinGrant(stdin io.Reader) (string, error) {
 		return "", ErrMigrationLogin
 	}
 	return token, nil
-}
-
-func loginGrant(host string) (string, error) {
-	home, err := homedir.Dir()
-	if err != nil {
-		return "", ErrMigrationLogin
-	}
-	data, err := os.ReadFile(filepath.Join(home, ".terraform.d", "credentials.tfrc.json"))
-	var file struct {
-		Credentials map[string]struct {
-			Token string `json:"token"`
-		} `json:"credentials"`
-	}
-	if err != nil || json.Unmarshal(data, &file) != nil || file.Credentials[host].Token == "" {
-		return "", ErrMigrationLogin
-	}
-	return file.Credentials[host].Token, nil
 }
 
 var hostName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*[.][a-z][a-z0-9-]*$`)

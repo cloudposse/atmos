@@ -1,4 +1,4 @@
-package migration
+package terraform
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 )
 
 func workspaceInventory() *Inventory {
@@ -46,10 +47,10 @@ func TestWorkspaceScopesAndKeys(t *testing.T) {
 }
 
 func TestHistoryCollisions(t *testing.T) {
-	s := protocol.Selection{Kind: "workspaces", ID: "ws-a", Name: "east", Revision: "sv-new"}
+	s := adoption.Selection{Kind: "workspaces", ID: "ws-a", Name: "east", Revision: "sv-new"}
 	p := Plan{Destination: Destination{Backend: "s3", KeyTemplate: "history/ws-a/sv-old.tfstate", History: true}, Targets: []Target{
 		{Selection: s, Method: snapshotMethod},
-		{Selection: s, Method: archiveMethod, State: &protocol.StateVersion{ID: "sv-old"}},
+		{Selection: s, Method: archiveMethod, State: &adoption.StateVersion{ID: "sv-old"}},
 	}}
 	require.ErrorIs(t, p.render(), ErrCollision)
 }
@@ -58,22 +59,22 @@ func TestBatchRetryAndIdentity(t *testing.T) {
 	i := workspaceInventory()
 	s := Selection{Workspaces: Filter{All: true}, Parallel: 2}
 	d := Destination{Backend: "local", Engine: "terraform"}
-	fetch := func(_ context.Context, q *protocol.Request) (*protocol.Evidence, error) {
+	fetch := func(_ context.Context, q *adoption.Request) (*adoption.Evidence, error) {
 		if q.Selection.ID == "ws-b" {
-			return &protocol.Evidence{Problem: "rate-limited"}, nil
+			return &adoption.Evidence{Problem: "rate-limited"}, nil
 		}
-		return &protocol.Evidence{Revision: q.Selection.Revision, Digest: strings.Repeat("a", 64), State: &protocol.StateVersion{ID: q.Selection.Revision}, Identity: "unverifiable"}, nil
+		return &adoption.Evidence{Revision: q.Selection.Revision, Digest: strings.Repeat("a", 64), State: &adoption.StateVersion{ID: q.Selection.Revision}, Identity: "unverifiable"}, nil
 	}
 	p, err := i.Preview(t.Context(), "demo", &s, &d, fetch)
 	require.ErrorIs(t, err, ErrLimited)
 	require.Equal(t, []string{"ws-b"}, p.Failed)
 	require.Empty(t, p.Digest)
 	s.Retry = p.Failed
-	p, err = i.Preview(t.Context(), "demo", &s, &d, func(ctx context.Context, q *protocol.Request) (*protocol.Evidence, error) {
+	p, err = i.Preview(t.Context(), "demo", &s, &d, func(ctx context.Context, q *adoption.Request) (*adoption.Evidence, error) {
 		if q.Selection.ID != "ws-b" {
 			return nil, errors.New("scope widened")
 		}
-		return &protocol.Evidence{Revision: q.Selection.Revision, Digest: strings.Repeat("b", 64), State: &protocol.StateVersion{ID: q.Selection.Revision}, Identity: "unverifiable"}, ctx.Err()
+		return &adoption.Evidence{Revision: q.Selection.Revision, Digest: strings.Repeat("b", 64), State: &adoption.StateVersion{ID: q.Selection.Revision}, Identity: "unverifiable"}, ctx.Err()
 	})
 	require.NoError(t, err)
 	require.Len(t, p.Targets, 1)
@@ -85,7 +86,7 @@ func TestBatchRetryAndIdentity(t *testing.T) {
 
 func TestRetainedLockScope(t *testing.T) {
 	p := Plan{Digest: "batch", Endpoint: "source.invalid", Destination: Destination{Bucket: "dest"}}
-	target := Target{Selection: protocol.Selection{ID: "ws-a", Revision: "sv-1"}}
+	target := Target{Selection: adoption.Selection{ID: "ws-a", Revision: "sv-1"}}
 	name := p.lockPath(&target)
 	p.Digest = "retry"
 	require.Equal(t, name, p.lockPath(&target))
