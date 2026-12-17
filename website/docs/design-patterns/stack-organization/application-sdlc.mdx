@@ -159,7 +159,7 @@ components:
 
 ### Preview Environments
 
-For ephemeral PR preview environments, use template functions to generate unique workspaces per pull request:
+For ephemeral PR preview environments, use template functions to give each pull request its own Terraform workspace and unique resource names:
 
 <File title="terraform/stacks/preview.yaml">
 ```yaml
@@ -171,10 +171,25 @@ vars:
   stage: preview
   attributes:
     - '{{ env "PR_NUMBER" | default "0" }}'
+
+components:
+  terraform:
+    app:
+      metadata:
+        # Give each pull request its own Terraform workspace (and state)
+        terraform_workspace: 'preview-pr-{{ env "PR_NUMBER" | default "0" }}'
 ```
 </File>
 
-The `PR_NUMBER` environment variable is set by your CI/CD pipeline. Each pull request gets its own isolated deployment, and the `attributes` list ensures resource names are unique per PR.
+The `PR_NUMBER` environment variable is set by your CI/CD pipeline. The `attributes` list makes resource names unique per PR, and
+`metadata.terraform_workspace` gives each PR its own Terraform workspace.
+
+:::warning Isolate state per pull request
+Every pull request still uses the same `preview` stack. The Terraform workspace is derived from the stack name unless you
+override it, so without `metadata.terraform_workspace` (or a stack name that includes the PR number) all pull requests share
+one workspace and one state file, and each deployment replaces the previous one. Always set `PR_NUMBER` in CI: if it is missing,
+the `"0"` default makes every pull request share the `preview-pr-0` workspace.
+:::
 
 ### Provision
 

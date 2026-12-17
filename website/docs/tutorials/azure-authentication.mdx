@@ -3,7 +3,7 @@ title: Azure Authentication
 sidebar_label: Azure Authentication
 sidebar_position: 10
 id: azure-authentication
-description: Complete guide for authenticating to Azure using Atmos Auth with interactive browser flow, device code flow, OIDC, and service principals.
+description: Complete guide for authenticating to Azure using Atmos Auth with interactive browser flow, device code flow, OIDC, and existing Azure CLI sessions.
 ---
 
 This guide shows you how to configure Azure authentication using the native `atmos auth` system.
@@ -15,7 +15,7 @@ Atmos Auth provides native Azure authentication that works identically to `az lo
 - **Interactive Browser Flow** (recommended for users; the same flow as `az login`)
 - **Device Code Flow** (fallback for environments where a browser can't be opened)
 - **OIDC** (workload identity for CI/CD pipelines)
-- **Service Principals** (client credentials for automation)
+- **Azure CLI** (reuse an existing `az login` session, including a service principal login)
 - **Sovereign Clouds** (Azure Government / GCC High, Azure China / Mooncake)
 
 All authentication methods write credentials to the Azure CLI MSAL cache (`~/.azure/msal_token_cache.json`), ensuring full compatibility with Terraform's Azure providers (azurerm, azuread, azapi).
@@ -225,17 +225,18 @@ jobs:
 
 Best for: **Automation, service accounts, long-running processes**
 
-Service principals use client ID and secret for non-interactive authentication:
+Atmos does not have a provider kind that takes a client secret. For a service principal that authenticates with a
+secret or certificate, sign in with the Azure CLI first and use the [`azure/cli`](/cli/configuration/auth/providers#cli)
+provider, which reads the Azure CLI session on every authentication. In CI/CD, prefer [OIDC](#oidc-workload-identity-for-cicd),
+which needs no long-lived secret.
 
 ```yaml
 auth:
   providers:
-    azure-service-principal:
-      kind: azure/service-principal
+    azure-cli:
+      kind: azure/cli
       spec:
         tenant_id: "YOUR_TENANT_ID"
-        client_id: "YOUR_SERVICE_PRINCIPAL_CLIENT_ID"
-        client_secret: "YOUR_CLIENT_SECRET"  # Store securely!
         subscription_id: "YOUR_SUBSCRIPTION_ID"
         location: "eastus"
 
@@ -243,23 +244,22 @@ auth:
     azure-automation:
       kind: azure/subscription
       via:
-        provider: azure-service-principal
+        provider: azure-cli
       principal:
         subscription_id: "YOUR_SUBSCRIPTION_ID"
 ```
 
 **Security Best Practices:**
 - **Never commit secrets to version control**
-- Use environment variables: `export AZURE_CLIENT_SECRET="..."`
-- Or use Atmos's secrets integration:
-  ```yaml
-  client_secret: "{{ (store.get \"secret/azure/client-secret\").data.value }}"
-  ```
+- Pass the secret to `az login` from your secret manager or CI secret store, not from a file in the repository
 
 **Usage:**
 ```bash
-# Set secret via environment variable
-export AZURE_CLIENT_SECRET="your-secret-here"
+# Sign in as the service principal with the Azure CLI
+az login --service-principal \
+  --username "$AZURE_CLIENT_ID" \
+  --password "$AZURE_CLIENT_SECRET" \
+  --tenant "$AZURE_TENANT_ID"
 
 # Authenticate
 atmos auth login --identity azure-automation
@@ -331,11 +331,12 @@ Atmos sets `ARM_USE_CLI=true`, enabling the azurerm provider to use Azure CLI cr
 ```hcl
 provider "azurerm" {
   features {}
-  # Atmos automatically sets:
+  # Atmos automatically sets (for interactive, device code, and CLI auth):
   # - ARM_USE_CLI=true
   # - ARM_SUBSCRIPTION_ID
-  # - ARM_TENANT_ID
-  # - ARM_LOCATION
+  # - ARM_LOCATION (when a location is configured)
+  # The tenant is taken from the Azure CLI session, so ARM_TENANT_ID is not set.
+  # (With azure/oidc, Atmos sets ARM_USE_OIDC, ARM_CLIENT_ID and ARM_TENANT_ID instead.)
 }
 
 resource "azurerm_key_vault" "example" {
@@ -412,7 +413,7 @@ Atmos automatically selects the correct scopes based on the `cloud_environment` 
 
 When you run `atmos auth login`:
 
-1. **Provider Authentication**: Atmos authenticates using configured method (interactive browser/device code/OIDC/service principal)
+1. **Provider Authentication**: Atmos authenticates using the configured method (interactive browser, device code, OIDC, or an existing Azure CLI session)
 2. **Token Acquisition**: Requests all 3 token scopes from Azure AD
 3. **MSAL Cache Update**: Writes tokens to `~/.azure/msal_token_cache.json`
 4. **Profile Update**: Updates `~/.azure/azureProfile.json` with subscription info
@@ -665,16 +666,18 @@ The expected scope entries depend on your cloud environment:
 
 ### Provider Not Found
 
-Ensure your Terraform providers are configured to use ARM_USE_CLI:
+Ensure your Terraform providers are configured to use Azure CLI credentials (`ARM_USE_CLI`), which Atmos
+sets in the environment of the Terraform commands it runs. Check the subscription variables the identity exports:
 
 ```bash
 # Check environment
 atmos auth env --identity azure-dev
 
-# Should show:
-# ARM_USE_CLI=true
+# Should show the identity's subscription variables, for example:
 # ARM_SUBSCRIPTION_ID=...
-# ARM_TENANT_ID=...
+# AZURE_SUBSCRIPTION_ID=...
+# ARM_LOCATION=...        (when the identity sets a location)
+# AZURE_LOCATION=...      (when the identity sets a location)
 ```
 
 ## Security Considerations

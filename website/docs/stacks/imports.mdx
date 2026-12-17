@@ -44,7 +44,7 @@ When importing files without an extension, Atmos searches for template versions 
 3. `.yaml.tmpl`
 4. `.yml.tmpl`
 
-If both a `.yaml` and a `.yaml.tmpl` version exist, Atmos uses the template version. Template files are skipped during `atmos validate stacks` since they contain placeholders that are invalid YAML before rendering.
+The first existing file in this order wins, so an extensionless import of `catalog/vpc` uses `catalog/vpc.yaml` even when `catalog/vpc.yaml.tmpl` also exists. The template version is preferred only when the import uses an explicit `.yaml` or `.yml` extension: importing `catalog/vpc.yaml` uses `catalog/vpc.yaml.tmpl` if it exists. Template files are skipped during `atmos validate stacks` since they contain placeholders that are invalid YAML before rendering.
 
 ## Import Path Resolution
 
@@ -323,7 +323,8 @@ Sometimes you may want to import files that use Go templates. Templates can be u
   Files with the `.yaml.tmpl` or `.yml.tmpl` extension are always processed as Go templates, regardless of whether `context` is provided.
   This allows you to use template functions that don't require context (like `{{ now }}`, `{{ env "VAR" }}`, `{{ uuidv4 }}`, etc.) even without providing context variables.
   If you don't want a file to be processed as a template, use the `.yaml` or `.yml` extension instead.
-  The `skip_templates_processing` flag can be used to explicitly skip template processing for any imported file.
+  The `skip_templates_processing` flag can be used to explicitly skip import-time template processing for any imported file.
+  It does not protect the values from the later component template pass: when templating is enabled, template expressions that end up in component sections (for example, `vars`) are still rendered when Atmos processes the component.
   Templating must be enabled in [`atmos.yaml`](/templates) for Atmos to process the imported files as Go templates.
 :::
 
@@ -379,7 +380,7 @@ The `import` section supports the following fields:
   a [Go template](https://pkg.go.dev/text/template))</dd>
 
   <dt>`skip_templates_processing` - (boolean)</dt>
-  <dd>Skip template processing for the imported file. Can be used if the imported file uses `Go` templates that should not be interpreted by atmos. For example, sometimes configurations for components may pass Go template strings not intended for atmos.</dd>
+  <dd>Skip import-time template processing for the imported file. Can be used if the imported file uses `Go` templates that should not be interpreted (or that would fail) when the file is imported. Note that this only affects the import step: when templating is enabled, template expressions that end up in component sections (for example, `vars` or `settings`) are still rendered later when Atmos processes the component. To pass template strings through to a component unchanged, use the [`!literal`](/functions/yaml/literal) YAML function.</dd>
 
   <dt>`ignore_missing_template_values` - (boolean)</dt>
   <dd>Process templates but skip any values missing from the `context` instead of throwing an error. Useful when the imported file contains Go templates for external systems (e.g. Datadog) that Atmos should not evaluate. Unlike `skip_templates_processing` which skips all template processing, this option still evaluates templates that have matching context values. To apply this globally to all imports without setting it on each one, use the [`templates.settings.ignore_missing_template_values`](/cli/configuration/templates) setting in `atmos.yaml`.</dd>
@@ -729,7 +730,7 @@ When processing hierarchical imports, Atmos:
 
 1. Processes imports in the order they are listed
 2. Passes the parent's `context` to each imported file
-3. If a child file defines its own `context`, merges it with the parent — child values win on conflicts
+3. If a child file defines its own `context`, merges it with the parent - parent values win on conflicts
 4. Repeats this recursively through the entire import chain
 
 We are now able to dynamically generate the components `eks-blue/cluster` and `eks-green/cluster` in the stack `tenant1-uw1-test1` and can

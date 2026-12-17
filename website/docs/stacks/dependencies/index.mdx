@@ -126,9 +126,11 @@ Tool dependencies support multiple version formats:
     Use the latest available version: `"latest"`
   </dd>
 
-  <dt>Semver constraint (planned)</dt>
+  <dt>Semver constraint</dt>
   <dd>
-    Use semantic version ranges: `">=1.8.0"`, `"~>1.9.0"`
+    Use semantic version ranges: `">=1.8.0"`, `"~>1.9.0"`, `"^1.10.0"`. Atmos resolves a constraint to the highest
+    matching version, preferring an already-installed version that satisfies it. See the
+    [workflow dependency version values](/workflows/dependencies#version-values) for the supported forms.
   </dd>
 </dl>
 
@@ -246,7 +248,7 @@ components:
 
 ## Component Dependencies
 
-The `dependencies.components` section declares ordering relationships between Atmos components. Use it to express that one component must be applied before another. These dependencies are used by `atmos describe dependents` to find downstream consumers, by `atmos describe affected` to propagate impact through the dependency graph, and by CI/CD integrations to apply components in the correct order.
+The `dependencies.components` section declares ordering relationships between Atmos components. Use it to express that one component must be applied before another. These dependencies are used by `atmos describe dependents` to find downstream consumers, by `atmos describe affected --include-dependents` to report the dependents of affected components, and by CI/CD integrations to apply components in the correct order.
 
 For the full reference — cross-stack dependencies, cross-type (`kind`) dependencies, merge behavior, and migration from `settings.depends_on` — see the dedicated [Component Dependencies](/stacks/dependencies/components) page.
 
@@ -265,7 +267,7 @@ components:
         components:
           - name: vpc          # subnet depends on vpc
       vars:
-        vpc_id: !terraform.output vpc.vpc_id
+        vpc_id: !terraform.output vpc vpc_id
 ```
 </File>
 
@@ -287,6 +289,25 @@ components:
           - configs/lambda-settings.json
         folders:
           - src/lambda/my-function
+```
+</File>
+
+### Inheritance of `files` and `folders`
+
+Like `tools`, `dependencies.files` and `dependencies.folders` can be declared at the stack level (`dependencies`) or the
+component-type level (for example, `terraform.dependencies`), and every component in scope inherits them. They are deep-merged
+in the same order: global, then component type, then base components (via `metadata.inherits`), then the component itself.
+Lists follow [`settings.list_merge_strategy`](/cli/configuration/settings#list-merge-strategy): with the default
+`replace`, a component that declares its own `files` (or `folders`) list replaces the inherited list instead of extending it.
+
+<File title="stacks/catalog/defaults.yaml">
+```yaml
+# Every Terraform component in stacks that import this file is affected
+# when the shared config changes
+terraform:
+  dependencies:
+    files:
+      - configs/shared.json
 ```
 </File>
 

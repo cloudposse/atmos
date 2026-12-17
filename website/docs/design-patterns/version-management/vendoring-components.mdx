@@ -245,20 +245,16 @@ metadata:
   name: component-vendoring
 
 spec:
-  # Global settings
-  settings:
-    # Base path for all vendored components
-    base_path: "components/terraform"
-
-  # Component sources with mixins
+  # Component sources. Relative targets resolve against the Atmos base_path
+  # (or the manifest's directory), so include the components folder in each target.
   sources:
     # Vendor multiple versions of the same component
     - component: vpc
       source: "github.com/cloudposse/terraform-aws-vpc.git///?ref={{.Version}}"
       targets:
-        - path: "vpc/{{.Version}}"
+        - path: "components/terraform/vpc/{{.Version}}"
           version: "2.1.0"
-        - path: "vpc/latest"
+        - path: "components/terraform/vpc/latest"
           version: "2.2.0"
 
     # Vendor with tags for organization
@@ -266,7 +262,7 @@ spec:
       source: "github.com/cloudposse/terraform-aws-rds.git///?ref={{.Version}}"
       version: "1.2.0"
       targets:
-        - "rds"
+        - "components/terraform/rds"
       tags:
         - database
         - production
@@ -275,7 +271,7 @@ spec:
       source: "github.com/cloudposse/terraform-aws-s3-bucket.git///?ref={{.Version}}"
       version: "3.0.0"
       targets:
-        - "s3"
+        - "components/terraform/s3"
       tags:
         - storage
 
@@ -283,7 +279,7 @@ spec:
       source: "github.com/acme/lambda-functions.git///?ref={{.Version}}"
       version: "v1.0.0"
       targets:
-        - "lambda"
+        - "components/terraform/lambda"
       tags:
         - serverless
         - critical

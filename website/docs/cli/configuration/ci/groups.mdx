@@ -107,6 +107,10 @@ is a no-op.
     Grouping granularity: `auto`, `invocation`, or `off`. Effective only when `ci.enabled` is
     `true` and a grouping-capable provider is detected.
 
+    Values are case-insensitive. `none`, `false`, and `disabled` are accepted as aliases of `off`.
+    Any other unrecognized value (for example a typo) falls back to `auto` rather than turning
+    grouping off.
+
     **Default:** `auto` (when omitted)
   </dd>
 </dl>

@@ -171,7 +171,7 @@ components:
 
 - Serve as templates for other components to inherit from
 - Cannot be deployed with `atmos terraform apply`
-- Do not appear in `atmos describe stacks` output by default
+- Still appear in `atmos describe stacks` output (with `metadata.type: abstract`), so inspect them there like any other component
 - Are useful for DRY configuration patterns
 
 ### `enabled`

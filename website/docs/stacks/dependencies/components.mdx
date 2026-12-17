@@ -12,7 +12,7 @@ import Intro from '@site/src/components/Intro'
 import Terminal from '@site/src/components/Terminal'
 
 <Intro>
-The `dependencies` section has four sibling keys: `tools` (tool versions), `components` (other components this one depends on), `files` (file paths to watch), and `folders` (folder paths to watch). Use them to declare ordering, propagate impact through `atmos describe affected`, and drive CI/CD orchestration.
+The `dependencies` section has four sibling keys: `tools` (tool versions), `components` (other components this one depends on), `files` (file paths to watch), and `folders` (folder paths to watch). Use them to declare ordering, report dependents with `atmos describe affected --include-dependents`, and drive CI/CD orchestration.
 </Intro>
 
 ## Use Cases
@@ -117,7 +117,7 @@ components:
         components:
           - name: vpc
       vars:
-        vpc_id: !terraform.output vpc.vpc_id
+        vpc_id: !terraform.output vpc vpc_id
 ```
 </File>
 
@@ -267,8 +267,8 @@ When you run `atmos describe affected`:
 1. Atmos compares the current branch to the target branch (e.g., `main`)
 2. It identifies changed files (stack configs, component code)
 3. It checks `dependencies.files` / `dependencies.folders` for path-based matches against the changed file set
-4. It walks `dependencies.components` to propagate impact through the dependency graph
-5. Components touched directly or transitively are marked as "affected"
+4. Components touched directly (changed stack config, component code, or a matching `dependencies.files` / `dependencies.folders` path) are marked as "affected"
+5. With `--include-dependents`, it walks `dependencies.components` to add the components that depend on each affected component. Dependents are reported nested under each affected component's `dependents` list, or as top-level entries with `--flatten`. Without `--include-dependents`, dependents are not reported
 
 ### Example: File Dependency
 
@@ -292,7 +292,7 @@ atmos describe affected --ref refs/heads/main
 
 ### Example: Component Dependency
 
-If component A depends on component B, and component B is affected by changes, component A is also marked as affected (transitive dependency).
+If component A depends on component B, and component B is affected by changes, run `atmos describe affected --include-dependents` to report component A (and its own dependents, transitively) in the `dependents` list of component B. Add `--flatten` to list the dependents as top-level entries. Without `--include-dependents`, only component B is reported. See [Affected Components with Dependencies](/cli/commands/describe/affected#affected-components-with-dependencies).
 
 ## Integration with Spacelift
 

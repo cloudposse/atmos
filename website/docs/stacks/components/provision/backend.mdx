@@ -45,10 +45,11 @@ components:
     vpc:
       backend_type: s3
       backend:
-        bucket: acme-ue1-dev-tfstate
-        key: vpc/terraform.tfstate
-        region: us-east-1
-        use_lockfile: true  # Native S3 locking (Terraform 1.10+)
+        s3:
+          bucket: acme-ue1-dev-tfstate
+          key: vpc/terraform.tfstate
+          region: us-east-1
+          use_lockfile: true  # Native S3 locking (Terraform 1.10+)
 
       provision:
         backend:
@@ -130,7 +131,7 @@ components:
 ```
 </File>
 
-Atmos combines configurations from all levels, with component-level configuration having the highest precedence. Use catalog inheritance for reusable patterns and override per component when needed.
+Atmos combines configurations from all levels. The precedence, from lowest to highest, is: the stack-level `terraform.provision` section, then base components inherited through `metadata.inherits`, then the component's own `provision` section, then `overrides`. Because inherited base components outrank `terraform.provision`, a catalog default such as `enabled: true` in `vpc/defaults` wins over `terraform.provision.backend.enabled: false` in a stack `_defaults.yaml`. To opt out a component that inherits the setting, set `enabled: false` on the component itself. Use catalog inheritance for reusable patterns and override per component when needed.
 
 ## Supported Backend Types
 
@@ -150,10 +151,11 @@ The S3 backend provisioner creates buckets with hardcoded security best practice
 ```yaml
 backend_type: s3
 backend:
-  bucket: my-terraform-state     # Required
-  key: vpc/terraform.tfstate
-  region: us-east-1              # Required
-  use_lockfile: true             # Enable native S3 locking (Terraform 1.10+)
+  s3:
+    bucket: my-terraform-state     # Required
+    key: vpc/terraform.tfstate
+    region: us-east-1              # Required
+    use_lockfile: true             # Enable native S3 locking (Terraform 1.10+)
 
 provision:
   backend:
@@ -174,8 +176,10 @@ provision:
     - **Valid values:** `global` or `account-regional`, as defined by Amazon S3. See
       [Namespaces for general purpose buckets](https://docs.aws.amazon.com/AmazonS3/latest/userguide/gpbucketnamespaces.html).
     - **Default:** unset (the parameter is omitted from the request, so S3 uses its default namespace)
-    - **Applies to:** `s3` backends only. Stack manifest validation rejects it when `backend_type` is set to a different
-      backend type, and other backend types ignore it at runtime.
+    - **Applies to:** `s3` backends only. Stack manifest validation rejects it only when `backend_type` is set to a
+      different backend type in the same section of the same manifest as `provision.backend.bucket_namespace`. When
+      `backend_type` comes from another manifest, an import, or an inherited component, validation cannot see it and
+      does not reject the option. Other backend types ignore it at runtime.
   </dd>
 </dl>
 
@@ -197,12 +201,14 @@ provision:
 
 <File title="stacks/catalog/vpc.yaml">
 ```yaml
+backend_type: s3
 backend:
-  bucket: my-terraform-state
-  region: us-east-1
-  use_lockfile: true  # Enable native S3 locking (Terraform 1.10+)
-  assume_role:
-    role_arn: arn:aws:iam::999999999999:role/TerraformStateAdmin
+  s3:
+    bucket: my-terraform-state
+    region: us-east-1
+    use_lockfile: true  # Enable native S3 locking (Terraform 1.10+)
+    assume_role:
+      role_arn: arn:aws:iam::999999999999:role/TerraformStateAdmin
 
 provision:
   backend:
@@ -239,11 +245,12 @@ built into Blob Storage.
 ```yaml
 backend_type: azurerm
 backend:
-  resource_group_name: rg-tfstate-cus     # Required
-  storage_account_name: sttfstateplatcus  # Required (globally unique, 3-24 lowercase alphanumeric)
-  container_name: tfstate                  # Required
-  key: vpc.terraform.tfstate
-  use_azuread_auth: true                   # Recommended — disables shared-key access
+  azurerm:
+    resource_group_name: rg-tfstate-cus     # Required
+    storage_account_name: sttfstateplatcus  # Required (globally unique, 3-24 lowercase alphanumeric)
+    container_name: tfstate                  # Required
+    key: vpc.terraform.tfstate
+    use_azuread_auth: true                   # Recommended - disables shared-key access
 
 provision:
   backend:
@@ -301,9 +308,9 @@ For S3 backend provisioning, the identity needs these permissions:
       "Effect": "Allow",
       "Action": [
         "s3:CreateBucket",
-        "s3:HeadBucket",
+        "s3:ListBucket",
         "s3:PutBucketVersioning",
-        "s3:PutBucketEncryption",
+        "s3:PutEncryptionConfiguration",
         "s3:PutBucketPublicAccessBlock",
         "s3:PutBucketTagging"
       ],
@@ -313,6 +320,8 @@ For S3 backend provisioning, the identity needs these permissions:
 }
 ```
 </Terminal>
+
+The existence check uses the S3 `HeadBucket` API, which is authorized by `s3:ListBucket` (there is no separate `s3:HeadBucket` IAM action). Setting default encryption with the `PutBucketEncryption` API is authorized by `s3:PutEncryptionConfiguration`.
 
 For cross-account provisioning, also add:
 
@@ -411,11 +420,16 @@ Once Terraform manages the backend, you can optionally disable automatic provisi
 
 <File title="stacks/prod.yaml">
 ```yaml
-provision:
-  backend:
-    enabled: false  # Backend now managed by Terraform
+terraform:
+  provision:
+    backend:
+      enabled: false  # Backend now managed by Terraform
 ```
 </File>
+
+This stack-level default has lower priority than a component's own `provision` section. If a component sets `components.terraform.<component>.provision.backend.enabled: true`, also set `enabled: false` under that component's `provision.backend`; otherwise provisioning stays enabled for it.
+
+`provision` is read from the `terraform:` section of a stack manifest or from a component. A `provision:` key at the root of a stack manifest is ignored.
 
 <Note>
 You can leave `provision.backend.enabled: true` even after importing to Terraform. The provisioner is idempotent — it will detect the bucket exists and skip creation, causing no conflicts with Terraform management.
@@ -425,18 +439,16 @@ Alternatively, use the [`terraform-aws-tfstate-backend`](https://github.com/clou
 
 ## Idempotent Operations
 
-Backend provisioning is idempotent — running it multiple times is safe:
+Automatic provisioning (`provision.backend.enabled: true`) is idempotent: before each Terraform command Atmos checks whether the backend exists, and when it does, Atmos skips provisioning and leaves the bucket untouched.
 
-<Terminal>
-```shell
-$ atmos terraform backend create vpc --stack dev
-✓ Created S3 bucket 'acme-ue1-dev-tfstate'
+The manual `atmos terraform backend create` command never fails because the bucket already exists, but it is not a no-op on an existing S3 bucket. It reapplies the Atmos defaults and prints a warning after provisioning completes successfully. The settings are already applied when the warning appears, so it cannot be used to cancel the change:
 
-$ atmos terraform backend create vpc --stack dev
-S3 bucket 'acme-ue1-dev-tfstate' already exists (idempotent)
-✓ Backend provisioning completed
-```
-</Terminal>
+- Versioning is enabled.
+- Default encryption is set to AES-256 (an existing KMS encryption configuration is replaced).
+- All four public access block settings are enabled.
+- The bucket tag set is replaced with `Name` and `ManagedBy=Atmos` (existing tags are not preserved).
+
+Do not run `atmos terraform backend create` against a bucket whose encryption or tags are managed elsewhere (for example, by Terraform) unless you want those settings reset.
 
 ## Global Defaults
 

@@ -81,12 +81,15 @@ terraform:
   remote_state_backend_type: s3 # s3, remote, vault, azurerm, gcs, cloud, static, consul, cos, http, kubernetes, oss, pg
   remote_state_backend:
     s3:
-      role_arn: "arn:aws:iam::xxxxxxxx:role/terraform-backend-read-only"
+      assume_role:
+        role_arn: "arn:aws:iam::xxxxxxxx:role/terraform-backend-read-only"
       # Override the other attributes from the `backend.s3` section as needed
 ```
 
-In the example above, we've overridden the `role_arn` attribute for the `s3` backend to use the read-only role when
-accessing the remote state of all components. All other attributes will be taken from the `backend` section (Atmos
+In the example above, we've overridden the `assume_role.role_arn` attribute for the `s3` backend to use the read-only
+role when accessing the remote state of all components. Override the same nested key that the `backend` section sets:
+a top-level `role_arn` would be merged in next to `assume_role.role_arn`, and the read-write role from `backend`
+would still be present. All other attributes will be taken from the `backend` section (Atmos
 deep-merges the `remote_state_backend` section with the `backend` section).
 
 When working with Terraform backends and writing/updating the state, the `terraform-backend-read-write` role will be

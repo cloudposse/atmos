@@ -64,9 +64,9 @@ Helmfile components inherit global and `helmfile` hooks starting with the
 
 | Family | Events |
 | --- | --- |
-| Terraform | `before`/`after.terraform.init`, `plan`, `apply`, `destroy`, `test`, `output`, and `refresh`; `deploy` normalizes to `apply`. Aggregate events fire once for multi-component runs: `before`/`after.terraform.plan.aggregate`, `before`/`after.terraform.apply.aggregate`, and `before`/`after.terraform.destroy.aggregate`. |
+| Terraform | `before`/`after.terraform.init`, `plan`, `apply`, `destroy`, `test`, `output`, and `refresh`; `deploy` normalizes to `apply`. CI aggregate events fire once for multi-component runs: `before`/`after.terraform.plan.aggregate`, `before`/`after.terraform.apply.aggregate`, and `before`/`after.terraform.destroy.aggregate`. Aggregate events are delivered only to [Native CI](/ci) provider bindings; stack hooks never receive them. |
 | Kubernetes | `before`/`after.kubernetes.render`, `diff`/`plan`, `apply`/`deploy`, `delete`, and `validate`. `plan` normalizes to `diff`; `deploy` normalizes to `apply`. |
-| Native Helm | `before`/`after.helm.template`, `diff`, `apply`/`deploy`, and `delete`. `deploy` normalizes to `apply`. CI aggregate events include `after.helm.plan.aggregate` and `after.helm.apply.aggregate`. |
+| Native Helm | `before`/`after.helm.template`, `diff`, `apply`/`deploy`, and `delete`. `deploy` normalizes to `apply`. CI aggregate events include `after.helm.plan.aggregate` and `after.helm.apply.aggregate`; like the Terraform aggregate events, they reach only Native CI provider bindings, not stack hooks. |
 | Helmfile | `before`/`after.helmfile.template`, `diff`, `apply`/`sync`/`deploy`, `destroy`, and `version`. `sync` and `deploy` normalize to `apply`. |
 | CloudFormation | `before`/`after.aws/cloudformation.diff`, `apply`, `delete`, `drift-detect`, `drift-describe`, `changeset-create`, and `changeset-execute`. The aliases `plan` and `deploy` use the `diff` and `apply` events; the changeset events are separate and are not aliases of `apply`. See [CloudFormation lifecycle hooks](/stacks/components/aws-cloudformation#lifecycle-hooks). |
 | Documentation generation | `before.docs.generate` and `after.docs.generate`. These are declared under `docs.generate.<type>.hooks` in `atmos.yaml`, not stack manifests, and support `kind: step`, `kind: steps`, and `kind: command`. They have no component or stack. See [`atmos docs generate`](/cli/commands/docs/generate#hooks). |
@@ -144,8 +144,8 @@ event name literally.
 
 ## Supported Kinds
 
-Stack hooks support `command`, `store`, `git`, `infracost`, `trivy`, `checkov`, `kics`, `step`,
-and `steps`.
+Stack hooks support `command`, `store`, `git`, `infracost`, `trivy`, `checkov`, `kics`, `tflint`,
+`tfmigrate`, `step`, and `steps`.
 The named kinds below provide purpose-built defaults; `kind: command` is the general binary
 runner. Scaffold hooks reuse the `when:` vocabulary and step engine but reject every kind except
 `step` and `steps` because they do not have stack/component execution context.
@@ -222,6 +222,9 @@ components:
 
   <dt>`mode`</dt>
   <dd>`dynamic` (default), `plan`, or `apply`. Dynamic mode runs `tfmigrate plan` for `before.terraform.plan` and `tfmigrate apply` for `before.terraform.apply` / `before.terraform.deploy`.</dd>
+
+  <dt>`on_failure`</dt>
+  <dd>Defaults to `fail`, unlike the scanner kinds: a failed migration stops the Terraform command so it never plans or applies against unmigrated state. Set `warn` or `ignore` to continue anyway. See [Failure Modes](#failure-modes).</dd>
 </dl>
 
 **Requirements:** the `tfmigrate` binary on PATH. Declare it in
@@ -1170,11 +1173,16 @@ ATMOS_SKIP_HOOKS=true atmos terraform apply vpc -s prod        # via env var
 ```
 
 Skipped hooks are logged at `INFO` level so it stays visible in CI
-output. The flag is **per-invocation only** — it doesn't propagate to
-nested commands or workflows. Use `--skip-hooks` with
+output. The `--skip-hooks` flag is **per-invocation only** - it doesn't propagate to
+nested commands or workflows. An `--all` run is a single invocation, so the flag
+applies to every component it visits (see [Hooks with `--all`](#hooks-with---all)).
+An exported `ATMOS_SKIP_HOOKS` environment variable is different: child processes
+inherit it, so nested Atmos commands started from that environment skip hooks too.
+Use `--skip-hooks` with
 [`atmos terraform`](/cli/commands/terraform/usage) subcommands (`plan`, `apply`,
-`deploy`, …) and with CloudFormation verbs that fire hooks (`diff`/`plan`,
-`apply`/`deploy`, `delete`, `drift detect`, and `drift describe`). Both command
+`deploy`, and others) and with CloudFormation verbs that fire hooks (`diff`/`plan`,
+`apply`/`deploy`, `delete`, `drift detect`, `drift describe`, `changeset create`,
+and `changeset execute`). Both command
 families support skipping all hooks or specific hooks by name.
 
 ## Hooks with `--all`
@@ -1203,7 +1211,7 @@ Every hook can declare an `on_failure` mode:
 
 <dl>
   <dt>`warn` (default)</dt>
-  <dd>Log a warning if the hook fails, continue. Built-in scanner kinds default to `warn` so a security or cost issue doesn't block your plan unless you explicitly want it to. Hooks of kind `step` and `steps` default to `fail` on `before.*` events instead; see [Failure default for step hooks](#failure-default-for-step-hooks).</dd>
+  <dd>Log a warning if the hook fails, continue. Built-in scanner kinds default to `warn` so a security or cost issue doesn't block your plan unless you explicitly want it to. Hooks of kind `step` and `steps` default to `fail` on `before.*` events instead; see [Failure default for step hooks](#failure-default-for-step-hooks). Hooks of kind `tfmigrate` default to `fail`; see [`kind: tfmigrate`](#kind-tfmigrate).</dd>
 
   <dt>`fail`</dt>
   <dd>Propagate the subprocess error — the terraform command aborts. Use when a hook finding should block the operation (e.g., critical security violations).</dd>
@@ -1339,7 +1347,7 @@ Stores](/stacks/sharing-state/stores).
   <dd>List of [lifecycle events](#supported-lifecycle-events) that trigger this hook.</dd>
 
   <dt>`hooks.<name>.kind`</dt>
-  <dd>Which engine runs the hook: `store`, `command`, `git`, `step`, `steps`, `infracost`, `checkov`, `trivy`, or `kics`. Aliased from the legacy `command:` field. The legacy `ci.*` values parse as deprecated no-ops and must not be used for new configuration.</dd>
+  <dd>Which engine runs the hook: `store`, `command`, `git`, `step`, `steps`, `infracost`, `checkov`, `trivy`, `kics`, `tflint`, or `tfmigrate`. Aliased from the legacy `command:` field. The legacy `ci.*` values parse as deprecated no-ops and must not be used for new configuration.</dd>
 
   <dt>`hooks.<name>.type`</dt>
   <dd>For `kind: step`: the [step type](#kind-step-run-a-step-type) to run (e.g. `container`, `http`, `toast`, `log`).</dd>

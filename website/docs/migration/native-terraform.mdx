@@ -151,14 +151,14 @@ Create a stack YAML file for one environment. Start by referencing your existing
 
     <EmbedFile filePath="examples/native-terraform/stacks/dev.yaml" />
 
-    The `!include` function resolves paths relative to the stack file and automatically parses `.tfvars` files (HCL format). This is the fastest migration path—your existing variable files keep working. You still get stack inheritance, imports, and all other Atmos features.
+    The `!include` function resolves paths that start with `./` or `../` relative to the stack file (other relative paths resolve relative to `base_path`) and automatically parses `.tfvars` files (HCL format). This is the fastest migration path - your existing variable files keep working. You still get stack inheritance, imports, and all other Atmos features.
   </TabItem>
   <TabItem value="convert" label="Convert to YAML">
-    As you grow, convert your `.tfvars` to native YAML for deep merge benefits:
+    As you grow, convert your `.tfvars` to native YAML so you can define and override individual variables directly in stacks:
 
     <EmbedFile filePath="examples/native-terraform/stacks/prod.yaml" />
 
-    Native YAML lets you define variables directly in stacks, enabling deep merging across inherited files—no duplication between environments.
+    Native YAML lets you define variables directly in stacks, so each inherited file can set just the values it changes, with no duplication between environments. Converting is not required for deep merging: a whole-section `vars: !include ./file.tfvars` is resolved when the manifest is loaded, so the included map deep-merges with `vars` from imports and inherited components like any other YAML map.
   </TabItem>
 </Tabs>
 
@@ -586,11 +586,12 @@ Keep your existing `.tfvars` files and import them directly:
 components:
   terraform:
     vpc:
-      vars: !include dev.tfvars
+      vars: !include ./dev.tfvars
 ```
 </File>
 
 The `!include` function:
+- Resolves `./` and `../` paths relative to the stack file; other relative paths (such as `dev.tfvars`) resolve relative to `base_path`
 - Automatically parses `.tfvars` (HCL format)
 - Converts to proper YAML types (maps, lists, booleans)
 - Works with local and remote files
@@ -697,7 +698,7 @@ When you run `atmos terraform plan vpc -s dev`, these environment variables are 
 components:
   terraform:
     vpc:
-      vars: !include dev.tfvars
+      vars: !include ./dev.tfvars
 ```
 </FAQItem>
 

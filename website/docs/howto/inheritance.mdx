@@ -286,8 +286,9 @@ classDiagram
 ```
 
 Multiple Inheritance allows a component to inherit from many base components or mixins, each base component having its own inheritance chain,
-effectively making it an inheritance matrix. It uses a method similar to Method Resolution Order (MRO) using
-the [C3 linearization](https://en.wikipedia.org/wiki/C3_linearization) algorithm, which is how Python supports multiple inheritance.
+effectively making it an inheritance matrix. Atmos does not use C3 linearization (as Python does): it deep-merges each base component's
+full inheritance chain in the order the bases are listed, so in a diamond-shaped hierarchy a shared ancestor is merged again with each chain.
+The exact merge order is described below.
 
 :::info
 
@@ -349,7 +350,7 @@ components:
         # `components/terraform/test/test-component-override-3` folder.
         component: "test/test-component"
         # Multiple inheritance.
-        # It's a down-top/left-right matrix similar to Method Resolution Order (MRO) in Python.
+        # Each base component's chain is deep-merged in the listed order (later entries win).
         inherits:
           - "test/test-component-override"
           - "test/test-component-override-2"

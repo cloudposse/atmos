@@ -372,7 +372,7 @@ Test the MCP server directly:
 
 <Terminal title="shell">
     ```bash
-    atmos mcp start  # Should output: Starting Atmos MCP server on stdio...
+    atmos mcp start  # Should output: Starting Atmos MCP server...
     ```
 </Terminal>
 
@@ -489,7 +489,7 @@ Check the file exists and has proper frontmatter:
 name: atmos-expert
 description: Expert in Atmos infrastructure...
 tools:
-  - mcp__atmos__describe_stacks
+  - mcp__atmos__atmos_list_stacks
 model: inherit
 ---
 ```
@@ -498,15 +498,17 @@ Invoke with `@atmos-expert your question`.
 
 ### Can't Access MCP Tools
 
-Tool names need the `mcp__atmos__` prefix. The MCP server must be running and the server name must match:
+Tool names need the `mcp__atmos__` prefix in front of the Atmos tool name. The server name (`atmos`) must match
+the name in Claude Code's MCP config (`.mcp.json` or `claude mcp add`), not the Claude Desktop config:
 
 ```yaml
 tools:
-  - mcp__atmos__describe_stacks      # Correct
-  - describe_stacks                   # Wrong
+  - mcp__atmos__atmos_list_stacks    # Correct
+  - atmos_list_stacks                # Wrong (missing prefix)
 ```
 
-Restart Claude Desktop after changing subagent or MCP configuration.
+Run `claude mcp list` to confirm the server is connected, and restart Claude Code after changing subagent or
+MCP configuration.
 
 See [Claude Code Integration](/ai/claude-code-integration) for the complete guide.
 

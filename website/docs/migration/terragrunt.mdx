@@ -518,10 +518,11 @@ If you're familiar with Terragrunt, the concepts below will help you translate w
         vpc:
           backend_type: s3
           backend:
-            bucket: terraform-state
-            key: vpc/terraform.tfstate
-            region: us-east-1
-            use_lockfile: true
+            s3:
+              bucket: terraform-state
+              key: vpc/terraform.tfstate
+              region: us-east-1
+              use_lockfile: true
 
           provision:
             backend:

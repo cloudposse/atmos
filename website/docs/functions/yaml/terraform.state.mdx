@@ -709,8 +709,11 @@ The env overlay applies to the **S3** backend reader. The `gcs` and `azurerm` ba
 
  - Using `!terraform.state` with secrets can expose sensitive data to standard output (stdout) in any commands that describe stacks or components.
 
- - When using `!terraform.state` with [`atmos describe affected`](/cli/commands/describe/affected), Atmos requires access to all referenced remote states.
-  If you operate with limited permissions (e.g., scoped to `dev`) and reference production stacks, the command will fail.
+ - When using `!terraform.state` with [`atmos describe affected`](/cli/commands/describe/affected), Atmos reads all referenced remote states.
+  If you operate with limited permissions (e.g., scoped to `dev`) and reference production stacks, an access-denied read is shown as
+  `(computed)` with a warning summary in the default `--error-mode=warn`, and fails the command with `--error-mode=strict`
+  (projects whose `edition` is pinned before `2026-12-02` fail in every mode). Use `--skip=terraform.state` or `--process-functions=false`
+  to avoid the reads. See [`atmos describe stacks`](/cli/commands/describe/stacks) for which backend errors are degraded.
 
  - Overusing the function within stacks to reference multiple components can impact performance.
 

@@ -18,8 +18,8 @@ stack configuration, Terraform orchestration, and more. Each tool has its own in
 
 <KeyPoints>
 - Claude Code: install via the Cloud Posse plugin marketplace
-- Cursor, Windsurf, GitHub Copilot: reference `AGENTS.md` from the Atmos repo
-- Gemini CLI, OpenAI Codex: symlink or copy the `agent-skills/` directory
+- Gemini CLI, OpenAI Codex, Cursor, Windsurf, GitHub Copilot: vendor the `agent-skills/` directory into your project with `atmos vendor pull`
+- Then point each tool at the vendored skills: reference `agent-skills/AGENTS.md` (Cursor, Windsurf, GitHub Copilot, Codex) or symlink the directory (Gemini CLI)
 - Skills activate automatically -- no special syntax needed
 - Browse every skill in the [Agent Skills Directory](/ai/skills)
 </KeyPoints>
