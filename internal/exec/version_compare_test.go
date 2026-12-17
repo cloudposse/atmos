@@ -2,6 +2,7 @@ package exec
 
 import (
 	"bytes"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -86,4 +87,31 @@ func TestDisplayVersionInFormatOmitsOlderUpdateVersion(t *testing.T) {
 	require.NoError(t, v.displayVersionInFormat(true, "json"))
 	assert.Contains(t, stdout.String(), `"1.235.0-candidate"`)
 	assert.NotContains(t, stdout.String(), "update_version")
+}
+
+func TestVersionJSONReportsHostCapabilities(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	ioCtx, err := iolib.NewContext(iolib.WithStreams(&vendorModelTestStreams{stdout: &stdout, stderr: &stderr}))
+	require.NoError(t, err)
+	data.InitWriter(ioCtx)
+	t.Cleanup(func() { data.InitWriter(iolib.GetContext()) })
+
+	v := versionExec{atmosConfig: &schema.AtmosConfiguration{}}
+	require.NoError(t, v.displayVersionInFormat(false, "json"))
+
+	var result struct {
+		Version      string          `json:"version"`
+		Capabilities map[string]bool `json:"capabilities"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
+	assert.Equal(t, version.Version, result.Version)
+	assert.Equal(t, map[string]bool{
+		"container.managed_network": true,
+		"emulator.private_ports":    true,
+		"http.follow_redirects":     true,
+	}, result.Capabilities)
+
+	stdout.Reset()
+	require.NoError(t, v.displayVersionInFormat(false, "yaml"))
+	assert.NotContains(t, stdout.String(), "capabilities")
 }

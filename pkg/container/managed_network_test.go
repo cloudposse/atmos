@@ -97,3 +97,31 @@ func TestManagedBridgeRejectsForeignNetwork(t *testing.T) {
 	require.NoError(t, releaseBridge(t.Context(), f, "local", f.bridge.ID))
 	require.False(t, f.removed)
 }
+
+func TestManagedBridgeThroughDecorators(t *testing.T) {
+	t.Parallel()
+	f := newBridgeFixture(t)
+	f.exists = true
+	cached := struct {
+		Runtime
+		ManagedBridgeRuntime
+	}{f, f}
+	wrapped := WithRetry(cached, func(_ context.Context, _ string, run func() error) error {
+		return run()
+	})
+	ctx := t.Context()
+	cfg := &NamedConfig{
+		Stack: "local", ComponentType: "container", Component: "atlantis", Image: "atlantis:local",
+		ManagedNetwork: &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"},
+		RunArgs:        []string{"--ip=10.42.0.10"},
+	}
+	f.EXPECT().List(ctx, DiscoveryFilter("local", "container", "atlantis")).Return(nil, nil)
+	f.EXPECT().Create(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, c *CreateConfig) (string, error) {
+		require.Equal(t, []NetworkAttachment{{Name: f.bridge.ID, Aliases: []string{"atlantis"}}}, c.Networks)
+		require.Equal(t, f.bridge.ID, c.Labels[managedNetworkLabel])
+		return "server", nil
+	})
+	f.EXPECT().Start(ctx, "server").Return(nil)
+	_, err := UpWithRuntime(ctx, wrapped, cfg)
+	require.NoError(t, err)
+}

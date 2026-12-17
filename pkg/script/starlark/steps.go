@@ -97,7 +97,7 @@ func (s *session) stepStderr(t *starlark.Thread, name string) io.Writer {
 
 // ownsTerminal excludes parallel and captured output from interactive renderers.
 func (s *session) ownsTerminal(t *starlark.Thread) bool {
-	return !s.spec.Parallel && threadOutput(t) == nil && (s.spec.OwnsTerminal || s.spec.Stderr == iolib.GetContext().UI())
+	return t.Local(activeSpinnerKey) == nil && !s.spec.Parallel && threadOutput(t) == nil && (s.spec.OwnsTerminal || s.spec.Stderr == iolib.GetContext().UI())
 }
 
 func stepFields(kwargs []starlark.Tuple) (*starlark.Dict, error) {

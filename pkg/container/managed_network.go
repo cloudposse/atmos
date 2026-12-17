@@ -46,7 +46,9 @@ func (b *managedBridge) matchesSubnet(subnet string) bool {
 	return subnet == "" || len(b.IPAM.Config) == 1 && b.IPAM.Config[0].Subnet == subnet
 }
 
-type bridgeRuntime interface {
+// ManagedBridgeRuntime lets runtime decorators preserve Docker bridge support
+// without exposing arbitrary network commands to callers.
+type ManagedBridgeRuntime interface {
 	bridgeCommand(context.Context, ...string) ([]byte, error)
 }
 
@@ -59,14 +61,14 @@ func (d *DockerRuntime) bridgeCommand(ctx context.Context, args ...string) ([]by
 }
 
 func (r *retryRuntime) bridgeCommand(ctx context.Context, args ...string) ([]byte, error) {
-	driver, ok := r.Runtime.(bridgeRuntime)
+	driver, ok := r.Runtime.(ManagedBridgeRuntime)
 	if !ok {
 		return nil, fmt.Errorf("%w: managed bridges require Docker", errUtils.ErrContainerRuntimeOperation)
 	}
 	return driver.bridgeCommand(ctx, args...)
 }
 
-func inspectBridge(ctx context.Context, driver bridgeRuntime, key, stack string, spec *schema.ManagedNetwork) (*managedBridge, error) {
+func inspectBridge(ctx context.Context, driver ManagedBridgeRuntime, key, stack string, spec *schema.ManagedNetwork) (*managedBridge, error) {
 	data, err := driver.bridgeCommand(ctx, networkSubcommand, "inspect", "--format", "{{json .}}", key)
 	if err != nil {
 		return nil, err
@@ -93,7 +95,7 @@ func bridgeCreateArgs(stack string, spec *schema.ManagedNetwork) ([]string, erro
 	return append(args, spec.Name), nil
 }
 
-func ensureBridge(ctx context.Context, driver bridgeRuntime, stack string, spec *schema.ManagedNetwork) (*managedBridge, error) {
+func ensureBridge(ctx context.Context, driver ManagedBridgeRuntime, stack string, spec *schema.ManagedNetwork) (*managedBridge, error) {
 	args, err := bridgeCreateArgs(stack, spec)
 	if err != nil {
 		return nil, err
@@ -121,7 +123,7 @@ func releaseBridge(ctx context.Context, runtime Runtime, stack, id string) error
 	if id == "" {
 		return nil
 	}
-	driver, ok := runtime.(bridgeRuntime)
+	driver, ok := runtime.(ManagedBridgeRuntime)
 	if !ok || !networkIDPattern.MatchString(id) {
 		return fmt.Errorf("%w: invalid managed network identity", errUtils.ErrContainerRuntimeOperation)
 	}
@@ -139,7 +141,7 @@ func releaseBridge(ctx context.Context, runtime Runtime, stack, id string) error
 }
 
 func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name string) (*Named, error) {
-	driver, ok := runtime.(bridgeRuntime)
+	driver, ok := runtime.(ManagedBridgeRuntime)
 	if !ok || HasExplicitNetworkOverride(config.RunArgs) || len(config.Networks) != 0 {
 		return nil, fmt.Errorf("%w: managed network requires Docker without a network override", errUtils.ErrContainerRuntimeOperation)
 	}

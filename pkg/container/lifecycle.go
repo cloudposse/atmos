@@ -128,7 +128,7 @@ func upWithRuntime(ctx context.Context, runtime Runtime, config *NamedConfig, na
 	}
 	if found {
 		if config.ManagedNetwork != nil {
-			driver, ok := runtime.(bridgeRuntime)
+			driver, ok := runtime.(ManagedBridgeRuntime)
 			id := existing.Labels[managedNetworkLabel]
 			if !ok || !networkIDPattern.MatchString(id) || HasExplicitNetworkOverride(config.RunArgs) {
 				return nil, fmt.Errorf("%w: existing container lacks the requested managed network", errUtils.ErrContainerRuntimeOperation)

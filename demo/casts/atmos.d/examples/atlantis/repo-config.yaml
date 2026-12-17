@@ -11,13 +11,12 @@ commands:
         reset: true
       - type: script
         name: record
-        source: scripts/casts/atlantis.star
-      - type: script
-        name: validate
-        source: scripts/validate-atlantis.star
+        interpreter: starlark
+        script: module.load("scripts/casts/atlantis.star").generate()
   - name: casts validate examples atlantis repo-config
     description: Validate the saved recording without Docker
     steps:
       - type: script
         name: validate
-        source: scripts/validate-atlantis.star
+        interpreter: starlark
+        script: module.load("scripts/casts/atlantis.star").validate()

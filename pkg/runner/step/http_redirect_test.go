@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -71,4 +72,27 @@ func TestHTTPAutomationRedirectOption(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, s.FollowRedirects)
 	require.False(t, *s.FollowRedirects)
+}
+
+func TestHTTPQuietSuccess(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ready")
+	}))
+	defer server.Close()
+	handler := mustGetHTTPHandler(t)
+	var status strings.Builder
+	vars := NewVariables()
+	vars.OutputWriters.Stderr = &status
+	step := schema.WorkflowStep{Type: "http", URL: server.URL, Output: "none"}
+	result, err := handler.Execute(t.Context(), &step, vars)
+	require.NoError(t, err)
+	require.Empty(t, status.String())
+	require.Equal(t, "ready", result.Value)
+	require.Equal(t, http.StatusOK, result.Metadata[metaStatusCode])
+
+	step.Output = ""
+	_, err = handler.Execute(t.Context(), &step, vars)
+	require.NoError(t, err)
+	require.Contains(t, status.String(), "received HTTP 200")
 }

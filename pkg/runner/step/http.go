@@ -182,7 +182,7 @@ func (h *HTTPHandler) Execute(ctx context.Context, step *schema.WorkflowStep, va
 		return outcome.result, buildHTTPError(step, plan.req, outcome.err, outcome.attempts)
 	}
 
-	if outcome.result != nil && plan.signer == nil {
+	if outcome.result != nil && plan.signer == nil && step.Output != "none" {
 		vars.UI().Infof(
 			"Webhook %q sent %s request to %s and received HTTP %v",
 			step.Name,

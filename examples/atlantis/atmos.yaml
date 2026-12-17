@@ -1,5 +1,9 @@
 base_path: "./"
 
+container:
+  runtime:
+    provider: docker
+
 components:
   container:
     base_path: .

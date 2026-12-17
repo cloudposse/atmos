@@ -76,7 +76,7 @@ func resolveRuntime(ctx context.Context, preference string, autoStart, skipCache
 		if !skipCache {
 			if runtime, ok := loadCachedRuntime(cache, cacheKey); ok {
 				resolution.cached = true
-				resolution.runtime = invalidatingRuntime{Runtime: runtime, invalidateCache: resolution.invalidate}
+				resolution.runtime = wrapCachedRuntime(runtime, resolution.invalidate)
 				return resolution, nil
 			}
 		}
@@ -161,6 +161,21 @@ func detectRuntimeWithProgress(ctx context.Context, preference string, autoStart
 		return err
 	})
 	return runtime, err
+}
+
+// Only advertise managed bridges when the cached driver supports them.
+// Embedding the driver capability preserves its private command method.
+func wrapCachedRuntime(runtime ctr.Runtime, invalidate func()) ctr.Runtime {
+	defer perf.Track(nil, "container.wrapCachedRuntime")()
+
+	base := invalidatingRuntime{Runtime: runtime, invalidateCache: invalidate}
+	if bridge, ok := runtime.(ctr.ManagedBridgeRuntime); ok {
+		return struct {
+			invalidatingRuntime
+			ctr.ManagedBridgeRuntime
+		}{base, bridge}
+	}
+	return base
 }
 
 // invalidatingRuntime makes stale cache entries self-healing for every

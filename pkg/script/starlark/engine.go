@@ -352,7 +352,7 @@ func (s *session) uiMembers() starlark.StringDict {
 		"success": (*ui.Output).Success,
 		"warning": (*ui.Output).Warning,
 	}
-	members := starlark.StringDict{}
+	members := starlark.StringDict{"spin": starlark.NewBuiltin("ui.spin", s.uiSpin)}
 	for name, write := range writers {
 		members[name] = starlark.NewBuiltin("ui."+name, func(t *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 			var message string

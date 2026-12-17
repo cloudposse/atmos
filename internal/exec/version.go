@@ -97,11 +97,12 @@ func (v versionExec) Execute(checkFlag bool, format string) error {
 }
 
 type Version struct {
-	Version       string `json:"version" yaml:"version"`
-	OS            string `json:"os" yaml:"os"`
-	Arch          string `json:"arch" yaml:"arch"`
-	FIPS          bool   `json:"fips" yaml:"fips"`
-	UpdateVersion string `json:"update_version,omitempty" yaml:"update_version,omitempty"`
+	Capabilities  map[string]bool `json:"capabilities,omitempty" yaml:"-"`
+	Version       string          `json:"version" yaml:"version"`
+	OS            string          `json:"os" yaml:"os"`
+	Arch          string          `json:"arch" yaml:"arch"`
+	FIPS          bool            `json:"fips" yaml:"fips"`
+	UpdateVersion string          `json:"update_version,omitempty" yaml:"update_version,omitempty"`
 }
 
 // isFIPSBuild reports whether FIPS 140-3 mode is actively enforced in this
@@ -182,10 +183,11 @@ func (v versionExec) GetLatestVersion(forceCheck bool) (string, bool) {
 
 func (v versionExec) displayVersionInFormat(forceCheck bool, format string) error {
 	version := Version{
-		Version: version.Version,
-		OS:      runtime.GOOS,
-		Arch:    runtime.GOARCH,
-		FIPS:    isFIPSBuild(),
+		Capabilities: version.HostCapabilities(),
+		Version:      version.Version,
+		OS:           runtime.GOOS,
+		Arch:         runtime.GOARCH,
+		FIPS:         isFIPSBuild(),
 	}
 	if v, ok := v.GetLatestVersion(forceCheck); ok {
 		version.UpdateVersion = strings.TrimPrefix(v, "v")

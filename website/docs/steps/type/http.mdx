@@ -10,6 +10,10 @@ import Intro from '@site/src/components/Intro'
 The `http` step type performs an HTTP request from a workflow or custom command — call an API, notify a service, trigger a CI job, hit a deployment webhook, or poll a health endpoint. It supports any HTTP verb, query-string parameters, headers, and a request body (raw or form/JSON), with per-attempt timeouts and HTTP-aware retries that compose with the step's [`retry`](/steps/retry) policy. No shelling out to `curl`.
 </Intro>
 
+Set `output: none` to suppress the successful request notice while polling.
+The response and metadata remain available to the caller. Request failures
+still follow the configured `check` policy.
+
 :::note Alias
 `webhook` is an accepted alias for `http` — `type: webhook` behaves identically and reads naturally for the fire-a-notification use case.
 :::

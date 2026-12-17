@@ -9,21 +9,20 @@ components:
       driver: gitea
       ephemeral: true
       container:
+        managed_network: &demo_network
+          name: !env ATLANTIS_NETWORK "atlantis-not-started"
+          subnet: 10.243.125.0/28
         image: gitea/gitea:28.3
-        pull: never
         ports:
           - host: "127.0.0.1:3002"
             container: 3000
         env:
-          GITEA__server__PUBLIC_URL_DETECTION: auto
+          GITEA__server__PUBLIC_URL_DETECTION: never
           GITEA__server__ROOT_URL: http://gitea:3000/
           GITEA__server__OFFLINE_MODE: "true"
           GITEA__webhook__ALLOWED_HOST_LIST: 10.243.125.10
           GITEA__actions__ENABLED: "false"
         run_args:
-          - --network
-          - !env ATLANTIS_NETWORK "atlantis-not-started"
-          - --network-alias=gitea
           - --label
           - !env ATLANTIS_OWNER "atlantis.owner=unset"
           - --tmpfs=/data:rw,exec,size=256m
@@ -36,16 +35,12 @@ components:
       region: us-east-1
       ephemeral: true
       container:
+        managed_network: *demo_network
         image: mirror.gcr.io/floci/floci:2.2.0
-        pull: never
-        ports:
-          - host: "127.0.0.1:0"
-            container: 4566
+        # Only the containers use Floci. Omitted ports would publish the driver defaults.
+        ports: []
         run_args:
-          - --network
-          - !env ATLANTIS_NETWORK "atlantis-not-started"
           - --network-alias=aws
-          - --network-alias=atlantis-aws
           - --label
           - !env ATLANTIS_OWNER "atlantis.owner=unset"
           - --tmpfs=/app/data:rw,size=128m
@@ -57,10 +52,14 @@ components:
     atlantis:
       metadata:
         component: .
-      image: ghcr.io/runatlantis/atlantis:v0.37.1
+      image: &atlantis_image atmos-atlantis:local
+      build:
+        context: image
+        dockerfile: Dockerfile
+        tags: [*atlantis_image]
       env:
         ATLANTIS_GITEA_BASE_URL: http://gitea:3000
-        ATLANTIS_GITEA_USER: robot
+        ATLANTIS_GITEA_USER: atlantis
         ATLANTIS_REPO_ALLOWLIST: gitea/author/hello
         ATLANTIS_REPO_CONFIG: /repos.yaml
         ATLANTIS_CHECKOUT_STRATEGY: branch
@@ -68,39 +67,28 @@ components:
         ATMOS_CHECK_FOR_UPDATES: "false"
         ATMOS_TELEMETRY_ENABLED: "false"
         CHECKPOINT_DISABLE: "1"
-        TF_CLI_CONFIG_FILE: /offline.tfrc
+        # The independent S3 check uses only these explicit emulator credentials.
+        FLOCI_ENDPOINT: http://aws:4566
+        FLOCI_ACCESS_KEY_ID: test
+        FLOCI_SECRET_ACCESS_KEY: test
+        FLOCI_REGION: us-east-1
         AWS_ACCESS_KEY_ID: test
         AWS_SECRET_ACCESS_KEY: test
         AWS_REGION: us-east-1
         AWS_EC2_METADATA_DISABLED: "true"
         AWS_ENDPOINT_URL: http://aws:4566
       run:
+        managed_network: *demo_network
         command: server
         ports:
           - host: "127.0.0.1:4141"
             container: 4141
-        mounts:
-          - source: ../../.context/atlantis-local/atmos
-            target: /usr/local/bin/atmos
-            read_only: true
-          - source: ../../.context/atlantis-local/mirror
-            target: /mirror
-            read_only: true
-          - source: offline.tfrc
-            target: /offline.tfrc
-            read_only: true
-          - source: repos.yaml
-            target: /repos.yaml
-            read_only: true
         run_args:
           - --pull=never
-          - --network
-          - !env ATLANTIS_NETWORK "atlantis-not-started"
-          - --network-alias=atlantis
           - --ip=10.243.125.10
           - --label
           - !env ATLANTIS_OWNER "atlantis.owner=unset"
-          - --env-file=../../.context/atlantis-local/server.env
+          - --env-file=.atmos/atlantis/server.env
           - --cpus=1
           - --memory=1g
           - --log-opt=max-size=5m

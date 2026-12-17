@@ -1,46 +1,14 @@
-"""Record real generation, then replay the sanitized output of one reviewed stack.
+# Generate the walkthrough from the safe summaries of a reviewed demo.
 
-After setup, export ATLANTIS_RECORD=true in examples/atlantis. Run up, validate,
-review the plan, approve the exact revision, then run down and unset the variable.
-From demo/casts, run atmos casts generate examples atlantis repo-config followed
-by atmos casts validate examples atlantis repo-config. Neither repeats the apply.
-"""
+# Collect safe summaries including UI output for up, validate, approve and down under
+# .context/atlantis-native-recording. Preserve the reviewed SHA and plan digest.
+# Generation and offline validation never start services or repeat the apply.
 
+checks = module.load("../../cast_checks.star")
 casts = module.load("../../casts.star")
-config = casts.demo_config("examples/atlantis/repo-config", fixture = "atlantis")
-fixture = config["working_directory"]
-# Give the generator a real Git root without picking up the recorder’s Git settings.
-exec.run(
-    ["git", "init", "--quiet"],
-    working_directory = fixture,
-    env = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"},
-)
-config["defaults"]["simulate"]["rate"] = "19ms"
-config["defaults"]["cast"]["width"] = 132
-rec = cast.recorder(title = "Review an Atlantis plan with Gitea and Floci", **config)
 
-rec.comment("Generate both projects")
-rec.run(
-    "atmos atlantis generate repo-config",
-    expect = "Generated atlantis.yaml with 2 projects.",
-)
-rec.run("grep -E 'name:|run:' atlantis.yaml", expect = ["demo-hello", "qa-hello"])
-rec.run(
-    "atmos atlantis generate repo-config --label=atlantis:true",
-    expect = "Generated atlantis.yaml with 1 project.",
-)
-rec.run("grep 'name:' atlantis.yaml", expect = "demo-hello", reject = "qa-hello")
-
-# Filtering is a preview. The live server sees both deployments, and only demo changes.
-rec.comment("Start the local stack and review the demo pull request")
-recording = "../../.context/atlantis-native-recording/"
-# Use the head shown in the recorded plan so the approval command matches it.
-revision = fs.read_file(recording + "validate").splitlines()[0].split()[-1]
-if not regex.search(r"^[0-9a-f]{40}$", revision):
-    fail("Capture the reviewed PR first. See examples/atlantis/README.md.")
-
-def replay(action, expect, args = ""):
-    """Play the actual command summary without approving a second time."""
+def replay(rec, action, expect, args = ""):
+    # Play the actual command summary without approving a second time.
     rec.run(
         "cat ../../atlantis-native-recording/" + action,
         display = "atmos atlantis " + action + args,
@@ -48,13 +16,147 @@ def replay(action, expect, args = ""):
         interval = "2s",
     )
 
-replay("up", ["emulator.gitea", "emulator.atlantis-aws (Floci)", "container.atlantis"])
-replay("validate", [revision, "Saved plan SHA256", "Ran Plan for project: `demo-hello`"])
-rec.comment("Approve this revision and apply its saved plan")
-replay(
-    "approve",
-    [revision, "Reviewed locally (demo)", "qa-hello: no plan, no apply, no state"],
-    " --revision=" + revision,
-)
-replay("down", "0 containers, 0 networks, 0 volumes")
-rec.generate()
+def generate():
+    # Record the generator and replay the reviewed run, then verify the saved cast.
+    config = casts.demo_config("examples/atlantis/repo-config", fixture = "atlantis")
+    fixture = config["working_directory"]
+
+    # Give the generator a real Git root without picking up the recorder’s Git settings.
+    exec.run(
+        ["git", "init", "--quiet"],
+        working_directory = fixture,
+        env = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"},
+    )
+
+    config["defaults"]["simulate"]["rate"] = "19ms"
+    config["defaults"]["cast"]["width"] = 132
+    rec = cast.recorder(title = "Review an Atlantis plan with Gitea and Floci", **config)
+
+    rec.comment("Generate both projects")
+    rec.run(
+        "atmos atlantis generate repo-config",
+        expect = "Generated atlantis.yaml with 2 projects.",
+    )
+    rec.run("grep -E 'name:|run:' atlantis.yaml", expect = ["demo-hello", "qa-hello"])
+
+    rec.run(
+        "atmos atlantis generate repo-config --label=atlantis:true",
+        expect = "Generated atlantis.yaml with 1 project.",
+    )
+    rec.run("grep 'name:' atlantis.yaml", expect = "demo-hello", reject = "qa-hello")
+
+    # Filtering is a preview. The live server sees both deployments, and only demo changes.
+    rec.comment("Start the local stack and review the demo pull request")
+    recording = "../../.context/atlantis-native-recording/"
+
+    # Use the head shown in the recorded plan so the approval command matches it.
+    summary = checks.strip_ansi(fs.read_file(recording + "validate"))
+    revision = review_revision(summary.splitlines())
+
+    replay(rec, "up", ["emulator.gitea", "emulator.atlantis-aws (Floci)", "container.atlantis"])
+    replay(rec, "validate", [revision, "Saved plan SHA256", "Ran Plan for project: `demo-hello`"])
+
+    rec.comment("Approve this revision and apply its saved plan")
+    replay(
+        rec,
+        "approve",
+        [revision, "Applied plan SHA256:", "qa-hello: no plan, no apply"],
+        " --revision=" + revision,
+    )
+
+    replay(rec, "down", "0 containers, 0 networks, 0 volumes")
+    rec.generate()
+    validate()
+
+def validate():
+    # Check both generator runs and the saved-plan commands shown between them.
+    text = checks.load_text("../../website/static/casts/examples/atlantis/repo-config.cast")
+    checks.assert_no_experimental(text)
+    checks.assert_no_error_output(text)
+    checks.assert_no_local_paths(text)
+
+    lines = checks.strip_ansi(text).splitlines()
+    generate = "> atmos atlantis generate repo-config"
+    full = "✓ Generated atlantis.yaml with 2 projects."
+    selected = "✓ Generated atlantis.yaml with 1 project."
+    show = "> grep -E 'name:|run:' atlantis.yaml"
+    show_selected = "> grep 'name:' atlantis.yaml"
+    steps = [generate, full, show, generate + " --label=atlantis:true", selected, show_selected]
+    for step in steps:
+        if len([line for line in lines if line == step]) != 1:
+            fail("expected exactly one {!r} in the Atlantis cast".format(step))
+    positions = [lines.index(step) for step in steps]
+    if positions != sorted(positions):
+        fail("each generation must report its project count before grep")
+    checks.assert_colored(text, full)
+    checks.assert_colored(text, selected)
+
+    # Check the unfiltered preview on its own so the second run cannot hide a missing project.
+    config = "\n".join(lines[positions[2] + 1:positions[3]])
+    for stack in ["demo", "qa"]:
+        for needle in [
+            "name: " + stack + "-hello",
+            'atmos terraform plan hello -s {} -input=false -out="$PLANFILE"'.format(stack),
+            'atmos terraform apply hello -s {} --planfile "$PLANFILE"'.format(stack),
+        ]:
+            if needle not in config:
+                fail("atlantis cast missing {!r}".format(needle))
+    names = [line.strip() for line in lines[positions[-1] + 1:] if "name:" in line]
+    if names != ["- name: demo-hello"]:
+        fail("atlantis cast must show only demo-hello after label selection")
+
+    validate_stack(lines, text)
+
+def review_revision(lines):
+    # Markdown code blocks add padding. Require one full, unambiguous commit ID.
+    revisions = [line.strip() for line in lines if line.strip().startswith("Revision:")]
+    if len(revisions) != 1 or not regex.search(r"^Revision: [0-9a-f]{40}$", revisions[0]):
+        fail("Expected one Gitea PR head")
+    return revisions[0].split()[-1]
+
+def validate_stack(lines, text):
+    # Follow the same reviewed revision through plan, apply and cleanup.
+    text = checks.strip_ansi(text)
+    lines = [line.strip() for line in lines]
+    revision = review_revision(lines)
+    hashes = [line.split()[-1] for line in lines if line.startswith("Saved plan SHA256:")]
+
+    if len(hashes) != 1 or not regex.search(r"^[0-9a-f]{64}$", hashes[0]):
+        fail("Expected one saved plan digest")
+
+    ordered = [
+        "> atmos atlantis up",
+        "Stack local: emulator.gitea, emulator.atlantis-aws (Floci), container.atlantis",
+
+        "> atmos atlantis validate",
+        "✓ Atlantis saved the demo-hello plan",
+        "Gitea PR #1: Change demo greeting",
+        "Revision: " + revision,
+        "stacks/deploy/demo.yaml: Hello from Atlantis -> Reviewed locally",
+        "Ran Plan for project: `demo-hello` dir: `.` workspace: `default`",
+        '+ message = "Reviewed locally (demo)"',
+        "Saved plan SHA256: " + hashes[0],
+
+        "> atmos atlantis approve --revision=" + revision,
+        "Review #1 by reviewer: APPROVED " + revision,
+        "PR comment: atlantis apply -p demo-hello",
+        "Ran Apply for project: `demo-hello` dir: `.` workspace: `default`",
+        "Applied plan SHA256: " + hashes[0],
+        "qa-hello: no plan, no apply",
+
+        "> atmos atlantis down",
+        "Stack removed: 0 containers, 0 networks, 0 volumes",
+    ]
+
+    last = lines.index("> grep 'name:' atlantis.yaml")
+    for line in ordered:
+        if line not in lines or lines.index(line) <= last:
+            fail("Missing or out-of-order stack evidence: " + line)
+        last = lines.index(line)
+
+    forbidden = (
+        r"(?i)authorization:|bearer |token |secret|https?://[^/ ]+@" +
+        r"|Ran (Plan|Apply) for project: `qa-hello`"
+    )
+    if regex.search(forbidden, text):
+        fail("Unexpected credentials or QA activity")
