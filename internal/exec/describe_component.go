@@ -95,6 +95,10 @@ func (d *DescribeComponentExec) ExecuteDescribeComponentCmd(describeComponentPar
 	provenance := describeComponentParams.Provenance
 	errOptions, collector := ErrorOptionsFromMode(describeComponentParams.ErrorMode)
 
+	if err := checkDescribeComponentProvenanceFormat(&describeComponentParams); err != nil {
+		return err
+	}
+
 	var err error
 	var atmosConfig schema.AtmosConfiguration
 
@@ -742,6 +746,16 @@ func FilterComputedFields(componentSection map[string]any) map[string]any {
 		cfg.ValuesSectionName:       true,
 		cfg.ValuesFilesSectionName:  true,
 		cfg.RepositoriesSectionName: true,
+		// Native Helm release settings (the release name, the release policy, the chart
+		// version and repository, and the target namespace) are stack-defined too.
+		cfg.NameSectionName:                true,
+		cfg.HelmReleaseSectionName:         true,
+		cfg.VersionSectionName:             true,
+		cfg.HelmRepositorySectionName:      true,
+		cfg.HelmNamespaceSectionName:       true,
+		cfg.HelmCreateNamespaceSectionName: true,
+		cfg.HelmKubeVersionSectionName:     true,
+		cfg.HelmAPIVersionsSectionName:     true,
 		// Kubernetes-specific sections.
 		cfg.ProviderSectionName:  true,
 		cfg.PathsSectionName:     true,

@@ -122,6 +122,9 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 	// policies) on the merged helm and kubernetes components of every stack.
 	validationErrorMessages = append(validationErrorMessages, validateStackComponentsWithProviders(stacksMap, atmosConfig.Templates.Settings.Delimiters)...)
 
+	// Check dependency entries and store references that only fail later, at describe time.
+	validationErrorMessages = append(validationErrorMessages, validateComponentReferences(atmosConfig, stacksMap)...)
+
 	// Additional manifests may contain imports absent from the selected stacks. Give
 	// those reads a validation view so they cannot alter the discovered inventory.
 	if runtime, ok := atmosConfig.ComponentConfigurations.(schema.ComponentConfigurationValidationRuntime); ok {
@@ -275,7 +278,7 @@ func stackManifestsToValidate(atmosConfig *schema.AtmosConfiguration, stacksDirM
 	}
 
 	for _, path := range atmosConfig.StackConfigFilesAbsolutePaths {
-		if manifest.IsHCL(path) {
+		if manifest.IsNative(path) {
 			includeStackAbsPaths = append(includeStackAbsPaths, path)
 		}
 	}

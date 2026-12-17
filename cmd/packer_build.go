@@ -6,6 +6,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cloudposse/atmos/cmd/internal"
+	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/stack/lifecycle"
 )
 
 // Command: `atmos packer build`.
@@ -35,6 +37,10 @@ var packerBuildCmd = &cobra.Command{
 }
 
 func init() {
+	handler := lifecycle.NativeHandler(cfg.PackerComponentType, "build")
+	handler.AllowCustomOverride = true
+	lifecycle.MustRegister(cfg.PackerComponentType, lifecycle.Deploy, handler)
+
 	packerCmd.AddCommand(packerBuildCmd)
 	internal.RegisterCommandMetadata(
 		packerBuildCmd,

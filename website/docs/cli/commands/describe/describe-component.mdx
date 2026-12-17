@@ -252,9 +252,9 @@ atmos describe component . --stack dev --provenance
     </ul>
     <strong>JSON format:</strong>
     <ul>
-      <li>Provenance embedded as <code>__atmos_provenance</code> metadata fields</li>
-      <li>Structure: <code>{'{"file": "path", "line": N, "column": N, "type": "import|inline|override|computed", "depth": N}'}</code></li>
-      <li>No inline comments (JSON doesn't support comments)</li>
+      <li>Provenance is not available in JSON output, because JSON cannot carry the inline annotations</li>
+      <li>The <code>describe.provenance</code> default does not apply to <code>--format json</code>, so JSON output stays plain</li>
+      <li>Passing <code>--provenance</code> together with <code>--format json</code> is an error; use <code>--format yaml</code> to see provenance</li>
     </ul>
     <code>atmos describe component &lt;c&gt; -s &lt;stack&gt; --provenance</code>
   </dd>

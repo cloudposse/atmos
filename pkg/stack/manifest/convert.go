@@ -16,6 +16,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/function/tag"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/yaml/scalar"
 )
 
 const yamlStringTag = "!!str"
@@ -57,6 +58,8 @@ func yamlToHCL(path string, src []byte) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", errUtils.ErrInvalidStackManifest, path, err)
 		}
+		// Match the stack loader before yaml.v3 can coerce digit strings to lossy floats.
+		scalar.PreserveDigitStrings(&doc)
 		if err := appendManifestBlock(file, doc.Content[0]); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
@@ -118,13 +121,18 @@ func expressionTokens(n *yaml.Node) (hclwrite.Tokens, error) {
 
 func mappingTokens(n *yaml.Node) (hclwrite.Tokens, error) {
 	attrs := make([]hclwrite.ObjectAttrTokens, 0, len(n.Content)/2)
-	seen := map[string]bool{}
+	seen := map[string]*yaml.Node{}
 	for i := 0; i < len(n.Content); i += 2 {
 		key := n.Content[i]
-		if key.Kind != yaml.ScalarNode || key.ShortTag() != yamlStringTag || seen[key.Value] {
+		if key.Kind != yaml.ScalarNode || key.ShortTag() != yamlStringTag {
 			return nil, nodeError(key, "expected a unique string key")
 		}
-		seen[key.Value] = true
+		// cty normalizes object keys to NFC when emitting HCL.
+		normalized := cty.NormalizeString(key.Value)
+		if first := seen[normalized]; first != nil {
+			return nil, nodeError(key, fmt.Sprintf("duplicate HCL key %q after normalization (first declared at line %d, column %d)", normalized, first.Line, first.Column))
+		}
+		seen[normalized] = key
 		value, err := expressionTokens(n.Content[i+1])
 		if err != nil {
 			return nil, err
