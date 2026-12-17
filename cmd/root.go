@@ -467,6 +467,13 @@ var RootCmd = &cobra.Command{
 			}
 		}
 
+		// Assessment reads declarations only. Avoid automatic plugin restore, auth
+		// initialization and project tools before the selected source is known.
+		if cmd.Parent() != nil && cmd.Parent().Parent() == cmd.Root() && cmd.Parent().Name() == "migrate" {
+			atmosConfig = tmpConfig
+			return
+		}
+
 		// Reuse the fully resolved configuration for init's defaults and source fetch.
 		if err == nil && isProjectInit(cmd.Root(), cmd) {
 			initcmd.SetAtmosConfig(&tmpConfig)

@@ -1,0 +1,71 @@
+package migration
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	"github.com/stretchr/testify/require"
+)
+
+func TestReviewedOriginal(t *testing.T) {
+	base := t.TempDir()
+	src, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	raw := []byte("terraform {\n backend \"remote\" {\n hostname = \"private.invalid\"\n }\n required_version = \">= 1.0\"\n}\n")
+	original := filepath.Join(src, "main.tf")
+	require.NoError(t, os.WriteFile(original, raw, 0o600))
+	for _, file := range []string{"a.tfstate", "terraform.tfvars", ".env", "credentials.tfrc.json"} {
+		require.NoError(t, os.WriteFile(filepath.Join(src, file), []byte("sensitive"), 0o600))
+	}
+	p := Plan{Files: map[string]string{}, Targets: []Target{{Directory: "payments", Selection: protocol.Selection{ID: "ws"}}}}
+	inputs := []Original{{Unit: "ws", Path: src, Directory: "payments"}}
+	require.NoError(t, p.BindOriginals(base, inputs))
+	require.NoDirExists(t, filepath.Join(base, "components"))
+	require.Equal(t, []string{"main.tf"}, p.Targets[0].CopyFiles)
+	require.Contains(t, string(p.Targets[0].config["main.tf"]), "required_version")
+	plan, err := json.Marshal(p)
+	require.NoError(t, err)
+	require.NotContains(t, string(plan), "private.invalid")
+	require.NotContains(t, string(plan), "sensitive")
+	require.NoError(t, os.WriteFile(original, append(raw, '\n'), 0o600))
+	require.ErrorIs(t, p.checkFiles(base, false), ErrChanged)
+	require.NoError(t, os.WriteFile(original, raw, 0o600))
+	require.NoError(t, p.publish(base))
+	require.NoError(t, p.checkFiles(base, true))
+	saved, err := os.ReadFile(original)
+	require.NoError(t, err)
+	require.Equal(t, raw, saved)
+	require.ErrorIs(t, p.BindOriginals(base, append(inputs, Original{Unit: "other", Directory: "second", Path: src})), ErrInputs)
+	require.NoError(t, os.Symlink(original, filepath.Join(src, "linked.tf")))
+	_, err = stageOriginal(src)
+	require.ErrorIs(t, err, errConfiguration)
+}
+
+func TestGuidedSessionBoundaries(t *testing.T) {
+	base := t.TempDir()
+	s := Session{Source: Source{Name: "source"}, Organization: "demo", Pin: "pin", Originals: []Original{{Unit: "ws", Directory: "demo"}}}
+	require.NoError(t, s.Save(base))
+	loaded, err := LoadSession(base)
+	require.NoError(t, err)
+	require.Equal(t, s, *loaded)
+	name := filepath.Join(base, sessionPath)
+	require.NoError(t, os.Chmod(name, 0o644))
+	_, err = LoadSession(base)
+	require.ErrorIs(t, err, ErrCollision)
+	require.NoError(t, os.Remove(name))
+	require.NoError(t, os.Symlink(filepath.Join(base, "absent"), name))
+	require.ErrorIs(t, s.Save(base), ErrCollision)
+	_, err = LoadSession(base)
+	require.ErrorIs(t, err, ErrCollision)
+}
+
+func TestGuidedRootOverlap(t *testing.T) {
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	for _, path := range []string{project, filepath.Dir(project), filepath.Join(project, "components"), filepath.Join(project, "components", "terraform", "sibling")} {
+		require.False(t, separateRoot(project, Original{Path: path, Directory: "target"}))
+	}
+}

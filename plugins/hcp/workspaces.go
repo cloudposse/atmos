@@ -1,0 +1,295 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/cloudposse/atmos/pkg/migration/protocol"
+)
+
+var errRate = errors.New("source rate limited")
+
+const (
+	checkAction = "check"
+	lockAction  = "lock"
+)
+
+type versionRecord struct {
+	ID         string `json:"id"`
+	Attributes struct {
+		MD5          string `json:"md5"`
+		SHA256       string `json:"sha256"`
+		Serial       *int64 `json:"serial"`
+		Status       string `json:"status"`
+		Lineage      string `json:"lineage"`
+		Version      string `json:"terraform-version"`
+		Format       int    `json:"state-version"`
+		Snapshot     string `json:"hosted-state-download-url"`
+		Intermediate bool   `json:"intermediate"`
+	} `json:"attributes"`
+}
+
+func (v *versionRecord) metadata() (protocol.StateVersion, error) {
+	a := &v.Attributes
+	if !validPath.MatchString(v.ID) || a.Serial == nil || *a.Serial < 0 || a.Status != "finalized" || a.Intermediate {
+		return protocol.StateVersion{}, errScope
+	}
+	if a.Lineage != "" && !validPath.MatchString(a.Lineage) || a.Version != "" && !validPath.MatchString(a.Version) {
+		return protocol.StateVersion{}, errScope
+	}
+	return protocol.StateVersion{ID: v.ID, Serial: *a.Serial, Lineage: a.Lineage, EngineVersion: a.Version, Format: a.Format}, nil
+}
+
+type pagination struct {
+	Current int  `json:"current-page"`
+	Next    *int `json:"next-page"`
+	Total   int  `json:"total-pages"`
+}
+
+func (r *reader) pages(ctx context.Context, path string, params url.Values, visit func(json.RawMessage) error) error {
+	for n := 1; n <= pageLimit; n++ {
+		params.Set("page[number]", strconv.Itoa(n))
+		raw, err := r.get(ctx, r.endpoint+"/api/v2/"+path+"?"+params.Encode(), true)
+		if err != nil {
+			return err
+		}
+		var page struct {
+			Data []json.RawMessage `json:"data"`
+			Meta struct {
+				Pagination pagination `json:"pagination"`
+			} `json:"meta"`
+		}
+		if json.Unmarshal(raw, &page) != nil || page.Data == nil {
+			return errScope
+		}
+		for _, row := range page.Data {
+			if err = visit(row); err != nil {
+				return err
+			}
+		}
+		pg := page.Meta.Pagination
+		if pg.Current != n {
+			return errScope
+		}
+		if pg.done(n) {
+			return nil
+		}
+		if !pg.validNext(n) {
+			return errScope
+		}
+	}
+	return errScope
+}
+
+func (r *reader) history(ctx context.Context, q *protocol.Request) (map[string]protocol.StateVersion, error) {
+	params := url.Values{"filter[workspace][name]": {q.Selection.Name}, "filter[organization][name]": {q.Organization}, "filter[status]": {"finalized"}}
+	versions := map[string]protocol.StateVersion{}
+	err := r.pages(ctx, "state-versions", params, func(raw json.RawMessage) error {
+		var row versionRecord
+		if json.Unmarshal(raw, &row) != nil {
+			return errScope
+		}
+		m, err := row.metadata()
+		if err != nil || versions[m.ID].ID != "" {
+			return errScope
+		}
+		versions[m.ID] = m
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if versions[q.Selection.Revision].ID == "" {
+		return nil, errScope
+	}
+	return versions, nil
+}
+
+func (r *reader) workspace(ctx context.Context, q *protocol.Request, result *protocol.Evidence) error {
+	id := q.Selection.Revision
+	if !q.History && q.Archive == "" {
+		return r.snapshot(ctx, id, nil, result, q.IncludeSnapshot)
+	}
+	versions, err := r.history(ctx, q)
+	if err != nil {
+		return err
+	}
+	if q.Archive != "" {
+		id = q.Archive
+	}
+	if versions[id].ID == "" {
+		return errScope
+	}
+	for _, version := range versions {
+		if q.History && version.ID != id {
+			result.History = append(result.History, version)
+		}
+	}
+	return r.snapshot(ctx, id, versions, result, q.IncludeSnapshot)
+}
+
+func (r *reader) snapshot(ctx context.Context, id string, versions map[string]protocol.StateVersion, result *protocol.Evidence, include bool) error {
+	row, err := r.version(ctx, id)
+	if err != nil {
+		return err
+	}
+	meta, err := row.metadata()
+	if err != nil || versions != nil && versions[id] != meta {
+		return errScope
+	}
+	snapshot, err := r.get(ctx, row.Attributes.Snapshot, false)
+	if err != nil {
+		return err
+	}
+	after, err := r.version(ctx, id)
+	if err != nil {
+		return err
+	}
+	return row.validateDownload(after, &meta, snapshot, result, include)
+}
+
+func (row *versionRecord) validateDownload(after *versionRecord, meta *protocol.StateVersion, snapshot []byte, result *protocol.Evidence, include bool) error {
+	current, err := after.metadata()
+	if err != nil || current != *meta {
+		return errScope
+	}
+	if row.Attributes.MD5 != after.Attributes.MD5 || row.Attributes.SHA256 != after.Attributes.SHA256 {
+		return errPayload
+	}
+	result.Identity, err = row.verifyPayload(snapshot)
+	if err != nil {
+		return err
+	}
+	result.State = meta
+	result.Digest = fmt.Sprintf("%x", sha256.Sum256(snapshot))
+	if include {
+		result.Snapshot = snapshot
+	}
+	return nil
+}
+
+func (r *reader) version(ctx context.Context, id string) (*versionRecord, error) {
+	raw, err := r.get(ctx, r.endpoint+"/api/v2/state-versions/"+id, true)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Data versionRecord `json:"data"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Data.ID != id {
+		return nil, errScope
+	}
+	return &doc.Data, nil
+}
+
+type workspaceLock struct {
+	ID         string `json:"id"`
+	Attributes struct {
+		Locked *bool  `json:"locked"`
+		Reason string `json:"locked-reason"`
+	} `json:"attributes"`
+	Relationships struct {
+		Owner reference `json:"locked-by"`
+		State reference `json:"current-state-version"`
+	} `json:"relationships"`
+}
+
+func (r *reader) exclusive(ctx context.Context, q *protocol.Request) (string, error) {
+	if q.Selection.Kind != workspaceKind || !validPath.MatchString(q.Selection.ID) || !validPath.MatchString(q.Reason) {
+		return "", errScope
+	}
+	path := "workspaces/" + q.Selection.ID
+	if err := r.pages(ctx, path+"/runs", url.Values{}, terminalRun); err != nil {
+		return "", err
+	}
+	raw, err := r.get(ctx, r.endpoint+"/api/v2/"+path, true)
+	if err != nil {
+		return "", err
+	}
+	var doc struct {
+		Data workspaceLock `json:"data"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return "", errScope
+	}
+	w := &doc.Data
+	return r.resolveLock(ctx, path, w, q)
+}
+
+func (r *reader) resolveLock(ctx context.Context, path string, w *workspaceLock, q *protocol.Request) (string, error) {
+	if w.ID != q.Selection.ID || w.Attributes.Locked == nil || w.Relationships.State.Data.ID != q.Selection.Revision {
+		return "", errScope
+	}
+	if !*w.Attributes.Locked && q.Action == lockAction && q.Owner == "" {
+		return r.acquire(ctx, path, q)
+	}
+	return w.owned(q)
+}
+
+func (w *workspaceLock) owned(q *protocol.Request) (string, error) {
+	owner := w.Relationships.Owner.Data.ID
+	if !*w.Attributes.Locked || w.Attributes.Reason != q.Reason || !validPath.MatchString(owner) || q.Owner != "" && owner != q.Owner {
+		return "", errScope
+	}
+	return owner, nil
+}
+
+func terminalRun(raw json.RawMessage) error {
+	var run resource
+	if json.Unmarshal(raw, &run) != nil || run.Type != "runs" {
+		return errScope
+	}
+	switch run.Attributes.Status {
+	case "applied", "canceled", "discarded", "errored", "planned_and_finished", "force_canceled":
+		return nil
+	default:
+		return errScope
+	}
+}
+
+// A successful lock is deliberately retained for manual handoff or recovery.
+// This client has no unlock, force-unlock or run-write operation.
+func (r *reader) acquire(ctx context.Context, path string, q *protocol.Request) (string, error) {
+	body, _ := json.Marshal(map[string]string{"reason": q.Reason})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.endpoint+"/api/v2/"+path+"/actions/lock", bytes.NewReader(body))
+	if err != nil {
+		return "", errScope
+	}
+	req.Header.Set("Content-Type", "application/vnd.api+json")
+	req.Header.Set("Authorization", "Bearer "+r.token)
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return "", errScope
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", errScope
+	}
+	var doc struct {
+		Data workspaceLock `json:"data"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, protocol.MaxSize)).Decode(&doc) != nil || doc.Data.Attributes.Locked == nil || doc.Data.ID != q.Selection.ID {
+		return "", errScope
+	}
+	owner, err := doc.Data.owned(q)
+	if err != nil {
+		return "", errScope
+	}
+	check := *q
+	check.Action = checkAction
+	check.Owner = owner
+	return r.exclusive(ctx, &check)
+}
+
+func (pg pagination) done(n int) bool { return pg.Next == nil && pg.Total <= n }
+func (pg pagination) validNext(n int) bool {
+	return pg.Next != nil && *pg.Next == n+1 && (pg.Total == 0 || pg.Total >= *pg.Next)
+}

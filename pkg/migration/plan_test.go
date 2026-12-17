@@ -1,0 +1,120 @@
+package migration
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cloudposse/atmos/pkg/migration/protocol"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPlanBoundaries(t *testing.T) {
+	ctx := t.Context()
+	base := t.TempDir()
+	inv := Inventory{Report: protocol.Report{Units: []protocol.Unit{{Kind: "workspaces", ID: "ws", Revision: "sv"}}}}
+	sel := Selection{Workspaces: Filter{All: true}}
+	ev := protocol.Evidence{Identity: "serial-and-lineage", State: &protocol.StateVersion{ID: "sv"}, Revision: "sv", Digest: strings.Repeat("a", 64)}
+	fetch := func(ctx context.Context, _ *protocol.Request) (*protocol.Evidence, error) { return &ev, ctx.Err() }
+	dest := Destination{Backend: "local", Engine: "terraform"}
+	preview := func() (*Plan, error) { return inv.Preview(ctx, "demo", &sel, &dest, fetch) }
+	p, err := preview()
+	require.NoError(t, err)
+	require.NoError(t, p.BindProject(base))
+	raw, err := json.Marshal(p)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "opaque-snapshot")
+	require.NoFileExists(t, filepath.Join(base, "atmos.yaml"))
+	ev.Objects = []protocol.Object{{Address: "unsupported"}}
+	_, err = preview()
+	require.ErrorIs(t, err, ErrUnsupported)
+	ev.Objects = nil
+	ev.Snapshot = []byte("unexpected bytes")
+	_, err = preview()
+	require.ErrorIs(t, err, ErrChanged)
+	require.NoError(t, os.MkdirAll(filepath.Join(base, ".atmos", "migrations", "demo"), 0o700))
+	r := Run{Base: base, Approve: p.Digest, Fetch: fetch, Store: localStore(base)}
+	key := p.Targets[0].Key
+	require.NoError(t, r.Store.Create(ctx, key, []byte("occupied")))
+	require.ErrorIs(t, p.Execute(ctx, &r), ErrCollision)
+	data, err := r.Store.Read(ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, "occupied", string(data))
+	require.NoFileExists(t, filepath.Join(base, "atmos.yaml"))
+}
+
+func TestDestinationInference(t *testing.T) {
+	base := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(base, "atmos.yaml"), []byte(scaffold), 0o600))
+	dir := filepath.Join(base, "stacks", "deploy")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	const stack = `components:
+  terraform:
+    demo:
+      backend_type: azurerm
+      backend:
+        azurerm:
+          storage_account_name: example
+          container_name: states
+          subscription_id: guid
+          resource_group_name: rg
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "one.yaml"), []byte(stack), 0o600))
+	d, err := ExistingDestination(base)
+	require.NoError(t, err)
+	require.Equal(t, Destination{Backend: "azurerm", Account: "example", Container: "states", Subscription: "guid", ResourceGroup: "rg"}, d)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "two.yaml"), []byte(strings.Replace(stack, "example", "other", 1)), 0o600))
+	_, err = ExistingDestination(base)
+	require.ErrorIs(t, err, ErrTarget)
+}
+
+func TestReviewedImportCoverage(t *testing.T) {
+	const address = `module.child[0].example_resource.name["east"]`
+	item := Mapping{Unit: "deployment", Component: "component.app", Directory: "app", Imports: []Import{{Address: address, ID: "independent-review"}}}
+	preview := func(inputs ...Mapping) (*Plan, error) {
+		p := &Plan{Targets: []Target{{Selection: protocol.Selection{ID: item.Unit}, Component: item.Component, Addresses: []string{address}}}}
+		return p, p.bindInputs(inputs)
+	}
+	p, err := preview(item)
+	require.NoError(t, err)
+	data, err := json.Marshal(p)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "independent-review")
+	for _, bad := range []Mapping{
+		{Unit: "different", Component: item.Component, Directory: item.Directory, Imports: item.Imports},
+		{Unit: item.Unit, Component: item.Component, Directory: "../escape", Imports: item.Imports},
+		{Unit: item.Unit, Component: item.Component, Directory: item.Directory},
+		{Unit: item.Unit, Component: item.Component, Directory: item.Directory, Imports: []Import{{Address: address}}},
+		{Unit: item.Unit, Component: item.Component, Directory: item.Directory, Imports: []Import{{Address: "wrong.address", ID: "incorrect"}}},
+	} {
+		_, err = preview(bad)
+		require.ErrorIs(t, err, ErrInputs)
+	}
+	_, err = preview(item, item)
+	require.ErrorIs(t, err, ErrInputs)
+}
+
+func TestOriginalConfigurationIsolation(t *testing.T) {
+	for _, src := range []string{
+		`terraform { backend "s3" {} }`,
+		"terraform {\n cloud {}\n}",
+		`module "escaped" {source="../outside"}`,
+		`module "remote" {source="https://example.org/module"}`,
+	} {
+		require.False(t, safeConfiguration("main.tf", []byte(src)))
+	}
+	require.False(t, safeConfiguration("main.tf.json", []byte(`{"terraform":{"backend":{"s3":{}}}}`)))
+	require.True(t, safeConfiguration("main.tf", []byte(`module "internal" {source="./child"}`)))
+	base := t.TempDir()
+	path := filepath.Join(base, "mapping.json")
+	require.NoError(t, os.WriteFile(path, []byte(`[{"unit":"ws","directory":"service"}]`), 0o600))
+	got, err := ReadInputs(path)
+	require.NoError(t, err)
+	require.Equal(t, "service", got[0].Directory)
+	require.NoError(t, os.Chmod(path, 0o644))
+	_, err = ReadInputs(path)
+	require.ErrorIs(t, err, ErrInputs)
+}
