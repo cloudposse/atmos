@@ -111,23 +111,42 @@ func TestAtlantisRepoConfigOutput(t *testing.T) {
 }
 
 func TestAtlantisRepoConfigLiteralPath(t *testing.T) {
-	paths := []string{"[hello](world).yaml", "`foo``bar`.yaml", "__prod__.yaml", "~~test~~.yaml", "a&amp;b.yaml"}
+	paths := []string{"((hello)).yaml", "==hello==.yaml", "[hello](world).yaml", "`foo``bar`.yaml", "__prod__.yaml", "~~test~~.yaml", "a&amp;b.yaml"}
 	if runtime.GOOS != "windows" {
 		// Windows forbids asterisks in file names.
 		paths = append(paths, "foo**bold**.yaml")
 	}
-	for _, path := range paths {
-		t.Run(path, func(t *testing.T) {
-			setupAtlantisRepoConfig(t)
-			cmd := atlantisGenerateRepoConfigCmd
-			require.NoError(t, cmd.Flags().Set("output-path", path))
-			stdout, stderr := captureStdoutStderr(t, func() {
-				ui.ReinitFormatter()
-				require.NoError(t, cmd.RunE(cmd, nil))
-			})
-			require.Empty(t, stdout)
-			require.Contains(t, ansi.Strip(stderr), "Generated "+path+" with 2 projects.")
-			require.FileExists(t, path)
+	for _, mode := range []string{"plain", "color"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("NO_COLOR", "1")
+			if mode == "color" {
+				t.Setenv("NO_COLOR", "")
+				t.Setenv("ATMOS_FORCE_COLOR", "1")
+			}
+			for _, path := range paths {
+				t.Run(path, func(t *testing.T) {
+					setupAtlantisRepoConfig(t)
+					cmd := atlantisGenerateRepoConfigCmd
+					require.NoError(t, cmd.Flags().Set("output-path", path))
+					stdout, stderr := captureStdoutStderr(t, func() {
+						ui.ReinitFormatter()
+						require.NoError(t, cmd.RunE(cmd, nil))
+					})
+					require.Empty(t, stdout)
+					plain := ansi.Strip(stderr)
+					require.Equal(t, mode == "color", stderr != plain)
+					require.Equal(t, "✓ Generated "+path+" with 2 projects.\n", plain)
+					raw, err := os.ReadFile(path)
+					require.NoError(t, err)
+					var config schema.AtlantisConfigOutput
+					require.NoError(t, yaml.Unmarshal(raw, &config))
+					require.Len(t, config.Projects, 2)
+					require.ElementsMatch(t, []string{"demo-hello", "qa-hello"}, []string{config.Projects[0].Name, config.Projects[1].Name})
+					for _, project := range config.Projects {
+						require.Contains(t, project.Autoplan.WhenModified, path)
+					}
+				})
+			}
 		})
 	}
 }
