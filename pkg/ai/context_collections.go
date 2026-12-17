@@ -25,40 +25,46 @@ func redactBracketedCollections(text string) string {
 	scan := &syntaxScanner{text: text}
 	pos := 0
 	for {
-		start, keyEnd, open, ok := nextSecretCollection(scan, pos)
+		c, ok := nextSecretCollection(scan, pos)
 		if !ok {
 			break
 		}
 		// The key ends before the separator, so a tag or anchor is masked with the value.
-		key := text[start:keyEnd]
-		out.WriteString(text[pos:start])
+		key := text[c.start:c.keyEnd]
+		out.WriteString(text[pos:c.start])
 		out.WriteString(key + ": " + maskedValue)
-		pos = matchingBracketEnd(text, open)
+		pos = matchingBracketEnd(text, c.open)
 		scan.skipTo(pos)
 	}
 	out.WriteString(text[pos:])
 	return out.String()
 }
 
+// secretCollection locates a secret key whose value is a bracketed collection: the start and end
+// of the key and the index of the opening bracket.
+type secretCollection struct {
+	start, keyEnd, open int
+}
+
 // nextSecretCollection finds the next secret key at or after pos whose value is a bracketed
-// collection. It returns the start and end of the key and the index of the opening bracket. Text inside a
+// collection. Text inside a
 // quoted scalar, such as a password that contains "token: [", is not a key and is skipped, so the
 // scalar patterns can mask the whole value. The quoted scalar may span several lines.
-func nextSecretCollection(scan *syntaxScanner, pos int) (start, keyEnd, open int, ok bool) {
+func nextSecretCollection(scan *syntaxScanner, pos int) (secretCollection, bool) {
 	for {
 		loc := secretBracketKey.FindStringSubmatchIndex(scan.text[pos:])
 		if loc == nil {
-			return 0, 0, 0, false
+			return secretCollection{}, false
 		}
-		keyEnd = pos + loc[3]
-		start, open = pos+loc[0], pos+loc[1]-1
-		quoteOpen, quoteClose, inside := scan.quotedAt(start)
+		c := secretCollection{start: pos + loc[0], keyEnd: pos + loc[3], open: pos + loc[1] - 1}
+		quoteOpen, quoteClose, inside := scan.quotedAt(c.start)
 		if !inside {
-			return start, keyEnd, open, true
+			return c, true
 		}
 		// The match is the end of a quoted key that contains a space, such as "db password".
-		if quoteClose == keyEnd-1 {
-			return quoteOpen, keyEnd, open, true
+		if quoteClose == c.keyEnd-1 {
+			c.start = quoteOpen
+			return c, true
 		}
 		pos = quoteClose + 1
 	}

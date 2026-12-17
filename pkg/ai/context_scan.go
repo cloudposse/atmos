@@ -56,16 +56,22 @@ func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
 		return s.stepQuoted(target)
 	case !inFlow && startsBlockScalar(s.text, i):
 		s.pos = blockScalarEnd(s.text, i)
-	case opensFlowCollection(s.text, i, inFlow):
-		s.depth++
-		s.pos++
-	case s.depth > 0 && (s.text[i] == ']' || s.text[i] == '}'):
-		s.depth--
-		s.pos++
 	default:
-		s.pos++
+		s.stepFlowBracket(i, inFlow)
 	}
 	return 0, 0, false
+}
+
+// stepFlowBracket moves past text[i] and updates the flow collection depth when it opens or
+// closes a flow collection.
+func (s *syntaxScanner) stepFlowBracket(i int, inFlow bool) {
+	switch {
+	case opensFlowCollection(s.text, i, inFlow):
+		s.depth++
+	case inFlow && (s.text[i] == ']' || s.text[i] == '}'):
+		s.depth--
+	}
+	s.pos++
 }
 
 // stepQuoted moves past the quoted scalar that opens at s.pos. When the scalar is still open at
@@ -137,7 +143,12 @@ func startsBlockScalar(text string, i int) bool {
 	if (text[i] != '|' && text[i] != '>') || !startsValue(text, i, false) {
 		return false
 	}
-	j := i + 1
+	return blockScalarHeaderEnds(text, i+1)
+}
+
+// blockScalarHeaderEnds reports whether the rest of a block scalar header, from text[j], holds
+// only indentation or chomping indicators, blanks, and an optional comment before the line ends.
+func blockScalarHeaderEnds(text string, j int) bool {
 	for j < len(text) && strings.IndexByte("-+0123456789", text[j]) >= 0 {
 		j++
 	}
