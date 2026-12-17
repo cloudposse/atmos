@@ -81,8 +81,10 @@ All of these now behave as documented.
     scalar. A standalone comment does not end a secret block collection. In a YAML flow mapping
     (`{password: x, region: y}`) a plain secret value is masked up to the next `,` or closing bracket, so
     the sibling fields are kept. A key-like line inside a multiline quoted value is part of the value, so it
-    cannot split the quoted secret. HCL heredoc bodies are skipped like YAML block scalar bodies, so a quote
-    inside one cannot pair with a quote after it. The scan measures each quoted value, each run of non-blank characters,
+    cannot split the quoted secret. A quote or bracket inside an HCL heredoc body cannot pair with one after
+    it, but key-like text in the body is still masked. A heredoc is recognized only where HCL allows one
+    (after `=`, or as a value inside braces or brackets), so a YAML plain scalar such as `note: <<EOT` cannot
+    hide the keys after it. The scan measures each quoted value, each run of non-blank characters,
     and each tag or anchor chain once, so masking stays linear in the input size.
     These rules come from a
     lightweight scan of quotes, comments, and brackets, not a full YAML parser. Each discovered context

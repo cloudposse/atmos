@@ -91,17 +91,29 @@ func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
 	return 0, 0, false
 }
 
-// stepHeredoc moves past text[i]. When it opens an HCL heredoc, the body through the terminator
-// line is skipped as literal text, so a quote inside it cannot pair with a quote after it. This
-// applies inside braces too (inFlow), because HCL objects use them.
+// stepHeredoc moves past text[i]. When it opens an HCL heredoc, the scanner moves past the body
+// through the terminator line, so a quote or bracket inside the body cannot pair with one after it.
+// The body is not recorded as skipped text: key-like text in it is still found and masked. Masking
+// literal text is safe, while hiding it would expose YAML keys after a "<<EOT" plain scalar that
+// only looks like a heredoc.
 func (s *syntaxScanner) stepHeredoc(i int, inFlow bool) {
 	m := heredocHeader.FindStringSubmatch(s.text[i:])
-	if m == nil || !s.startsValue(i, inFlow) {
+	if m == nil || !s.heredocAllowed(i, inFlow) {
 		s.pos++
 		return
 	}
-	s.skippedStart, s.skippedEnd = lineEnd(s.text, i), heredocBodyEnd(s.text, i, m[1])
-	s.pos = s.skippedEnd
+	s.pos = heredocBodyEnd(s.text, i, m[1])
+}
+
+// heredocAllowed reports whether a heredoc header at text[i] is where HCL allows one: after an
+// equals sign outside brackets (an attribute), or as a value inside braces or brackets (an object
+// or tuple element). YAML has no heredocs, and a top-level "key: <<EOT" is a YAML plain scalar.
+func (s *syntaxScanner) heredocAllowed(i int, inFlow bool) bool {
+	if inFlow {
+		return s.startsValue(i, true)
+	}
+	j := lastNonBlank(s.text, i)
+	return j >= 0 && s.text[j] == '='
 }
 
 // heredocBodyEnd returns the index just past the terminator line of the heredoc whose header is at
