@@ -88,7 +88,8 @@ All of these now behave as documented.
   - `ATMOS_AI_SEND_CONTEXT` is bound. Before binding, `pkg/config/ai_send_context_env.go` normalizes the value:
     boolean values plus `yes`/`no` and `on`/`off` (any case) are accepted, and any other value means off, as the
     previous AI-only check did. A shell that still exports `yes` cannot make configuration loading fail for
-    non-AI commands.
+    non-AI commands. The value is applied after profiles are loaded, so it also overrides a profile (with or
+    without imports), and a value declared in the config's `env:` section applies like a real variable.
 - Codex CLI provider (`pkg/ai/agent/codexcli/client.go`): the sandbox bypass is used only with `full_auto`;
   otherwise MCP tools run with Codex's own approval policy and an info hint explains how to opt in.
 - SAML (`pkg/auth/providers/aws/saml.go`): `assume_role` must match a role ARN in the assertion exactly

@@ -15,6 +15,7 @@ const aiSendContextEnv = "ATMOS_AI_SEND_CONTEXT"
 // part of the shared configuration, the AI commands read the variable themselves and accepted
 // "yes" as well as "true" and "1"; any other value meant off. The value is normalized here, so a
 // shell that still exports a legacy value cannot make configuration decoding fail for every command.
+// LoadConfig calls it after profiles are loaded, so the variable overrides profile settings too.
 func setAISendContextEnv(v *viper.Viper) {
 	raw, ok := os.LookupEnv(aiSendContextEnv)
 	if !ok || raw == "" {
