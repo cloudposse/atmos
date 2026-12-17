@@ -1,4 +1,4 @@
-package cmd
+package migrate
 
 import (
 	"bytes"
@@ -22,7 +22,7 @@ import (
 func runAssessment(t *testing.T, cfg *schema.AtmosConfiguration, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	c := newMigrateCommand(cfg)
+	c := NewCommand(cfg)
 	c.SetArgs(args)
 	c.SetOut(&out)
 	c.SetErr(&out)
@@ -54,8 +54,8 @@ func TestMigrationNativeSources(t *testing.T) {
 		build     []string
 		count     int
 	}{
-		{"sites", "../sdk/plugin/testdata/migration", []string{"build"}, 2},
-		{"hcp", "../plugins/hcp", []string{"test", "-c"}, 8},
+		{"sites", "../../sdk/plugin/testdata/migration", []string{"build"}, 2},
+		{"hcp", "../../plugins/hcp", []string{"test", "-c"}, 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			buildEnv := os.Environ()
@@ -95,6 +95,9 @@ func TestMigrationNativeSources(t *testing.T) {
 			require.Error(t, err)
 			executable, err := os.ReadFile(bin)
 			require.NoError(t, err)
+			if tc.name == "hcp" {
+				t.Run("wizard", func(t *testing.T) { checkWizard(t, dir, executable) })
+			}
 			config := filepath.Join(home, ".config", "atmos")
 			require.NoError(t, os.MkdirAll(config, 0o700))
 			pin := fmt.Sprintf(`{"fixture":{"path":%q,"source":%q,"sha256":"%x","host":%q}}`, dir, tc.name, sha256.Sum256(executable), host)

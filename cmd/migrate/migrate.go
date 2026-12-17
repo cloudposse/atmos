@@ -1,4 +1,5 @@
-package cmd
+// Package migrate provides the top-level migration workflow.
+package migrate
 
 import (
 	"encoding/json"
@@ -20,9 +21,8 @@ var (
 	errMigrationScope = errors.New("provide a valid --project and discovery organization")
 )
 
-func init() { RootCmd.AddCommand(newMigrateCommand(&atmosConfig)) }
-
-func newMigrateCommand(cfg *schema.AtmosConfiguration) *cobra.Command {
+// NewCommand builds the migration CLI using the root command's shared configuration.
+func NewCommand(cfg *schema.AtmosConfiguration) *cobra.Command {
 	parent := &cobra.Command{Use: "migrate", Short: "Assess existing deployments without changing them"}
 	guidedMigration(parent, cfg)
 	var project, org string

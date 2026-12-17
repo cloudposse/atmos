@@ -35,8 +35,7 @@ references:
 
 ## Overview
 
-Use this skill to adopt Atmos for infrastructure orchestration, general-purpose task running,
-or tool-version management. Select the migration path from the user's goal and existing tools.
+Choose a migration path based on the user's goal and current tools.
 
 For Make, Just, and Task, assume the user is adopting Atmos as a task runner for application
 builds, tests, scripts, releases, and other automation. Custom commands need only `atmos.yaml`;

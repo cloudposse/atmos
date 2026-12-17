@@ -54,6 +54,7 @@ import (
 	_ "github.com/cloudposse/atmos/cmd/list"
 	_ "github.com/cloudposse/atmos/cmd/lsp"
 	_ "github.com/cloudposse/atmos/cmd/mcp"
+	migratecmd "github.com/cloudposse/atmos/cmd/migrate"
 	policycmd "github.com/cloudposse/atmos/cmd/policy"
 	_ "github.com/cloudposse/atmos/cmd/profile"
 	sbomcmd "github.com/cloudposse/atmos/cmd/sbom"
@@ -2337,6 +2338,7 @@ func init() {
 	// This must happen AFTER persistent flags are registered so commands inherit them.
 	// Commands register themselves via init() functions when their packages
 	// are imported with blank imports (e.g., _ "github.com/cloudposse/atmos/cmd/about").
+	RootCmd.AddCommand(migratecmd.NewCommand(&atmosConfig))
 	if err := internal.RegisterAll(RootCmd); err != nil {
 		log.Error("Failed to register built-in commands", "error", err)
 	}
