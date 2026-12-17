@@ -331,3 +331,24 @@ func TestRedactSecrets_LongTagChainBeforeBracketRun(t *testing.T) {
 	assert.Contains(t, result, "region: us-east-2")
 	assert.NotContains(t, result, "sentinel-one")
 }
+
+// TestRedactSecrets_KeyLikeLineInsideQuotedSecret verifies that a key-like line inside a multiline
+// quoted secret is not masked as its own key, which would split the quoted secret and leave its
+// tail unmasked.
+func TestRedactSecrets_KeyLikeLineInsideQuotedSecret(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name: "plain token line inside a double-quoted password",
+			input: redactionTestKey + ": \"sentinel-head\n  token: note\n    inner-body\n  sentinel-tail\"\n" +
+				"region: us-east-2",
+			contains:    []string{"region: us-east-2"},
+			notContains: []string{"sentinel-head", "inner-body", "sentinel-tail"},
+		},
+		{
+			name:        "block-scalar-like line inside a single-quoted password",
+			input:       redactionTestKey + ": 'sentinel-head\n  secret: |\n    inner-body\n  sentinel-tail'\nregion: us-east-2",
+			contains:    []string{"region: us-east-2"},
+			notContains: []string{"sentinel-head", "inner-body", "sentinel-tail"},
+		},
+	})
+}

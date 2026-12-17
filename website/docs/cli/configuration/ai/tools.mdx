@@ -487,6 +487,8 @@ Cached decisions apply to every command that uses the permission system, includi
 
 **Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Allowed tools (config) > Cached allowances > Cached denials > Prompt. A cached decision is checked only when Atmos would otherwise prompt, so it answers for restricted tools too; restricted tools and tools that write or execute prompt when no cached decision exists. Read-only tools that are not restricted, such as `atmos_list_stacks` or `read_component_file`, run without a prompt, but they still go through the permission check: a matching `blocked` entry denies them, and a matching `restricted` entry makes them prompt (or be refused where nobody can be asked). Requests delegated by the `claude-code` provider are checked under the provider-supplied name (for example, `mcp__atmos__read_component_file`).
 
+These rules describe the default `mode: require_confirmation`. With `mode: allow`, nothing prompts: restricted tools and tools that write or execute run without asking, except where nobody can be asked (`atmos mcp start`, AI analysis in `atmos aws security`), which still refuses restricted tools unless they are also in `allowed`. `blocked` still applies. With `mode: yolo`, no check applies at all, and blocked tools run too.
+
 ## Skill-Specific Tool Access
 
 An [AI skill](/cli/configuration/ai/skills) can narrow tool access further while it is active in

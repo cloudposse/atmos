@@ -315,8 +315,15 @@ const maskedAssignment = ": " + maskedValue
 // a YAML block scalar, a YAML block mapping or sequence, or an HCL heredoc.
 func redactBlockScalars(text string) string {
 	lines := strings.Split(text, lineSeparator)
+	starts := lineStarts(lines)
+	scan := &syntaxScanner{text: text}
 	out := make([]string, 0, len(lines))
 	for i := 0; i < len(lines); i++ {
+		// A key-like line inside a multiline quoted value is part of that value, not a key.
+		if lineInsideQuote(scan, starts[i], lines[i]) {
+			out = append(out, lines[i])
+			continue
+		}
 		replacement, last, ok := maskMultilineValue(lines, i)
 		if !ok {
 			out = append(out, lines[i])
@@ -326,6 +333,26 @@ func redactBlockScalars(text string) string {
 		i = last
 	}
 	return strings.Join(out, lineSeparator)
+}
+
+// lineStarts returns the offset of each line in the text that lines was split from.
+func lineStarts(lines []string) []int {
+	starts := make([]int, len(lines))
+	offset := 0
+	for i, line := range lines {
+		starts[i] = offset
+		offset += len(line) + len(lineSeparator)
+	}
+	return starts
+}
+
+// lineInsideQuote reports whether the first non-blank character of line, which starts at offset
+// start, lies inside a quoted scalar that opened on an earlier line or earlier on the same line.
+// Lines must be queried in increasing order.
+func lineInsideQuote(scan *syntaxScanner, start int, line string) bool {
+	first := start + len(line) - len(strings.TrimLeft(line, " \t"))
+	_, _, inside := scan.quotedAt(first)
+	return inside
 }
 
 // maskMultilineValue reports whether lines[i] opens a multiline secret value. When it does, it
