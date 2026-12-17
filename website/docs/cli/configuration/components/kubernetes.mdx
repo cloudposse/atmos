@@ -40,12 +40,13 @@ components:
 
 <dl>
   <dt>`base_path`</dt>
-  <dd>Directory containing Kubernetes component directories. Relative paths are resolved from the Atmos base path. Defaults to `components/kubernetes`.</dd>
+  <dd>Directory containing Kubernetes component directories. Relative paths are resolved from the Atmos base path. Defaults to `components/kubernetes`. Projects pinned to an [edition](/cli/configuration/edition) before `2026-12-14` keep resolving components at the project root when `base_path` is unset.</dd>
 
   <dt>`provider`</dt>
   <dd>
     Default provider when a stack component does not set `provider`.
     Supported values are `kubectl` and `kustomize`. Both providers use Go SDKs and do not require matching binaries.
+    Atmos rejects any other value when it loads `atmos.yaml`.
     Defaults to `kubectl`.
   </dd>
 

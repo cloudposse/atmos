@@ -350,6 +350,20 @@ These environment variables configure Atmos behavior and can override settings i
     - **YAML Path:** `components.helmfile.helm_aws_profile_pattern`
   </dd>
 
+  <dt>`ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME`</dt>
+  <dd>
+    Explicit EKS cluster name to use when executing `atmos helmfile` commands.
+
+    - **YAML Path:** `components.helmfile.cluster_name`
+  </dd>
+
+  <dt>`ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_TEMPLATE`</dt>
+  <dd>
+    Go template for the EKS cluster name to use when executing `atmos helmfile` commands.
+
+    - **YAML Path:** `components.helmfile.cluster_name_template`
+  </dd>
+
   <dt>`ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_PATTERN`</dt>
   <dd>
     Pattern for EKS cluster name to use when executing `atmos helmfile` commands.

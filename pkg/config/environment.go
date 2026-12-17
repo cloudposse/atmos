@@ -371,6 +371,18 @@ func processHelmfileEnvVars(atmosConfig *schema.AtmosConfiguration) error {
 		atmosConfig.Components.Helmfile.ClusterNamePattern = componentsHelmfileClusterNamePattern
 	}
 
+	componentsHelmfileClusterName := configEnvValue("ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME")
+	if len(componentsHelmfileClusterName) > 0 {
+		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME", componentsHelmfileClusterName)
+		atmosConfig.Components.Helmfile.ClusterName = componentsHelmfileClusterName
+	}
+
+	componentsHelmfileClusterNameTemplate := configEnvValue("ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_TEMPLATE")
+	if len(componentsHelmfileClusterNameTemplate) > 0 {
+		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_TEMPLATE", componentsHelmfileClusterNameTemplate)
+		atmosConfig.Components.Helmfile.ClusterNameTemplate = componentsHelmfileClusterNameTemplate
+	}
+
 	return nil
 }
 

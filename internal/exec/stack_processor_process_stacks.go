@@ -620,6 +620,13 @@ func ProcessStackConfig(
 		return nil, nil, err
 	}
 
+	// Helmfile hooks section: root-level `hooks:` merged with `helmfile.hooks:`,
+	// gated by edition (see resolveGlobalAndHelmfileHooks).
+	globalAndHelmfileHooks, err := resolveGlobalAndHelmfileHooks(atmosConfig, globalHooksSection, globalHelmfileSection, stackName)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// Packer section.
 	if i, ok := globalPackerSection[cfg.CommandSectionName]; ok {
 		packerCommand, ok = i.(string)
@@ -1182,6 +1189,7 @@ func ProcessStackConfig(
 					GlobalAuth:               globalAndHelmfileAuth,
 					GlobalSecrets:            globalSecretsSection,
 					GlobalDependencies:       globalAndHelmfileDependencies,
+					GlobalAndTerraformHooks:  globalAndHelmfileHooks,
 					GlobalMetadata:           globalMetadataSection,
 					GlobalComponentRetry:     globalRetrySection,
 					GlobalCommand:            helmfileCommand,

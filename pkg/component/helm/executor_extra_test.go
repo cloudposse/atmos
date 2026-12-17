@@ -819,3 +819,37 @@ func TestExplicitRepositorySkipsUnrelatedRepositories(t *testing.T) {
 	}}
 	require.NoError(t, runWithHooks(&component.ExecutionContext{}, &schema.AtmosConfiguration{}, info, OperationApply, ""))
 }
+
+// TestExecuteSingle_RefusesToApplyAbstractComponent verifies that an abstract
+// component cannot be applied, while read-only operations still run.
+func TestExecuteSingle_RefusesToApplyAbstractComponent(t *testing.T) {
+	originalInit := initCliConfig
+	originalProcess := processStacks
+	t.Cleanup(func() {
+		initCliConfig = originalInit
+		processStacks = originalProcess
+	})
+
+	initCliConfig = func(schema.ConfigAndStacksInfo, bool) (schema.AtmosConfiguration, error) {
+		return schema.AtmosConfiguration{}, nil
+	}
+	processStacks = func(_ *schema.AtmosConfiguration, info schema.ConfigAndStacksInfo, _, _, _ bool, _ []string, _ auth.AuthManager) (schema.ConfigAndStacksInfo, error) {
+		info.ComponentIsEnabled = true
+		info.ComponentIsAbstract = true
+		info.ComponentSection = map[string]any{"metadata": map[string]any{"type": "abstract"}}
+		return info, nil
+	}
+
+	err := Execute(&component.ExecutionContext{
+		SubCommand:          "apply",
+		Flags:               map[string]any{},
+		ConfigAndStacksInfo: schema.ConfigAndStacksInfo{ComponentFromArg: "app-defaults", Stack: "dev"},
+	}, OperationApply)
+	require.ErrorIs(t, err, errUtils.ErrAbstractComponentCantBeProvisioned)
+	require.ErrorContains(t, err, "app-defaults")
+
+	for _, operation := range []Operation{OperationTemplate, OperationDiff, OperationValues, OperationDelete} {
+		require.NoError(t, checkAbstractComponent(&schema.ConfigAndStacksInfo{ComponentIsAbstract: true}, operation), operation)
+	}
+	require.NoError(t, checkAbstractComponent(&schema.ConfigAndStacksInfo{}, OperationApply))
+}

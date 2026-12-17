@@ -79,6 +79,9 @@ func Execute(ctx *component.ExecutionContext, operation Operation) error {
 		log.Info("Component is not enabled and skipped", "component", info.ComponentFromArg)
 		return nil
 	}
+	if err := checkAbstractComponent(&info, operation); err != nil {
+		return err
+	}
 
 	source, err := validateAndResolveComponent(&atmosConfig, &info)
 	if err != nil {
@@ -101,6 +104,17 @@ func Execute(ctx *component.ExecutionContext, operation Operation) error {
 	defer restoreEnv()
 
 	return runWithPreparedHooks(ctx, &atmosConfig, &info, operation, source, hookSet)
+}
+
+// checkAbstractComponent refuses to apply a component marked `metadata.type: abstract`.
+// Abstract components are blueprints for inheritance and are never deployed; read-only
+// operations such as render, diff, and validate stay available.
+func checkAbstractComponent(info *schema.ConfigAndStacksInfo, operation Operation) error {
+	if !info.ComponentIsAbstract || operation != OperationApply {
+		return nil
+	}
+	return fmt.Errorf("%w: the component '%s' cannot be provisioned because it's marked as abstract (metadata.type: abstract)",
+		errUtils.ErrAbstractComponentCantBeProvisioned, info.ComponentFromArg)
 }
 
 // manifestSource bundles the resolved provider and component path used to load manifests.
