@@ -1,3 +1,24 @@
+# Cross-compile on the builder so both platforms use the same patched Go
+# standard library. Upstream release binaries embed older dependencies.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS tools
+ENV GOTOOLCHAIN=local CGO_ENABLED=0
+WORKDIR /src
+# Keep the upstream local go-getter replacement from the full source tree.
+ADD --checksum=sha256:6e1de150ebe03deebaeeffbe8cf6250fa974c1701781f375f113ff59f8e76120 https://codeload.github.com/opentofu/opentofu/tar.gz/refs/tags/v1.12.14 /tmp/tofu.tar.gz
+RUN tar -xzf /tmp/tofu.tar.gz --strip-components=1 && \
+    go get github.com/go-jose/go-jose/v4@v4.1.6 github.com/klauspost/compress@v1.20.2 \
+        golang.org/x/net@v0.62.0 google.golang.org/grpc@v1.83.2 oras.land/oras-go/v2@v2.6.2
+ARG TARGETARCH
+RUN GOOS=linux GOARCH="$TARGETARCH" go build -mod=mod -trimpath \
+    -ldflags="-s -w -X github.com/opentofu/opentofu/version.dev=no" -o /out/tofu ./cmd/tofu
+# Go verifies the pinned module and its dependencies via the checksum database.
+WORKDIR /kustomize
+RUN GOOS=linux GOARCH="$TARGETARCH" go install -trimpath -ldflags="-s -w" sigs.k8s.io/kustomize/kustomize/v5@v5.8.3 && \
+    # Go places cross-compiled binaries in a platform subdirectory.
+    bin=/go/bin && \
+    if [ "$TARGETARCH" != "$(go env GOARCH)" ]; then bin="$bin/linux_${TARGETARCH}"; fi && \
+    mv "$bin/kustomize" /out/kustomize
+
 # Use a target-platform base image.
 # trixie (glibc 2.41) is required so PyInstaller-bundled tools installed via the
 # Atmos toolchain — notably Checkov, which needs GLIBC_2.38+ — can load their
@@ -22,13 +43,11 @@ RUN if [ -z "$ATMOS_VERSION" ]; then echo "ERROR: ATMOS_VERSION argument must be
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 
 RUN set -ex; \
-    # Disable APT recommends globally (not just on our own invocations) so the
-    # piped install-opentofu.sh script below -- which runs its own internal
-    # `apt-get install tofu` we don't control the flags of -- inherits the
-    # same no-recommends policy instead of silently pulling extras in.
     echo 'APT::Install-Recommends "false";' > /etc/apt/apt.conf.d/99-no-recommends; \
     # Update the package list
     apt-get update; \
+    # Apply security updates to packages inherited from the pinned base.
+    DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; \
     # Install runtime dependencies required by Atmos-managed tools.
     apt-get -y install  --no-install-recommends curl git gnupg ca-certificates docker.io docker-cli python3; \
     # Install the Cloud Posse Debian repository (inlined from cfg/setup/bash.deb.sh
@@ -38,21 +57,8 @@ RUN set -ex; \
     . /etc/os-release; \
     curl -1sLf "https://dl.cloudsmith.io/public/cloudposse/packages/config.deb.txt?distro=debian&codename=${VERSION_CODENAME}" -o /etc/apt/sources.list.d/cloudposse-packages.list; \
     chmod 644 /etc/apt/sources.list.d/cloudposse-packages.list; \
-    # Install OpenTofu. install-opentofu.sh's --install-method deb always runs
-    # an unversioned `apt-get install tofu` (--opentofu-version only takes
-    # effect for the standalone install method), so pin the package version
-    # explicitly after.
-    curl -1sSLf 'https://raw.githubusercontent.com/opentofu/get.opentofu.org/3d354dfa62d9a36f33df16cdd6bb506ace1e6e2e/static/install-opentofu.sh' | bash -s -- --root-method none --install-method deb; \
-    apt-get install -y --no-install-recommends --allow-downgrades tofu=1.12.6; \
-    # Install Kustomize binary (required by Helmfile).
-    # Direct download instead of install_kustomize.sh which has known bugs (kubernetes-sigs/kustomize#5562).
-    KUSTOMIZE_VERSION=5.8.1; \
-    case ${TARGETPLATFORM} in \
-        "linux/amd64") KUSTOMIZE_ARCH=amd64 ;; \
-        "linux/arm64") KUSTOMIZE_ARCH=arm64 ;; \
-        *) echo "Unsupported platform: ${TARGETPLATFORM}" && exit 1 ;; \
-    esac; \
-    curl -1sSLf "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_${KUSTOMIZE_ARCH}.tar.gz" | tar xz -C /usr/local/bin; \
+    # Refresh the package index after adding Cloudsmith.
+    apt-get update; \
     # Install toolchain used with Atmos \
     apt-get -y install --no-install-recommends terraform kubectl helmfile helm; \
     # Install the helm-diff plugin required by Helmfile.
@@ -60,6 +66,10 @@ RUN set -ex; \
     helm plugin install --verify=false https://github.com/databus23/helm-diff; \
     # Clean up the package lists to keep the image clean
     rm -rf /var/lib/apt/lists/*
+
+COPY --from=tools /src/LICENSE /usr/share/doc/tofu/copyright
+COPY --from=tools /out/tofu /usr/bin/tofu
+COPY --from=tools /out/kustomize /usr/local/bin/kustomize
 
 # Strip setuid/setgid bits from binaries Atmos never uses (user/password
 # management: su, passwd, chsh, chage, chfn, expiry, gpasswd, newgrp,
