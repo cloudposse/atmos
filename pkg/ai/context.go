@@ -291,6 +291,11 @@ func RedactSecrets(text string) string {
 // indentation and group 2 is the key name.
 var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]*(?:[!&][^\s]*[ \t]+)*[|>][-+0-9]*(?:[ \t]+#.*)?[ \t\r]*$`)
 
+// secretPlainKey matches a YAML key that holds a secret and starts a plain (unquoted) scalar on its
+// own line. A plain scalar can continue on the following lines that are indented deeper than the
+// key. Group 1 is the key's indentation and group 2 the key name.
+var secretPlainKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]+[^\s"'|>\[{!&#<]`)
+
 // secretHeredocKey matches an HCL key that holds a secret and opens a heredoc (<<EOT or <<-EOT).
 // Group 1 is the key's indentation, group 2 the key name, and group 3 the heredoc delimiter.
 var secretHeredocKey = regexp.MustCompile(`(?i)^([ \t]*)("?[^\s=:#"]*(?:password|secret|token|api_key|access_key|secret_key)[^\s=:#"]*"?)[ \t]*[=:][ \t]*<<-?([A-Za-z_][A-Za-z0-9_]*)[ \t\r]*$`)
@@ -335,17 +340,42 @@ func maskMultilineValue(lines []string, i int) (replacement string, last int, ok
 	if match := secretHeredocKey.FindStringSubmatch(lines[i]); match != nil {
 		return match[1] + match[2] + ": " + maskedValue, heredocEnd(lines, i, match[3]), true
 	}
+	if match := secretPlainKey.FindStringSubmatch(lines[i]); match != nil {
+		// A single-line plain value is left to secretAssignment.
+		if last = lastContinuationLine(lines, i, match[1]); last > i {
+			return match[1] + match[2] + ": " + maskedValue, last, true
+		}
+	}
 	return "", 0, false
+}
+
+// lastContinuationLine returns the index of the last non-blank line that continues the plain
+// scalar starting at lines[i], or i when the scalar ends on its own line.
+func lastContinuationLine(lines []string, i int, indent string) int {
+	last := lastBodyLine(lines, i, indent, false)
+	for last > i && strings.TrimSpace(lines[last]) == "" {
+		last--
+	}
+	return last
 }
 
 // lastBodyLine returns the index of the last line that belongs to the value opened at lines[i]:
 // every following line that is blank or indented deeper than the key. With sequences set, a
-// list item at the key's own indentation also belongs to the value, as YAML allows.
+// list item at the key's own indentation also belongs to the value, as YAML allows. A standalone
+// comment line does not end the value at any indentation: the line after it decides.
 func lastBodyLine(lines []string, i int, indent string, sequences bool) int {
-	for i+1 < len(lines) && continuesBody(lines[i+1], indent, sequences) {
-		i++
+	last := i
+	for j := i + 1; j < len(lines); j++ {
+		switch {
+		case continuesBody(lines[j], indent, sequences):
+			last = j
+		case strings.HasPrefix(strings.TrimLeft(lines[j], " \t"), "#"):
+			// A comment is kept only if a later line continues the value.
+		default:
+			return last
+		}
 	}
-	return i
+	return last
 }
 
 // continuesBody reports whether line is part of a value whose key has the given indentation.

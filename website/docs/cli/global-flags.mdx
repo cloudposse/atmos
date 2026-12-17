@@ -870,13 +870,14 @@ All global flags can be set using environment variables. The precedence order is
 
     <dt>`ATMOS_AI_SEND_CONTEXT`</dt>
     <dd>
-        Control whether stack configurations are sent to AI provider for context-aware answers.
-        - Options: `true` or `false` (`1`/`0`, `yes`/`no` and `on`/`off` also work; any other value counts as `false`)
+        Control whether stack configurations are sent to the AI provider with `atmos ai ask` questions for context-aware answers.
+        - Options: `true` or `false`. `1`, `t`, `yes`, and `on` also turn it on, and `0`, `f`, `no`, and `off` turn it off, in any case; any other value counts as `false`. An empty value counts as unset.
         - Default: `false` (context not sent)
-        - When `true`, stack YAML files are read and included in AI prompts
+        - When `true`, stack YAML files are read and included in `atmos ai ask` prompts
         - **Privacy Note**: Enables sending repository configuration to external AI services
         - Takes precedence over `send_context` setting in `atmos.yaml`
-        - When `prompt_on_send` is `true`, Atmos still asks before sending, and sends nothing when no interactive terminal is available
+        - When `prompt_on_send` is `true`, `atmos ai ask` still asks before sending, and sends nothing when no interactive terminal is available
+        - `atmos ai exec --context` is an explicit request and includes the masked stack context without checking this variable or `prompt_on_send`
         - Secrets are masked before the files are sent
     </dd>
 </dl>

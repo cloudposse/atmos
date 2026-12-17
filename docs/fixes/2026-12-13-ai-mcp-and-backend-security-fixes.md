@@ -52,7 +52,7 @@ All of these now behave as documented.
   `pkg/ai/tools/atmos/setup.go`). Tools that reach the network (vendor, version, and AWS Security Hub finding
   tools), start authentication (`atmos_auth_whoami`), or evaluate YAML functions across all stacks
   (`atmos_describe_dependents`) are also left out, as are tools that evaluate YAML functions (`get_template_context`, `describe_affected`,
-  `atmos_secret_list`) or can fetch remote JSON schemas (`atmos_validate_file`, `atmos_validate_schema`, and `atmos_validate_stacks` when `schemas.atmos.manifest` is a URL). `atmos_validate_component` is left out because it evaluates stack YAML functions such as `!exec` with no skip list. The retained stack readers (`atmos_describe_component`, `atmos_list_stacks`, `atmos_list_components`, `atmos_list_values`) load the local stack files and the import cache without evaluating templates or YAML functions in stack values. Loading still renders Go templates in import paths when `templates.settings.enabled` is true, as every stack load does. On a cold cache they can fetch remote stack imports that the repository's own stack configuration declares, and `atmos_toolchain_list` can fetch the Aqua registry index from its fixed URL when a configured tool name is not in the built-in catalog or a configured registry. Finding text cannot choose what they fetch. This is documented rather than blocked. The read-only tool list applies to tools Atmos runs (API providers); CLI providers such as Claude Code and Codex CLI run their own tool loop, and the docs say so.
+  `atmos_secret_list`) or can fetch remote JSON schemas (`atmos_validate_file`, `atmos_validate_schema`, and `atmos_validate_stacks` when `schemas.atmos.manifest` is a URL). `atmos_validate_component` is left out because it evaluates stack YAML functions such as `!exec` with no skip list. The retained stack readers (`atmos_describe_component`, `atmos_list_stacks`, `atmos_list_components`, `atmos_list_values`) load the local stack files and the import cache without evaluating templates or YAML functions in stack values. Loading still renders Go templates in import paths when `templates.settings.enabled` is true, as every stack load does. On a cold cache they can fetch remote stack imports that the repository's own stack configuration declares, and `atmos_toolchain_list` can download the metadata of configured remote toolchain registries (such as a `type: mise` archive) and the Aqua registry index from its fixed URL when a configured tool name is not in the built-in catalog or a configured registry. Finding text cannot choose what they fetch. This is documented rather than blocked. The read-only tool list applies to tools Atmos runs (API providers); CLI providers such as Claude Code and Codex CLI run their own tool loop, and the docs say so.
 - Context and consent (`pkg/ai/context.go`, `cmd/ai/ask.go`, `pkg/ai/analyze/`, `pkg/config/load.go`):
   - Stack context and `--ai` analysis prompts are masked (Gitleaks patterns plus the existing redaction).
     Fixed a redaction replacement that dropped the key name. Unquoted multi-word values, HCL heredoc bodies, and
@@ -73,10 +73,15 @@ All of these now behave as documented.
     it, and key-like text in that body (such as an example `api_keys: [`) is not a key. A tag or anchor
     before a block scalar indicator (such as `password: !!str |`) still masks the whole body. A comma or
     bracket in a block plain scalar (such as `see, {docs`) does not open a flow collection, and a bracket in
-    a `#` comment inside a secret collection does not end it. A secret key with no value (`password:`)
-    does not mask the sibling key on the next line; an indented value below it is still masked. The scan
-    measures each quoted value and each run of non-blank characters once, so masking stays linear in the
-    input size.
+    a `#` comment inside a secret collection does not end it. Key-like text in a comment is not a key. A
+    `-` or `?` is an indicator only at the start of a line and before a blank, so a quote after `see - `
+    in a plain scalar does not open a quoted value. A quoted value such as `- "token: [x"` is not read as
+    a key. A secret key with no value (`password:`) does not mask the sibling key on the next line; an
+    indented value below it is still masked, and so are the continuation lines of a multiline plain
+    scalar. A standalone comment does not end a secret block collection. In a YAML flow mapping
+    (`{password: x, region: y}`) a plain secret value is masked up to the next `,` or closing bracket, so
+    the sibling fields are kept. The scan measures each quoted value, each run of non-blank characters,
+    and each tag or anchor chain once, so masking stays linear in the input size.
     These rules come from a
     lightweight scan of quotes, comments, and brackets, not a full YAML parser. Each discovered context
     file is redacted on its own, so an unclosed quote or bracket in one file cannot change how the next

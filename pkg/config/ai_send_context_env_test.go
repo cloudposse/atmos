@@ -41,6 +41,9 @@ func TestAISendContextEnvironmentBinding(t *testing.T) {
 			t.Chdir(dir)
 			t.Setenv("ATMOS_CLI_CONFIG_PATH", dir)
 			t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "false")
+			// Isolate from a profile the developer has selected for another project.
+			t.Setenv("ATMOS_PROFILE", "")
+			require.NoError(t, os.Unsetenv("ATMOS_PROFILE"))
 			t.Setenv("ATMOS_AI_SEND_CONTEXT", test.env)
 			if test.env == "" {
 				require.NoError(t, os.Unsetenv("ATMOS_AI_SEND_CONTEXT"))
@@ -130,6 +133,9 @@ func TestAISendContextEnvironmentFromConfigEnvSection(t *testing.T) {
 			t.Chdir(dir)
 			t.Setenv("ATMOS_CLI_CONFIG_PATH", dir)
 			t.Setenv("ATMOS_GIT_ROOT_BASEPATH", "false")
+			// Isolate from a profile the developer has selected for another project.
+			t.Setenv("ATMOS_PROFILE", "")
+			require.NoError(t, os.Unsetenv("ATMOS_PROFILE"))
 			t.Setenv("ATMOS_AI_SEND_CONTEXT", test.real)
 			if test.real == "" {
 				require.NoError(t, os.Unsetenv("ATMOS_AI_SEND_CONTEXT"))

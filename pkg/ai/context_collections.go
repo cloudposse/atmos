@@ -17,6 +17,12 @@ var secretBracketKey = regexp.MustCompile(`(?i)(["']?[A-Za-z0-9_.-]*(?:password|
 // the key and group 2 the boundary.
 var secretFlowMember = regexp.MustCompile(`(?im)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*")[ \t]*:[ \t]*(?:null|true|false|-?[0-9][0-9.eE+-]*)([ \t]*(?:,[ \t]*(?:\r?$|")|[}\]][ \t]*(?:[,}\]]|\r?$)))`)
 
+// secretFlowPlainMember matches a member of a YAML flow mapping whose key holds a secret and whose
+// value is a plain scalar on one line, such as "password: example" in "{password: example, a: b}".
+// A plain scalar in a flow collection cannot contain , [ ] { }, so the value ends before the next
+// of them. Group 1 is the key and group 2 the boundary.
+var secretFlowPlainMember = regexp.MustCompile(`(?i)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)[ \t]*:[ \t]*[^\s"'\[\]{},!&][^,\[\]{}\n]*?([ \t]*[,}\]])`)
+
 // redactBracketedCollections replaces a JSON or flow collection ([...] or {...}) that is the value
 // of a secret key, through its matching closing bracket, even when it spans several lines. An
 // unterminated collection is masked to the end of the text.
@@ -58,9 +64,14 @@ func nextSecretCollection(scan *syntaxScanner, pos int) (secretCollection, bool)
 		}
 		c := secretCollection{start: pos + loc[0], keyEnd: pos + loc[3], open: pos + loc[1] - 1}
 		quoteOpen, quoteClose, inside := scan.quotedAt(c.start)
-		if !inside && scan.inBlockScalarBody(c.start) {
-			// Text in a block scalar body, such as an example "api_keys: [", is not a key.
-			pos = scan.blockBodyEnd
+		if !inside && scan.inSkippedText(c.start) {
+			// Text in a comment or a block scalar body, such as an example "api_keys: [", is not a key.
+			pos = scan.skippedEnd
+			continue
+		}
+		if end, ok := quotedNonKey(scan.text, c); !inside && ok {
+			// The match starts at a quote that opens a quoted value, such as "token: [x", not a key.
+			pos = end
 			continue
 		}
 		if !inside {
@@ -75,18 +86,42 @@ func nextSecretCollection(scan *syntaxScanner, pos int) (secretCollection, bool)
 	}
 }
 
-// redactFlowMembers masks JSON null, number, and boolean members whose key holds a secret, and
-// keeps the sibling fields that follow them on the same line. It applies only inside a flow
-// collection ([...] or {...}), such as a JSON document or a YAML flow mapping. In YAML block
+// quotedNonKey reports whether the match c starts at a quote that does not close at the end of the
+// key, so the quote opens a quoted scalar that contains the key-like text, and returns the index
+// just past that scalar. An unclosed quote is not a scalar.
+func quotedNonKey(text string, c secretCollection) (int, bool) {
+	if !isQuote(text[c.start]) {
+		return 0, false
+	}
+	closing := closingQuote(text, c.start)
+	if closing == c.keyEnd-1 || closing == len(text) {
+		return 0, false
+	}
+	return closing + 1, true
+}
+
+// redactFlowMembers masks JSON null, number, and boolean members, and YAML flow mapping members
+// with a plain value, whose key holds a secret, and keeps the sibling fields that follow them on
+// the same line. It applies only inside a flow collection ([...] or {...}), such as a JSON
+// document or a YAML flow mapping. In YAML block
 // context a comma or bracket is part of a plain scalar, so values such as "123, tail" are left to
 // secretAssignment, which masks them whole.
 func redactFlowMembers(text string) string {
-	matches := secretFlowMember.FindAllStringSubmatchIndex(text, -1)
+	return redactFlowPattern(redactFlowPattern(text, secretFlowMember), secretFlowPlainMember)
+}
+
+// redactFlowPattern masks the matches of pattern that lie inside a flow collection and not inside
+// a quoted value. Group 1 of pattern is the key, kept as is, and group 2 the boundary after the
+// value, also kept.
+func redactFlowPattern(text string, pattern *regexp.Regexp) string {
+	matches := pattern.FindAllStringSubmatchIndex(text, -1)
 	var out strings.Builder
 	scan := &syntaxScanner{text: text}
 	last := 0
 	for _, m := range matches {
-		if scan.depthAt(m[0]) == 0 {
+		// A match may start inside its own quoted key ("password": ...), but not inside a quoted value.
+		_, closing, quoted := scan.quotedAt(m[0])
+		if (quoted && closing != m[3]-1) || scan.depth == 0 {
 			continue
 		}
 		out.WriteString(text[last:m[0]])

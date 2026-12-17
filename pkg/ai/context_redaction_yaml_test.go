@@ -214,3 +214,108 @@ func TestRedactSecrets_LongBracketRunInPlainScalar(t *testing.T) {
 	assert.Contains(t, result, "region: us-east-2")
 	assert.NotContains(t, result, "sentinel-one")
 }
+
+// TestRedactSecrets_DashInPlainScalarIsNotIndicator verifies that a - inside a plain scalar does
+// not let the following quote open a quoted scalar that hides a later secret collection.
+func TestRedactSecrets_DashInPlainScalarIsNotIndicator(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name: "quote after a dash in a plain description",
+			input: "note: see - \"x\n" + redactionTestKey + ": [\n  sentinel-one,\n  sentinel-two\n]\n" +
+				"other: \"y\"",
+			contains:    []string{redactionTestKey + `: "***MASKED***"`, `other: "y"`},
+			notContains: []string{"sentinel-one", "sentinel-two"},
+		},
+		{
+			name:        "quoted item after a real sequence indicator stays one scalar",
+			input:       "items:\n  - \"token: [x\"\n" + redactionTestKey + ": [sentinel-one]\nregion: us-east-2",
+			contains:    []string{"\n" + redactionTestKey + `: "***MASKED***"` + "\nregion: us-east-2"},
+			notContains: []string{"sentinel-one"},
+		},
+	})
+}
+
+// TestRedactSecrets_CollectionExampleInComment verifies that an unclosed collection example in a
+// comment is not treated as a secret collection, so the fields after it are kept.
+func TestRedactSecrets_CollectionExampleInComment(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name:        "unclosed example in a comment",
+			input:       "# example: api_keys: [\nname: kept-sibling\napi_keys: [\n  sentinel-one\n]\nregion: us-east-2",
+			contains:    []string{"name: kept-sibling", "\napi_keys: \"***MASKED***\"\nregion: us-east-2"},
+			notContains: []string{"sentinel-one"},
+		},
+	})
+}
+
+// TestRedactSecrets_PlainScalarContinuation verifies that a secret written as a multiline plain
+// scalar is masked through its continuation lines, and that the next sibling field is kept.
+func TestRedactSecrets_PlainScalarContinuation(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name:        "continuation lines indented under the key",
+			input:       "vars:\n  " + redactionTestKey + ": sentinel-head\n    sentinel-tail\n\n  region: us-east-2",
+			contains:    []string{"  " + redactionTestKey + `: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel-head", "sentinel-tail"},
+		},
+		{
+			name:        "single-line plain value keeps the sibling",
+			input:       "vars:\n  " + redactionTestKey + ": sentinel-value\n  region: us-east-2",
+			contains:    []string{"region: us-east-2"},
+			notContains: []string{"sentinel-value"},
+		},
+	})
+}
+
+// TestRedactSecrets_FlowMappingPlainValue verifies that a plain secret value in a YAML flow
+// mapping is masked up to the flow boundary, so the sibling fields and the closing brace are kept.
+func TestRedactSecrets_FlowMappingPlainValue(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name:        "sibling after the secret",
+			input:       "db: {" + redactionTestKey + ": sentinel-value, region: us-east-2}",
+			contains:    []string{redactionTestKey + `: "***MASKED***", region: us-east-2}`},
+			notContains: []string{"sentinel-value"},
+		},
+		{
+			name:        "secret last in the mapping",
+			input:       "db: {region: us-east-2, " + redactionTestKey + ": sentinel-value}\nname: kept",
+			contains:    []string{"region: us-east-2", redactionTestKey + `: "***MASKED***"}`, "name: kept"},
+			notContains: []string{"sentinel-value"},
+		},
+	})
+}
+
+// TestRedactSecrets_CommentInBlockCollection verifies that a standalone comment at the key's
+// indentation does not end a secret block collection, and that a comment before the next sibling
+// field does not pull that field into the masked value.
+func TestRedactSecrets_CommentInBlockCollection(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name:        "comment between items",
+			input:       "api_keys:\n  - sentinel-one\n# rotated monthly\n  - sentinel-two\nregion: us-east-2",
+			contains:    []string{`api_keys: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel-one", "sentinel-two"},
+		},
+		{
+			name:        "comment before the next sibling",
+			input:       "api_keys:\n  - sentinel-one\n# about the region\nregion: us-east-2",
+			contains:    []string{`api_keys: "***MASKED***"`, "# about the region", "region: us-east-2"},
+			notContains: []string{"sentinel-one"},
+		},
+	})
+}
+
+// TestRedactSecrets_LongTagChainBeforeBracketRun verifies masking after a long run of tag-like words
+// followed by a run of brackets in a plain scalar. The scanner classifies the chain once, so this
+// stays fast as both runs grow.
+func TestRedactSecrets_LongTagChainBeforeBracketRun(t *testing.T) {
+	chain := strings.Repeat("!t ", 20_000) + "!" + strings.Repeat("[", 20_000)
+	input := "description: x " + chain + "\napi_keys: [\n  sentinel-one\n]\nregion: us-east-2"
+
+	result := RedactSecrets(input)
+
+	assert.Contains(t, result, `api_keys: "***MASKED***"`)
+	assert.Contains(t, result, "region: us-east-2")
+	assert.NotContains(t, result, "sentinel-one")
+}

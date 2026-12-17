@@ -22,8 +22,17 @@ type syntaxScanner struct {
 	tokenEnd, tokenBegin int
 	tokenKnown           bool
 
-	// The body of the block scalar most recently skipped, from the line after its header to its end.
-	blockBodyStart, blockBodyEnd int
+	// The text most recently skipped as literal, not structure: a # comment, or a block scalar body
+	// from the end of its header line. Key-like text inside it is not a key.
+	skippedStart, skippedEnd int
+
+	// The tag or anchor chain most recently classified by startsValue: chainToken is the start of
+	// the chain's last token and chainResult whether the chain starts a value. A later query whose
+	// chain ends with the same token reuses the result instead of walking the chain again.
+	chainToken  int
+	chainFlow   bool
+	chainResult bool
+	chainKnown  bool
 }
 
 // quotedAt reports whether text[i] lies inside a quoted scalar that opens before i, and returns the
@@ -45,11 +54,11 @@ func (s *syntaxScanner) depthAt(i int) int {
 	return s.depth
 }
 
-// inBlockScalarBody reports whether text[i] lies in the body of a YAML block scalar (after | or >).
-// The body is literal text, so a key-like string in it is not a key. It is valid for a position the
-// scanner has already passed with quotedAt or depthAt.
-func (s *syntaxScanner) inBlockScalarBody(i int) bool {
-	return s.blockBodyStart < i && i < s.blockBodyEnd
+// inSkippedText reports whether text[i] lies in a # comment or in the body of a YAML block scalar
+// (after | or >). That text is literal, so a key-like string in it is not a key. It is valid for a
+// position the scanner has already passed with quotedAt or depthAt.
+func (s *syntaxScanner) inSkippedText(i int) bool {
+	return s.skippedStart < i && i < s.skippedEnd
 }
 
 // skipTo moves the scanner to pos without classifying the text in between. Callers use it to jump
@@ -67,12 +76,13 @@ func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
 	inFlow := s.depth > 0
 	switch {
 	case startsComment(s.text, i):
-		s.pos = lineEnd(s.text, i)
+		s.skippedStart, s.skippedEnd = i, lineEnd(s.text, i)
+		s.pos = s.skippedEnd
 	case isQuote(s.text[i]) && s.startsValue(i, inFlow):
 		return s.stepQuoted(target)
 	case !inFlow && s.startsBlockScalar(i):
-		s.blockBodyStart, s.blockBodyEnd = lineEnd(s.text, i), blockScalarEnd(s.text, i)
-		s.pos = s.blockBodyEnd
+		s.skippedStart, s.skippedEnd = lineEnd(s.text, i), blockScalarEnd(s.text, i)
+		s.pos = s.skippedEnd
 	default:
 		s.stepFlowBracket(i, inFlow)
 	}
@@ -130,28 +140,73 @@ func (s *syntaxScanner) opensFlowCollection(i int, inFlow bool) bool {
 }
 
 // startsValue reports whether text[i] begins a value rather than sitting inside a plain scalar: it
-// is the first character on its line, or it follows a key separator (: =), a sequence or explicit
-// key indicator (- ?), or a tag or anchor (such as !!str or &name) that starts a value. Inside a
-// flow collection (inFlow) the flow separators [ { , also start a value; in YAML block context
-// they are ordinary characters of a plain scalar, such as the comma in "see, {docs".
+// is the first character on its line, or it follows a key separator (: =), a block sequence or
+// explicit key indicator (- ?) that starts its line, or a tag or anchor (such as !!str or &name)
+// that starts a value. Inside a flow collection (inFlow) the flow separators [ { , also start a
+// value; in YAML block context they are ordinary characters of a plain scalar, such as the comma
+// in "see, {docs". A - or ? inside a plain scalar, such as in "see - x", is not an indicator.
 func (s *syntaxScanner) startsValue(i int, inFlow bool) bool {
 	text := s.text
-	separators := ":=-?"
-	if inFlow {
-		separators = ":=[{,-?"
-	}
+	first, result := -1, true
 	j := lastNonBlank(text, i)
 	for j >= 0 && text[j] != '\n' {
-		if strings.IndexByte(separators, text[j]) >= 0 {
-			return true
+		if s.isValueSeparator(j, i, inFlow) {
+			break
 		}
 		k := s.tokenStart(j)
 		if text[k] != '!' && text[k] != '&' {
-			return false
+			result = false
+			break
+		}
+		if first < 0 {
+			first = k
+		}
+		if cached, ok := s.cachedChain(k, inFlow); ok {
+			result = cached
+			break
 		}
 		j = lastNonBlank(text, k)
 	}
-	return true
+	if first >= 0 {
+		s.chainToken, s.chainFlow, s.chainResult, s.chainKnown = first, inFlow, result, true
+	}
+	return result
+}
+
+// cachedChain returns the remembered result for a tag or anchor chain whose last token starts at k.
+func (s *syntaxScanner) cachedChain(k int, inFlow bool) (result, ok bool) {
+	if s.chainKnown && s.chainToken == k && s.chainFlow == inFlow {
+		return s.chainResult, true
+	}
+	return false, false
+}
+
+// isValueSeparator reports whether text[j], the last non-blank character before text[i], ends the
+// text that a value follows: a key separator (: =), a flow separator ([ { ,) inside a flow
+// collection, or a - or ? indicator.
+func (s *syntaxScanner) isValueSeparator(j, i int, inFlow bool) bool {
+	switch c := s.text[j]; {
+	case c == ':' || c == '=':
+		return true
+	case c == '-' || c == '?':
+		return isIndicator(s.text, j, i)
+	default:
+		return inFlow && strings.IndexByte("[{,", c) >= 0
+	}
+}
+
+// isIndicator reports whether the - or ? at text[j] is a YAML block sequence or explicit key
+// indicator: a blank follows it (before next, the position that follows it) and only indentation
+// or other indicators come before it on its line.
+func isIndicator(text string, j, next int) bool {
+	if j+1 >= next {
+		return false
+	}
+	p := lastNonBlank(text, j)
+	if p < 0 || text[p] == '\n' {
+		return true
+	}
+	return (text[p] == '-' || text[p] == '?') && isIndicator(text, p, j)
 }
 
 // startsBlockScalar reports whether text[i] is the | or > header of a YAML block scalar: it

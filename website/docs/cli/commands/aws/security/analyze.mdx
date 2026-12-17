@@ -217,11 +217,12 @@ local stack files and the import cache without evaluating templates or YAML func
 Loading still renders Go templates in import paths when `templates.settings.enabled` is true, as every
 stack load does.
 
-The tools offered reach the network in two cases only. On a cold cache, the stack readers can fetch remote
-stack imports that your own stack configuration declares. `atmos_toolchain_list` can fetch the Aqua registry
-index from its fixed URL when a tool in your toolchain configuration is not in the built-in catalog or your
-configured registries and the cached index is missing or expired. Finding text cannot choose what either of
-them fetches.
+The tools offered reach the network only to fetch sources that your own configuration names, when the
+local cache is missing or expired. The stack readers can fetch remote stack imports that your stack
+configuration declares. `atmos_toolchain_list` can download the metadata of the remote toolchain registries
+you configure (for example, the archive of a `type: mise` registry), and the Aqua registry index from its
+fixed URL when a configured tool name is not found in the built-in catalog or your registries. Finding text
+cannot choose what any of them fetches.
 
 Nobody is asked during the analysis: `ai.tools.blocked` is enforced,
 and a tool in `ai.tools.restricted` is refused unless it is also in `ai.tools.allowed`. With
