@@ -152,7 +152,7 @@ func blockScalarHeaderEnds(text string, j int) bool {
 	for j < len(text) && strings.IndexByte("-+0123456789", text[j]) >= 0 {
 		j++
 	}
-	for j < len(text) && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r') {
+	for j < len(text) && strings.IndexByte(" \t\r", text[j]) >= 0 {
 		j++
 	}
 	return j == len(text) || text[j] == '\n' || (text[j] == '#' && isBlank(text[j-1]))
