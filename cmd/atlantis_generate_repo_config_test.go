@@ -121,6 +121,7 @@ func TestAtlantisRepoConfigLiteralPath(t *testing.T) {
 			t.Setenv("NO_COLOR", "1")
 			if mode == "color" {
 				t.Setenv("NO_COLOR", "")
+				t.Setenv("ATMOS_NO_COLOR", "")
 				t.Setenv("ATMOS_FORCE_COLOR", "1")
 			}
 			for _, path := range paths {
