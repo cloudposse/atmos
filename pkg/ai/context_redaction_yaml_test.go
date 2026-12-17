@@ -259,6 +259,18 @@ func TestRedactSecrets_PlainScalarContinuation(t *testing.T) {
 			notContains: []string{"sentinel-head", "sentinel-tail"},
 		},
 		{
+			name:        "anchor before a multiline plain value",
+			input:       redactionTestKey + ": &pw sentinel-head\n  sentinel-tail\nregion: us-east-2",
+			contains:    []string{redactionTestKey + `: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel-head", "sentinel-tail"},
+		},
+		{
+			name:        "tag and anchor before a multiline plain value",
+			input:       "vars:\n  " + redactionTestKey + ": !!str &pw sentinel-head\n    sentinel-tail\n  region: us-east-2",
+			contains:    []string{"region: us-east-2"},
+			notContains: []string{"sentinel-head", "sentinel-tail"},
+		},
+		{
 			name:        "single-line plain value keeps the sibling",
 			input:       "vars:\n  " + redactionTestKey + ": sentinel-value\n  region: us-east-2",
 			contains:    []string{"region: us-east-2"},

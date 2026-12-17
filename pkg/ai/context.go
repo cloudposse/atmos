@@ -292,9 +292,10 @@ func RedactSecrets(text string) string {
 var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]*(?:[!&][^\s]*[ \t]+)*[|>][-+0-9]*(?:[ \t]+#.*)?[ \t\r]*$`)
 
 // secretPlainKey matches a YAML key that holds a secret and starts a plain (unquoted) scalar on its
-// own line. A plain scalar can continue on the following lines that are indented deeper than the
-// key. Group 1 is the key's indentation and group 2 the key name.
-var secretPlainKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]+[^\s"'|>\[{!&#<]`)
+// own line, also after a tag or anchor (such as !!str or &pw). A plain scalar can continue on the
+// following lines that are indented deeper than the key. Group 1 is the key's indentation and
+// group 2 the key name.
+var secretPlainKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]+(?:[!&][^\s]*[ \t]+)*[^\s"'|>\[{!&#<]`)
 
 // secretHeredocKey matches an HCL key that holds a secret and opens a heredoc (<<EOT or <<-EOT).
 // Group 1 is the key's indentation, group 2 the key name, and group 3 the heredoc delimiter.
