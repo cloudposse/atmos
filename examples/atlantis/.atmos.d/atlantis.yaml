@@ -1,0 +1,80 @@
+commands:
+  - name: test
+    description: Generate the example Atlantis projects
+    steps:
+      - <<: &starlark {type: script, interpreter: starlark}
+        script: module.load("scripts/atlantis.star").generate(".")
+  - name: atlantis
+    description: Manage Atlantis, Gitea and Floci on the local stack
+    commands:
+      - name: setup
+        description: Cache the CLI, images and AWS provider for offline use
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").setup()
+      - name: up
+        description: Start Gitea, Floci and Atlantis on a private network
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").up()
+      - name: open
+        description: Open Gitea and Atlantis in your browser
+        flags:
+          - name: headless
+            type: bool
+            default: false
+            description: Print the local URLs without launching a browser
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").open_browser(ctx.flags["headless"])
+      - name: validate
+        description: Open the demo PR and verify the saved plan
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").validate()
+      - name: approve
+        description: Review and apply the saved demo plan at a specific commit
+        flags: &reviewed_revision
+          - name: revision
+            type: string
+            default: ""
+            description: Full reviewed PR head SHA
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").approve(ctx.flags["revision"])
+      - name: down
+        description: Remove the disposable local stack
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").down()
+      - name: status
+        description: Discover the three native services
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").status()
+      - name: logs
+        description: Show sanitized webhook and project events
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").logs()
+
+      - name: test
+        internal: true
+        description: Run the Atlantis example checks
+        commands:
+          - name: lifecycle
+            internal: true
+            description: Exercise overlapping teardowns without Docker
+            steps:
+              - {type: script, source: scripts/lifecycle-test.star}
+          - name: seed
+            internal: true
+            description: Verify offline repository generation and private S3 backends
+            steps:
+              - {type: script, source: scripts/seed-test.star}
+          - name: approval
+            internal: true
+            description: Race two approvals of the reviewed SHA and verify exactly one apply
+            flags: *reviewed_revision
+            steps:
+              - {type: script, source: scripts/approval-test.star}

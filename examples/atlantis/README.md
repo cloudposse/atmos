@@ -83,6 +83,8 @@ atmos atlantis down
 
 | File | Purpose |
 |------|---------|
+| `atmos.yaml` | Configures the stacks and Atlantis integration |
+| `.atmos.d/atlantis.yaml` | Defines the example commands |
 | `stacks/deploy/demo.yaml` | Sets the greeting and label for the demo project |
 | `stacks/deploy/local.yaml` | Defines Gitea, Atlantis and Floci |
 | `seed/backend.yaml` | Enables automatic S3 backend provisioning |
