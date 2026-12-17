@@ -64,12 +64,16 @@ Store names follow the pattern `<environment>/<type>` by convention:
 - `dev/secrets` - Development Secrets Manager
 - `shared/config` - Shared configuration store
 
-You can reference stores in stack configuration using the `!store` function:
+You can reference stores in stack configuration using the [`!store`](/functions/yaml/store) function, which reads a
+value that a component published, as `!store <store_name> [<stack>] <component> <key>` (the stack defaults to the
+current stack). To read an arbitrary key that is not tied to a component, use
+[`!store.get`](/functions/yaml/store.get):
 
 ```yaml
 vars:
-  database_host: !store prod/ssm::/app/database-host
-  api_endpoint: !store prod/ssm::/app/api-endpoint
+  database_host: !store prod/ssm plat-ue2-prod rds database_host
+  vpc_id: !store prod/ssm vpc vpc_id
+  api_endpoint: !store.get prod/ssm /app/api-endpoint
 ```
 
 Use ordinary `!store` for non-sensitive configuration. For passwords and API keys, mark a supported encrypted store `secret: true`, declare the secrets, and use [`!secret`](/functions/yaml/secret). See [Secret Stores](#secret-stores) below.

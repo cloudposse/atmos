@@ -104,10 +104,16 @@ settings:
       <dd>Most recent list imported wins (the default behavior).</dd>
 
       <dt>`append`</dt>
-      <dd>The sequence of lists is appended in the same order as imports.</dd>
+      <dd>
+        The sequence of lists is appended in the same order as imports.
+
+        This applies to every list in the stack manifests, including `metadata.inherits`. When a component's
+        `metadata.inherits` is set in more than one manifest, the lists are concatenated, so the component inherits
+        from all of the listed base components instead of only the ones in the most recent manifest.
+      </dd>
 
       <dt>`merge`</dt>
-      <dd>The items in the destination list are deep-merged with the items in the source list. The items in the source list take precedence. The items are processed starting from the first up to the length of the source list (the remaining items are not processed). If the source and destination lists have the same length, all items in the destination lists are deep-merged with all items in the source list.</dd>
+      <dd>The items in the destination list are merged with the items in the source list position by position. When both items at the same position are maps, they are deep-merged and the keys from the source item take precedence. For any other pair of items (for example, two strings or numbers, or a map and a scalar), the destination item is kept unchanged. When one list is longer than the other, the extra items are kept: extra destination items stay in place, and extra source items are appended.</dd>
     </dl>
   </dd>
 </dl>

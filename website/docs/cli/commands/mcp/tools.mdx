@@ -32,7 +32,19 @@ atmos mcp tools <name>
 
 ## Flags
 
-This command has no command-specific flags.
+<dl>
+  <dt>`--format` / `-f` <em>(optional)</em></dt>
+  <dd>Output format: `table` (default), `json`, `yaml`, `csv`, or `tsv`. Every format renders the selected columns, so the default output shows only the first sentence of each description; use `--columns name,full_description` for the full text. Environment variable: `ATMOS_LIST_FORMAT`.</dd>
+
+  <dt>`--columns` <em>(optional)</em></dt>
+  <dd>Comma-separated columns to display, replacing the default `NAME` and `DESCRIPTION` columns. Each entry is either a column name such as `name` (read from the row field of the same name, lowercased) or `Label=template`, for example `Server={{ .name }}`. Available row fields: `name`, `description` (first sentence only), `full_description`. Environment variable: `ATMOS_LIST_COLUMNS`.</dd>
+
+  <dt>`--sort` <em>(optional)</em></dt>
+  <dd>Sort specification as `column:order`, for example `NAME:desc`. Defaults to `NAME:asc`. Environment variable: `ATMOS_LIST_SORT`.</dd>
+
+  <dt>`--delimiter` <em>(optional)</em></dt>
+  <dd>Field delimiter for `csv` and `tsv` output. Environment variable: `ATMOS_LIST_DELIMITER`.</dd>
+</dl>
 
 ### Examples
 
@@ -43,7 +55,7 @@ atmos mcp tools aws-docs
 # List tools from the AWS security server
 atmos mcp tools aws-security
 # Example output:
-# TOOL                      DESCRIPTION
+# NAME                      DESCRIPTION
 # CheckSecurityServices     Verify security services are enabled
 # GetSecurityFindings       Retrieve security findings with severity filtering
 # CheckStorageEncryption    Check encryption on S3, EBS, RDS, DynamoDB, EFS

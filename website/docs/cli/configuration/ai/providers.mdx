@@ -48,7 +48,7 @@ Each provider in the `providers` map supports the following settings:
   <dd>API key for the provider. Use the `!env` YAML function to read from an environment variable (e.g., `api_key: !env "ANTHROPIC_API_KEY"`). Not required for Ollama (local) or Bedrock (uses AWS credentials).</dd>
 
   <dt>`max_tokens`</dt>
-  <dd>Maximum tokens per response (default: `4096`). OpenAI reasoning models (o3, o4-mini) use `max_completion_tokens` internally -- Atmos handles this automatically.</dd>
+  <dd>Maximum tokens per response (default: `4096`; `8192` for `gemini`). OpenAI reasoning models (o3, o4-mini) use `max_completion_tokens` internally -- Atmos handles this automatically.</dd>
 
   <dt>`base_url`</dt>
   <dd>Custom API endpoint. Required for Grok (`https://api.x.ai/v1`) and Azure OpenAI (`https://<resource>.openai.azure.com`). For Bedrock, set to the AWS region (e.g., `us-east-1`). Ollama defaults to `http://localhost:11434/v1`.</dd>

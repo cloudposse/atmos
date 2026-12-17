@@ -34,6 +34,9 @@ atmos helm deploy --affected --labels cost-center=platform,compliance=sox
   <dt>`--stack`, `-s` <em>(required)</em></dt>
   <dd>Atmos stack.</dd>
 
+  <dt>`--namespace`, `-n` <em>(optional)</em></dt>
+  <dd>Override the component's target Kubernetes namespace for this run without changing stack configuration.</dd>
+
   <dt>`--target` <em>(optional)</em></dt>
   <dd>Provision target to deliver to. Defaults to `provision.default`, otherwise the cluster.</dd>
 
