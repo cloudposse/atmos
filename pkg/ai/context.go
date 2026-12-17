@@ -308,6 +308,9 @@ var secretCollectionKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|
 // maskedValue is the replacement for a secret value.
 const maskedValue = `"***MASKED***"`
 
+// maskedAssignment follows a key whose value is masked.
+const maskedAssignment = ": " + maskedValue
+
 // redactBlockScalars replaces the body of a multiline value that belongs to a secret field:
 // a YAML block scalar, a YAML block mapping or sequence, or an HCL heredoc.
 func redactBlockScalars(text string) string {
@@ -329,22 +332,22 @@ func redactBlockScalars(text string) string {
 // returns the single replacement line and the index of the last line the value occupies.
 func maskMultilineValue(lines []string, i int) (replacement string, last int, ok bool) {
 	if match := secretBlockScalarKey.FindStringSubmatch(lines[i]); match != nil {
-		return match[1] + match[2] + ": " + maskedValue, lastBodyLine(lines, i, match[1], false), true
+		return match[1] + match[2] + maskedAssignment, lastBodyLine(lines, i, match[1], false), true
 	}
 	if match := secretCollectionKey.FindStringSubmatch(lines[i]); match != nil {
 		// A key with no body is an empty value, which the scalar patterns handle.
 		if last = lastBodyLine(lines, i, match[1], true); last > i {
-			return match[1] + match[2] + ": " + maskedValue, last, true
+			return match[1] + match[2] + maskedAssignment, last, true
 		}
 		return "", 0, false
 	}
 	if match := secretHeredocKey.FindStringSubmatch(lines[i]); match != nil {
-		return match[1] + match[2] + ": " + maskedValue, heredocEnd(lines, i, match[3]), true
+		return match[1] + match[2] + maskedAssignment, heredocEnd(lines, i, match[3]), true
 	}
 	if match := secretPlainKey.FindStringSubmatch(lines[i]); match != nil {
 		// A single-line plain value is left to secretAssignment.
 		if last = lastContinuationLine(lines, i, match[1]); last > i {
-			return match[1] + match[2] + ": " + maskedValue, last, true
+			return match[1] + match[2] + maskedAssignment, last, true
 		}
 	}
 	return "", 0, false

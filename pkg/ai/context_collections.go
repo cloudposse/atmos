@@ -38,7 +38,7 @@ func redactBracketedCollections(text string) string {
 		// The key ends before the separator, so a tag or anchor is masked with the value.
 		key := text[c.start:c.keyEnd]
 		out.WriteString(text[pos:c.start])
-		out.WriteString(key + ": " + maskedValue)
+		out.WriteString(key + maskedAssignment)
 		pos = matchingBracketEnd(text, c.open)
 		scan.skipTo(pos)
 	}
@@ -125,7 +125,7 @@ func redactFlowPattern(text string, pattern *regexp.Regexp) string {
 			continue
 		}
 		out.WriteString(text[last:m[0]])
-		out.WriteString(text[m[2]:m[3]] + ": " + maskedValue + text[m[4]:m[5]])
+		out.WriteString(text[m[2]:m[3]] + maskedAssignment + text[m[4]:m[5]])
 		last = m[1]
 	}
 	out.WriteString(text[last:])

@@ -47,16 +47,9 @@ func (s *syntaxScanner) quotedAt(i int) (open, closing int, ok bool) {
 	return 0, 0, false
 }
 
-// depthAt returns the flow collection depth at text[i]: zero in YAML block context, and one or
-// more inside a JSON document or a YAML flow collection.
-func (s *syntaxScanner) depthAt(i int) int {
-	s.quotedAt(i)
-	return s.depth
-}
-
 // inSkippedText reports whether text[i] lies in a # comment or in the body of a YAML block scalar
 // (after | or >). That text is literal, so a key-like string in it is not a key. It is valid for a
-// position the scanner has already passed with quotedAt or depthAt.
+// position the scanner has already passed with quotedAt.
 func (s *syntaxScanner) inSkippedText(i int) bool {
 	return s.skippedStart < i && i < s.skippedEnd
 }
@@ -140,11 +133,12 @@ func (s *syntaxScanner) opensFlowCollection(i int, inFlow bool) bool {
 }
 
 // startsValue reports whether text[i] begins a value rather than sitting inside a plain scalar: it
-// is the first character on its line, or it follows a key separator (: =), a block sequence or
-// explicit key indicator (- ?) that starts its line, or a tag or anchor (such as !!str or &name)
-// that starts a value. Inside a flow collection (inFlow) the flow separators [ { , also start a
-// value; in YAML block context they are ordinary characters of a plain scalar, such as the comma
-// in "see, {docs". A - or ? inside a plain scalar, such as in "see - x", is not an indicator.
+// is the first character on its line, or it follows a key separator (a colon or an equals sign),
+// a block sequence or explicit key indicator (a dash or a question mark) that starts its line, or
+// a tag or anchor (such as !!str or &name) that starts a value. Inside a flow collection (inFlow)
+// the flow separators [ { , also start a value; in YAML block context they are ordinary characters
+// of a plain scalar, such as the comma in "see, {docs". A dash or a question mark inside a plain
+// scalar, such as in "see - x", is not an indicator.
 func (s *syntaxScanner) startsValue(i int, inFlow bool) bool {
 	text := s.text
 	first, result := -1, true
@@ -182,21 +176,21 @@ func (s *syntaxScanner) cachedChain(k int, inFlow bool) (result, ok bool) {
 }
 
 // isValueSeparator reports whether text[j], the last non-blank character before text[i], ends the
-// text that a value follows: a key separator (: =), a flow separator ([ { ,) inside a flow
-// collection, or a - or ? indicator.
+// text that a value follows: a key separator (a colon or an equals sign), a flow separator inside
+// a flow collection, or a dash or question mark indicator.
 func (s *syntaxScanner) isValueSeparator(j, i int, inFlow bool) bool {
-	switch c := s.text[j]; {
-	case c == ':' || c == '=':
+	switch c := s.text[j]; c {
+	case ':', '=':
 		return true
-	case c == '-' || c == '?':
+	case '-', '?':
 		return isIndicator(s.text, j, i)
 	default:
 		return inFlow && strings.IndexByte("[{,", c) >= 0
 	}
 }
 
-// isIndicator reports whether the - or ? at text[j] is a YAML block sequence or explicit key
-// indicator: a blank follows it (before next, the position that follows it) and only indentation
+// isIndicator reports whether the dash or question mark at text[j] is a YAML block sequence or
+// explicit key indicator: a blank follows it (before next, the position that follows it) and only indentation
 // or other indicators come before it on its line.
 func isIndicator(text string, j, next int) bool {
 	if j+1 >= next {
