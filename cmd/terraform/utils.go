@@ -741,7 +741,7 @@ func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, 
 	notChanges := execErr != nil && (!errUtils.IsDetailedPlanChanges(execErr) || isPrerequisiteError(execErr))
 
 	// `apply -destroy` is a destroy, which this shape does not cover, so it is not recorded as an apply.
-	data := buildTerraformExecDataWithProvenance(terraformExecInput{
+	data := buildTerraformExecDataWithProvenance(&terraformExecInput{
 		subCommand: execution.CommandName(n.subCommand, info.AdditionalArgsAndFlags),
 		output:     ansi.Strip(output),
 		component:  info.ComponentFromArg,
@@ -1041,7 +1041,7 @@ func nonNilChanges(v []execNodeResult) []execNodeResult {
 // than Data being omitted (research.md Decision 29) — exit_code must remain
 // available precisely in the case it's needed most.
 func buildTerraformExecData(subCommand, output, component, stack string, exitCode int) any {
-	return buildTerraformExecDataWithProvenance(terraformExecInput{
+	return buildTerraformExecDataWithProvenance(&terraformExecInput{
 		subCommand: subCommand,
 		output:     output,
 		component:  component,
@@ -1065,7 +1065,7 @@ type terraformExecInput struct {
 // buildTerraformExecDataWithProvenance is buildTerraformExecData plus whether an exit code 2
 // is known not to be a genuine detailed-plan changes result (for example a before-plan
 // prerequisite failure), so it classifies as failed instead of out_of_sync.
-func buildTerraformExecDataWithProvenance(in terraformExecInput) any {
+func buildTerraformExecDataWithProvenance(in *terraformExecInput) any {
 	subCommand, output, component, stack := in.subCommand, in.output, in.component, in.stack
 	exitCode, notChanges := in.exitCode, in.notChanges
 
