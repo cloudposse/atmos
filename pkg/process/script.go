@@ -19,8 +19,9 @@ type ScriptSpec struct {
 	Script      string
 	Name        string
 	Dir         string
-	Env         []string
-	DryRun      bool
+	// Env is the complete child environment. Nil inherits the process environment.
+	Env    []string
+	DryRun bool
 }
 
 // ScriptInvocation returns the argv and optional stdin needed to execute an
@@ -58,7 +59,7 @@ func NewScriptCommand(ctx context.Context, spec *ScriptSpec) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // Interpreter is user-configured workflow input.
 	cmd.Stdin = stdin
 	cmd.Dir = spec.Dir
-	if len(spec.Env) > 0 {
+	if spec.Env != nil {
 		cmd.Env = spec.Env
 	} else {
 		cmd.Env = os.Environ()

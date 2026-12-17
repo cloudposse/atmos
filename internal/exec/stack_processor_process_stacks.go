@@ -1514,7 +1514,8 @@ func ProcessStackConfig(
 			}
 			// Component-type defaults sit beneath the component's own (and inherited) config.
 			componentMap, err = mergeCustomComponentTypeDefaults(
-				effectiveAtmosConfig(atmosConfig, globalSettingsSection), typeDefaults, resolvedMap)
+				effectiveAtmosConfig(atmosConfig, globalSettingsSection), typeDefaults, resolvedMap,
+			)
 			if err != nil {
 				return nil, nil, err
 			}

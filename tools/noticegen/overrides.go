@@ -27,6 +27,7 @@ var repoOverrides = []overrideRule{
 	{"al.essio.dev/pkg/shellescape", "github.com/alessio/shellescape", "", "LICENSE", ""},
 	{"dario.cat/mergo", "github.com/imdario/mergo", "", "LICENSE", ""},
 	{"inet.af/netaddr", "github.com/inetaf/netaddr", "", "LICENSE", ""},
+	{"mvdan.cc/sh/v3", "github.com/mvdan/sh", "", "LICENSE", ""},
 	{"go4.org/intern", "github.com/go4org/intern", "", "LICENSE", ""},
 	{"go4.org/netipx", "github.com/go4org/netipx", "", "LICENSE", ""},
 	{"go4.org/unsafe/assume-no-moving-gc", "github.com/go4org/unsafe-assume-no-moving-gc", "", "LICENSE", ""},
