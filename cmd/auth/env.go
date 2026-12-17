@@ -22,6 +22,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/github/actions"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -51,7 +52,7 @@ var authEnvCmd = &cobra.Command{
 	Short: "Export temporary cloud credentials as environment variables",
 	Long:  "Outputs environment variables for the assumed identity, suitable for use by external tools such as Terraform or Helm.",
 
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE:               executeAuthEnvCommand,
 }
 
@@ -286,6 +287,8 @@ func loginIfNeeded(ctx context.Context, authManager auth.AuthManager, identityNa
 
 	if _, err := authManager.GetCachedCredentials(ctx, identityName); err == nil {
 		return nil
+	} else if guard.IsCredentialPolicyFailure(err) {
+		return err
 	} else {
 		log.Debug("No valid cached credentials found, authenticating", "identity", identityName, "error", err)
 	}

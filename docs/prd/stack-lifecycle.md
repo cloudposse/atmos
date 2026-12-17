@@ -208,7 +208,9 @@ descriptor containing kind, command path, and component/stack argument bindings.
 Reject ambiguous bindings and unsatisfied required custom inputs before starting
 execution.
 
-Do not infer mappings such as Packer `build` or Ansible `playbook`. Report and
+Packer explicitly registers `build` and Ansible explicitly registers `playbook`
+for deploy only. A configured deploy handler for either kind takes precedence
+over that native default. Multiple custom handlers remain ambiguous. Report and
 exclude unsupported types from ordinary current-definition selection. If explicit
 dependency expansion requires an unsupported operation, fail before execution;
 report and omit optional unsupported prerequisites.

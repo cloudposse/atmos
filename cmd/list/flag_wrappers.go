@@ -32,6 +32,11 @@ const (
 
 	// Flag descriptions.
 	descColumns = "Columns to display (comma-separated, overrides atmos.yaml)"
+
+	// Values of the components --type flag.
+	componentTypeReal     = "real"
+	componentTypeAbstract = "abstract"
+	componentTypeAll      = "all"
 )
 
 // Named wrapper functions for list command flags.
@@ -259,9 +264,9 @@ func WithTypeFlag(options *[]flags.Option) {
 
 	*options = append(
 		*options,
-		flags.WithStringFlag("type", "t", "real", "Component type: real, abstract, all"),
+		flags.WithStringFlag("type", "t", componentTypeReal, "Component type: real, abstract, all"),
 		flags.WithEnvVars("type", "ATMOS_COMPONENT_TYPE"),
-		flags.WithValidValues("type", "real", "abstract", "all"),
+		flags.WithValidValues("type", componentTypeReal, componentTypeAbstract, componentTypeAll),
 	)
 }
 

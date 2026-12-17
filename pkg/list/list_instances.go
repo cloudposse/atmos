@@ -327,11 +327,8 @@ func metadataEnabled(metadata map[string]any) bool {
 // Only an explicit boolean false disables; a missing or non-boolean value
 // (e.g. the string "true") defaults to true, matching the Atmos Pro server-side
 // default. The caller is responsible for confirming a pro block exists.
-func proSettingEnabled(pro map[string]any) bool {
-	if enabled, ok := pro[enabledKey].(bool); ok {
-		return enabled
-	}
-	return true
+func proSettingEnabled(proBlock map[string]any) bool {
+	return pro.BlockEnabled(proBlock)
 }
 
 // driftSettingEnabled reads settings.pro.drift_detection.enabled, defaulting to

@@ -1,6 +1,7 @@
 package merge
 
 import (
+	"path/filepath"
 	"sort"
 
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -189,6 +190,14 @@ func recordProvenanceEntry(params *provenanceEntryParams) {
 	pType := params.provenanceType
 	if params.depth > 0 {
 		pType = ProvenanceTypeImport
+	}
+
+	if source := pos.Declaration; source != nil {
+		declaration := NewProvenanceEntry(ProvenanceEntryParams{
+			File: filepath.Join(filepath.Dir(params.currentFile), source.File),
+			Line: source.Line, Column: source.Column, Type: ProvenanceTypeComputed, Value: params.value, Depth: params.depth + 1,
+		})
+		params.ctx.RecordProvenance(params.path, *declaration)
 	}
 
 	// Record the provenance entry.

@@ -73,6 +73,10 @@ With bulk selection, `--stack` is an optional filter. Omit it to select componen
 If the stack ends in a failed status, `watch` exits non-zero, the same
 failure signal `apply`/`delete` give when the operation they started fails.
 
+The component's [`timeout`](/stacks/components/aws-cloudformation#operation-timeout) bounds
+`watch`. If the operation is still running when the deadline passes, `watch` stops streaming and
+exits non-zero; the operation itself continues in AWS.
+
 This command does not fire [lifecycle hooks](/stacks/components/aws-cloudformation#lifecycle-hooks).
 
 ## Try it out

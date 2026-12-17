@@ -1,47 +1,37 @@
 ---
 slug: toolchain-download-idle-timeout
-title: "Toolchain Downloads Time Out When They Stall"
+title: "Large tool downloads can finish on slow connections"
 authors: [osterman]
 tags: [enhancement, dx]
 ---
-A slow connection can interrupt an install even when the download is still making progress.
-In Atmos 1.236.0, the [toolchain download idle timeout](/cli/configuration/toolchain#download-idle-timeout)
-lets downloads continue while bytes keep arriving.
+
+We thought we’d fixed slow downloads when we changed how Atmos downloads development builds. Tagged releases still had a 30-second deadline, so Atmos could discard a partial download and start over even while data kept arriving. In Atmos 1.236.0, release downloads use an [idle timeout](/cli/configuration/toolchain#download-idle-timeout) too. A steady transfer can take as long as it needs.
 
 <!--truncate-->
 
-## The Problem
+## How long Atmos waits
 
-Regular release downloads had 30 seconds to finish. If a transfer was still receiving bytes when
-that deadline arrived, the installer discarded the partial download and started over.
-
-## The Fix
-
-Every response body read that returns one or more bytes renews the idle timer, even when the
-progress display is hidden. When the idle window expires, Atmos closes the stalled request.
-Regular release downloads then follow their usual retry policy.
-
-Without an explicit setting, regular releases use a **30-second** idle window. Atmos development
-artifacts selected by pull request, branch, or commit use **five minutes**.
+Each time Atmos receives data, the timer starts again. By default, Atmos retries a release
+download after **30 seconds** without data. Development builds selected by pull request,
+branch or commit default to **five minutes**. An explicit timeout replaces both defaults.
 
 ## How to Use It
 
-Set a project-wide idle window in `atmos.yaml` to accommodate longer gaps between bytes:
+The default works for slow, steady transfers. If your connection also pauses for long stretches,
+set the idle timeout in `atmos.yaml`. This example sets it to 45 seconds for both releases and development builds.
 
 ```yaml
 toolchain:
   download_idle_timeout: 45s
 ```
 
-The environment variable `ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT` overrides that setting for a single run:
+To allow a full minute of inactivity for one install, override the project setting on the command line.
 
 ```shell
-ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT=200ms atmos toolchain install atmos@1.235.1
+ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT=1m atmos toolchain install atmos@1.235.1
 ```
 
-In a controlled test, this override took precedence over the project's two-second setting.
-Atmos canceled a stalled request after about 200 milliseconds, then retried and installed the
-complete asset. Use a longer interval, such as `1m`, on a connection that has longer gaps.
+See the [toolchain configuration reference](/cli/configuration/toolchain#download-idle-timeout) for supported durations.
 
 ## Get Involved
 

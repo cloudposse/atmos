@@ -27,9 +27,13 @@ func restoreEKSSeams(t *testing.T) {
 	t.Cleanup(func() { initCliConfig, newAuthManager = origInit, origMgr })
 }
 
-// okEKSInitConfig is a no-op config loader seam.
+// okEKSInitConfig is a config loader seam whose auth config has the aws/eks
+// integration prod/eks and the aws/ecr integration prod/ecr.
 func okEKSInitConfig(schema.ConfigAndStacksInfo, bool) (schema.AtmosConfiguration, error) {
-	return schema.AtmosConfiguration{}, nil
+	return schema.AtmosConfiguration{Auth: schema.AuthConfig{Integrations: map[string]schema.Integration{
+		"prod/eks": {Kind: "aws/eks", Via: &schema.IntegrationVia{Identity: "prod"}},
+		"prod/ecr": {Kind: "aws/ecr", Via: &schema.IntegrationVia{Identity: "prod"}},
+	}}}, nil
 }
 
 var errEKSBoom = errors.New("boom")

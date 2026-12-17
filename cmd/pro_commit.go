@@ -15,7 +15,7 @@ var proCommitCmd = &cobra.Command{
 	Use:                "commit",
 	Short:              "Commit changes via Atmos Pro GitHub App",
 	Long:               `Detects changed files and commits them server-side via Atmos Pro's GitHub App, ensuring commits trigger CI workflows.`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		checkAtmosConfig(WithStackValidation(false))

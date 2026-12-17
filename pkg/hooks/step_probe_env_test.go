@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,7 +28,7 @@ func runProbedStep(t *testing.T, step *schema.WorkflowStep, identityEnv []string
 	prober := &imageProbe{exists: true}
 	run, _, _ := newHookStepRun(t, prober, step)
 
-	_, err := runHookStep(run, func() (*runnerstep.StepResult, error) { return runnerstep.NewStepResult("ok"), nil })
+	_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) { return runnerstep.NewStepResult("ok"), nil })
 	require.NoError(t, err)
 	require.Len(t, prober.envs, 1)
 	return prober.envs[0]
@@ -90,7 +91,7 @@ func TestRunHookStepProbeEnvDoesNotMutateVariables(t *testing.T) {
 	step := &schema.WorkflowStep{Name: "build", Env: map[string]string{envDockerConf: "/from-step"}, Artifacts: &schema.Artifacts{Images: []string{probeImage}}}
 	run, vars, _ := newHookStepRun(t, &imageProbe{exists: true}, step)
 
-	_, err := runHookStep(run, func() (*runnerstep.StepResult, error) { return runnerstep.NewStepResult("ok"), nil })
+	_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) { return runnerstep.NewStepResult("ok"), nil })
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"BEFORE": "1"}, vars.Env, "the probe overlay never leaks into the variables environment")
 }
@@ -101,7 +102,7 @@ func TestRunHookStepProbeEnvResolveError(t *testing.T) {
 	run, _, _ := newHookStepRun(t, prober, step)
 
 	executed := 0
-	_, err := runHookStep(run, func() (*runnerstep.StepResult, error) {
+	_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) {
 		executed++
 		return runnerstep.NewStepResult("ok"), nil
 	})
@@ -138,7 +139,7 @@ func TestRunHookStepDryRunIdentity(t *testing.T) {
 
 			executed := 0
 			var execEnv string
-			_, err := runHookStep(run, func() (*runnerstep.StepResult, error) {
+			_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) {
 				executed++
 				execEnv = vars.Env[envDockerConf]
 				return runnerstep.NewStepResult("ok"), nil
@@ -165,7 +166,7 @@ func TestRunHookStepDryRunPreviewIgnoresIdentityFailure(t *testing.T) {
 	run.ctx.DryRun = true
 
 	executed := 0
-	_, err := runHookStep(run, func() (*runnerstep.StepResult, error) {
+	_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) {
 		executed++
 		return runnerstep.NewStepResult("ok"), nil
 	})

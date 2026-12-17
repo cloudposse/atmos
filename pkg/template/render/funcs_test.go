@@ -151,3 +151,20 @@ func BenchmarkGomplateFuncs(b *testing.B) {
 		GomplateFuncs(ctx, &Data{})
 	}
 }
+
+func TestCheckedMathNamespace(t *testing.T) {
+	ctx := context.Background()
+	native := gomplate.CreateFuncs(ctx)["math"].(func() any)()
+	funcs := gomplateFuncs(ctx)
+	checked := funcs["math"].(func() any)()
+	require.Equal(t, reflect.TypeOf(native).NumMethod(), reflect.TypeOf(checked).NumMethod())
+	for i := 0; i < reflect.TypeOf(native).NumMethod(); i++ {
+		name := reflect.TypeOf(native).Method(i).Name
+		method := reflect.ValueOf(checked).MethodByName(name)
+		require.True(t, method.IsValid(), name)
+		require.Equal(t, reflect.ValueOf(native).MethodByName(name).Type(), method.Type(), name)
+	}
+	result, err := renderWith(t, funcs, `{{ math.Abs -2 }} {{ math.Max 3 4 }} {{ math.Add 1 2 }} {{ math.Mul 3 4 }} {{ math.Sub 9 6 }}`)
+	require.NoError(t, err)
+	require.Equal(t, "2 4 3 12 3", result)
+}

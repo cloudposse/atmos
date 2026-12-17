@@ -19,7 +19,7 @@ var helmfileDiffCmd = &cobra.Command{
 	Aliases:            []string{},
 	Short:              helmfileDiffShort,
 	Long:               helmfileDiffLong,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return helmfileRun(cmd, "diff", args)
 	},

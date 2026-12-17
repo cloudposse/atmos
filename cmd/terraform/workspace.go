@@ -31,7 +31,7 @@ This ensures that the workspace is properly set up for Terraform operations.
 For complete Terraform/OpenTofu documentation, see:
   https://developer.hashicorp.com/terraform/cli/commands/workspace
   https://opentofu.org/docs/cli/commands/workspace`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		v := viper.GetViper()
 
@@ -76,7 +76,7 @@ func newWorkspacePassthroughSubcommand(name, short string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:                name + " [component] -s [stack]",
 		Short:              short,
-		FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		RunE: func(leaf *cobra.Command, args []string) error {
 			v := viper.GetViper()
 

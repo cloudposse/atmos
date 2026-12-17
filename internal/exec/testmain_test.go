@@ -23,6 +23,8 @@ const (
 	testEnvRunLogGroupPipeline       = "_ATMOS_TEST_RUN_LOG_GROUP_PIPELINE"
 	testEnvPipelineBackendType       = "_ATMOS_TEST_PIPELINE_BACKEND_TYPE"
 	testEnvPipelineSkipInit          = "_ATMOS_TEST_PIPELINE_SKIP_INIT"
+	testEnvBackgroundServe           = "_ATMOS_TEST_BACKGROUND_SERVE"
+	testEnvPIDFile                   = "_ATMOS_TEST_PID_FILE"
 )
 
 // TestMain is the entry point for the internal/exec test binary.
@@ -73,6 +75,17 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv(testEnvFakeTerraform) == "1" {
 		os.Exit(runFakeTerraformForTest())
+	}
+	// _ATMOS_TEST_BACKGROUND_SERVE=1 makes the test binary a long-running service for background
+	// step tests: it records its PID in _ATMOS_TEST_PID_FILE (when set), prints "ready", and
+	// sleeps until it is killed.
+	if os.Getenv(testEnvBackgroundServe) == "1" {
+		if pidFile := os.Getenv(testEnvPIDFile); pidFile != "" {
+			_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)
+		}
+		fmt.Fprintln(os.Stdout, "ready")
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	}
 
 	// Write a single byte to the counter file on every invocation.

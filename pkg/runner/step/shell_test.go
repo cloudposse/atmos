@@ -2,6 +2,7 @@ package step
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,12 +14,57 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/data"
+	envpkg "github.com/cloudposse/atmos/pkg/env"
 	iolib "github.com/cloudposse/atmos/pkg/io"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
 var shellInitOnce sync.Once
+
+func TestWorkflowShellCredentialLaunch(t *testing.T) {
+	initShellTestIO(t)
+	binary, err := os.Executable()
+	require.NoError(t, err)
+	denied := errors.New("synthetic profile denied")
+	for _, profile := range []string{"denied", "allowed"} {
+		t.Run(profile, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "child-profile")
+			vars := NewVariables()
+			vars.SetEnv("AWS_PROFILE", "prepared")
+			vars.SetEnv("ATMOS_CREDENTIAL_TEST_BINARY", binary)
+			vars.SetEnv("ATMOS_CREDENTIAL_TEST_MARKER", marker)
+			ctx := guard.WithCredentialLaunchCheck(t.Context(), func(_ context.Context, env []string) error {
+				require.Equal(t, profile, envpkg.SliceToMap(env)["AWS_PROFILE"])
+				if profile == "denied" {
+					return denied
+				}
+				return nil
+			})
+			_, err := (&ShellHandler{}).Execute(ctx, &schema.WorkflowStep{
+				Name: "profile", Type: schema.TaskTypeShell, Output: "none",
+				Command: `"$ATMOS_CREDENTIAL_TEST_BINARY" -test.run=^TestWorkflowShellCredentialLaunchChild$`,
+				Env:     map[string]string{"AWS_PROFILE": profile},
+			}, vars)
+			if profile == "denied" {
+				require.ErrorIs(t, err, denied)
+				require.NoFileExists(t, marker)
+				return
+			}
+			require.NoError(t, err)
+			content, err := os.ReadFile(marker)
+			require.NoError(t, err)
+			require.Equal(t, profile, string(content))
+		})
+	}
+}
+
+func TestWorkflowShellCredentialLaunchChild(t *testing.T) {
+	if marker := os.Getenv("ATMOS_CREDENTIAL_TEST_MARKER"); marker != "" {
+		require.NoError(t, os.WriteFile(marker, []byte(os.Getenv("AWS_PROFILE")), 0o600))
+	}
+}
 
 // initShellTestIO initializes the I/O context and data writer for shell tests.
 func initShellTestIO(t *testing.T) {

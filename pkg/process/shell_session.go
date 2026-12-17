@@ -44,6 +44,8 @@ type ShellSessionSpec struct {
 	Masker iolib.Masker
 	// EnableMasking enables secret masking of session output where supported.
 	EnableMasking bool
+	// Launch optionally authorizes and starts the command with its final environment.
+	Launch func(context.Context, []string, func([]string) error) error
 }
 
 // RunShellStep routes a shell-family step: steps that request a terminal
@@ -93,12 +95,6 @@ func RunShellSession(ctx context.Context, spec *ShellSessionSpec) error {
 		return err
 	}
 
-	if spec.Interactive {
-		// The foreground child owns Ctrl-C for the duration of the session.
-		release := signals.SuspendInterruptExit()
-		defer release()
-	}
-
 	env := spec.Env
 	if len(env) == 0 {
 		env = os.Environ()
@@ -109,12 +105,22 @@ func RunShellSession(ctx context.Context, spec *ShellSessionSpec) error {
 	defer cancel()
 	cmd := NewShellCommand(executionCtx, spec.Command)
 	cmd.Dir = spec.Dir
-	cmd.Env = env
-
-	if spec.TTY && pty.IsSupported() {
-		return sessionExitError(runSessionPTY(ctx, cmd, spec))
+	start := func(checked []string) error {
+		if spec.Interactive {
+			// The child owns Ctrl-C only after credential admission.
+			release := signals.SuspendInterruptExit()
+			defer release()
+		}
+		cmd.Env = checked
+		if spec.TTY && pty.IsSupported() {
+			return sessionExitError(runSessionPTY(ctx, cmd, spec))
+		}
+		return sessionExitError(runSessionAttached(ctx, cmd, spec, cancel))
 	}
-	return sessionExitError(runSessionAttached(ctx, cmd, spec, cancel))
+	if spec.Launch != nil {
+		return spec.Launch(ctx, env, start)
+	}
+	return start(env)
 }
 
 // sessionShell returns the system shell and its command flag used to

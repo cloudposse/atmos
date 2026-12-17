@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -399,7 +400,8 @@ func TestSecurityAnalyzeAllFlagsRegistered(t *testing.T) {
 	}{
 		{"stack flag", "stack", "", "string"},
 		{"component flag", "component", "", "string"},
-		{"severity flag", "severity", "critical,high", "string"},
+		// Empty so aws.security.default_severity applies when --severity is not passed.
+		{"severity flag", "severity", "", "string"},
 		{"source flag", "source", "all", "string"},
 		{"framework flag", "framework", "", "string"},
 		{"format flag", "format", "markdown", "string"},
@@ -738,4 +740,21 @@ type mockStackInfoProvider struct {
 
 func (m *mockStackInfoProvider) GetStackInfo() *schema.ConfigAndStacksInfo {
 	return m.stackInfo
+}
+
+// TestSeverityFlag_UnsetFallsBackToConfigDefault verifies that when --severity is
+// not passed, the configured aws.security.default_severity is used instead of a
+// hard-coded flag default.
+func TestSeverityFlag_UnsetFallsBackToConfigDefault(t *testing.T) {
+	v := viper.New()
+	require.NoError(t, securityParser.BindFlagsToViper(securityAnalyzeCmd, v))
+
+	result, err := parseSeverities(v.GetString("severity"), []string{"MEDIUM", "LOW"})
+	require.NoError(t, err)
+	assert.Equal(t, []pkgsecurity.Severity{pkgsecurity.SeverityMedium, pkgsecurity.SeverityLow}, result)
+
+	// Without a configured default, the built-in critical,high still applies.
+	result, err = parseSeverities(v.GetString("severity"), nil)
+	require.NoError(t, err)
+	assert.Equal(t, []pkgsecurity.Severity{pkgsecurity.SeverityCritical, pkgsecurity.SeverityHigh}, result)
 }
