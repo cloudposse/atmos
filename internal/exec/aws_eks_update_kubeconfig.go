@@ -133,13 +133,15 @@ func ExecuteAwsEksUpdateKubeconfig(kubeconfigContext schema.AwsEksUpdateKubeconf
 	var err error
 
 	if !requiredParamsProvided {
+		// Load atmos.yaml whether or not the stack was given: stack processing and the
+		// helmfile cluster/kubeconfig settings below both read it.
+		atmosConfig, err = cfg.InitCliConfig(configAndStacksInfo, true)
+		if err != nil {
+			return err
+		}
+
 		// If stack is not provided, calculate the stack name from the context (tenant, environment, stage)
 		if kubeconfigContext.Stack == "" {
-			atmosConfig, err = cfg.InitCliConfig(configAndStacksInfo, true)
-			if err != nil {
-				return err
-			}
-
 			stack, err := resolveStackFromContext(&atmosConfig, &kubeconfigContext)
 			if err != nil {
 				return err

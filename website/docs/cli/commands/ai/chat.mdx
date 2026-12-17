@@ -106,12 +106,13 @@ The chat interface supports:
 - **Markdown rendering**: AI responses rendered with rich formatting (bold, italic, lists, tables)
 - **Syntax highlighting**: Code blocks displayed with language-specific syntax highlighting
 - **History navigation**: Navigate through previous messages with ↑/↓ arrow keys (like Bash history)
-- **Multi-line input**: Press `Shift+Enter` or `Alt+Enter` to add newlines in your messages
+- **Multi-line input**: Press `Ctrl+J` to add newlines in your messages
 - **Skill switching**: Press `Ctrl+A` to switch between [21+ specialized AI skills](/cli/configuration/ai/skills) (e.g., `atmos-terraform`, `atmos-stacks`, `atmos-validation`)
 - **Session management**: Press `Ctrl+L` to switch between sessions without leaving the chat
 - **Provider switching**: Press `Ctrl+P` to switch between configured AI providers mid-conversation
 - **Session history**: See session metadata (name, created date, message count) in the header
-- **Exit commands**: Type `exit`, `quit`, or press `Ctrl+C` to close the chat
+- **Exit**: Press `Ctrl+C` to close the chat. Typing `exit` or `quit` does not close it; the text is sent to the AI like any other message
+- **Cancel a response**: Press `Esc` while the AI is responding to cancel the request
 
 ### Keyboard Shortcuts
 
@@ -119,8 +120,8 @@ The chat interface supports:
   <dt>`Enter`</dt>
   <dd>Send message.</dd>
 
-  <dt>`Shift+Enter` or `Alt+Enter`</dt>
-  <dd>Add newline (multi-line input).</dd>
+  <dt>`Ctrl+J`</dt>
+  <dd>Add newline (multi-line input). In most terminals `Shift+Enter` and `Alt+Enter` send the message like `Enter`.</dd>
 
   <dt>`↑`</dt>
   <dd>Navigate to previous message in history.</dd>
@@ -139,6 +140,9 @@ The chat interface supports:
 
   <dt>`Ctrl+P`</dt>
   <dd>Switch AI provider.</dd>
+
+  <dt>`Esc`</dt>
+  <dd>Cancel the AI request that is in progress.</dd>
 
   <dt>`Ctrl+C`</dt>
   <dd>Quit chat.</dd>
@@ -184,15 +188,15 @@ AI responses are automatically rendered with rich markdown formatting for better
 
 ### Multi-line Messages
 
-You can compose multi-line messages using `Shift+Enter`:
+You can compose multi-line messages using `Ctrl+J`:
 
 ```
 You: I need help with a complex Terraform configuration. Here's what I'm trying to do:
-[Shift+Enter]
+[Ctrl+J]
 1. Create a VPC with multiple subnets
-[Shift+Enter]
+[Ctrl+J]
 2. Set up route tables for each subnet
-[Shift+Enter]
+[Ctrl+J]
 3. Configure NAT gateways
 [Enter to send]
 ```

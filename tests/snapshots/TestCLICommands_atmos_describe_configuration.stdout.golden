@@ -49,11 +49,11 @@ components:
     command: ""
     auto_generate_files: false
   kubernetes:
-    base_path: ""
+    base_path: components/kubernetes
     provider: ""
     auto_generate_files: false
   helm:
-    base_path: ""
+    base_path: components/helm
     auto_generate_files: false
   container:
     base_path: components/container
@@ -151,8 +151,8 @@ terraformDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-
 helmfileDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-configuration/components/helmfile
 packerDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-configuration
 ansibleDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-configuration
-kubernetesDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-configuration
-helmDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-configuration
+kubernetesDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-configuration/components/kubernetes
+helmDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-configuration/components/helm
 containerDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-configuration/components/container
 cloudFormationDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-configuration/components/cloudformation
 vendorDirAbsolutePath: /absolute/path/to/repo/tests/fixtures/scenarios/atmos-configuration

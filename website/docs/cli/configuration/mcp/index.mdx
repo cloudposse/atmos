@@ -103,7 +103,8 @@ mcp:
   servers:
     <server-name>:
       # Standard MCP fields
-      command: "uvx"                    # Command to run the server
+      type: "stdio"                     # Transport: stdio (default) or http
+      command: "uvx"                    # Command to run the server (stdio)
       args:                             # Command arguments
         - "package-name@latest"
       env:                              # Environment variables
@@ -123,8 +124,17 @@ mcp:
 These fields are compatible with the `mcpServers` JSON format used by Claude Code, Codex CLI, and Gemini CLI:
 
 <dl>
+  <dt>`type`</dt>
+  <dd>Transport used to reach the server: `stdio` runs the server as a local subprocess, and `http` connects to a remote server over streamable HTTP. When omitted, Atmos uses `http` if `url` is set and `stdio` otherwise. Any other value is an error.</dd>
+
   <dt>`command`</dt>
-  <dd>**Required.** The command to run the MCP server (e.g., `uvx`, `npx`, or an absolute path to a binary).</dd>
+  <dd>**Required for `stdio` servers.** The command to run the MCP server (e.g., `uvx`, `npx`, or an absolute path to a binary). Not used by `http` servers.</dd>
+
+  <dt>`url`</dt>
+  <dd>**Required for `http` servers.** The server endpoint. It must use the `http` or `https` scheme and include a host, for example `https://mcp.example.com/mcp`.</dd>
+
+  <dt>`headers`</dt>
+  <dd>HTTP headers sent with every request to an `http` server, for example an `Authorization` header. Supports [YAML functions](#yaml-functions-in-env-values) such as `!env` so tokens stay out of `atmos.yaml`.</dd>
 
   <dt>`args`</dt>
   <dd>Arguments passed to the command. Typically the package name and version (e.g., `awslabs.aws-pricing-mcp-server@latest`).</dd>
@@ -143,7 +153,7 @@ These fields are compatible with the `mcpServers` JSON format used by Claude Cod
   <dd>Name of an Atmos Auth identity (from the [`auth`](/cli/configuration/auth) section) to use for credential injection. When set, Atmos authenticates through the identity chain and injects `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE`, `AWS_PROFILE`, and `AWS_REGION` into the subprocess environment.</dd>
 
   <dt>`optional`</dt>
-  <dd>When `true`, a server whose `identity` cannot be resolved in the active auth context is skipped with a warning instead of failing (default: `false`). This is meant for a shared `mcp.servers` configuration consumed across repositories, where a server's identity (for example a central-logging reader) is only defined in some consumers' profiles. A non-optional server whose identity cannot be resolved is still an error. Any other start failure (a bad command, a crashed subprocess) is always an error, optional or not.</dd>
+  <dd>Controls how a server whose `identity` cannot be resolved in the active auth context is reported by the AI commands (`atmos ai ask`, `atmos ai chat`, and `atmos ai exec`) (default: `false`). In those commands a server that fails to start never fails the command: Atmos reports the failure as an error and continues without that server's tools. With `optional: true`, an unresolvable identity is reported as a warning (`Skipping optional MCP server ...`) instead; any other start failure (a bad command, a crashed subprocess) is still reported as an error. This is meant for a shared `mcp.servers` configuration consumed across repositories, where a server's identity (for example a central-logging reader) is only defined in some consumers' profiles. The `atmos mcp` commands (`status`, `test`, `tools`, and `restart`) ignore `optional` and report an unresolvable identity as an error.</dd>
 
   <dt>`auto_start`</dt>
   <dd>Start the server automatically when Atmos starts (default: `false`).</dd>
@@ -151,6 +161,12 @@ These fields are compatible with the `mcpServers` JSON format used by Claude Cod
   <dt>`timeout`</dt>
   <dd>Connection timeout as a [duration](/steps/retry#duration-values) (default: `30s`). Examples: `10s`, `1m`, `5m`, or a bare number of seconds.</dd>
 </dl>
+
+In `atmos ai chat`, `ask`, and `exec`, each tool from an external server is registered as
+`<server>__<tool>`: the server name from `mcp.servers`, two underscores, then the tool name the server
+reports (for example `aws-docs__search_documentation`). Characters outside `a-z`, `A-Z`, `0-9`, `_`,
+and `-` become `_`. Use these names, or a `<server>__*` pattern, in
+[`ai.tools.allowed`, `restricted`, and `blocked`](/cli/configuration/ai/tools#wildcard-patterns).
 
 ### YAML Functions in Env Values
 
@@ -234,7 +250,7 @@ atmos toolchain install astral-sh/uv@0.7.12
 
 ### CLI Provider MCP Pass-Through
 
-When using a CLI provider (`claude-code`, `codex-cli`, `copilot-cli`, `opencode`, `gemini-cli`), MCP servers are passed directly to the CLI tool instead of being managed by Atmos. Smart routing is skipped — all configured servers are passed and the AI model decides which to use.
+When using a CLI provider (`claude-code`, `codex-cli`, `copilot-cli`, `opencode`, `gemini-cli`), MCP servers are passed directly to the CLI tool instead of being managed by Atmos. Smart routing is skipped: all configured servers are passed and the AI model decides which to use. When you pass `--mcp`, only the named servers are passed to the CLI tool.
 
 | CLI Provider | Config Delivery | Notes |
 |---|---|---|

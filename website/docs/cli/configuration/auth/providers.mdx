@@ -139,7 +139,7 @@ auth:
   <dd>**Required.** SAML SSO URL from your identity provider.</dd>
 
   <dt>`driver`</dt>
-  <dd>Optional. Authentication method: `Browser` (default, requires Playwright), `GoogleApps`, `Okta`, or `ADFS`. Driver names are case-sensitive, and any other value fails when this provider is used to log in. `Browser` works with identity providers that submit the SAML response to the AWS SAML sign-in page from the login tab. A flow that opens the AWS sign-in in a new tab or window is not captured, and the login times out.</dd>
+  <dd>Optional. Authentication method: `Browser` (requires Playwright), `GoogleApps`, `Okta`, or `ADFS`. When unset, Atmos uses `Browser` if Playwright browser drivers are installed or `download_browser_driver: true` is set. Otherwise it infers the driver from `url`: `GoogleApps` for `accounts.google.com`, `Okta` for `okta.com`, `ADFS` for URLs containing `adfs`, and `Browser` (with driver auto-download) for any other URL. Driver names are case-sensitive, and any other value fails when this provider is used to log in. `Browser` works with identity providers that submit the SAML response to the AWS SAML sign-in page from the login tab. A flow that opens the AWS sign-in in a new tab or window is not captured, and the login times out.</dd>
 </dl>
 
 :::note

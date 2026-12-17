@@ -50,7 +50,19 @@ This command takes no arguments.
 
 ## Flags
 
-This command has no command-specific flags.
+<dl>
+  <dt>`--format` / `-f` <em>(optional)</em></dt>
+  <dd>Output format: `table` (default), `json`, `yaml`, `csv`, or `tsv`. Environment variable: `ATMOS_LIST_FORMAT`.</dd>
+
+  <dt>`--columns` <em>(optional)</em></dt>
+  <dd>Comma-separated columns to display, replacing the default `NAME`, `STATUS`, and `DESCRIPTION` columns. Each entry is either a column name such as `name` (read from the row field of the same name, lowercased) or `Label=template`, for example `Server={{ .name }}`. Available row fields: `name`, `status`, `description`. Environment variable: `ATMOS_LIST_COLUMNS`.</dd>
+
+  <dt>`--sort` <em>(optional)</em></dt>
+  <dd>Sort specification as `column:order`, for example `NAME:desc`. Defaults to `NAME:asc`. Environment variable: `ATMOS_LIST_SORT`.</dd>
+
+  <dt>`--delimiter` <em>(optional)</em></dt>
+  <dd>Field delimiter for `csv` and `tsv` output. Environment variable: `ATMOS_LIST_DELIMITER`.</dd>
+</dl>
 
 ## Configuration
 

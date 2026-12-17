@@ -328,6 +328,15 @@ These flags are available for every Atmos command:
         - Example: `ATMOS_FORCE_COLOR=true atmos describe stacks | vhs record.tape`
     </dd>
 
+    <dt>`--mask`</dt>
+    <dd>
+        Enable or disable automatic masking of secrets in all output (default: `true`).
+        - Use `--mask=false` to turn masking off for a single run while debugging
+        - Can also use the `ATMOS_MASK` environment variable or `settings.terminal.mask.enabled` in `atmos.yaml`
+        - Turning masking off also turns off secret-safe delivery of sensitive Terraform/OpenTofu outputs, so those values may be written to generated `.tfvars.json` files
+        - See [Secret Masking](/cli/configuration/settings/mask)
+    </dd>
+
     <dt>`--pager`</dt>
     <dd>
         Configure pager behavior for command output.

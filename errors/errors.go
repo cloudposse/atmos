@@ -20,6 +20,7 @@ var (
 	ErrParseURL                              = errors.New("failed to parse URL")
 	ErrParseHexColor                         = errors.New("failed to parse hex color")
 	ErrInvalidURL                            = errors.New("invalid URL")
+	ErrUnsupportedURLScheme                  = errors.New("unsupported URL scheme")
 	ErrCreateDownloadClient                  = errors.New("failed to create download client")
 	ErrProcessOCIImage                       = errors.New("failed to process OCI image")
 	ErrCopyPackage                           = errors.New("failed to copy package")

@@ -143,7 +143,7 @@ hint. See [MCP Server Tool Permissions](/ai/mcp-server#tool-permissions).
   <dd>Debug Go template variable context. Read-only.</dd>
 
   <dt>`execute_atmos_command`</dt>
-  <dd>Execute any Atmos CLI command. Permissions vary by command.</dd>
+  <dd>Execute any Atmos CLI command. Requires confirmation by default for every command, including read-only ones such as `atmos list stacks`. List the tool in `allowed` or set `mode: allow` to run it without prompting.</dd>
 
   <dt>`atmos_list_findings`</dt>
   <dd>List security findings from AWS Security Hub for Atmos stacks. Read-only.</dd>
@@ -313,6 +313,12 @@ hint. See [MCP Server Tool Permissions](/ai/mcp-server#tool-permissions).
   <dd>Execute shell commands. Requires confirmation by default.</dd>
 </dl>
 
+`execute_bash_command` also refuses any command whose first word is on a fixed denylist: `rm`, `dd`,
+`mkfs` (including `mkfs.*` variants), `format`, `fdisk`, `parted`, `kill`, `killall`, `pkill`,
+`reboot`, `shutdown`, `halt`, `poweroff`, and `init`. The denylist is not configurable and applies in
+every mode, including `mode: yolo`; a refused command returns an error to the AI instead of running.
+Only the first word is checked, so treat the denylist as a guard rail, not a sandbox.
+
 ### Validation and Web
 
 <dl>
@@ -437,7 +443,12 @@ Running `atmos list stacks` again no longer prompts. A different command, for ex
 
 ### Non-Interactive Runs
 
-When approval is needed and no terminal is available (CI, a pipe on stdin, or no TTY), `atmos ai ask` fails with an error instead of waiting for input. The error suggests three ways forward:
+When approval is needed and no terminal is available (CI, a pipe on stdin, or no TTY), Atmos never waits for input. What happens next depends on the provider:
+
+- With the `claude-code` provider, the run stops and `atmos ai ask` fails with an error.
+- With API providers (for example `anthropic`, `openai`, or `gemini`), the tool call fails and the error is returned to the model as the tool result. The run continues, and the model can explain what it could not do.
+
+The error suggests three ways forward:
 
 - Run the command in a terminal.
 - Set `ai.tools.mode: allow` (or `yolo` in an isolated runner).
@@ -445,16 +456,28 @@ When approval is needed and no terminal is available (CI, a pipe on stdin, or no
 
 For unattended pipelines, prefer a narrow `allowed` list together with `mode: allow` over `mode: yolo`.
 
+The `allowed` list filters only the registration of built-in Atmos tools. Tools bridged from [external MCP servers](/cli/configuration/mcp) are always registered for the servers you select, and with `mode: allow` they run without a prompt. Do not use a narrow `allowed` list as the boundary for MCP tools; list the tools you do not want in `blocked`, or leave the server out of the session.
+
 ## Wildcard Patterns
 
-Tool lists support glob-style wildcard patterns:
+Tool lists support a trailing `*` wildcard, which matches every tool name that starts with the text before it:
 
 ```yaml
 allowed:
   - atmos_describe_*      # Match all describe commands
   - atmos_list_*          # Match all list commands
-  - *_validate            # Match anything ending in _validate
+  - aws-eks__*            # Match every tool bridged from the aws-eks MCP server
 ```
+
+Only a trailing `*` is a wildcard. A `*` anywhere else is matched literally, so a pattern such as
+`*_validate` never matches a tool. In YAML, an unquoted value that starts with `*` is also read as an
+alias and fails to parse.
+
+Tools bridged from [external MCP servers](/cli/configuration/mcp) are named
+`<server>__<tool>` (the server name from `mcp.servers`, two underscores, then the tool name the
+server reports). Characters outside `a-z`, `A-Z`, `0-9`, `_`, and `-` are replaced with `_`, and
+the name is cut to 128 characters. Use these names, or a `<server>__*` pattern, in `allowed`,
+`restricted`, and `blocked`. With the `claude-code` provider, Claude names MCP tools `mcp__<server>__<tool>` (for example, `mcp__aws-eks__list_clusters`), and Atmos matches that name unchanged, so an `aws-eks__*` pattern does not match them. Use `mcp__aws-eks__*` for Claude Code.
 
 ## Persistent Permission Cache
 
@@ -462,7 +485,7 @@ allowed:
 
 Cached decisions apply to every command that uses the permission system, including `atmos ai ask` with the `claude-code` provider.
 
-**Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Cached denials > Allowed tools (config) > Cached allowances > Restricted tools > Default behavior.
+**Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Allowed tools (config) > Cached allowances > Cached denials > Prompt. A cached decision is checked only when Atmos would otherwise prompt, so it answers for restricted tools too; restricted tools and all other tools prompt when no cached decision exists. A tool that reports itself as neither requiring permission nor restricted, such as the read-only `atmos_list_stacks` or `read_component_file`, skips the permission check entirely when the Atmos executor runs it, including the `blocked` list. Requests delegated by the `claude-code` provider are different: Atmos checks the provider-supplied name (for example, `mcp__atmos__read_component_file`) even for read-only tools, so a matching `blocked` entry denies them. When the Atmos executor runs such a tool, listing it under `blocked` or `restricted` does not affect it. To exclude it from the Atmos executor, leave it out of a non-empty `allowed` list.
 
 ## Skill-Specific Tool Access
 

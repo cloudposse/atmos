@@ -58,6 +58,8 @@ func executeBulk(
 		SubCommand:    subCommand,
 		Flags:         ctx.Flags,
 		Selection:     selection,
+		// Delete removes dependents before the components they depend on.
+		ReverseOrder: operation == OperationDelete,
 	})
 }
 

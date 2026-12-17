@@ -72,6 +72,10 @@ With bulk selection, `--stack` is an optional filter. Omit it to select componen
 
 If the stack ends in a failed status, `watch` exits non-zero, the same
 failure signal `apply`/`delete` give when the operation they started fails.
+A status counts as failed when its name contains `FAILED` or `ROLLBACK`. That
+includes rollback states that CloudFormation itself reports as complete, such as
+`ROLLBACK_COMPLETE` and `UPDATE_ROLLBACK_COMPLETE`: the requested change did not
+land, so `watch` reports it as a failure.
 
 The component's [`timeout`](/stacks/components/aws-cloudformation#operation-timeout) bounds
 `watch`. If the operation is still running when the deadline passes, `watch` stops streaming and

@@ -51,7 +51,7 @@ Override defaults only if needed. All fields shown below are optional except `wo
 ```yaml
 settings:
   pro:
-    base_url: "https://app.cloudposse.com"
+    base_url: "https://atmos-pro.com"
     endpoint: "api/v1"
     workspace_id: "your-workspace-id"
     max_payload_bytes: 3145728
@@ -90,7 +90,11 @@ settings:
     `enabled: true` for `--upload-status`.
 
     - **Type:** `boolean`
-    - **Default:** `true` (when a `settings.pro` block is present)
+    - **Default:** `true` (when a `settings.pro` block is present in the component or stack settings)
+
+    The same key in `atmos.yaml` has a different role: it turns on
+    [automatic exception reporting](#automatic-exception-reporting) for the whole invocation and
+    defaults to `false` there.
   </dd>
 
   <dt>`settings.pro.base_url`</dt>
@@ -98,7 +102,7 @@ settings:
     Base URL for the Atmos Pro API.
 
     - **Type:** `string`
-    - **Default:** `https://app.cloudposse.com`
+    - **Default:** `https://atmos-pro.com`
     - **Environment Variable:** `ATMOS_PRO_BASE_URL`
   </dd>
 
@@ -139,7 +143,7 @@ settings:
 
   <dt>`settings.pro.exec.sync_timeout`</dt>
   <dd>
-    How long Atmos waits for command-execution metadata delivery to Atmos Pro to be confirmed for the small set of commands that report synchronously (`terraform plan`, `terraform apply`, `describe affected`). Execution-metadata upload only happens automatically when Atmos detects it is running in a recognized CI environment **and** Atmos Pro is configured — there is no separate opt-in/opt-out flag, and unsupported or unrecognized CI environments never initiate uploads. This setting only *lengthens* the wait: values below the 10-second default are clamped up to 10 seconds rather than allowed to shorten it. All other commands report asynchronously with a short, fixed, non-configurable best-effort flush and never block on this setting.
+    How long Atmos waits for command-execution metadata delivery to Atmos Pro to be confirmed for the small set of commands that report synchronously (`terraform plan`, `terraform apply`, `terraform deploy`, `describe affected`). Execution-metadata upload only happens automatically when Atmos detects it is running in a recognized CI environment **and** Atmos Pro is configured - there is no separate opt-in/opt-out flag, and unsupported or unrecognized CI environments never initiate uploads. This setting only *lengthens* the wait: values below the 10-second default are clamped up to 10 seconds rather than allowed to shorten it. All other commands report asynchronously with a short, fixed, non-configurable best-effort flush and never block on this setting.
 
     - **Type:** Go duration string (e.g. `10s`, `20s`, `1m`)
     - **Default:** `10s`
@@ -194,11 +198,12 @@ For GitHub Actions workflows, use OIDC token exchange for secure, token-less aut
 settings:
   pro:
     workspace_id: "your-workspace-id"
-    github_oidc:
-      request_url: !env ACTIONS_ID_TOKEN_REQUEST_URL
-      request_token: !env ACTIONS_ID_TOKEN_REQUEST_TOKEN
 ```
 </File>
+
+Atmos reads `settings.pro.github_oidc.request_url` and `settings.pro.github_oidc.request_token` from the
+`ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` environment variables automatically, so you
+do not need to set them in `atmos.yaml`. GitHub Actions sets both variables when the job has `id-token: write` permission.
 
 In your GitHub Actions workflow:
 
@@ -577,8 +582,10 @@ runner: !labels runner ubuntu-latest
 ```
 
 Alternatively, [import a stack-wide label default](/stacks/components/component-metadata#global-stack-wide-metadata).
-The template form requires the label to exist: GitHub’s input default cannot
-recover from an Atmos template error before dispatch. See
+With the template form, a component that has no `runner` label does not fail:
+Atmos renders the input as the literal string `<no value>`, and GitHub dispatches
+the workflow with that value instead of the input's default. Use `!labels` with a
+fallback (above) so every component resolves to a real runner label. See
 [metadata inheritance](/howto/inheritance) for sharing component labels; mapping
 a component with `metadata.component` alone does not inherit its labels.
 
@@ -677,8 +684,10 @@ repository ID, automatic Pro exception reporting is skipped.
 <dl>
   <dt>`settings.pro.enabled`</dt>
   <dd>
-    Enable Pro exception reporting by default. The CLI-wide default is `false`.
-    Environment variable: `ATMOS_PRO_ENABLED`.
+    In `atmos.yaml`, enables Pro exception reporting for the invocation. The CLI-wide default is `false`.
+    In component or stack settings, the same key also controls inventory tracking (see
+    [`settings.pro.enabled`](#configuration-reference) above), where it defaults to `true` once a
+    `settings.pro` block is present. Environment variable: `ATMOS_PRO_ENABLED`.
   </dd>
   <dt>`settings.pro.errors.enabled`</dt>
   <dd>

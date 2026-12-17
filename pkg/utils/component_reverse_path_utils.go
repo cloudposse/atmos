@@ -48,26 +48,37 @@ func ExtractComponentInfoFromPath(
 		return nil, err
 	}
 
-	// 3. Try to match against each component type.
-	componentTypes := []string{"terraform", "helmfile", "packer", "ansible"}
+	// 3. Match against each component type and keep the deepest base path that contains the
+	// path. Base paths can be nested (for example terraform at `components` and helmfile at
+	// `components/helmfile`), so the first type that matches is not necessarily the right one.
+	// On equal base paths the earlier type wins.
+	var best *ComponentInfo
+	var bestBasePath string
 	var componentBaseErr error
-	for _, componentType := range componentTypes {
-		info, err := tryExtractComponentType(atmosConfig, absPath, componentType)
-		if err == nil {
-			log.Debug(
-				"Successfully extracted component info",
-				"type", info.ComponentType,
-				"folder_prefix", info.FolderPrefix,
-				"component", info.ComponentName,
-				"full", info.FullComponent,
-			)
-			return info, nil
+	for _, componentType := range []string{"terraform", "helmfile", "packer", "ansible"} {
+		info, basePath, err := tryExtractComponentType(atmosConfig, absPath, componentType)
+		if err != nil {
+			// Retain the specific diagnostic, but allow overlapping bases to match another type.
+			if componentBaseErr == nil && errors.Is(err, errUtils.ErrPathIsComponentBase) {
+				componentBaseErr = err
+			}
+			log.Trace("Path does not match component type", "type", componentType, "error", err)
+			continue
 		}
-		// Retain the specific diagnostic, but allow overlapping bases to match a later type.
-		if componentBaseErr == nil && errors.Is(err, errUtils.ErrPathIsComponentBase) {
-			componentBaseErr = err
+		if best == nil || len(basePath) > len(bestBasePath) {
+			best, bestBasePath = info, basePath
 		}
-		log.Trace("Path does not match component type", "type", componentType, "error", err)
+	}
+
+	if best != nil {
+		log.Debug(
+			"Successfully extracted component info",
+			"type", best.ComponentType,
+			"folder_prefix", best.FolderPrefix,
+			"component", best.ComponentName,
+			"full", best.FullComponent,
+		)
+		return best, nil
 	}
 
 	// None of the component types matched.
@@ -262,11 +273,11 @@ func tryExtractComponentType(
 	atmosConfig *schema.AtmosConfiguration,
 	absPath string,
 	componentType string,
-) (*ComponentInfo, error) {
+) (*ComponentInfo, string, error) {
 	// Get and resolve the base path for this component type.
 	basePath, err := getResolvedBasePath(atmosConfig, componentType)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	// Guard against a degenerate base path. When componentType's base_path was never
@@ -277,24 +288,24 @@ func tryExtractComponentType(
 	if !componentTypeHasExplicitBasePath(atmosConfig, componentType) {
 		projectBasePath, projErr := ResolveAndCleanBasePath(atmosConfig.BasePath)
 		if projErr == nil && basePath == projectBasePath {
-			return nil, fmt.Errorf("%w: %s", errUtils.ErrPathNotWithinComponentBase, componentType)
+			return nil, "", fmt.Errorf("%w: %s", errUtils.ErrPathNotWithinComponentBase, componentType)
 		}
 	}
 
 	// Compute relative path and validate it's within base path.
 	relPath, err := validatePathWithinBase(absPath, basePath, componentType)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	// Parse the relative path into component parts.
 	parts := parseRelativePathParts(relPath)
 	if len(parts) == 0 {
-		return nil, buildComponentBaseError(absPath, basePath, componentType)
+		return nil, "", buildComponentBaseError(absPath, basePath, componentType)
 	}
 
 	// Build component info from parsed parts.
-	return buildComponentInfo(componentType, parts), nil
+	return buildComponentInfo(componentType, parts), basePath, nil
 }
 
 // getResolvedBasePath gets the base path for a component type and resolves it to absolute.
