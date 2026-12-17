@@ -67,14 +67,16 @@ func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket strin
 		return warnings, nil
 	}
 
-	// 2. Block public access (ALWAYS). It needs no read, so it runs before the encryption step,
-	// whose read of an existing bucket can fail and stop the remaining steps.
+	// 2. Block public access (ALWAYS) and 3. ensure default encryption, keeping any existing
+	// configuration of an existing bucket. Neither step depends on the other, so both are
+	// attempted even when one fails (for example, when the encryption of an existing bucket
+	// cannot be read), and their errors are reported together.
+	var publicErr error
 	if err := blockPublicAccess(ctx, client, bucket); err != nil {
-		return nil, fmt.Errorf(errFormat, errUtils.ErrBlockPublicAccess, err)
+		publicErr = fmt.Errorf(errFormat, errUtils.ErrBlockPublicAccess, err)
 	}
-
-	// 3. Ensure default encryption, keeping any existing configuration of an existing bucket.
-	if err := ensureDefaultEncryption(ctx, client, bucket, alreadyExisted); err != nil {
+	encryptionErr := ensureDefaultEncryption(ctx, client, bucket, alreadyExisted)
+	if err := errors.Join(publicErr, encryptionErr); err != nil {
 		return nil, err
 	}
 

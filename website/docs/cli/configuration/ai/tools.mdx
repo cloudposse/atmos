@@ -90,7 +90,7 @@ ai:
   <dd>When non-empty, restricts which Atmos tools are registered — only tools matching one of these name patterns are registered; other Atmos tools are unavailable this session. Listed tools also skip the confirmation prompt. Supports wildcard patterns like `atmos_describe_*`. Empty/unset (default: `[]`) means every tool is registered, subject to normal confirmation rules.</dd>
 
   <dt>`tools.restricted`</dt>
-  <dd>List of tools (from whatever `allowed` already let through) that always prompt unless they are also in `allowed` (default: `[]`). This includes read-only tools, which otherwise run without a prompt. Applies when `mode` is `require_confirmation`; `mode: allow` and `mode: yolo` never prompt. Where nobody can be asked (`atmos mcp start`, AI analysis in `atmos aws security`), a restricted tool is refused unless it is also in `allowed`. Use this to protect write and execute operations, or read-only tools whose output you want to review first.</dd>
+  <dd>List of tools (from whatever `allowed` already let through) that always prompt unless they are also in `allowed` (default: `[]`). This includes read-only tools, which otherwise run without a prompt. Applies when `mode` is `require_confirmation`; `mode: allow` and `mode: yolo` never prompt. Where nobody can be asked (`atmos mcp start`, AI analysis in `atmos aws security` with an API provider), a restricted tool is refused unless it is also in `allowed`. Use this to protect write and execute operations, or read-only tools whose output you want to review first.</dd>
 
   <dt>`tools.blocked`</dt>
   <dd>List of tools denied by Atmos’s permission checker (default: `[]`), read-only tools included, except when `mode: yolo` bypasses the check. CLI-provider requests that are approved natively or preapproved by the provider do not reach this checker.</dd>
@@ -487,7 +487,9 @@ Cached decisions apply to every command that uses the permission system, includi
 
 **Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Allowed tools (config) > Cached allowances > Cached denials > Prompt. A cached decision is checked only when Atmos would otherwise prompt, so it answers for restricted tools too; restricted tools and tools that write or execute prompt when no cached decision exists. Read-only tools that are not restricted, such as `atmos_list_stacks` or `read_component_file`, run without a prompt, but they still go through the permission check: a matching `blocked` entry denies them, and a matching `restricted` entry makes them prompt (or be refused where nobody can be asked). Requests delegated by the `claude-code` provider are checked under the provider-supplied name (for example, `mcp__atmos__read_component_file`).
 
-These rules describe the default `mode: require_confirmation`. With `mode: allow`, nothing prompts: restricted tools and tools that write or execute run without asking, except where nobody can be asked (`atmos mcp start`, AI analysis in `atmos aws security`), which still refuses restricted tools unless they are also in `allowed`. `blocked` still applies. With `mode: yolo`, no check applies at all, and blocked tools run too.
+These rules describe the default `mode: require_confirmation`. With `mode: allow`, nothing prompts: restricted tools and tools that write or execute run without asking, except where nobody can be asked (`atmos mcp start`, AI analysis in `atmos aws security` with an API provider), which still refuses restricted tools unless they are also in `allowed`. `blocked` still applies. With `mode: yolo`, no check applies at all, and blocked tools run too.
+
+These rules cover the tools Atmos runs itself. CLI providers such as Claude Code and Codex CLI run their own tool loop, including during AI analysis, and approve tools with their own settings; see [CLI providers](/cli/configuration/ai/providers#cli-providers) and the provider's approval settings.
 
 ## Skill-Specific Tool Access
 

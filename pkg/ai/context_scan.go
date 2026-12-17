@@ -1,6 +1,13 @@
 package ai
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
+
+// heredocHeader matches an HCL heredoc opener (<<EOT or <<-EOT) that ends its line. Group 1 is
+// the delimiter.
+var heredocHeader = regexp.MustCompile(`^<<-?([A-Za-z_][A-Za-z0-9_]*)[ \t\r]*(?:\n|$)`)
 
 // syntaxScanner walks YAML, JSON, or HCL text from front to back and tracks the syntax around a
 // position: comments, quoted scalars (which may span lines), and the depth of flow collections
@@ -76,10 +83,40 @@ func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
 	case !inFlow && s.startsBlockScalar(i):
 		s.skippedStart, s.skippedEnd = lineEnd(s.text, i), blockScalarEnd(s.text, i)
 		s.pos = s.skippedEnd
+	case !inFlow && s.text[i] == '<':
+		s.stepHeredoc(i)
 	default:
 		s.stepFlowBracket(i, inFlow)
 	}
 	return 0, 0, false
+}
+
+// stepHeredoc moves past text[i]. When it opens an HCL heredoc, the body through the terminator
+// line is skipped as literal text, so a quote inside it cannot pair with a quote after it.
+func (s *syntaxScanner) stepHeredoc(i int) {
+	m := heredocHeader.FindStringSubmatch(s.text[i:])
+	if m == nil || !s.startsValue(i, false) {
+		s.pos++
+		return
+	}
+	s.skippedStart, s.skippedEnd = lineEnd(s.text, i), heredocBodyEnd(s.text, i, m[1])
+	s.pos = s.skippedEnd
+}
+
+// heredocBodyEnd returns the index just past the terminator line of the heredoc whose header is at
+// text[i]: the first following line that holds only the delimiter. It returns len(text) when the
+// heredoc is not terminated.
+func heredocBodyEnd(text string, i int, delimiter string) int {
+	pos := lineEnd(text, i)
+	for pos < len(text) {
+		next := pos + 1
+		end := lineEnd(text, next)
+		if strings.TrimSpace(text[next:end]) == delimiter {
+			return end
+		}
+		pos = end
+	}
+	return len(text)
 }
 
 // stepFlowBracket moves past text[i] and updates the flow collection depth when it opens or

@@ -81,7 +81,8 @@ All of these now behave as documented.
     scalar. A standalone comment does not end a secret block collection. In a YAML flow mapping
     (`{password: x, region: y}`) a plain secret value is masked up to the next `,` or closing bracket, so
     the sibling fields are kept. A key-like line inside a multiline quoted value is part of the value, so it
-    cannot split the quoted secret. The scan measures each quoted value, each run of non-blank characters,
+    cannot split the quoted secret. HCL heredoc bodies are skipped like YAML block scalar bodies, so a quote
+    inside one cannot pair with a quote after it. The scan measures each quoted value, each run of non-blank characters,
     and each tag or anchor chain once, so masking stays linear in the input size.
     These rules come from a
     lightweight scan of quotes, comments, and brackets, not a full YAML parser. Each discovered context
@@ -108,8 +109,11 @@ All of these now behave as documented.
   result carries a warning naming the skipped tags. `PutBucketTagging` replaces the whole tag set and has no
   conditional write, so the tags are read immediately before the write and written only when a standard tag is
   missing or different; a concurrent tag edit in that window can still be overwritten (documented).
-  Versioning and the public access block are applied before the encryption read, so a role that cannot read
-  the encryption configuration still leaves public access blocked before the provisioning stops.
+  After versioning, the public access block and the default encryption are both attempted even when one fails,
+  and their errors are joined, so neither depends on the other; a role that cannot read the encryption
+  configuration still leaves public access blocked before the provisioning stops. Tags follow only when both
+  succeed. A fresh create needs neither read, so the docs say to grant both reads and run
+  `atmos terraform backend update` to repair an interrupted bucket.
 - Schema descriptions (`pkg/schema/ai.go`, `pkg/datafetcher/schema/atmos/config/1.0.json`) and docs for AI
   configuration, tools, skills, MCP server, providers, environment variables, global flags, auth providers,
   backend provisioning and the CloudFormation backend commands.

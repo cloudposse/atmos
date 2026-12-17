@@ -352,3 +352,23 @@ func TestRedactSecrets_KeyLikeLineInsideQuotedSecret(t *testing.T) {
 		},
 	})
 }
+
+// TestRedactSecrets_QuoteInHeredocBody verifies that a quote inside an HCL heredoc body does not
+// pair with a quote after the heredoc and hide a later secret heredoc from the multiline pass.
+func TestRedactSecrets_QuoteInHeredocBody(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name: "quote at the start of a heredoc body line",
+			input: "note = <<EOT\n\"draft\nEOT\n" + redactionTestKey + " = <<EOT\nsentinel-body\nEOT\n" +
+				"region = \"us-east-2\"",
+			contains:    []string{`region = "us-east-2"`},
+			notContains: []string{"sentinel-body"},
+		},
+		{
+			name:        "indented heredoc terminator",
+			input:       "note = <<-EOT\n  \"draft\n  EOT\n" + redactionTestKey + " = <<-EOT\n  sentinel-body\n  EOT\nregion = \"us-east-2\"",
+			contains:    []string{`region = "us-east-2"`},
+			notContains: []string{"sentinel-body"},
+		},
+	})
+}
