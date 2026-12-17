@@ -862,7 +862,7 @@ All global flags can be set using environment variables. The precedence order is
     <dt>`ATMOS_AI_SEND_CONTEXT`</dt>
     <dd>
         Control whether stack configurations are sent to AI provider for context-aware answers.
-        - Options: `true` or `false`
+        - Options: `true` or `false` (`1`/`0`, `yes`/`no` and `on`/`off` also work; any other value counts as `false`)
         - Default: `false` (context not sent)
         - When `true`, stack YAML files are read and included in AI prompts
         - **Privacy Note**: Enables sending repository configuration to external AI services

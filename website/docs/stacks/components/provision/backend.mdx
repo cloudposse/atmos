@@ -155,7 +155,8 @@ at most 50 tags per bucket, so when custom tags leave no room for a standard tag
 provisioning prints a warning that names the skipped tags; custom tags are never removed. S3 replaces the whole
 tag set on each write and has no conditional write, so Atmos reads the tags immediately before writing and writes
 only when `Name` or `ManagedBy` is missing or different. A tag change that another writer makes at the same moment
-can still be overwritten.
+can still be overwritten. Versioning and the public access block need no read, so Atmos applies them first; when
+the role cannot read the bucket's encryption or tags, provisioning stops with an error after they are in place.
 
 **Required Configuration:**
 

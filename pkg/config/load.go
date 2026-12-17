@@ -929,8 +929,9 @@ func setServiceEnv(v *viper.Viper) {
 	// so one setting releases both the clone gate and the reporter's posting gate.
 	bindEnv(v, "ci.allow_unsafe_fork_execution", "ATMOS_ALLOW_UNSAFE_FORK_EXECUTION")
 
-	// AI stack context opt-in (env override for the schema field with no CLI flag).
-	bindEnv(v, "ai.send_context", "ATMOS_AI_SEND_CONTEXT")
+	// AI stack context opt-in (env override for the schema field with no CLI flag). The value is
+	// normalized first, because legacy values such as "yes" are not booleans to the decoder.
+	setAISendContextEnv(v)
 
 	// Cast recording dimensions (env override for recording pipelines, e.g. docs screengrabs).
 	bindEnv(v, "cast.recording.width", "ATMOS_CAST_RECORDING_WIDTH")

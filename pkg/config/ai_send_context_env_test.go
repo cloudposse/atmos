@@ -28,6 +28,10 @@ func TestAISendContextEnvironmentBinding(t *testing.T) {
 		{name: "env true overrides the file", env: "true", file: "ai:\n  send_context: false\n", want: true},
 		{name: "file applies without env", file: "ai:\n  send_context: true\n", want: true},
 		{name: "env 1 turns sending on", env: "1", want: true},
+		{name: "legacy env yes turns sending on", env: "yes", want: true},
+		{name: "legacy env YES turns sending on", env: "YES", want: true},
+		{name: "legacy env no overrides the file", env: "no", file: "ai:\n  send_context: true\n"},
+		{name: "unrecognized env value keeps it off", env: "maybe", file: "ai:\n  send_context: true\n"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

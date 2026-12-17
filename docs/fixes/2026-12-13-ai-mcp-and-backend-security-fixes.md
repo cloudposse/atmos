@@ -52,7 +52,7 @@ All of these now behave as documented.
   `pkg/ai/tools/atmos/setup.go`). Tools that reach the network (vendor, version, and AWS Security Hub finding
   tools), start authentication (`atmos_auth_whoami`), or evaluate YAML functions across all stacks
   (`atmos_describe_dependents`) are also left out, as are tools that evaluate YAML functions (`get_template_context`, `describe_affected`,
-  `atmos_secret_list`) or can fetch remote JSON schemas (`atmos_validate_file`, `atmos_validate_schema`, and `atmos_validate_stacks` when `schemas.atmos.manifest` is a URL). `atmos_validate_component` is left out because it evaluates stack YAML functions such as `!exec` with no skip list. The retained stack readers (`atmos_describe_component`, `atmos_list_stacks`, `atmos_list_components`, `atmos_list_values`) load the local stack files and the import cache without evaluating templates or YAML functions in stack values. Loading still renders Go templates in import paths when `templates.settings.enabled` is true, as every stack load does. On a cold cache they can fetch remote stack imports that the repository's own stack configuration declares. Finding text cannot choose what they fetch. This is documented rather than blocked.
+  `atmos_secret_list`) or can fetch remote JSON schemas (`atmos_validate_file`, `atmos_validate_schema`, and `atmos_validate_stacks` when `schemas.atmos.manifest` is a URL). `atmos_validate_component` is left out because it evaluates stack YAML functions such as `!exec` with no skip list. The retained stack readers (`atmos_describe_component`, `atmos_list_stacks`, `atmos_list_components`, `atmos_list_values`) load the local stack files and the import cache without evaluating templates or YAML functions in stack values. Loading still renders Go templates in import paths when `templates.settings.enabled` is true, as every stack load does. On a cold cache they can fetch remote stack imports that the repository's own stack configuration declares, and `atmos_toolchain_list` can fetch the Aqua registry index from its fixed URL when a configured tool name is not in the built-in catalog or a configured registry. Finding text cannot choose what they fetch. This is documented rather than blocked. The read-only tool list applies to tools Atmos runs (API providers); CLI providers such as Claude Code and Codex CLI run their own tool loop, and the docs say so.
 - Context and consent (`pkg/ai/context.go`, `cmd/ai/ask.go`, `pkg/ai/analyze/`, `pkg/config/load.go`):
   - Stack context and `--ai` analysis prompts are masked (Gitleaks patterns plus the existing redaction).
     Fixed a redaction replacement that dropped the key name. Unquoted multi-word values, HCL heredoc bodies, and
@@ -70,8 +70,13 @@ All of these now behave as documented.
     line and the quoted value starts on the next, and a tag or anchor before a collection (such as
     `!!seq [`) still masks the whole collection without carrying the tag into the masked key. Quotes inside
     a YAML block scalar body (after `|` or `>`) are part of that body and cannot pair with quotes outside
-    it, and a comma or bracket in a block plain scalar (such as `see, {docs`) does not open a flow
-    collection. The scan measures each quoted value once, so masking stays linear in the input size.
+    it, and key-like text in that body (such as an example `api_keys: [`) is not a key. A tag or anchor
+    before a block scalar indicator (such as `password: !!str |`) still masks the whole body. A comma or
+    bracket in a block plain scalar (such as `see, {docs`) does not open a flow collection, and a bracket in
+    a `#` comment inside a secret collection does not end it. A secret key with no value (`password:`)
+    does not mask the sibling key on the next line; an indented value below it is still masked. The scan
+    measures each quoted value and each run of non-blank characters once, so masking stays linear in the
+    input size.
     These rules come from a
     lightweight scan of quotes, comments, and brackets, not a full YAML parser. Each discovered context
     file is redacted on its own, so an unclosed quote or bracket in one file cannot change how the next
@@ -80,7 +85,10 @@ All of these now behave as documented.
     is asked first, and without a TTY nothing is sent and a warning is shown. With `ai.prompt_on_send` false,
     context is sent without a TTY check. The keyword heuristic is removed. `atmos ai exec --context` is an
     explicit request for stack context: it includes the masked context without checking either setting.
-  - `ATMOS_AI_SEND_CONTEXT` is bound (boolean values only).
+  - `ATMOS_AI_SEND_CONTEXT` is bound. Before binding, `pkg/config/ai_send_context_env.go` normalizes the value:
+    boolean values plus `yes`/`no` and `on`/`off` (any case) are accepted, and any other value means off, as the
+    previous AI-only check did. A shell that still exports `yes` cannot make configuration loading fail for
+    non-AI commands.
 - Codex CLI provider (`pkg/ai/agent/codexcli/client.go`): the sandbox bypass is used only with `full_auto`;
   otherwise MCP tools run with Codex's own approval policy and an info hint explains how to opt in.
 - SAML (`pkg/auth/providers/aws/saml.go`): `assume_role` must match a role ARN in the assertion exactly
@@ -93,6 +101,8 @@ All of these now behave as documented.
   result carries a warning naming the skipped tags. `PutBucketTagging` replaces the whole tag set and has no
   conditional write, so the tags are read immediately before the write and written only when a standard tag is
   missing or different; a concurrent tag edit in that window can still be overwritten (documented).
+  Versioning and the public access block are applied before the encryption read, so a role that cannot read
+  the encryption configuration still leaves public access blocked before the provisioning stops.
 - Schema descriptions (`pkg/schema/ai.go`, `pkg/datafetcher/schema/atmos/config/1.0.json`) and docs for AI
   configuration, tools, skills, MCP server, providers, environment variables, global flags, auth providers,
   backend provisioning and the CloudFormation backend commands.

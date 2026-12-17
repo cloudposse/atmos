@@ -67,14 +67,15 @@ func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket strin
 		return warnings, nil
 	}
 
-	// 2. Ensure default encryption, keeping any existing configuration of an existing bucket.
-	if err := ensureDefaultEncryption(ctx, client, bucket, alreadyExisted); err != nil {
-		return nil, err
-	}
-
-	// 3. Block public access (ALWAYS).
+	// 2. Block public access (ALWAYS). It needs no read, so it runs before the encryption step,
+	// whose read of an existing bucket can fail and stop the remaining steps.
 	if err := blockPublicAccess(ctx, client, bucket); err != nil {
 		return nil, fmt.Errorf(errFormat, errUtils.ErrBlockPublicAccess, err)
+	}
+
+	// 3. Ensure default encryption, keeping any existing configuration of an existing bucket.
+	if err := ensureDefaultEncryption(ctx, client, bucket, alreadyExisted); err != nil {
+		return nil, err
 	}
 
 	// 4. Apply standard tags, merged into the existing tags of an existing bucket.

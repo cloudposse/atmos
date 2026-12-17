@@ -236,6 +236,8 @@ func TestApplyS3BucketDefaults_ExistingBucketReadFailures(t *testing.T) {
 			assert.Nil(t, warnings)
 			assert.Nil(t, tt.recorder.putEncryption, "encryption must not be written after a failed read")
 			assert.Nil(t, tt.recorder.putTagging, "tags must not be written after a failed read")
+			assert.True(t, tt.recorder.putVersioning, "versioning is enabled before any read")
+			assert.True(t, tt.recorder.putPublicAccess, "public access is blocked before any read can fail")
 		})
 	}
 }

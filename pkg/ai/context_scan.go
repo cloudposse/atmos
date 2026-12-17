@@ -15,6 +15,15 @@ type syntaxScanner struct {
 	// index instead of scanning from the opening quote again, which would be quadratic.
 	quoteOpen, quoteClose int
 	quoteKnown            bool
+
+	// The token most recently measured by tokenStart: a later query whose token runs into it reuses
+	// its start instead of walking back over it again, so a long run of non-blank characters, such
+	// as a line of brackets in a plain scalar, is walked once.
+	tokenEnd, tokenBegin int
+	tokenKnown           bool
+
+	// The body of the block scalar most recently skipped, from the line after its header to its end.
+	blockBodyStart, blockBodyEnd int
 }
 
 // quotedAt reports whether text[i] lies inside a quoted scalar that opens before i, and returns the
@@ -36,6 +45,13 @@ func (s *syntaxScanner) depthAt(i int) int {
 	return s.depth
 }
 
+// inBlockScalarBody reports whether text[i] lies in the body of a YAML block scalar (after | or >).
+// The body is literal text, so a key-like string in it is not a key. It is valid for a position the
+// scanner has already passed with quotedAt or depthAt.
+func (s *syntaxScanner) inBlockScalarBody(i int) bool {
+	return s.blockBodyStart < i && i < s.blockBodyEnd
+}
+
 // skipTo moves the scanner to pos without classifying the text in between. Callers use it to jump
 // over a collection that was already masked through its closing bracket.
 func (s *syntaxScanner) skipTo(pos int) {
@@ -52,10 +68,11 @@ func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
 	switch {
 	case startsComment(s.text, i):
 		s.pos = lineEnd(s.text, i)
-	case isQuote(s.text[i]) && startsValue(s.text, i, inFlow):
+	case isQuote(s.text[i]) && s.startsValue(i, inFlow):
 		return s.stepQuoted(target)
-	case !inFlow && startsBlockScalar(s.text, i):
-		s.pos = blockScalarEnd(s.text, i)
+	case !inFlow && s.startsBlockScalar(i):
+		s.blockBodyStart, s.blockBodyEnd = lineEnd(s.text, i), blockScalarEnd(s.text, i)
+		s.pos = s.blockBodyEnd
 	default:
 		s.stepFlowBracket(i, inFlow)
 	}
@@ -66,7 +83,7 @@ func (s *syntaxScanner) step(target int) (open, closing int, ok bool) {
 // closes a flow collection.
 func (s *syntaxScanner) stepFlowBracket(i int, inFlow bool) {
 	switch {
-	case opensFlowCollection(s.text, i, inFlow):
+	case s.opensFlowCollection(i, inFlow):
 		s.depth++
 	case inFlow && (s.text[i] == ']' || s.text[i] == '}'):
 		s.depth--
@@ -108,8 +125,8 @@ func startsComment(text string, i int) bool {
 
 // opensFlowCollection reports whether text[i] is a [ or { that starts a value, which opens a JSON
 // array or object or a YAML flow collection. A bracket inside a plain scalar does not.
-func opensFlowCollection(text string, i int, inFlow bool) bool {
-	return (text[i] == '[' || text[i] == '{') && startsValue(text, i, inFlow)
+func (s *syntaxScanner) opensFlowCollection(i int, inFlow bool) bool {
+	return (s.text[i] == '[' || s.text[i] == '{') && s.startsValue(i, inFlow)
 }
 
 // startsValue reports whether text[i] begins a value rather than sitting inside a plain scalar: it
@@ -117,7 +134,8 @@ func opensFlowCollection(text string, i int, inFlow bool) bool {
 // key indicator (- ?), or a tag or anchor (such as !!str or &name) that starts a value. Inside a
 // flow collection (inFlow) the flow separators [ { , also start a value; in YAML block context
 // they are ordinary characters of a plain scalar, such as the comma in "see, {docs".
-func startsValue(text string, i int, inFlow bool) bool {
+func (s *syntaxScanner) startsValue(i int, inFlow bool) bool {
+	text := s.text
 	separators := ":=-?"
 	if inFlow {
 		separators = ":=[{,-?"
@@ -127,7 +145,7 @@ func startsValue(text string, i int, inFlow bool) bool {
 		if strings.IndexByte(separators, text[j]) >= 0 {
 			return true
 		}
-		k := tokenStart(text, j)
+		k := s.tokenStart(j)
 		if text[k] != '!' && text[k] != '&' {
 			return false
 		}
@@ -139,11 +157,11 @@ func startsValue(text string, i int, inFlow bool) bool {
 // startsBlockScalar reports whether text[i] is the | or > header of a YAML block scalar: it
 // starts a value, and only indentation or chomping indicators and an optional comment follow it
 // on its line.
-func startsBlockScalar(text string, i int) bool {
-	if (text[i] != '|' && text[i] != '>') || !startsValue(text, i, false) {
+func (s *syntaxScanner) startsBlockScalar(i int) bool {
+	if (s.text[i] != '|' && s.text[i] != '>') || !s.startsValue(i, false) {
 		return false
 	}
-	return blockScalarHeaderEnds(text, i+1)
+	return blockScalarHeaderEnds(s.text, i+1)
 }
 
 // blockScalarHeaderEnds reports whether the rest of a block scalar header, from text[j], holds
@@ -191,11 +209,23 @@ func lastNonBlank(text string, i int) int {
 }
 
 // tokenStart returns the index where the run of non-blank characters that ends at text[j] begins.
-func tokenStart(text string, j int) int {
-	for j > 0 && !isBlank(text[j-1]) {
-		j--
+// When the run reaches the token measured last, its start is reused rather than walked again.
+func (s *syntaxScanner) tokenStart(j int) int {
+	if s.tokenKnown && j == s.tokenEnd {
+		return s.tokenBegin
 	}
-	return j
+	k := j
+	for k > 0 && !isBlank(s.text[k-1]) {
+		if s.tokenKnown && k-1 == s.tokenEnd {
+			k = s.tokenBegin
+			break
+		}
+		k--
+	}
+	if !s.tokenKnown || j > s.tokenEnd {
+		s.tokenEnd, s.tokenBegin, s.tokenKnown = j, k, true
+	}
+	return k
 }
 
 // lineEnd returns the index of the line break at or after i, or len(text) when there is none.

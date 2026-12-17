@@ -270,8 +270,9 @@ var secretRedactions = []secretRedaction{
 // YAML tag or anchor before the value (such as !!str) is masked with it, so a quoted value after
 // one is matched through its closing quote, even across lines, including when the tag ends the
 // key's line and the quoted value starts on the next. A tag with no value on its line masks only
-// itself, so the next line, such as a sibling key, is kept.
-var secretAssignment = regexp.MustCompile(`(?i)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)\s*[:=]\s*(?:[!&]\S*[ \t]+)*(?:(?:[!&]\S*\s+)?(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')|[^"'\s][^\n]*|["'][^\n]*)`)
+// itself, and a key with no value matches nothing, so the next line, such as a sibling key, is
+// kept. A value on the following lines is indented under the key, and redactBlockScalars masks it.
+var secretAssignment = regexp.MustCompile(`(?i)((?:password|secret|token|api_key|access_key|secret_key)[A-Za-z0-9_.-]*["']?)\s*[:=][ \t]*(?:[!&]\S*[ \t]+)*(?:(?:[!&]\S*\s+)?(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')|[^"'\s][^\n]*|["'][^\n]*)`)
 
 // RedactSecrets replaces sensitive information with a masked value.
 func RedactSecrets(text string) string {
@@ -285,9 +286,10 @@ func RedactSecrets(text string) string {
 	return secretAssignment.ReplaceAllString(redacted, `${1}: "***MASKED***"`)
 }
 
-// secretBlockScalarKey matches a YAML key that holds a secret and opens a block scalar (| or >).
-// Group 1 is the key's indentation and group 2 is the key name.
-var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]*[|>][-+0-9]*(?:[ \t]+#.*)?[ \t\r]*$`)
+// secretBlockScalarKey matches a YAML key that holds a secret and opens a block scalar (| or >),
+// also when a tag or anchor (such as !!str or &pw) comes before the indicator. Group 1 is the key's
+// indentation and group 2 is the key name.
+var secretBlockScalarKey = regexp.MustCompile(`(?i)^([ \t]*)([^\s:#]*(?:password|secret|token|api_key|access_key|secret_key)[^\s:#]*)[ \t]*:[ \t]*(?:[!&][^\s]*[ \t]+)*[|>][-+0-9]*(?:[ \t]+#.*)?[ \t\r]*$`)
 
 // secretHeredocKey matches an HCL key that holds a secret and opens a heredoc (<<EOT or <<-EOT).
 // Group 1 is the key's indentation, group 2 the key name, and group 3 the heredoc delimiter.

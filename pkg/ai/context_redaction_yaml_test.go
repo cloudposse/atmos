@@ -68,8 +68,10 @@ func TestRedactSecrets_BlockScalarBodyQuotes(t *testing.T) {
 			notContains: []string{"sentinel-one", "sentinel-two"},
 		},
 		{
+			// The quote starts the body line, so it would open a quoted scalar that hides the
+			// collection if the folded header with indicators and a comment were not recognized.
 			name: "single quote in a folded block body with indicators and a comment",
-			input: "vars:\n  description: >-2 # notes\n    it's 'draft\n  api_keys: [\n    sentinel-one\n  ]\n" +
+			input: "vars:\n  description: >-2 # notes\n    'draft text\n  api_keys: [\n    sentinel-one\n  ]\n" +
 				"  note: closing ' quote\n  region: us-east-2",
 			contains:    []string{`api_keys: "***MASKED***"`, "region: us-east-2"},
 			notContains: []string{"sentinel-one"},
@@ -127,4 +129,88 @@ func TestSyntaxScanner_RepeatedQueriesInsideOneQuotedScalar(t *testing.T) {
 	}
 	_, _, inside := scan.quotedAt(strings.Index(text, "region"))
 	assert.False(t, inside, "text after the scalar is not quoted")
+}
+
+// TestRedactSecrets_CommentInSecretCollection verifies that a closing bracket in a comment inside a
+// secret collection does not end the collection early and leave the later items unmasked.
+func TestRedactSecrets_CommentInSecretCollection(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name:        "bracket in a comment between items",
+			input:       "api_keys: [\n  sentinel-one, # old list ]\n  sentinel-two\n]\nregion: us-east-2",
+			contains:    []string{`api_keys: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel-one", "sentinel-two"},
+		},
+		{
+			name:        "hash inside a word is not a comment",
+			input:       "api_keys: [sentinel#one, sentinel-two]\nregion: us-east-2",
+			contains:    []string{`api_keys: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel#one", "sentinel-two"},
+		},
+	})
+}
+
+// TestRedactSecrets_EmptySecretKeyKeepsNextField verifies that a secret key with no value does not
+// mask the sibling field on the next line, while an indented value below the key is still masked.
+func TestRedactSecrets_EmptySecretKeyKeepsNextField(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name:     "empty value followed by a sibling key",
+			input:    "vars:\n  " + redactionTestKey + ":\n  region: us-east-2",
+			contains: []string{"region: us-east-2"},
+		},
+		{
+			name:        "indented quoted value on the next line",
+			input:       "vars:\n  " + redactionTestKey + ":\n    \"sentinel-value\"\n  region: us-east-2",
+			contains:    []string{"region: us-east-2"},
+			notContains: []string{"sentinel-value"},
+		},
+	})
+}
+
+// TestRedactSecrets_TaggedBlockScalar verifies that a tag or anchor before a block scalar indicator
+// does not leave the scalar body unmasked, and that the next sibling field is kept.
+func TestRedactSecrets_TaggedBlockScalar(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name:        "tag before a literal block",
+			input:       redactionTestKey + ": !!str |\n  sentinel-body\nregion: us-east-2",
+			contains:    []string{redactionTestKey + `: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel-body"},
+		},
+		{
+			name:        "anchor and tag before a folded block",
+			input:       "vars:\n  " + redactionTestKey + ": &pw !!str >-\n    sentinel-body\n  region: us-east-2",
+			contains:    []string{"region: us-east-2"},
+			notContains: []string{"sentinel-body"},
+		},
+	})
+}
+
+// TestRedactSecrets_KeyInsideBlockScalarBody verifies that a key-like string in a block scalar body
+// is not treated as a secret collection, so an unclosed example bracket does not mask the rest of
+// the text, and a real secret collection after the block is still masked.
+func TestRedactSecrets_KeyInsideBlockScalarBody(t *testing.T) {
+	assertRedaction(t, []redactionCase{
+		{
+			name: "unclosed example collection in a literal block",
+			input: "description: |\n  example: api_keys: [\nname: kept-sibling\napi_keys: [\n  sentinel-one\n]\n" +
+				"region: us-east-2",
+			contains:    []string{"name: kept-sibling", `api_keys: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel-one"},
+		},
+	})
+}
+
+// TestRedactSecrets_LongBracketRunInPlainScalar verifies masking after a long run of brackets in a
+// block plain scalar. The scanner walks such a run once, so this stays fast as the run grows.
+func TestRedactSecrets_LongBracketRunInPlainScalar(t *testing.T) {
+	run := strings.Repeat("[", 200_000)
+	input := "description: x" + run + "\napi_keys: [\n  sentinel-one\n]\nregion: us-east-2"
+
+	result := RedactSecrets(input)
+
+	assert.Contains(t, result, `api_keys: "***MASKED***"`)
+	assert.Contains(t, result, "region: us-east-2")
+	assert.NotContains(t, result, "sentinel-one")
 }

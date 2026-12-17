@@ -58,6 +58,11 @@ func nextSecretCollection(scan *syntaxScanner, pos int) (secretCollection, bool)
 		}
 		c := secretCollection{start: pos + loc[0], keyEnd: pos + loc[3], open: pos + loc[1] - 1}
 		quoteOpen, quoteClose, inside := scan.quotedAt(c.start)
+		if !inside && scan.inBlockScalarBody(c.start) {
+			// Text in a block scalar body, such as an example "api_keys: [", is not a key.
+			pos = scan.blockBodyEnd
+			continue
+		}
 		if !inside {
 			return c, true
 		}
@@ -93,7 +98,7 @@ func redactFlowMembers(text string) string {
 }
 
 // matchingBracketEnd returns the index just past the bracket that closes the one at text[open].
-// Brackets inside double- or single-quoted scalars are ignored. It returns len(text) when nothing
+// Brackets inside double- or single-quoted scalars and in # comments are ignored. It returns len(text) when nothing
 // closes it.
 func matchingBracketEnd(text string, open int) int {
 	depth := 0
@@ -101,6 +106,8 @@ func matchingBracketEnd(text string, open int) int {
 		switch {
 		case opensQuotedScalar(text, i):
 			i = closingQuote(text, i)
+		case startsComment(text, i):
+			i = lineEnd(text, i)
 		case text[i] == '[' || text[i] == '{':
 			depth++
 		case text[i] == ']' || text[i] == '}':
