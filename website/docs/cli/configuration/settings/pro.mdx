@@ -84,6 +84,11 @@ settings:
     uploaded payload — a disabled component is never dispatched for drift detection or workflow runs,
     regardless of its `pro` settings.
 
+    The same rule decides whether `atmos terraform plan --upload-status` (and `apply`) uploads the
+    result: a component with a `settings.pro` block uploads unless it sets `enabled: false`.
+    Projects pinned to an [edition](/cli/editions) before 2026-12-14 keep requiring an explicit
+    `enabled: true` for `--upload-status`.
+
     - **Type:** `boolean`
     - **Default:** `true` (when a `settings.pro` block is present)
   </dd>

@@ -239,7 +239,7 @@ type Services struct {
 	MapCIExitCode                    func(atmosConfig *schema.AtmosConfiguration, exitCode int) int
 	ResolveIdentityConfigError       func(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, err error, wrapSentinel error) error
 	ResolvedTargetAuthContext        func(ac *schema.AtmosConfiguration, manager auth.AuthManager, fallback *schema.AuthContext, disabled bool) *schema.AuthContext
-	ShouldUploadStatus               func(info *schema.ConfigAndStacksInfo) bool
+	ShouldUploadStatus               func(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) bool
 	StoreAutoDetectedIdentity        func(authManager auth.AuthManager, info *schema.ConfigAndStacksInfo)
 	UploadStatus                     func(info *schema.ConfigAndStacksInfo, exitCode int, client pro.AtmosProAPIClientInterface, gitRepo git.GitRepoInterface) error
 }

@@ -1,25 +1,26 @@
 package freshness
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
-	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/filesystem"
+	"github.com/bmatcuk/doublestar/v4"
+
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
 // Globber resolves a glob pattern (relative to baseDir) to matching absolute file paths.
-// Abstracted for testability (see mockGlobber in tests) -- the real implementation wraps
-// pkg/filesystem.GetGlobMatches, the same doublestar-based, LRU-cached glob engine already
-// used elsewhere in Atmos, rather than pkg/filematch (used by `atmos validate schema`'s
-// `matches:`), because filematch.MatchFiles resolves against the process's current working
-// directory with no baseDir parameter, and freshness must resolve relative to the step's own
-// working directory, which can differ from process CWD.
+// Abstracted for testability (see mockGlobber in tests) -- the real implementation uses the
+// same doublestar engine as pkg/filesystem.GetGlobMatches, rather than pkg/filematch (used by
+// `atmos validate schema`'s `matches:`), because filematch.MatchFiles resolves against the
+// process's current working directory with no baseDir parameter, and freshness must resolve
+// relative to the step's own working directory, which can differ from process CWD. It does not
+// use GetGlobMatches itself: that function caches matches for minutes, and freshness must see the
+// files that exist now. A step that replaces out/a.txt with out/b.txt must record and compare
+// b.txt, not the list cached before it ran.
 type Globber interface {
 	Glob(baseDir, pattern string) ([]string, error)
 }
@@ -40,16 +41,33 @@ func (defaultGlobber) Glob(baseDir, pattern string) ([]string, error) {
 	if !filepath.IsAbs(full) {
 		full = filepath.Join(baseDir, pattern)
 	}
-	matches, err := filesystem.GetGlobMatches(full)
+	matches, err := globCurrent(full)
 	if err != nil {
-		// A missing base directory (e.g. sources: point at a directory that hasn't been
-		// created yet) means "nothing matched," not a hard error.
-		if errors.Is(err, errUtils.ErrFailedToFindImport) {
-			return []string{}, nil
-		}
 		return nil, fmt.Errorf("%w: pattern %q in %q: %w", ErrGlobInvalid, pattern, baseDir, err)
 	}
 	return matches, nil
+}
+
+// globCurrent resolves an absolute pattern against the file system as it is now, without a cache.
+// A missing base directory (e.g. sources: point at a directory that hasn't been created yet)
+// means "nothing matched," not a hard error.
+func globCurrent(pattern string) ([]string, error) {
+	base, cleanPattern := doublestar.SplitPattern(filepath.ToSlash(pattern))
+	if _, err := os.Stat(base); err != nil {
+		if os.IsNotExist(err) {
+			return []string{}, nil
+		}
+		return nil, err
+	}
+	matches, err := doublestar.Glob(os.DirFS(base), cleanPattern)
+	if err != nil {
+		return nil, err
+	}
+	full := make([]string, 0, len(matches))
+	for _, match := range matches {
+		full = append(full, filepath.Join(base, match))
+	}
+	return full, nil
 }
 
 // globMetaChars are the characters that make a pattern a wildcard rather than a literal path.

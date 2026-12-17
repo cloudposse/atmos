@@ -145,6 +145,21 @@ dependencies, and be included in affected runs.
     Atmos installs the policy before it executes an update, so the policy
     governs that update. For a new stack, it installs the policy after the
     create succeeds.
+
+    Removing `stack_policy` from the component does not remove the policy
+    already on the stack: CloudFormation has no API to delete a stack policy,
+    so Atmos leaves the existing policy in place. To relax protection, set a
+    policy that allows every update instead:
+
+    ```yaml
+    stack_policy:
+      body:
+        Statement:
+          - Effect: Allow
+            Action: "Update:*"
+            Principal: "*"
+            Resource: "*"
+    ```
   </dd>
 
   <dt>`role_arn`</dt>
@@ -204,6 +219,11 @@ also counts toward the deadline. After hooks still run with the operation's outc
 Expiry cancels Atmos's requests and stops waiting; **it does not cancel or roll back the AWS
 operation**. Check the stack's status before retrying a deployment. A caller's earlier deadline
 still takes precedence.
+
+The deadline also bounds `atmos aws cloudformation watch`: if the stack operation is still
+running when the deadline passes, `watch` stops streaming and fails, while the operation continues
+in AWS. `atmos aws cloudformation logs --follow` is not bounded by `timeout`; it streams until you
+interrupt it. A single `logs` pass without `--follow` is bounded like other operations.
 
 Without `timeout`, existing wait limits apply: five minutes for changeset creation, 60 minutes
 for stack events, 15 minutes for drift detection, and 30 minutes for StackSet operations. A
@@ -805,7 +825,7 @@ templates, but do not create buckets. Create the bucket before running them.
 
 When the bucket does not exist and `provision.backend.enabled` is not set, every
 command that packages a template (`plan`, `diff`, `validate`, `changeset create`,
-`apply`, and `deploy`) stops before uploading. Each reports that the packaging
+`stackset create`, `stackset update`, `apply`, and `deploy`) stops before uploading. Each reports that the packaging
 bucket does not exist and suggests running `atmos aws cloudformation backend create`
 or setting `provision.backend.enabled: true`.
 
@@ -852,7 +872,14 @@ The `stackset create` command creates instances when both `accounts` and
 instances without changing their account or region membership.
 
 Only `stackset create` and `stackset update` resolve a target. The `delete` and
-`instances` subcommands use `stack_name` directly. See
+`instances` subcommands use `stack_name` directly.
+
+A template over the 51,200-byte inline limit is packaged for `stackset create`
+and `stackset update` the same way as for a stack: Atmos uploads it through the
+`kind: aws/s3` target and passes its URL to CloudFormation. With several S3
+targets, set `packaging: <s3-target-name>` on the StackSet target. These
+commands do not create the packaging bucket; create it first with
+`atmos aws cloudformation backend create`. See
 [StackSet target resolution](/cli/commands/aws/cloudformation/stackset#target-resolution).
 
 ### Choosing the Packaging Bucket

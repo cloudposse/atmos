@@ -1,21 +1,27 @@
 ---
 slug: route-destructive-terraform-plans
-title: "Route destructive Terraform plans to a protected environment"
+title: "Terraform plan policies can now publish CI outputs"
 authors: [osterman]
 tags: [feature, experimental]
 ---
 
-A production component still exists in your stack, but changing one of its settings makes Terraform replace a resource. You want that apply to wait for a reviewer while ordinary updates follow the usual deployment path. A plan policy can now choose the CI environment after Terraform determines what it will delete. [Plan policy configuration](/policies/configuration#route-an-apply-using-a-plan-policy)
+We added [`set_outputs`](/policies/configuration#route-an-apply-using-a-plan-policy) so CI jobs can use the results of Terraform plan policies without repeating the policy logic. A matching rule can publish named values for later jobs. For example, a rule that detects a deletion can send the apply job to a protected environment.
 
 <!--truncate-->
 
 ## The Problem
 
-When a whole component disappears from the stack, `atmos describe affected` can identify the removal before planning. When a resource inside a component disappears, or Terraform decides it needs to replace one, the evidence is in the saved plan. Both replacement orders include a delete, even when Terraform creates the replacement first. [Detecting deleted components](/cli/commands/describe/affected#detecting-deleted-components-in-affected-stacks)
+A successful plan tells CI it can continue. It doesn't tell the next job which policy rules matched. A workflow that needs to act on one of those matches would have to inspect the plan again and maintain its own copy of the rule.
 
 ## The Fix
 
-The new `set_outputs` policy action publishes static values through the active CI provider. The library policy below selects `prod-destroy` when the production plan includes a managed resource deletion. An in-place update leaves the output unset. The policy chooses the route and the GitHub environment enforces its required reviewers. [Policy library example](/policies/library/terraform-route-destructive-plan)
+Declare `action: set_outputs` on a `terraform.plan` rule and give each output a name and a static string value. When the rule matches and the saved plan passes policy checks, Atmos publishes those values through the active CI provider. A rule that doesn't match leaves its outputs unset, so the workflow can supply a default. [Plan policy configuration](/policies/configuration#route-an-apply-using-a-plan-policy)
+
+## How to Use It
+
+### Route destructive Terraform plans to a protected environment
+
+Suppose production updates normally apply to `prod`, but deleting a resource requires a reviewer. The [destructive plan policy](/policies/library/terraform-route-destructive-plan) checks the saved plan for a managed resource deletion, including a replacement. If it finds one, it sets the `environment` output to `prod-destroy`.
 
 ```yaml
 # Under spec.policies
@@ -31,9 +37,7 @@ destructive:
     environment: prod-destroy
 ```
 
-## How to Use It
-
-Install the library policy in your protected policy bundle, enable CI outputs, and configure required reviewers on the existing `prod-destroy` environment. In a workflow that plans and applies one component, give the Atmos plan step the ID `plan_component`. Add the following to the existing jobs.
+Install the library policy in your protected policy bundle and enable CI outputs in the plan job. In GitHub Actions, configure required reviewers on the `prod-destroy` environment. Give the Atmos plan step the ID `plan_component` and pass its output to the apply job. An ordinary in-place update uses the `prod` default.
 
 ```yaml
 jobs:
@@ -51,4 +55,4 @@ GitHub job outputs are scoped to one workflow run. If you plan on a pull request
 
 ## Get Involved
 
-Which other plan changes should require a different deployment environment? Share your use case in [Atmos discussions](https://github.com/cloudposse/atmos/discussions).
+What would you pass from a plan policy to your next CI job? Share your use case in [Atmos discussions](https://github.com/cloudposse/atmos/discussions).

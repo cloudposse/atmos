@@ -49,6 +49,12 @@ func (i *ambientIdentity) Kind() string {
 	return "ambient"
 }
 
+// IsAmbient reports that credentials come from ambient state.
+func (i *ambientIdentity) IsAmbient() bool {
+	defer perf.Track(nil, "ambient.ambientIdentity.IsAmbient")()
+	return true
+}
+
 // SetRealm sets the credential isolation realm for this identity.
 // Ambient identities do not use realm-based isolation.
 func (i *ambientIdentity) SetRealm(_ string) {

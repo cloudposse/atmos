@@ -91,7 +91,7 @@ var operationHelpBySubCommand = map[string]operationHelpEntry{
 			"  atmos aws cloudformation render --affected --base origin/main",
 	},
 	"diff": {
-		long: "Create (or reuse) a CloudFormation changeset for the component and render the\n" +
+		long: "Create a new CloudFormation changeset for the component and render the\n" +
 			"predicted changes, without executing it. diff authenticates and calls the\n" +
 			"CloudFormation API -- it previews what apply would actually do to the live\n" +
 			"stack. render does not create a changeset, but may provision sources or\n" +
@@ -101,8 +101,8 @@ var operationHelpBySubCommand = map[string]operationHelpEntry{
 			"  atmos aws cloudformation diff --affected --base origin/main",
 	},
 	subCommandApply: {
-		long: "Create or update the CloudFormation stack for a component: create (or reuse)\n" +
-			"a changeset and execute it. When the component sets stack_policy, Atmos\n" +
+		long: "Create or update the CloudFormation stack for a component: create a new\n" +
+			"changeset and execute it. When the component sets stack_policy, Atmos\n" +
 			"installs it before executing an update (so the policy governs that update),\n" +
 			"and after a create or a no-op apply. After a successful apply, Atmos renders\n" +
 			"the stack's Outputs.",
@@ -158,7 +158,7 @@ var operationHelpBySubCommand = map[string]operationHelpEntry{
 	"changeset-execute": {
 		long: "Execute a previously-created, named changeset (ExecuteChangeSet) and stream\n" +
 			"stack events until the operation reaches a terminal state -- unlike apply,\n" +
-			"which creates (or reuses) and executes a changeset in one step, changeset\n" +
+			"which creates a new changeset and executes it in one step, changeset\n" +
 			"execute acts on an existing changeset by name.",
 		example: "  atmos aws cloudformation changeset execute vpc --stack plat-ue2-dev --changeset-name vpc-2026-08-25\n" +
 			"  atmos aws cloudformation changeset execute vpc --stack plat-ue2-dev --changeset-name vpc-2026-08-25 --auto-approve",
@@ -220,7 +220,7 @@ func operationHelpText(use, subCommand string) (string, string) {
 			strings.ReplaceAll(entry.example, "apply ", "deploy ")
 	case "plan":
 		return "Preview changes an apply would make to a CloudFormation stack. plan is an\n" +
-				"alias for diff: it creates (or reuses) a changeset and renders the\n" +
+				"alias for diff: it creates a new changeset and renders the\n" +
 				"predicted changes without executing it.",
 			strings.ReplaceAll(entry.example, "diff ", "plan ")
 	default:

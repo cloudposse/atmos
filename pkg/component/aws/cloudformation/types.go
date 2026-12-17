@@ -6,7 +6,7 @@ type Operation string
 const (
 	// OperationRender renders the local template client-side (no API calls).
 	OperationRender Operation = "render"
-	// OperationDiff creates (or reuses) a changeset and previews the changes an apply would make.
+	// OperationDiff creates a new changeset and previews the changes an apply would make.
 	OperationDiff Operation = "diff"
 	// OperationApply executes the changeset, creating or updating the stack.
 	OperationApply Operation = "apply"

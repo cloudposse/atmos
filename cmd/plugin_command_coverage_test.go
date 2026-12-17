@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/cloudposse/atmos/cmd/internal"
 	plugincmd "github.com/cloudposse/atmos/cmd/plugin"
 	errUtils "github.com/cloudposse/atmos/errors"
 	atmosio "github.com/cloudposse/atmos/pkg/io"
@@ -23,6 +24,7 @@ import (
 	pluginconfig "github.com/cloudposse/atmos/pkg/plugin/config"
 	pluginlock "github.com/cloudposse/atmos/pkg/plugin/lock"
 	"github.com/cloudposse/atmos/pkg/plugin/manifest"
+	"github.com/cloudposse/atmos/pkg/policy/admission"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -128,6 +130,9 @@ func TestPluginCoverageAuthoringAndLifecycle(t *testing.T) {
 	require.Contains(t, listing, "path")
 	require.Contains(t, run("info", "example"), directory)
 	require.Contains(t, run("run", "example", "--"), "OIDC PKCE")
+	t.Run("policy can deny the unmanaged plugin command", func(t *testing.T) {
+		checkPluginCommandCredentialPolicy(t, config)
+	})
 	_, err = invokePluginCoverage(t, config, "remove", "example")
 	require.ErrorIs(t, err, errUtils.ErrPluginPathPackage)
 	require.Contains(t, formatPluginError(err), "sandbox")
@@ -265,4 +270,32 @@ func TestPluginPreparationExemptsOnlyTopLevelLifecycleCommands(t *testing.T) {
 			}
 		})
 	}
+}
+
+func checkPluginCommandCredentialPolicy(t *testing.T, config *schema.AtmosConfiguration) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte(`apiVersion: atmos/v1
+kind: Policy
+metadata: {name: unmanaged-plugin}
+spec:
+  policies:
+    no-unmanaged-command:
+      on: credentials
+      action: deny
+      rule: input.command_path == ['plugin', 'run'] && input.delivery == 'environment' && !has(input.identity)
+`), 0o600))
+	t.Setenv("ATMOS_POLICY_DIR", dir)
+	restore, err := admission.BeginInvocation()
+	require.NoError(t, err)
+	t.Cleanup(restore)
+	plugincmd.SetAtmosConfig(config)
+	t.Cleanup(func() { plugincmd.SetAtmosConfig(nil) })
+	root := &cobra.Command{Use: "atmos", SilenceErrors: true, SilenceUsage: true}
+	pluginCommand := (&plugincmd.CommandProvider{}).GetCommand()
+	root.AddCommand(pluginCommand)
+	t.Cleanup(func() { root.RemoveCommand(pluginCommand) })
+	root.SetArgs([]string{"plugin", "run", "example", "--"})
+	_, err = internal.Execute(root)
+	require.ErrorIs(t, err, errUtils.ErrPolicyDenied)
 }

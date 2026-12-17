@@ -579,6 +579,11 @@ func validateLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration
 	if err := schema.ValidateTerraformFlagsKeys(v.GetStringMap("components.terraform.flags")); err != nil {
 		return fmt.Errorf("atmos.yaml components.terraform.flags: %w", err)
 	}
+	if err := atmosConfig.CI.Comments.Validate(); err != nil {
+		return errUtils.Build(err).
+			WithHint("Set `ci.comments.behavior` to `create`, `update`, or `upsert`, or remove it to use the default (`upsert`).").
+			Err()
+	}
 	if err := atmosConfig.Components.Terraform.PlanDiff.Validate(); err != nil {
 		return errUtils.Build(err).
 			WithHint("Each entry names one top-level attribute on every resource of a type, such as `aws_db_instance.latest_restorable_time`; resource addresses, module paths, and wildcards are not supported.").

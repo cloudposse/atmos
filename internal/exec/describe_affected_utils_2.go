@@ -633,7 +633,7 @@ type dependentsOptions struct {
 	// stacks and depIdx are resolved once by addDependentsToAffectedWithFilter and shared by every step.
 	stacks           map[string]any
 	depIdx           dependencyIndex
-	directDependents map[ComponentStack][]schema.Dependent
+	directDependents map[string][]schema.Dependent
 }
 
 // addDependentsToAffectedWithFilter is addDependentsToAffected plus the `--tags` / `--labels` selectors.
@@ -677,7 +677,7 @@ func addDependentsToAffectedWithFilter(
 		return err
 	}
 
-	opts.directDependents = make(map[ComponentStack][]schema.Dependent)
+	opts.directDependents = make(map[string][]schema.Dependent)
 	for i := 0; i < len(*affected); i++ {
 		a := &(*affected)[i]
 
@@ -722,7 +722,7 @@ func addDependentsToAffectedItem(
 	a *schema.Affected,
 	opts *dependentsOptions,
 ) error {
-	deps, err := describeDependentsFor(atmosConfig, a.Component, a.Stack, opts)
+	deps, err := describeDependentsFor(atmosConfig, a.Component, a.Stack, a.ComponentType, opts)
 	if err != nil {
 		return err
 	}
@@ -745,16 +745,17 @@ func addDependentsToAffectedItem(
 func describeDependentsFor(
 	atmosConfig *schema.AtmosConfiguration,
 	component string,
-	stack string,
+	stack, kind string,
 	opts *dependentsOptions,
 ) ([]schema.Dependent, error) {
-	key := ComponentStack{Component: component, Stack: stack}
+	key := affectedKey(component, stack, kind)
 	if deps, ok := opts.directDependents[key]; ok {
 		return slices.Clone(deps), nil
 	}
 	deps, err := ExecuteDescribeDependents(
 		atmosConfig,
 		&DescribeDependentsArgs{
+			componentType:        kind,
 			Component:            component,
 			Stack:                stack,
 			IncludeSettings:      opts.IncludeSettings,
@@ -790,7 +791,7 @@ func addDependentsToDependents(
 			continue
 		}
 
-		deps, err := describeDependentsFor(atmosConfig, d.Component, d.Stack, opts)
+		deps, err := describeDependentsFor(atmosConfig, d.Component, d.Stack, d.ComponentType, opts)
 		if err != nil {
 			return err
 		}
@@ -821,7 +822,8 @@ func addDependentsToDependents(
 // A dependent that cannot be found, or has no metadata section, keeps a nil Metadata.
 func attachDependentMetadata(dependents []schema.Dependent, stacks map[string]any) {
 	for i := range dependents {
-		componentSection, _ := findComponentSectionInCachedStacksWithType(stacks, dependents[i].Stack, dependents[i].Component)
+		d := &dependents[i]
+		componentSection, _ := lookupDependentComponent(stacks, d.Stack, d.Component, d.ComponentType)
 		if metadataSection, ok := componentSection[sectionNameMetadata].(map[string]any); ok {
 			dependents[i].Metadata = metadataSection
 		}
@@ -1040,7 +1042,7 @@ func clearDependentMetadata(dependents []schema.Dependent) {
 
 // pruneDependentsBySelectors removes the dependents whose metadata does not satisfy the selectors.
 // Dependents are hierarchical, so a dependent that is removed does not hide its own matching dependents:
-// those are promoted to the removed dependent's parent (de-duplicated by stack slug) rather than lost.
+// those are promoted to the removed dependent's parent (de-duplicated by component, stack and kind) rather than lost.
 // A dependent without a metadata section cannot match a selector and is removed.
 func pruneDependentsBySelectors(dependents []schema.Dependent, filter AffectedFilter) []schema.Dependent {
 	if len(dependents) == 0 {
@@ -1050,10 +1052,11 @@ func pruneDependentsBySelectors(dependents []schema.Dependent, filter AffectedFi
 	kept := make([]schema.Dependent, 0, len(dependents))
 	seen := make(map[string]struct{}, len(dependents))
 	appendUnique := func(d schema.Dependent) {
-		if _, dup := seen[d.StackSlug]; dup {
+		key := affectedKey(d.Component, d.Stack, d.ComponentType)
+		if _, dup := seen[key]; dup {
 			return
 		}
-		seen[d.StackSlug] = struct{}{}
+		seen[key] = struct{}{}
 		kept = append(kept, d)
 	}
 
@@ -1076,14 +1079,14 @@ func pruneDependentsBySelectors(dependents []schema.Dependent, filter AffectedFi
 func processIncludedInDependencies(affected *[]schema.Affected) {
 	for i := 0; i < len(*affected); i++ {
 		a := &(*affected)[i]
-		a.IncludedInDependents = processIncludedInDependenciesForAffected(affected, a.StackSlug, i)
+		a.IncludedInDependents = processIncludedInDependenciesForAffected(affected, affectedKey(a.Component, a.Stack, a.ComponentType), i)
 		if !a.IncludedInDependents {
 			processPeerDependencies(&a.Dependents)
 		}
 	}
 }
 
-func processIncludedInDependenciesForAffected(affected *[]schema.Affected, stackSlug string, affectedIndex int) bool {
+func processIncludedInDependenciesForAffected(affected *[]schema.Affected, targetKey string, affectedIndex int) bool {
 	for i := 0; i < len(*affected); i++ {
 		if i == affectedIndex {
 			continue
@@ -1092,25 +1095,7 @@ func processIncludedInDependenciesForAffected(affected *[]schema.Affected, stack
 		a := &(*affected)[i]
 
 		if len(a.Dependents) > 0 {
-			includedInDeps := processIncludedInDependenciesForDependents(&a.Dependents, stackSlug)
-			if includedInDeps {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func processIncludedInDependenciesForDependents(dependents *[]schema.Dependent, stackSlug string) bool {
-	for i := 0; i < len(*dependents); i++ {
-		d := &(*dependents)[i]
-
-		if d.StackSlug == stackSlug {
-			return true
-		}
-
-		if len(d.Dependents) > 0 {
-			includedInDeps := processIncludedInDependenciesForDependents(&d.Dependents, stackSlug)
+			includedInDeps := containsDependent(a.Dependents, targetKey, -1)
 			if includedInDeps {
 				return true
 			}
@@ -1122,28 +1107,21 @@ func processIncludedInDependenciesForDependents(dependents *[]schema.Dependent, 
 func processPeerDependencies(dependents *[]schema.Dependent) {
 	for i := 0; i < len(*dependents); i++ {
 		d := &(*dependents)[i]
-		d.IncludedInDependents = processIncludedInDependenciesForPeerDependencies(dependents, d.StackSlug, i)
+		d.IncludedInDependents = containsDependent(*dependents, affectedKey(d.Component, d.Stack, d.ComponentType), i)
 		processPeerDependencies(&d.Dependents)
 	}
 }
 
-func processIncludedInDependenciesForPeerDependencies(dependents *[]schema.Dependent, stackSlug string, depIndex int) bool {
-	for i := 0; i < len(*dependents); i++ {
-		if i == depIndex {
+// containsDependent skips the current peer only at this level. Descendants
+// may still contain another occurrence of the same typed instance.
+func containsDependent(dependents []schema.Dependent, targetKey string, skip int) bool {
+	for i := range dependents {
+		if i == skip {
 			continue
 		}
-
-		d := &(*dependents)[i]
-
-		if d.StackSlug == stackSlug {
+		d := &dependents[i]
+		if affectedKey(d.Component, d.Stack, d.ComponentType) == targetKey || containsDependent(d.Dependents, targetKey, -1) {
 			return true
-		}
-
-		if len(d.Dependents) > 0 {
-			includedInDeps := processIncludedInDependenciesForPeerDependencies(&d.Dependents, stackSlug, -1)
-			if includedInDeps {
-				return true
-			}
 		}
 	}
 	return false

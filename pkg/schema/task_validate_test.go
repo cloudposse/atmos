@@ -108,6 +108,20 @@ func TestValidateExecTasks(t *testing.T) {
 			wantErr: ErrExecStepInvalidField,
 		},
 		{
+			name: "exec with inputs",
+			tasks: Tasks{
+				{Type: TaskTypeExec, Command: "top", Inputs: &Inputs{Sources: []string{"main.go"}}},
+			},
+			wantErr: ErrExecStepInvalidField,
+		},
+		{
+			name: "exec with artifacts",
+			tasks: Tasks{
+				{Type: TaskTypeExec, Command: "top", Artifacts: &Artifacts{Paths: []string{"out.txt"}}},
+			},
+			wantErr: ErrExecStepInvalidField,
+		},
+		{
 			name: "exec with output",
 			tasks: Tasks{
 				{Type: TaskTypeExec, Command: "top", Output: "raw"},
@@ -216,6 +230,20 @@ func TestValidateExecWorkflowSteps(t *testing.T) {
 			wantErr: ErrExecStepInvalidField,
 		},
 		{
+			name: "exec with artifacts",
+			steps: []WorkflowStep{
+				{Type: TaskTypeExec, Command: "psql", Artifacts: &Artifacts{Paths: []string{"out.txt"}}},
+			},
+			wantErr: ErrExecStepInvalidField,
+		},
+		{
+			name: "exec with inputs",
+			steps: []WorkflowStep{
+				{Type: TaskTypeExec, Command: "psql", Inputs: &Inputs{Sources: []string{"main.go"}}},
+			},
+			wantErr: ErrExecStepInvalidField,
+		},
+		{
 			name: "exec with output mode",
 			steps: []WorkflowStep{
 				{Type: TaskTypeExec, Command: "psql", Output: "viewport"},
@@ -258,10 +286,10 @@ func TestValidateWorkflowSteps_PropagatesExecStepError(t *testing.T) {
 
 // TestValidateWorkflowSteps_PropagatesBackgroundStepError verifies ValidateWorkflowSteps
 // surfaces an error from its validateBackgroundSteps call (background: true on a
-// non-container step type).
+// step type that has no background runner).
 func TestValidateWorkflowSteps_PropagatesBackgroundStepError(t *testing.T) {
 	err := ValidateWorkflowSteps([]WorkflowStep{
-		{Type: TaskTypeShell, Command: "echo hi", BackgroundAsync: true},
+		{Type: TaskTypeAtmos, Command: "terraform plan vpc", BackgroundAsync: true},
 	})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrWorkflowControlStepInvalid)

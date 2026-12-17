@@ -17,6 +17,7 @@ import (
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/script"
@@ -94,7 +95,7 @@ func (h *ScriptHandler) validateInterpreter(step *schema.WorkflowStep, source st
 }
 
 // scriptPathMayBeTemplated reports whether path could hold a template expression under any
-// configured delimiters. A plain path only uses letters, digits, and common path punctuation, so
+// configured delimiters. The http step uses it for literal checksums, which are plain the same way. A plain path only uses letters, digits, and common path punctuation, so
 // anything else (spaces, braces, brackets, angle brackets, or other symbols) is treated as a
 // possible template, mirroring the conservative output-mode check.
 func scriptPathMayBeTemplated(path string) bool {
@@ -164,11 +165,25 @@ func (h *ScriptHandler) execute(ctx context.Context, step *schema.WorkflowStep, 
 		// External scripts receive source text or no input, never the parent's terminal.
 		writer = writer.WithStdin(nil)
 	}
-	execution, err := executeScriptWithWriter(ctx, step, vars, workflow, &scriptExecutionSpec{invocation: &invocation, env: env, writer: writer})
+	var execution *scriptExecutionOutput
+	err = guard.LaunchWithCredentials(ctx, env, func(checked []string) error {
+		var runErr error
+		execution, runErr = executeScriptWithWriter(ctx, step, vars, workflow, &scriptExecutionSpec{invocation: &invocation, env: checked, writer: writer})
+		return runErr
+	})
+	return scriptStepResult(invocation.interpreter, execution, deadline, err)
+}
+
+func scriptStepResult(interpreter string, execution *scriptExecutionOutput, deadline *StepDeadline, err error) (*StepResult, error) {
+	defer perf.Track(nil, "step.scriptStepResult")()
+
+	if execution == nil {
+		return nil, deadline.Wrap(err)
+	}
 	stdout, stderr := execution.stdout, execution.stderr
 	if err != nil {
 		err = deadline.Wrap(err)
-		err = WrapScriptInterpreterError(invocation.interpreter, err)
+		err = WrapScriptInterpreterError(interpreter, err)
 		return NewStepResult(stdout).
 			WithError(stderr).
 			WithMetadata("stdout", stdout).

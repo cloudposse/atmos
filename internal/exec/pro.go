@@ -10,6 +10,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/edition"
 	git "github.com/cloudposse/atmos/pkg/git"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/pro"
@@ -265,15 +266,15 @@ func uploadStatus(info *schema.ConfigAndStacksInfo, exitCode int, client pro.Atm
 }
 
 // shouldUploadStatus determines if status should be uploaded.
-func shouldUploadStatus(info *schema.ConfigAndStacksInfo) bool {
+func shouldUploadStatus(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) bool {
 	// Only upload for plan and apply commands.
 	if info.SubCommand != "plan" && info.SubCommand != "apply" {
 		return false
 	}
 
-	// Check if pro is enabled in component settings
+	// Check if pro is enabled in component settings.
 	if proSettings, ok := info.ComponentSettingsSection["pro"].(map[string]interface{}); ok {
-		if enabled, ok := proSettings["enabled"].(bool); ok && enabled {
+		if proBlockEnablesUpload(atmosConfig, proSettings) {
 			return true
 		}
 	}
@@ -282,4 +283,22 @@ func shouldUploadStatus(info *schema.ConfigAndStacksInfo) bool {
 	log.Warn("Pro is not enabled. Skipping upload of Terraform result.")
 
 	return false
+}
+
+// proBlockEnablesUpload reports whether a component's `settings.pro` block enables status upload.
+// Current editions read the block the way the instance inventory does: present means enabled
+// unless `enabled: false`. Editions pinned before the transition require an explicit
+// `enabled: true`. An invalid pin already fails configuration loading, so it selects the current
+// behavior here.
+func proBlockEnablesUpload(atmosConfig *schema.AtmosConfiguration, proSettings map[string]any) bool {
+	var pin string
+	if atmosConfig != nil {
+		pin = atmosConfig.Edition
+	}
+	blockImpliesEnabled, err := edition.BehaviorChanged(pin, pro.UploadStatusBlockEnabledBehavior)
+	if err != nil || blockImpliesEnabled {
+		return pro.BlockEnabled(proSettings)
+	}
+	enabled, ok := proSettings["enabled"].(bool)
+	return ok && enabled
 }

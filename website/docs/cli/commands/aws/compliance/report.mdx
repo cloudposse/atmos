@@ -12,7 +12,7 @@ import Intro from '@site/src/components/Intro'
 import Experimental from '@site/src/components/Experimental'
 
 <Intro>
-Generate compliance posture reports against industry frameworks. Retrieves compliance status from AWS Security Hub enabled standards, maps failing controls to Atmos components, and generates reports with remediation guidance.
+Generate compliance posture reports against industry frameworks. Retrieves compliance status from AWS Security Hub enabled standards and generates reports listing the failing controls with remediation guidance.
 </Intro>
 
 <Experimental />
@@ -21,11 +21,13 @@ Generate compliance posture reports against industry frameworks. Retrieves compl
 
 ## Description
 
-The `atmos aws compliance report` command retrieves compliance status from AWS Security Hub enabled standards, maps failing controls to Atmos components that manage the affected resources, and generates reports. It supports multiple compliance frameworks and produces actionable reports that identify exactly which Terraform components need changes to achieve compliance.
+The `atmos aws compliance report` command retrieves compliance status from AWS Security Hub enabled standards and generates reports. It supports multiple compliance frameworks and produces a score plus the list of failing controls for each framework.
+
+The report reflects the posture of the whole Security Hub scope that the identity can see (for example, the delegated administrator's aggregated view). It does not map failing controls to Atmos components. To trace individual findings back to the components and stacks that manage the affected resources, use [`atmos aws security analyze`](/cli/commands/aws/security/analyze).
 
 Use it for:
 - **Compliance Audits**: Generate reports showing your posture against specific compliance frameworks
-- **Remediation Planning**: Identify which Atmos components need changes to fix failing controls
+- **Remediation Planning**: List the failing controls with their remediation guidance
 - **Multi-Framework Assessment**: Evaluate your infrastructure against multiple standards simultaneously
 - **Continuous Compliance**: Integrate into CI/CD pipelines to track compliance drift over time
 
@@ -39,13 +41,13 @@ atmos aws compliance report [flags]
 
 <dl>
   <dt>`--stack, -s`</dt>
-  <dd>Filter compliance results to a specific Atmos stack (e.g., `prod-us-east-1`).</dd>
+  <dd>Label the report with an Atmos stack name (e.g., `prod-us-east-1`). The stack is recorded in the report's `stack` field; it does not filter the Security Hub results, which always cover the full Security Hub scope.</dd>
 
   <dt>`--framework`</dt>
-  <dd>Compliance framework to evaluate against: `cis-aws`, `pci-dss`, `soc2`, `hipaa`, `nist`. When omitted, reports on all enabled frameworks.</dd>
+  <dd>Compliance framework to evaluate against: `cis-aws`, `pci-dss`, `soc2`, `hipaa`, `nist`. When omitted, reports on the frameworks listed in `aws.security.frameworks`, or `cis-aws` when none are configured.</dd>
 
   <dt>`--format, -f`</dt>
-  <dd>Output format: `markdown`, `json`, `yaml`, `csv` (default: `markdown`).</dd>
+  <dd>Output format: `markdown`, `json`, `yaml`, `csv`, `sarif`, `ocsf` (default: `markdown`). When a framework has no compliance data (for example, the standard is not enabled in Security Hub), a warning is printed on stderr for every format and the framework is skipped.</dd>
 
   <dt>`--file`</dt>
   <dd>Write output to a file instead of stdout. Creates parent directories if they don't exist.</dd>
@@ -126,10 +128,9 @@ atmos aws compliance report --framework cis-aws --controls CIS.1.1,CIS.1.2,CIS.2
 # NIST framework for production
 atmos aws compliance report --framework nist --stack prod-us-east-1
 
-# Multiple stacks comparison
-for stack in dev-us-east-1 staging-us-east-1 prod-us-east-1; do
-  echo "=== $stack ==="
-  atmos aws compliance report --framework cis-aws --stack "$stack" --format json --file "compliance-${stack}.json"
+# Multiple frameworks, one report file each
+for framework in cis-aws pci-dss soc2; do
+  atmos aws compliance report --framework "$framework" --format json --file "compliance-${framework}.json"
 done
 ```
 </Terminal>

@@ -262,6 +262,19 @@ func configuredStoreOptions(atmosConfig *schema.AtmosConfiguration, config *sche
 		return artifact.StoreOptions{}, err
 	}
 
-	log.Debug(planfileStoreSelectedMsg, "store", name, logKeyStoreType, stores[name].Type)
-	return stores[name], nil
+	selected := stores[name]
+	useDefaultCredentialChain(&selected)
+	log.Debug(planfileStoreSelectedMsg, "store", name, logKeyStoreType, selected.Type)
+	return selected, nil
+}
+
+// useDefaultCredentialChain drops a generic `ambient` identity from an S3 store so the backend
+// uses the default AWS credential chain. The generic ambient identity authenticates without an
+// AWS auth context, so resolving it through the auth resolver would fail the upload even though
+// the runner's own credentials are available.
+func useDefaultCredentialChain(opts *artifact.StoreOptions) {
+	if opts.Type == "aws/s3" && opts.Identity != "" && isGenericAmbientIdentity(opts.AtmosConfig, opts.Identity) {
+		opts.Identity = ""
+		opts.Resolver = nil
+	}
 }
