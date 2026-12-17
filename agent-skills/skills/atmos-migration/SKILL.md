@@ -1,12 +1,13 @@
 ---
 name: atmos-migration
-description: "Migrate to Atmos from native Terraform, Terraform Workspaces, Fogg, Terramate, Terragrunt, Make, Just, or Task; migrate Rain or raw CloudFormation stacks to the aws/cloudformation component; migrate tool versions from mise or Aqua CLI; migrate AWS/GCP/Azure CLI configs, Leapp, Granted, saml2aws, or okta-aws-cli to atmos auth; and replace GitHub Actions CI (dflook, tfcmt, cloud OIDC, component updater, TFLint, Checkov, Trivy, KICS, Infracost, tfsec) with Atmos Native CI. Use for incremental adoption that preserves layout, state, task behavior, and CI enforcement."
+description: "Migrate to Atmos from native Terraform, Terraform CLI workspaces, HCP Terraform (Terraform Cloud), Terraform Enterprise, HCP Stacks, Fogg, Terramate, Terragrunt, Make, Just, or Task; migrate Rain or raw CloudFormation stacks to the aws/cloudformation component; migrate tool versions from mise or Aqua CLI; migrate AWS/GCP/Azure CLI configs, Leapp, Granted, saml2aws, or okta-aws-cli to atmos auth; and replace GitHub Actions CI (dflook, tfcmt, cloud OIDC, component updater, TFLint, Checkov, Trivy, KICS, Infracost, tfsec) with Atmos Native CI. Use for incremental adoption that preserves layout, state, task behavior, and CI enforcement."
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
   version: "1.0.0"
   category: state-versioning
 references:
   - references/from-native-terraform.md
+  - references/from-hcp-terraform.md
   - references/from-terraform-workspaces.md
   - references/remote-state-bridge.md
   - references/from-fogg.md
@@ -43,6 +44,10 @@ do not introduce Terraform components, stacks, `.tfvars` conversion, or cloud cr
 the user separately requests infrastructure orchestration. Preserve the commands behind the tasks,
 and let Atmos call the existing task runner while individual tasks are migrated.
 
+For HCP Terraform (Terraform Cloud), Terraform Enterprise or hosted Stack deployments, read
+[from-hcp-terraform.md](references/from-hcp-terraform.md) first. Use the guided `atmos migrate`
+workflow. The layout, variable-file and workspace advice below applies to ordinary repository adoption.
+
 For Terraform repositories, Atmos can adopt the existing file layout. Start with the smallest
 change that gives value and add structure as needed.
 
@@ -53,6 +58,7 @@ so future changes no longer require Fogg.
 For full tutorials for end users, see:
 
 - [Migrating from Native Terraform](https://atmos.tools/migration/native-terraform)
+- [Migrating from HCP Terraform (Terraform Cloud)](https://atmos.tools/migrate/hcp-terraform)
 - [Migrating from Terraform Workspaces](https://atmos.tools/migration/terraform-workspaces)
 - [Migrating from Terragrunt](https://atmos.tools/migration/terragrunt) -- see
   [from-terragrunt.md](references/from-terragrunt.md) for agent recipes
@@ -116,6 +122,7 @@ reference file:
 | --- | --- |
 | One TF root module, env config via `.tfvars` or env vars | [from-native-terraform.md](references/from-native-terraform.md) |
 | Multiple TF root modules in scattered dirs | [from-native-terraform.md](references/from-native-terraform.md) |
+| Hosted workspaces, HCP Stack deployments, Terraform Cloud or Terraform Enterprise | [from-hcp-terraform.md](references/from-hcp-terraform.md) |
 | `terraform.workspace`-driven environments with shared state backend | [from-terraform-workspaces.md](references/from-terraform-workspaces.md) |
 | `fogg.yml`, Fogg-generated Terraform and Make/CI tasks | [from-fogg.md](references/from-fogg.md) |
 | `.tm.hcl` files, `stack.tm.hcl`, `generate_hcl` blocks (Terramate project) | [from-terramate.md](references/from-terramate.md) |

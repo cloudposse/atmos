@@ -1,0 +1,219 @@
+---
+title: Migrating from HCP Terraform (Terraform Cloud)
+sidebar_label: From HCP Terraform
+slug: /migrate/hcp-terraform
+description: Move one HCP Terraform workspace to an Atmos component with S3 state, rehearse the copy and verify a zero-change plan before handing off runs.
+---
+
+import FAQItem from '@site/src/components/FAQItem'
+import Intro from '@site/src/components/Intro'
+import KeyTakeaways from '@site/src/components/KeyTakeaways'
+import TaskList from '@site/src/components/TaskList'
+
+<Intro>
+Suppose your team runs a payments service from the `payments-dev` workspace in HCP Terraform.
+You want to run the same configuration from Atmos and store its state in S3.
+Start with this one development workspace. Rehearse with its actual state, then verify the copy
+before you let a new pipeline manage the service.
+</Intro>
+
+:::caution Development workflow
+You need matching development builds of Atmos and the native HCP source plugin.
+Check that `atmos migrate --help` lists `plan`, `rehearse`, `adopt` and `verify`.
+Keep HCP as the only writer until you freeze runs for the copy. None of these commands runs an infrastructure apply.
+:::
+
+If you only use `terraform workspace select` to choose state in an existing backend, follow
+[Migrating from Terraform Workspaces](/migration/terraform-workspaces).
+An HCP workspace also manages runs, variables and permissions. For HCP Stack deployments,
+see [How do I migrate an HCP Stack?](#hcp-stacks).
+
+## Migration checklist
+
+<TaskList>
+- [ ] Identify the workspace, the commit from its last successful apply and the working directory.
+- [ ] Record provider versions, input sources, variable sets, run triggers and consumers of remote state.
+- [ ] Choose a private project directory, a unique S3 key and an operator responsible for lock recovery.
+- [ ] Review the proposed files and rehearse with the original configuration.
+- [ ] Freeze writers, approve the copy and verify the destination in a separate run.
+- [ ] Move the remaining dependencies and agree on a single writer before resuming runs.
+</TaskList>
+
+## 1. Start in a private directory
+
+Use an empty directory outside the original checkout. Install Terraform separately.
+Have the applied revision available on disk and get the reviewed HCP source package for your platform.
+Keep the package outside your project. Obtain its executable SHA-256 independently from the build owner.
+
+```shell
+terraform login
+atmos migrate
+```
+
+Already signed in? Run just `atmos migrate`. For plain text prompts, use `atmos migrate --accessible`.
+
+If you have no trusted source yet, Atmos asks for the absolute plugin directory containing
+`plugin.yaml`, the credential host and the verified executable digest. Check the package name,
+version, path and host before approving the private trust policy. Use `app.terraform.io` for HCP.
+Decline if you cannot verify the build. A local plugin executes with your privileges.
+This development workflow requires a package you supply. It cannot install an unpublished release.
+
+Atmos reads the selected host's entry in your Terraform login file. Keep credentials,
+`.atmos/migrations`, state and transcripts out of Git. Never paste a token into a prompt.
+
+## 2. Select the workspace
+
+Choose the organization that owns `payments-dev`. Atmos saves a private assessment and shows
+visibility gaps. Resolve permission problems before treating a missing project or deployment as absent.
+
+Select `payments-dev` by name and workspace ID. Press **/** to search, **Space** to toggle
+and **Ctrl+A** to select a group. In plain text mode, enter item numbers and use **0** to finish a group.
+Leave Stacks unselected for this example. A workspace with no current state is skipped.
+A missing or ambiguous state version blocks the assessment.
+
+## 3. Choose the destination and engine
+
+Atmos detects a supported standard project layout and asks for missing settings.
+In a fresh directory it proposes a new Atmos project. For this example select **s3**.
+
+| Prompt | Example choice | What to check |
+| --- | --- | --- |
+| S3 bucket | `acme-payments-state` | Choose a unique bucket owned by your team. |
+| AWS region | `us-east-1` | Confirm the bucket region. |
+| AWS account | `123456789012` | Use the account that owns the bucket and supplies the caller identity. |
+| Installed engine | `terraform` | Match the original engine and provider versions. |
+| AWS profile | `payments-migration` | Use an authorized shared profile or leave blank for default credentials. |
+| Final S3 keys | Yes | Select this only when you intend to take and retain the source lock during adoption. |
+
+Choose **local** to evaluate a copy on private disk instead. Choosing **No** for final S3 keys uses
+the `evaluation/` namespace. An evaluation adoption still writes state. Rehearsal alone does not open the destination.
+
+## 4. Match the original configuration
+
+Suppose HCP ran the payments repository from `infra/payments`. At the original root prompt,
+select that directory in the checkout of the applied revision. Name the new Atmos component `payments`.
+
+Atmos stages the Terraform files and provider dependency lock file in memory.
+It removes root `cloud` and `backend` blocks from native HCL copies and shows the adjustments.
+Your original checkout stays unchanged. Review the list of copied files carefully.
+Keep credentials and embedded secrets out of the source you select.
+
+Use a self-contained root. The guided copy excludes variable files, state, credentials files and other assets.
+It cannot supply HCP variable sets, external modules or missing provider credentials.
+Symlinks and unsupported JSON backend declarations block staging. Stop if the staged inputs cannot reproduce your deployment.
+
+## 5. Review and rehearse
+
+Check the workspace ID, current state version, source identity, component, exact destination key
+and proposed files in the preview. No approval hash needs to be copied.
+
+| Proposed file | What to check |
+| --- | --- |
+| `atmos.yaml` | Confirm component and stack paths for the new project. |
+| YAML under `stacks/deploy/` | Confirm the payments component, workspace and backend settings. |
+| `components/terraform/payments/backend.tf.json` | Confirm the S3 bucket, key, region, encryption and `use_lockfile`. |
+
+Atmos checks supplied checksums and compares serial and lineage with the source when available.
+Adoption requires a matching source SHA-256 or matching serial and lineage. The latter cannot distinguish
+two payloads with the same pair. The review also binds the exact downloaded bytes.
+
+Approve rehearsal only after reviewing the code. Providers and data sources can execute code.
+Atmos initializes an isolated working directory, checks state compatibility and runs a plan.
+For this single workspace, require one successful zero-change plan. Investigate any difference before continuing.
+To stop here, decline adoption. The protected review remains available for your next session.
+
+## 6. Freeze writers and approve the copy
+
+:::danger Adoption writes files and state
+Pause VCS triggers, scheduled jobs and other writers. Confirm that no HCP runs are active or queued.
+Use a credential with workspace locking permission. Agree on who will handle lock recovery.
+:::
+
+For final S3 keys, Atmos asks separately for permission to retain source locks and for permission
+to provision storage and adopt. Review both prompts. Declining either stops the transfer.
+
+Once approved, Atmos checks the caller identity. It can provision a missing bucket through
+`provision.backend` before acquiring a source lock. It checks region, ownership, versioning and encryption.
+A competing writer, unknown run status or unverified lock ownership stops the transfer.
+
+Atmos rechecks the source revision and copies the workspace snapshot byte for byte.
+It creates the reviewed configuration, state, metadata and recovery records.
+It refuses to replace unrelated state. **Acquired HCP locks remain in place after success or failure.**
+
+## 7. Verify and hand off runs
+
+Atmos opens a fresh destination client, reads the stored state again and runs the selected
+engine in a new isolated directory with the reviewed configuration.
+For `payments-dev`, require one fresh state readback and one zero-change plan.
+This checks the retrieved snapshot against the configuration. It does not test your future CI credentials.
+
+Recreate variables through your secret manager, replace run triggers and policy checks,
+and redirect remote-state readers. Review access and rollback with the workspace owner.
+Disable the old write path before enabling the new one. Atmos never performs that handoff.
+
+## Resume or recover
+
+Open the same project in a fresh terminal and run the same command.
+
+```shell
+atmos migrate
+```
+
+1. Confirm the saved organization and host. Atmos checks plugin trust, rediscovers the source and rebuilds the plan from the original files. Keep the checkout available at its original path.
+2. Review any changes. A checkpoint never grants permission to write. A resumed copy requires another rehearsal and explicit approval. A verified checkpoint offers verification only.
+3. If adoption was interrupted, preserve `.atmos/migrations` and the destination. A bucket, files, state or locks may already exist. A changed review after copying began blocks automatic recovery. Never delete state to bypass a collision.
+4. Compare the recorded lock owner and reason with HCP. Stop if either differs. Coordinate manual release of your own lock with an administrator only after deciding which system may write.
+
+## Common questions
+
+<FAQItem question="Can I use Terraform Enterprise or OpenTofu?">
+
+For compatible Terraform Enterprise, sign in with `terraform login tfe.example.com`
+using your hostname. Enter that exact host during plugin setup. Downloads must use HTTPS on that origin.
+
+To use OpenTofu, install it separately and select `tofu` at the engine prompt.
+Confirm snapshot and provider compatibility during rehearsal.
+
+</FAQItem>
+
+<FAQItem question="How do I preview workspace keys without downloading state?">
+
+The guided review reads state. For a metadata-only check on the saved inventory, use
+`atmos migrate plan --project guided --metadata-only --all-workspaces --backend local`.
+This example previews local keys and does not contact a destination.
+
+</FAQItem>
+
+<FAQItem question="How do I automate a batch or retry failed units?">
+
+The individual `discover`, `plan`, `rehearse`, `adopt` and `verify` commands remain available.
+Use `--no-input` and a scoped login or protected `--token-stdin`. Review the digest required by the automation commands.
+Their JSON outcomes distinguish failed and pending units. The reported `retry_command`, when available,
+plans only failed units with `--retry-unit`. Review the new selection and handle pending units separately.
+
+Automation also supports tag and glob filtering, custom S3 keys, non-default workspace prefixes,
+an expected KMS key ARN for existing buckets and separate archival history. Run `atmos migrate plan --help`
+for these options. Archives never replace the active snapshot.
+
+</FAQItem>
+
+### HCP Stacks
+
+Select a parent Stack and then the deployments to migrate. Selecting the parent only scopes
+the deployment list. Choose a local or evaluation destination.
+
+A deployment description identifies instances but cannot provide a complete workspace snapshot.
+For each component instance, choose its own original root and a unique component name.
+Atmos asks for a provider-documented import ID for every exact address, including module paths and index keys.
+Verify each ID independently. Only use nonsecret IDs because the engine receives them as arguments.
+You must reenter them on resume.
+
+Atmos checks the exact current completed description and drives the engine's import command.
+Successful imports cannot guarantee recovery of private provider data. Final S3 copies support
+workspaces only. For local configuration, see [Using Terraform Stacks HCL with Atmos](/components/terraform/hcl-stacks).
+
+<KeyTakeaways title="Before moving the next workspace">
+- Keep a reviewed mapping between each workspace, its original configuration and a unique state key.
+- Check the copied bytes and a zero-change plan independently.
+- Keep a single writer and document who owns lock recovery and the handoff.
+</KeyTakeaways>
