@@ -17,6 +17,7 @@ import (
 	githubci "github.com/cloudposse/atmos/pkg/ci/providers/github"
 	"github.com/cloudposse/atmos/pkg/flags"
 	iolib "github.com/cloudposse/atmos/pkg/io"
+	"github.com/cloudposse/atmos/pkg/policy"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -111,8 +112,34 @@ spec:
 	ui.ReinitFormatter()
 	require.Empty(t, stdout)
 	require.Contains(t, stderr, "command trace/deny: deny")
+	require.Contains(t, stderr, "policy: command: gate reached")
+	require.NotContains(t, stderr, "command : ", "a gate line has no rule name to print")
 	require.Contains(t, stderr, "terraform.plan")
 	require.Contains(t, stderr, "not reached; no verdict")
+}
+
+func TestFormatPolicyExplanation(t *testing.T) {
+	tests := []struct {
+		name  string
+		event policy.Explanation
+		want  string
+	}{
+		{
+			name:  "gate event without a rule",
+			event: policy.Explanation{Kind: policy.Command, Status: "gate reached"},
+			want:  "policy: command: gate reached",
+		},
+		{
+			name:  "rule event",
+			event: policy.Explanation{Kind: policy.Command, Rule: "trace/deny", Status: "deny"},
+			want:  "policy: command trace/deny: deny",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, formatPolicyExplanation(tt.event))
+		})
+	}
 }
 
 func TestPolicyExplainRequestedReadsEnvironment(t *testing.T) {

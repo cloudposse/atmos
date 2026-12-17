@@ -47,7 +47,7 @@ atmos aws security analyze [flags]
   <dd>Filter findings to a specific Atmos component (e.g., `vpc`, `eks`).</dd>
 
   <dt>`--severity`</dt>
-  <dd>Comma-separated list of severity levels (case-insensitive): `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`. Default: `critical,high`.</dd>
+  <dd>Comma-separated list of severity levels (case-insensitive): `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`. Default: the `aws.security.default_severity` list from `atmos.yaml`, or `critical,high` when that is not set.</dd>
 
   <dt>`--source`</dt>
   <dd>Filter findings by source service: `security-hub`, `config`, `inspector`, `guardduty`, `macie`, `access-analyzer`, `all` (default: `all`).</dd>
@@ -188,10 +188,6 @@ aws:
     default_severity:
       - CRITICAL
       - HIGH
-    sources:
-      security_hub: true
-      inspector: true
-      guardduty: true
     max_findings: 50
     tag_mapping:
       stack_tag: "atmos:stack"

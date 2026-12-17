@@ -31,6 +31,8 @@ func (s *session) filesystemModule() starlark.Value {
 		"exists":     starlark.NewBuiltin("fs.exists", s.exists),
 		"readlink":   starlark.NewBuiltin("fs.readlink", s.readlink),
 		"resolve":    starlark.NewBuiltin("fs.resolve", s.resolve),
+		"digest":     starlark.NewBuiltin("fs.digest", s.digestFile),
+		"lock":       starlark.NewBuiltin("fs.lock", s.lockFiles),
 	})
 }
 
@@ -157,7 +159,13 @@ func (s *session) mkdtemp(t *starlark.Thread, b *starlark.Builtin, args starlark
 	if err != nil {
 		return nil, failWith(errUtils.ErrStarlark, err, "cannot create temporary directory: %s", err)
 	}
-	return starlark.String(path), nil
+	// A relative TMPDIR (or TMP/TEMP on Windows) yields a path relative to the process directory,
+	// which later fs calls would resolve against the script's working directory instead.
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, failWith(errUtils.ErrStarlark, err, "cannot resolve temporary directory %s: %s", path, err)
+	}
+	return starlark.String(absolute), nil
 }
 
 // remove does not follow a final symlink. Recursive deletion must be explicit;

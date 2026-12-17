@@ -18,6 +18,7 @@ import (
 	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci"
+	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/flags"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -289,6 +290,17 @@ func runEditorConfig(cmd *cobra.Command) error {
 	return runEditorConfigForFiles(cmd, selectedFiles, atmosConfig.Validate.EditorConfig.Exclude)
 }
 
+// printEditorConfigDryRun writes the files a validation would check, one per line, to the
+// data channel (stdout), so the list is shown by default and can be piped.
+func printEditorConfigDryRun(filePaths []string) error {
+	for _, file := range filePaths {
+		if err := data.Writeln(file); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // runEditorConfigForFiles validates a subset of files when selectedFiles is
 // non-nil. A nil list retains the established whole-project behavior.
 //
@@ -321,10 +333,7 @@ func runEditorConfigForFiles(cmd *cobra.Command, selectedFiles []string, exclude
 		if err != nil {
 			return err
 		}
-		for _, file := range filePaths {
-			log.Info(file)
-		}
-		return nil
+		return printEditorConfigDryRun(filePaths)
 	}
 
 	if editorConfigSARIF || editorConfigRich {

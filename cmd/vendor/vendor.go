@@ -48,7 +48,7 @@ var vendorCmd = &cobra.Command{
 	Use:                "vendor",
 	Short:              "Manage external dependencies for components or stacks",
 	Long:               `This command manages external dependencies for Atmos components or stacks by vendoring them. Vendoring involves copying and locking required dependencies locally, ensuring consistency, reliability, and alignment with the principles of immutable infrastructure.`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 }
 
@@ -59,7 +59,7 @@ var vendorPullCmd = &cobra.Command{
 	Long:  "Pull and update vendor-specific configurations or dependencies to ensure the project has the latest required resources.",
 	Example: `  # Vendor all components in a specific stack
   atmos vendor pull --stack dev-us-west-2`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		err := e.ExecuteVendorPullCmd(cmd, args)

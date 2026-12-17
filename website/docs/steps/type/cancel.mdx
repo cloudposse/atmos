@@ -7,10 +7,10 @@ slug: /steps/type/cancel
 import Intro from '@site/src/components/Intro'
 
 <Intro>
-The `cancel` step type stops and removes a [background container service](/steps/type/container#background-services) that an earlier step started with `background: true`. It gives you explicit, in-workflow teardown for long-running dependencies — emulators, databases, registries — without dropping into shell scripts to track and kill container IDs.
+The `cancel` step type stops a background step that an earlier step started with `background: true`: a [container service](/steps/type/container#background-services) or a [shell process](/steps/type/shell#background-processes). It gives you explicit, in-workflow teardown for long-running dependencies — emulators, databases, registries, port-forwards — without dropping into shell scripts to track and kill container IDs or process IDs.
 </Intro>
 
-Name the background service to stop with the `for` field. Atmos gracefully stops the container and removes it:
+Name the background step to stop with the `for` field. For a container, Atmos gracefully stops it and removes it:
 
 ```yaml
 steps:
@@ -41,11 +41,11 @@ steps:
 
 <dl>
   <dt>`for`</dt>
-  <dd>Name of the background service step to stop and remove. Must reference an earlier `action: run` step with `background: true`. The container is gracefully stopped, then removed.</dd>
+  <dd>Name of the background step to stop. Must reference an earlier container `action: run` step or shell step with `background: true`. A container is gracefully stopped, then removed. A shell process is stopped along with the process group Atmos started; a listener that was already running is left alone.</dd>
 </dl>
 
 ## Automatic teardown
 
-A `cancel` step is optional. If you never cancel a background service explicitly, Atmos automatically tears down all background services when the workflow ends — including on failure — so a crashed or short-circuited workflow does not leave orphaned containers running. Use `cancel` when you want to free a service early, before the workflow finishes, or to make teardown explicit in the workflow file.
+A `cancel` step is optional. If you never cancel a background step explicitly, Atmos automatically tears down all background steps when the workflow ends — including on failure — so a crashed or short-circuited workflow does not leave orphaned containers or processes running. Use `cancel` when you want to free a step early, before the workflow finishes, or to make teardown explicit in the workflow file.
 
-See [background services](/steps/type/container#background-services) on the `container` step page for the full lifecycle, and [`wait`](/steps/type/wait) for gating steps on service readiness.
+See [background services](/steps/type/container#background-services) on the `container` step page for the full lifecycle, and [`wait`](/steps/type/wait) for gating steps on readiness.

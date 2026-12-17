@@ -16,6 +16,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/list/extract"
 	"github.com/cloudposse/atmos/pkg/list/format"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/utils"
 )
@@ -23,14 +24,8 @@ import (
 var (
 	// ErrNoVendorConfigsFound is returned when no vendor configurations are found.
 	ErrNoVendorConfigsFound = errors.New("no vendor configurations found")
-	// ErrVendorBasepathNotSet is returned when vendor.base_path is not set in atmos.yaml.
-	ErrVendorBasepathNotSet = errors.New("vendor.base_path not set in atmos.yaml")
-	// ErrVendorBasepathNotExist is returned when vendor.base_path does not exist.
-	ErrVendorBasepathNotExist = errors.New("vendor base path does not exist")
 	// ErrComponentManifestInvalid is returned when a component manifest is invalid.
 	ErrComponentManifestInvalid = errors.New("invalid component manifest")
-	// ErrVendorManifestInvalid is returned when a vendor manifest is invalid.
-	ErrVendorManifestInvalid = errors.New("invalid vendor manifest")
 	// ErrComponentManifestNotFound is returned when a component manifest is not found.
 	ErrComponentManifestNotFound = errors.New("component manifest not found")
 	// Special error to signal successful stopping of filepath.Walk.
@@ -127,35 +122,12 @@ func FilterAndListVendor(atmosConfig *schema.AtmosConfiguration, options *Filter
 	return formatVendorOutput(rows, customHeaders, options)
 }
 
-// getVendorInfos retrieves vendor information, handling test and production modes.
-// GetVendorInfos reads vendor configuration from vendor.yaml files.
+// GetVendorInfos lists the project's vendored components: components vendored through their own
+// component manifest (component.yaml), and every target of every source in the vendor manifest
+// (vendor.yaml), located and expanded the same way `atmos vendor pull` does it.
 func GetVendorInfos(atmosConfig *schema.AtmosConfiguration) ([]extract.VendorInfo, error) {
-	isTest := strings.Contains(atmosConfig.BasePath, "atmos-test-vendor")
-	if isTest {
-		if atmosConfig.Vendor.BasePath == "" {
-			return nil, ErrVendorBasepathNotSet
-		}
-		return []extract.VendorInfo{
-			{
-				Component: "vpc/v1",
-				Folder:    "components/terraform/vpc/v1",
-				Manifest:  "components/terraform/vpc/v1/component",
-				Type:      extract.VendorTypeComponent,
-			},
-			{
-				Component: "eks/cluster",
-				Folder:    "components/terraform/eks/cluster",
-				Manifest:  "vendor.d/eks",
-				Type:      extract.VendorTypeVendor,
-			},
-			{
-				Component: "ecs/cluster",
-				Folder:    "components/terraform/ecs/cluster",
-				Manifest:  "vendor.d/ecs",
-				Type:      extract.VendorTypeVendor,
-			},
-		}, nil
-	}
+	defer perf.Track(atmosConfig, "list.GetVendorInfos")()
+
 	return findVendorConfigurations(atmosConfig)
 }
 
@@ -178,15 +150,6 @@ func getVendorColumns(atmosConfig *schema.AtmosConfiguration) []schema.ListColum
 func findVendorConfigurations(atmosConfig *schema.AtmosConfiguration) ([]extract.VendorInfo, error) {
 	var vendorInfos []extract.VendorInfo
 
-	if atmosConfig.Vendor.BasePath == "" {
-		return nil, ErrVendorBasepathNotSet
-	}
-
-	vendorBasePath := atmosConfig.Vendor.BasePath
-	if !filepath.IsAbs(vendorBasePath) {
-		vendorBasePath = filepath.Join(atmosConfig.BasePath, vendorBasePath)
-	}
-
 	// Process component manifests.
 	componentManifests, err := findComponentManifests(atmosConfig)
 	if err == nil {
@@ -196,66 +159,22 @@ func findVendorConfigurations(atmosConfig *schema.AtmosConfiguration) ([]extract
 		// Continue even if no component manifests are found.
 	}
 
-	// Process vendor manifests.
-	vendorInfos = appendVendorManifests(vendorInfos, vendorBasePath)
+	// Process the vendor manifest, including its imports.
+	manifestInfos, err := vendorManifestInfos(atmosConfig)
+	if err != nil {
+		return nil, err
+	}
+	vendorInfos = append(vendorInfos, manifestInfos...)
 
 	if len(vendorInfos) == 0 {
 		return nil, ErrNoVendorConfigsFound
 	}
 
-	sort.Slice(vendorInfos, func(i, j int) bool {
+	sort.SliceStable(vendorInfos, func(i, j int) bool {
 		return vendorInfos[i].Component < vendorInfos[j].Component
 	})
 
 	return vendorInfos, nil
-}
-
-// appendVendorManifests processes the vendor base path and appends any found manifests to the provided list.
-func appendVendorManifests(vendorInfos []extract.VendorInfo, vendorBasePath string) []extract.VendorInfo {
-	// Check if vendorBasePath is a file or directory.
-	fileInfo, err := os.Stat(vendorBasePath)
-	if err != nil {
-		log.Debug("Error checking vendor base path", "path", vendorBasePath, "error", err)
-		// If we can't access the path, return the original list.
-		return vendorInfos
-	}
-
-	log.Debug("Checking vendor base path", "path", vendorBasePath, "isDir", fileInfo.IsDir())
-
-	// Process based on whether it's a file or directory.
-	if fileInfo.IsDir() {
-		return appendVendorManifestsFromDirectory(vendorInfos, vendorBasePath)
-	}
-
-	// It's a file, process it directly.
-	return appendVendorManifestFromFile(vendorInfos, vendorBasePath)
-}
-
-// appendVendorManifestsFromDirectory finds vendor manifests in a directory and appends them to the provided list.
-func appendVendorManifestsFromDirectory(vendorInfos []extract.VendorInfo, dirPath string) []extract.VendorInfo {
-	log.Debug("Processing vendor manifests from directory", "path", dirPath)
-
-	vendorManifests, err := findVendorManifests(dirPath)
-	if err != nil {
-		log.Debug("Error finding vendor manifests in directory", "path", dirPath, "error", err)
-		// Return original list if no vendor manifests are found.
-		return vendorInfos
-	}
-
-	return append(vendorInfos, vendorManifests...)
-}
-
-// appendVendorManifestFromFile processes a single vendor manifest file and appends results to the provided list.
-func appendVendorManifestFromFile(vendorInfos []extract.VendorInfo, filePath string) []extract.VendorInfo {
-	log.Debug("Processing single vendor manifest file", "path", filePath)
-
-	vendorManifests := processVendorManifest(filePath)
-	if vendorManifests == nil {
-		// Return original list if no vendor manifests are found.
-		return vendorInfos
-	}
-
-	return append(vendorInfos, vendorManifests...)
 }
 
 // processComponent processes a single component and returns a VendorInfo if it has a component manifest.
@@ -487,147 +406,15 @@ func readComponentManifest(path string) (*schema.ComponentManifest, error) {
 		return nil, fmt.Errorf("error parsing component manifest: %w", err)
 	}
 
-	// Validate manifest.
-	// ComponentKind is the expected kind value for component manifests.
-	const ComponentKind = "Component"
+	// Validate manifest. Component manifests declare `kind: ComponentVendorConfig`; the shorter
+	// `kind: Component` is still accepted.
+	const (
+		componentVendorConfigKind = "ComponentVendorConfig"
+		componentKind             = "Component"
+	)
 
-	if manifest.Kind != ComponentKind {
+	if manifest.Kind != componentVendorConfigKind && manifest.Kind != componentKind {
 		return nil, fmt.Errorf("%w: invalid kind: %s", ErrComponentManifestInvalid, manifest.Kind)
-	}
-
-	return &manifest, nil
-}
-
-// formatTargetFolder formats a target folder path by replacing template variables.
-func formatTargetFolder(target, component, version string) string {
-	// Replace component placeholders first.
-	result := strings.ReplaceAll(target, "{{ .Component }}", component)
-	result = strings.ReplaceAll(result, "{{.Component}}", component)
-
-	// Only replace version placeholders if version is not empty.
-	if version != "" {
-		result = strings.ReplaceAll(result, "{{ .Version }}", version)
-		result = strings.ReplaceAll(result, "{{.Version}}", version)
-	} else {
-		// If version is empty, leave the placeholders as is.
-		// This makes it clear that version information was missing.
-		log.Debug("Version not provided for target folder formatting",
-			"target", target,
-			"component", component)
-	}
-
-	return result
-}
-
-// processVendorManifest processes a vendor manifest file and returns vendor infos.
-// If there's an error reading the manifest, it logs the error and returns nil.
-func processVendorManifest(path string) []extract.VendorInfo {
-	var vendorInfos []extract.VendorInfo
-
-	// Read vendor manifest.
-	vendorManifest, err := readVendorManifest(path)
-	if err != nil {
-		log.Debug("Error reading vendor manifest", "path", path, "error", err)
-		return nil // Skip this file but continue processing others.
-	}
-
-	// Process each source in the vendor manifest.
-	for i := range vendorManifest.Spec.Sources {
-		source := &vendorManifest.Spec.Sources[i]
-		for j := range source.Targets {
-			target := &source.Targets[j]
-			relativeManifestPath := source.File
-
-			// If manifest path is empty, use the current file path.
-			if relativeManifestPath == "" {
-				// Always use the filename for clarity.
-				relativeManifestPath = filepath.Base(path)
-			}
-
-			// Use the target's version if set, otherwise fall back to the source-level version.
-			effectiveVersion := source.Version
-			if target.Version != "" {
-				effectiveVersion = target.Version
-			}
-
-			// Format the folder path.
-			formattedFolder := formatTargetFolder(target.Path, source.Component, effectiveVersion)
-
-			// Add to vendor infos.
-			vendorInfos = append(vendorInfos, extract.VendorInfo{
-				Component: source.Component,
-				Type:      extract.VendorTypeVendor,
-				Manifest:  relativeManifestPath,
-				Folder:    formattedFolder,
-				Tags:      source.Tags,
-			})
-		}
-	}
-
-	return vendorInfos
-}
-
-// findVendorManifests finds all vendor manifests.
-func findVendorManifests(vendorBasePath string) ([]extract.VendorInfo, error) {
-	var vendorInfos []extract.VendorInfo
-
-	// Check if vendor base path exists.
-	if !utils.FileOrDirExists(vendorBasePath) {
-		return nil, fmt.Errorf("%w: %s", ErrVendorBasepathNotExist, vendorBasePath)
-	}
-
-	// Get all YAML files in the vendor directory.
-	yamlFiles, err := utils.GetAllYamlFilesInDir(vendorBasePath)
-	if err != nil {
-		return nil, fmt.Errorf("error finding YAML files in vendor path: %w", err)
-	}
-
-	// Process each YAML file.
-	for _, relativeFilePath := range yamlFiles {
-		// Join with base path to get absolute path.
-		filePath := filepath.Join(vendorBasePath, relativeFilePath)
-
-		// Process the manifest file.
-		manifestInfos := processVendorManifest(filePath)
-		if manifestInfos == nil {
-			continue // Skip this file but continue processing others.
-		}
-
-		// Add the results to our collection.
-		vendorInfos = append(vendorInfos, manifestInfos...)
-	}
-
-	return vendorInfos, nil
-}
-
-// readVendorManifest reads a vendor manifest file.
-func readVendorManifest(path string) (*schema.AtmosVendorConfig, error) {
-	data, err := filetype.DetectFormatAndParseFile(os.ReadFile, path)
-	if err != nil {
-		return nil, fmt.Errorf("error reading vendor manifest: %w", err)
-	}
-
-	// Convert to AtmosVendorConfig.
-	var manifest schema.AtmosVendorConfig
-
-	// Convert map to YAML and then unmarshal to get proper typing.
-	mapData, ok := data.(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("%w: unexpected format in vendor manifest: %s", ErrVendorManifestInvalid, path)
-	}
-
-	yamlData, err := yaml.Marshal(mapData)
-	if err != nil {
-		return nil, fmt.Errorf("error converting vendor manifest data: %w", err)
-	}
-
-	if err := yaml.Unmarshal(yamlData, &manifest); err != nil {
-		return nil, fmt.Errorf("error parsing vendor manifest: %w", err)
-	}
-
-	// Validate manifest.
-	if manifest.Kind != "AtmosVendorConfig" {
-		return nil, fmt.Errorf("%w: invalid kind: %s", ErrVendorManifestInvalid, manifest.Kind)
 	}
 
 	return &manifest, nil
@@ -652,20 +439,6 @@ func applyVendorFilters(vendorInfos []extract.VendorInfo, stackPattern string) [
 	return filteredVendorInfos
 }
 
-// matchesTestPatterns checks if a component matches a stack pattern.
-func matchesTestPatterns(component, pattern string) bool {
-	// Special handling for test patterns.
-	if strings.Contains(component, "vpc") && strings.HasPrefix(pattern, "vpc") {
-		return true
-	}
-
-	if strings.Contains(component, "ecs") && strings.Contains(pattern, "ecs") {
-		return true
-	}
-
-	return false
-}
-
 // matchesGlobPattern checks if a component matches a glob pattern using utils.MatchWildcard.
 func matchesGlobPattern(component, pattern string) bool {
 	matched, err := utils.MatchWildcard(pattern, component)
@@ -678,11 +451,6 @@ func matchesGlobPattern(component, pattern string) bool {
 
 // matchesStackPattern checks if a component matches a stack pattern.
 func matchesStackPattern(component, pattern string) bool {
-	// Check test patterns first.
-	if matchesTestPatterns(component, pattern) {
-		return true
-	}
-
 	// Split pattern by comma.
 	patterns := strings.Split(pattern, ",")
 

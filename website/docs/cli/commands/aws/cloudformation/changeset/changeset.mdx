@@ -13,7 +13,7 @@ import Experimental from '@site/src/components/Experimental'
 <Intro>
 Manage `aws/cloudformation` changesets directly — manual control over changesets,
 complementing [`apply`](/cli/commands/aws/cloudformation/apply)/[`deploy`](/cli/commands/aws/cloudformation/deploy)/[`diff`](/cli/commands/aws/cloudformation/diff)'s
-implicit flow (each of those creates or reuses a changeset internally). Use these
+implicit flow (each run of those creates a new changeset internally). Use these
 verbs when you need to review a changeset before executing it, name it for later
 execution, or manage changesets outside a normal deploy.
 </Intro>

@@ -31,7 +31,7 @@ Example stack configuration:
         source: "hashicorp/kubernetes"
         version: "~> 2.0"`,
 		Args:               cobra.ExactArgs(1),
-		FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 		RunE:               e.ExecuteTerraformGenerateRequiredProvidersCmd,
 	}
 

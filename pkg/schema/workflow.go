@@ -205,13 +205,16 @@ type WorkflowStep struct {
 	Code int `yaml:"code,omitempty" json:"code,omitempty" mapstructure:"code"` // Exit code for exit step type.
 
 	// HTTP step type fields (type: http; also accepts the alias type: webhook).
-	URL     string            `yaml:"url,omitempty" json:"url,omitempty" mapstructure:"url"`             // Request URL (required, supports templates).
-	Method  string            `yaml:"method,omitempty" json:"method,omitempty" mapstructure:"method"`    // HTTP method/verb: GET (default), POST, PUT, PATCH, DELETE, HEAD, OPTIONS.
-	Headers map[string]string `yaml:"headers,omitempty" json:"headers,omitempty" mapstructure:"headers"` // Request headers (supports templates).
-	Query   map[string]string `yaml:"query,omitempty" json:"query,omitempty" mapstructure:"query"`       // Query-string parameters (supports templates).
-	Body    string            `yaml:"body,omitempty" json:"body,omitempty" mapstructure:"body"`          // Raw request body (supports templates); mutually exclusive with form.
-	Form    map[string]string `yaml:"form,omitempty" json:"form,omitempty" mapstructure:"form"`          // Form/JSON body params; mutually exclusive with body.
-	Expect  *HTTPExpect       `yaml:"expect,omitempty" json:"expect,omitempty" mapstructure:"expect"`    // Success criteria; defaults to any 2xx.
+	URL          string            `yaml:"url,omitempty" json:"url,omitempty" mapstructure:"url"`                               // Request URL (required, supports templates).
+	Method       string            `yaml:"method,omitempty" json:"method,omitempty" mapstructure:"method"`                      // HTTP method/verb: GET (default), POST, PUT, PATCH, DELETE, HEAD, OPTIONS.
+	Headers      map[string]string `yaml:"headers,omitempty" json:"headers,omitempty" mapstructure:"headers"`                   // Request headers (supports templates).
+	Query        map[string]string `yaml:"query,omitempty" json:"query,omitempty" mapstructure:"query"`                         // Query-string parameters (supports templates).
+	Body         string            `yaml:"body,omitempty" json:"body,omitempty" mapstructure:"body"`                            // Raw request body (supports templates); mutually exclusive with form.
+	Form         map[string]string `yaml:"form,omitempty" json:"form,omitempty" mapstructure:"form"`                            // Form/JSON body params; mutually exclusive with body.
+	Expect       *Expect           `yaml:"expect,omitempty" json:"expect,omitempty" mapstructure:"expect"`                      // Success criteria: HTTP status/response, or command stdout/stderr/output.
+	ResponseFile string            `yaml:"response_file,omitempty" json:"response_file,omitempty" mapstructure:"response_file"` // Path that receives the streamed response body (relative to the working directory); replaced only when the request succeeds.
+	Checksum     string            `yaml:"checksum,omitempty" json:"checksum,omitempty" mapstructure:"checksum"`                // Expected digest of the response_file body as <algorithm>:<hex> (md5, sha1, sha256, or sha512).
+	Check        *bool             `yaml:"check,omitempty" json:"check,omitempty" mapstructure:"check"`                         // Whether an unexpected status or transport error fails the step (default true); false returns it as the result.
 
 	// TapeExpanded distinguishes generated children from explicitly supplied steps during repeated validation.
 	TapeExpanded bool `yaml:"-" json:"-" mapstructure:"-"`
@@ -336,6 +339,11 @@ type WorkflowStep struct {
 	// sets the style color instead. In v1 the validator accepts `background: true` only
 	// on `type: container` steps.
 	BackgroundAsync bool `yaml:"-" json:"background_async,omitempty" mapstructure:"background_async"`
+	// Ready is the readiness check of a `background: true` shell step: a pattern matched against
+	// the combined output, or a mapping of stdout/stderr/output to patterns. The step is ready the
+	// first time its output matches; `wait`, `wait-all`, and the implicit gate before the next
+	// foreground step block until then. Without it, a background step is ready once started.
+	Ready *StepReady `yaml:"ready,omitempty" json:"ready,omitempty" mapstructure:"ready"`
 	// For lists the background step name(s) a `wait`/`cancel` action step targets.
 	// Accepts a scalar or a sequence in YAML.
 	For []string `yaml:"-" json:"for,omitempty" mapstructure:"for"`
@@ -531,6 +539,8 @@ func decodeStepBackground(node *yaml.Node, async *bool, color *string) error {
 // decodeStringOrSlice decodes a YAML scalar into a single-element slice or a
 // sequence into a slice, so keys like `for:` accept `for: x` and `for: [x, y]`.
 func decodeStringOrSlice(node *yaml.Node, out *[]string) error {
+	// An alias decodes like the value its anchor names.
+	node = resolveYAMLAlias(node)
 	if node == nil {
 		return nil
 	}
@@ -685,14 +695,36 @@ func mapHasKey(m map[string]any, key string) bool {
 	return ok
 }
 
-// HTTPExpect defines success criteria for an http step.
-// When unset, any 2xx response is considered a success.
-type HTTPExpect struct {
+// Expect defines the success criteria of a step or Atmos Automation Language call. `expect`
+// says what success looks like, and `retry` says what happens when an attempt does not succeed.
+//
+// An http step uses Status and Response; when both are unset, any 2xx response succeeds. A shell
+// step and exec.run use Stdout, Stderr, and Output, which apply after the command exits with code
+// 0. Every pattern list that is set must have at least one matching pattern. Patterns may be
+// written as /.../ literals (surrounding slashes are stripped) or bare regex strings. Command
+// output patterns match in multiline mode, so ^ and $ anchor at line boundaries.
+type Expect struct {
 	// Status lists acceptable HTTP status codes. When set, the response status must be in this list.
 	Status []int `yaml:"status,omitempty" json:"status,omitempty" mapstructure:"status"`
 	// Response lists regular expressions; when set, the response body must match at least one.
-	// Patterns may be written as /.../ literals (surrounding slashes are stripped) or bare regex strings.
 	Response []string `yaml:"response,omitempty" json:"response,omitempty" mapstructure:"response"`
+	// Stdout lists regular expressions; when set, the command's stdout must match at least one.
+	Stdout []string `yaml:"stdout,omitempty" json:"stdout,omitempty" mapstructure:"stdout"`
+	// Stderr lists regular expressions; when set, the command's stderr must match at least one.
+	Stderr []string `yaml:"stderr,omitempty" json:"stderr,omitempty" mapstructure:"stderr"`
+	// Output lists regular expressions; when set, the command's stdout and stderr together must
+	// match at least one. Stdout comes first, then stderr.
+	Output []string `yaml:"output,omitempty" json:"output,omitempty" mapstructure:"output"`
+}
+
+// HasCommandCriteria reports whether expect declares any command-output criteria.
+func (e *Expect) HasCommandCriteria() bool {
+	return e != nil && (len(e.Stdout) > 0 || len(e.Stderr) > 0 || len(e.Output) > 0)
+}
+
+// HasHTTPCriteria reports whether expect declares any HTTP response criteria.
+func (e *Expect) HasHTTPCriteria() bool {
+	return e != nil && (len(e.Status) > 0 || len(e.Response) > 0)
 }
 
 // CastOutput defines output artifact paths for a cast workflow step.

@@ -101,9 +101,23 @@ func (f *AtmosFuncs) BindSourceFile(file string) any {
 	return &bound
 }
 
+// requireLive fails a template function that reads live data when the render is static.
+func (f AtmosFuncs) requireLive(name string) error {
+	if f.configAndStacksInfo == nil || !f.configAndStacksInfo.StaticTemplatesOnly {
+		return nil
+	}
+	return errUtils.Build(errUtils.ErrLiveTemplateFunctionStatic).
+		WithContext("function", name).
+		WithHint("Use only values from the stack configuration, such as .vars, in this template, or run without --dry-run.").
+		Err()
+}
+
 // Component returns component configuration for the given component and stack.
 func (f AtmosFuncs) Component(component string, stack string) (any, error) {
 	if err := guard.Function(f.ctx, "atmos.Component", templatepolicy.Engine, guard.FileOrigin(f.sourceFile)); err != nil {
+		return nil, err
+	}
+	if err := f.requireLive("atmos.Component"); err != nil {
 		return nil, err
 	}
 	// Re-entry guard: describing a component loads and renders every stack manifest, including the
@@ -130,6 +144,9 @@ func (f AtmosFuncs) GomplateDatasource(alias string, args ...string) (any, error
 	if err := guard.Function(f.ctx, "atmos.GomplateDatasource", templatepolicy.Engine, guard.FileOrigin(f.sourceFile)); err != nil {
 		return nil, err
 	}
+	if err := f.requireLive("atmos.GomplateDatasource"); err != nil {
+		return nil, err
+	}
 	// A render without datasources (Gomplate disabled) reads nothing, guarded or not.
 	if f.gomplateData == nil {
 		return nil, errUtils.ErrGomplateDatasourceUnavailable
@@ -152,6 +169,9 @@ func (f AtmosFuncs) GomplateDatasource(alias string, args ...string) (any, error
 // Store reads a value from a named store for the given stack, component, and key.
 func (f AtmosFuncs) Store(store string, stack string, component string, key string) (any, error) {
 	if err := guard.Function(f.ctx, "atmos.Store", templatepolicy.Engine, guard.FileOrigin(f.sourceFile)); err != nil {
+		return nil, err
+	}
+	if err := f.requireLive("atmos.Store"); err != nil {
 		return nil, err
 	}
 	defer perf.Track(nil, "exec.AtmosFuncs.Store")()
@@ -180,6 +200,9 @@ func (f AtmosFuncs) Store(store string, stack string, component string, key stri
 // unchanged.
 func (f AtmosFuncs) Resolve(input string) (any, error) {
 	if err := guard.Function(f.ctx, "atmos.Resolve", templatepolicy.Engine, guard.FileOrigin(f.sourceFile)); err != nil {
+		return nil, err
+	}
+	if err := f.requireLive("atmos.Resolve"); err != nil {
 		return nil, err
 	}
 	defer perf.Track(f.atmosConfig, "exec.AtmosFuncs.Resolve")()

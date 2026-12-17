@@ -118,6 +118,9 @@ commands:
         name: demo-atlantis-repo-config
         command: atmos casts generate examples demo-atlantis repo-config
       - type: shell
+        name: starlark-stacks-factory
+        command: atmos casts generate examples starlark-stacks factory
+      - type: shell
         name: interactive-workflows-table-and-build
         command: atmos casts generate examples interactive-workflows table-and-build
       - type: shell
@@ -336,6 +339,9 @@ commands:
       - type: shell
         name: demo-atlantis-repo-config
         command: atmos casts validate examples demo-atlantis repo-config
+      - type: shell
+        name: starlark-stacks-factory
+        command: atmos casts validate examples starlark-stacks factory
       - type: shell
         name: interactive-workflows-table-and-build
         command: atmos casts validate examples interactive-workflows table-and-build

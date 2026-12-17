@@ -20,7 +20,7 @@ var providersCmd = &cobra.Command{
 For complete Terraform/OpenTofu documentation, see:
   https://developer.hashicorp.com/terraform/cli/commands/providers
   https://opentofu.org/docs/cli/commands/providers`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		opts, err := parseTerraformRunOptions(cmd, providersParser)
 		if err != nil {

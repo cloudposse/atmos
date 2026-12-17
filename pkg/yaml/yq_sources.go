@@ -31,7 +31,9 @@ func EvaluateYqExpressionWithSources(atmosConfig *schema.AtmosConfiguration, dat
 	}
 	// The result holds function sources, which the public decoder would turn into Unevaluated
 	// values, so the internal decoder keeps them and output restores each tag.
-	return atmosyq.Evaluate(atmosConfig, yamlData, yq, atmosyq.Decoding{Prepare: tagsToSources, Unmarshal: UnmarshalWithSources[any]})
+	// Several results (for example from `.[].component`) are returned as a list, so they are
+	// not folded into one string or merged into one mapping.
+	return atmosyq.Evaluate(atmosConfig, yamlData, yq, atmosyq.Decoding{Prepare: tagsToSources, Unmarshal: UnmarshalWithSources[any], ResultsAsList: true})
 }
 
 // tagsToSources turns the explicit YAML function tags in a yq result back into function sources.

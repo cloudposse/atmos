@@ -46,7 +46,7 @@ func init() {
 	// Only `exec` accepts arbitrary flags after "--" to pass through to the
 	// container. Whitelisting unknown flags on the other verbs would mask typos,
 	// so scope it to execCmd alone (not all verbs).
-	execCmd.FParseErrWhitelist = struct{ UnknownFlags bool }{UnknownFlags: true}
+	execCmd.FParseErrWhitelist = cobra.FParseErrWhitelist{UnknownFlags: true}
 
 	containerCmd.AddCommand(
 		listCmd,

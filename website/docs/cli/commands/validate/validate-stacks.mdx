@@ -47,6 +47,14 @@ This command validates Atmos stack manifests and checks the following:
 
 - Schema: if all sections in all YAML manifest files are correctly configured and have valid data types
 
+- Component dependencies: every `dependencies.components` entry of a non-abstract component can be parsed and its `name`
+  and `component` aliases are consistent, for example an entry must not set `name` and `component` to different
+  components. This checks the entry syntax only; it does not check that the named component or stack exists. Entries
+  whose `name` or `required` value is a template are checked when the stack is described
+
+- Store references: every `!store` and `!store.get` YAML function in a non-abstract component names a store defined in
+  the `stores` section of `atmos.yaml` (store names built from a template are checked when the stack is described)
+
 - Misconfiguration and duplication of components in stacks. If the same Atmos component in the same Atmos stack is
   defined in more than one stack manifest file, and the component configurations are different, an error message will
   be displayed similar to the following:
@@ -110,8 +118,8 @@ atmos validate stacks --schemas-atmos-manifest https://atmos.tools/schemas/atmos
 
 ## Deprecation Warnings
 
-Stack manifest fields the JSON Schema marks `deprecated: true` — for example the legacy
-component-level `depends_on` in favor of `dependencies.components` — produce warnings, not
+Stack manifest fields the JSON Schema marks `deprecated: true` - for example the legacy
+component-level `depends_on` in favor of `dependencies.components` - produce warnings, not
 validation errors. A deprecated field is still valid input; it never causes
 `atmos validate stacks` (or its `atmos stack validate` alias) to exit non-zero:
 
@@ -123,7 +131,7 @@ stacks/deploy/dev.yaml:14:7: warning: `application.depends_on` is deprecated; us
 
 Where the schema provides migration guidance, the warning names the field to use instead.
 The scanner only resolves `deprecated` annotations reached through local `$ref`s within the
-configured `--schemas-atmos-manifest` document — a remote schema that declares deprecated
+configured `--schemas-atmos-manifest` document - a remote schema that declares deprecated
 fields only in a separately fetched, externally referenced document validates without a
 warning for those fields.
 

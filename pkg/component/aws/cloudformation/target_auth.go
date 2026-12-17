@@ -34,6 +34,7 @@ func ResolveTargetAuth(atmosConfig *schema.AtmosConfiguration, info *schema.Conf
 func validateTargetAuth(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, targetName string, targetConfig map[string]any, requestedIdentity string) error {
 	err := auth.ValidateTargetAuth(&auth.TargetAuthOptions{
 		AtmosConfig: atmosConfig, Info: info, TargetName: targetName, TargetConfig: targetConfig, RequestedIdentity: requestedIdentity,
+		DryRun: true,
 	})
 	if err != nil {
 		return errUtils.Build(errUtils.ErrAwsCloudFormationTargetAuthFailed).WithCause(err).Err()
