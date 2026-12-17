@@ -1,5 +1,5 @@
 # Kinds without a cluster-free real run: Helmfile needs a Kubernetes context and
-# Packer has no lifecycle handler. Use this stack for previews (--dry-run). It has
+# the Packer image has no build template in this fixture. Use this stack for previews (--dry-run). It has
 # no dependencies on dev, so real dev runs never reach it.
 vars:
   stage: platform

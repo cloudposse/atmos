@@ -99,6 +99,8 @@ var nonManifestSections = map[string]struct{}{
 	"values":             {}, // Native Helm component sub-field (inline chart values).
 	"values_files":       {}, // Native Helm component sub-field (chart values file paths).
 	"repositories":       {}, // Native Helm component sub-field (chart repositories).
+	"repository":         {}, // Native Helm component sub-field (modeled in helm_component_manifest); not a standalone section.
+	"namespace":          {}, // Native Helm component sub-field (modeled in helm_component_manifest); not a standalone section.
 	"plugins":            {}, // Helm/Helmfile component sub-field (Helm CLI plugins list).
 	"release":            {}, // Native Helm release policy.
 	"install":            {}, // Native Helm install policy.

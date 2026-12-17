@@ -103,7 +103,7 @@ func CancelBackground(ctx context.Context, reg *background.Registry, names []str
 			continue
 		}
 		if err := handle.Stop(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("%w: cancel background step %q: %w", errUtils.ErrContainerRuntimeOperation, name, err))
+			errs = append(errs, fmt.Errorf("%w: cancel background step %q: %w", errUtils.ErrBackgroundStopFailed, name, err))
 			// Keep the handle registered so the deferred StopAll at workflow exit retries teardown.
 			continue
 		}

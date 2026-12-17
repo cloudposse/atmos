@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/container"
 )
 
@@ -864,4 +865,40 @@ func TestEnsureTermEnvironment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEffectiveRuntimeSetting(t *testing.T) {
+	tests := []struct {
+		name        string
+		env         string
+		setting     string
+		wantRuntime string
+		wantFromEnv bool
+	}{
+		{name: "env overrides settings.runtime", env: "podman", setting: "docker", wantRuntime: "podman", wantFromEnv: true},
+		{name: "env used when settings.runtime is empty", env: "docker", setting: "", wantRuntime: "docker", wantFromEnv: true},
+		{name: "settings.runtime used when env is unset", env: "", setting: "podman", wantRuntime: "podman", wantFromEnv: false},
+		{name: "whitespace-only env is treated as unset", env: "   ", setting: "docker", wantRuntime: "docker", wantFromEnv: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("ATMOS_CONTAINER_RUNTIME", tt.env)
+
+			got, fromEnv := effectiveRuntimeSetting(tt.setting)
+			assert.Equal(t, tt.wantRuntime, got)
+			assert.Equal(t, tt.wantFromEnv, fromEnv)
+		})
+	}
+}
+
+// TestDetectRuntime_EnvOverridesSetting verifies ATMOS_CONTAINER_RUNTIME takes
+// precedence over the devcontainer settings.runtime: an invalid env value is
+// reported even though the configured runtime is valid.
+func TestDetectRuntime_EnvOverridesSetting(t *testing.T) {
+	t.Setenv("ATMOS_CONTAINER_RUNTIME", "containerd")
+
+	_, err := DetectRuntime("docker")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrInvalidDevcontainerConfig)
 }

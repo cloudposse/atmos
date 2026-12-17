@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -300,8 +301,9 @@ func GetFileNameFromURL(rawURL string) (string, error) {
 	// Extract the path from the URL
 	urlPath := parsedURL.Path
 
-	// Get the base name of the path
-	fileName := filepath.Base(urlPath)
+	// Get the base name of the path. URL paths always use forward slashes, so use path.Base:
+	// filepath.Base would turn a root path into a backslash on Windows.
+	fileName := path.Base(urlPath)
 	if fileName == "/" || fileName == "." {
 		return "", fmt.Errorf("%w: %s", errUtils.ErrInvalidURL, rawURL)
 	}

@@ -57,13 +57,15 @@ func newDryRunAuthManager(t *testing.T, whoami *types.WhoamiInfo) (*types.MockAu
 			calls.skippedIntegrations = auth.IntegrationsSkipped(ctx)
 			calls.gotName = name
 			return whoami, nil
-		}).AnyTimes()
+		},
+	).AnyTimes()
 	mgr.EXPECT().ExecuteIntegration(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, name string, _ ...types.IntegrationOption) error {
 			calls.executedIntegration = true
 			calls.gotName = name
 			return nil
-		}).AnyTimes()
+		},
+	).AnyTimes()
 	mgr.EXPECT().GetRealm().Return(realm.RealmInfo{}).AnyTimes()
 	return mgr, calls
 }
@@ -236,7 +238,7 @@ func TestUpdateKubeconfig_DryRunIntegrationErrors(t *testing.T) {
 		wantErr     error
 	}{
 		{name: "not configured", wantErr: errUtils.ErrIntegrationNotFound},
-		{name: "not an EKS integration", integration: &schema.Integration{Kind: "aws/ecr", Via: &schema.IntegrationVia{Identity: "foo"}}, wantErr: errUtils.ErrIntegrationFailed},
+		{name: "not an EKS integration", integration: &schema.Integration{Kind: "aws/ecr", Via: &schema.IntegrationVia{Identity: "foo"}}, wantErr: errUtils.ErrIntegrationWrongKind},
 		{name: "no identity", integration: &schema.Integration{Kind: "aws/eks", Spec: validCluster}, wantErr: errUtils.ErrIntegrationFailed},
 		{name: "no cluster", integration: &schema.Integration{Kind: "aws/eks", Via: &schema.IntegrationVia{Identity: "foo"}}, wantErr: errUtils.ErrIntegrationFailed},
 		{name: "no region", integration: &schema.Integration{

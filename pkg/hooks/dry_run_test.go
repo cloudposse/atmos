@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -251,7 +252,7 @@ func TestRunHookStepDryRun(t *testing.T) {
 			run.ctx.DryRun = tt.dryRun
 
 			executed := 0
-			_, err := runHookStep(run, func() (*runnerstep.StepResult, error) {
+			_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) {
 				executed++
 				return runnerstep.NewStepResult("ok"), nil
 			})
@@ -275,7 +276,7 @@ func TestRunHookStepDryRunSkipsWithoutAuthenticating(t *testing.T) {
 	run.ctx.DryRun = true
 
 	executed := 0
-	_, err := runHookStep(run, func() (*runnerstep.StepResult, error) {
+	_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) {
 		executed++
 		return runnerstep.NewStepResult("ok"), nil
 	})

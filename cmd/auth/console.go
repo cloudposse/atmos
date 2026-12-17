@@ -27,6 +27,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/telemetry"
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -139,6 +140,9 @@ func executeAuthConsoleCommand(cmd *cobra.Command, args []string) error {
 	// Try to use cached credentials first (passive check, no prompts).
 	// Only authenticate if cached credentials are not available or expired.
 	whoami, err := authManager.GetCachedCredentials(ctx, identityName)
+	if guard.IsCredentialPolicyFailure(err) {
+		return err
+	}
 	if err != nil {
 		log.Debug("No valid cached credentials found, authenticating", "identity", identityName, "error", err)
 		// No valid cached credentials - perform full authentication.
@@ -302,7 +306,7 @@ func getConsoleProvider(authManager types.AuthManager, identityName string) (typ
 		// session token, so credential_process helpers must return temporary credentials.
 		generator := awsAuth.NewConsoleURLGenerator(nil)
 		return generator, nil
-	case types.ProviderKindAzureOIDC, types.ProviderKindAzureCLI, types.ProviderKindAzureDeviceCode:
+	case types.ProviderKindAzureOIDC, types.ProviderKindAzureCLI, types.ProviderKindAzureDeviceCode, types.ProviderKindAzureInteractive:
 		// Return Azure console URL generator.
 		generator := azureAuth.NewConsoleURLGenerator()
 		return generator, nil

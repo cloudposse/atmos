@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -101,4 +102,31 @@ func captureManifestStdout(t *testing.T, fn func()) string {
 	output, err := io.ReadAll(reader)
 	require.NoError(t, err)
 	return string(output)
+}
+
+// TestWriteObjects_StdoutStreamsConcatenateAsMultiDocumentYAML verifies that
+// consecutive stdout writes (one per component in a bulk render) stay a valid
+// multi-document YAML stream.
+func TestWriteObjects_StdoutStreamsConcatenateAsMultiDocumentYAML(t *testing.T) {
+	objects, err := DecodeObjects([]byte(twoDocYAML))
+	require.NoError(t, err)
+
+	output := captureManifestStdout(t, func() {
+		require.NoError(t, WriteObjects(objects, RenderOptions{Noun: "Helm"}))
+		require.NoError(t, WriteObjects(objects, RenderOptions{Noun: "Helm"}))
+	})
+
+	require.True(t, strings.HasPrefix(output, "---\n"), "stdout stream must open with a document marker: %q", output)
+	require.Equal(t, 4, strings.Count(output, "---\n"), "every object must be separated by a document marker: %q", output)
+
+	decoded, err := DecodeObjects([]byte(output))
+	require.NoError(t, err)
+	require.Len(t, decoded, 4)
+	assert.Equal(t, objects[0].GetName(), decoded[0].GetName())
+	assert.Equal(t, objects[1].GetName(), decoded[3].GetName())
+
+	empty := captureManifestStdout(t, func() {
+		require.NoError(t, writeManifestStdout(nil, nil))
+	})
+	assert.Empty(t, empty)
 }

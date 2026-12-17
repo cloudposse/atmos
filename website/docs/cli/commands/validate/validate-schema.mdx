@@ -40,7 +40,9 @@ Out of the box — with no configuration at all — a built-in `config` entry va
 `atmos.yaml` itself, along with `atmos.d` fragments and project-local
 [profile](/cli/configuration/profiles) files, against the schema generated from the
 Atmos configuration code (the same document [`atmos config schema`](/cli/commands/config/config-schema)
-prints). Define your own `schemas.config` entry to override or disable it.
+prints). Define your own `schemas.config` entry to override its schema or the files it
+matches. The built-in entry cannot be disabled; to validate only other schemas, name one, for
+example `atmos validate schema <key>`.
 
 :::tip
 Run `atmos validate schema --help` to see all the available options

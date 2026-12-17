@@ -73,7 +73,7 @@ The prompt can be provided as:
   <dd>Override AI provider. API: `anthropic`, `openai`, `gemini`, `github`, `grok`, `openrouter`, `deepseek`, `zai`, `ollama`, `bedrock`, `azureopenai`. CLI: `claude-code`, `codex-cli`, `copilot-cli`, `opencode`, `gemini-cli`.</dd>
 
   <dt>`--session, -s`</dt>
-  <dd>Session ID for conversation context (enables multi-turn execution)</dd>
+  <dd>Session ID for conversation context (enables multi-turn execution). Requires `ai.sessions.enabled: true`; otherwise the flag is ignored with a warning and the command runs without a session. Environment variable: `ATMOS_AI_SESSION`.</dd>
 
   <dt>`--include`</dt>
   <dd>Add glob patterns to include in context (can be repeated)</dd>
@@ -307,7 +307,7 @@ ATMOS_AI_MCP=aws-billing atmos ai exec "Monthly cost report" --format json > cos
 
 ### Multi-Turn Automation
 
-Use `--session` to maintain conversation context across multiple `exec` calls. The session name is an arbitrary string that groups related calls together -- the AI remembers all previous messages in the same session.
+Use `--session` to maintain conversation context across multiple `exec` calls. The session name is an arbitrary string that groups related calls together -- the AI remembers all previous messages in the same session. Sessions must be enabled with `ai.sessions.enabled: true` in `atmos.yaml`; when they are not, `--session` is ignored with a warning and each call starts without prior context.
 
 <Terminal title="multi-turn examples">
 ```bash

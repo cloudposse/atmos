@@ -31,7 +31,7 @@ func TestApplyStepIdentityPassesStepContextToAuth(t *testing.T) {
 	defer cancel()
 	vars := runnerstep.NewVariables()
 
-	restore, err := applyStepIdentity(runCtx, newIdentityExecContext(nil, ""), vars, &schema.WorkflowStep{Name: "build", Identity: "dev"})
+	_, restore, err := applyStepIdentity(runCtx, newIdentityExecContext(nil, ""), vars, &schema.WorkflowStep{Name: "build", Identity: "dev"})
 	require.NoError(t, err)
 	defer restore()
 
@@ -51,7 +51,7 @@ func TestApplyStepIdentityWithoutStepContextHasNoDeadline(t *testing.T) {
 	step := &schema.WorkflowStep{Name: "build", Identity: "dev"}
 	run, _, _ := newHookStepRun(t, &imageProbe{}, step)
 
-	_, err := runHookStep(run, func() (*runnerstep.StepResult, error) { return runnerstep.NewStepResult("ok"), nil })
+	_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) { return runnerstep.NewStepResult("ok"), nil })
 	require.NoError(t, err)
 
 	require.Len(t, script.ctxs, 3)
@@ -77,7 +77,7 @@ func TestRunHookStepPassesStepContextToAuth(t *testing.T) {
 			defer cancel()
 			run.runCtx = runCtx
 
-			_, err := runHookStep(run, func() (*runnerstep.StepResult, error) { return runnerstep.NewStepResult("ok"), nil })
+			_, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) { return runnerstep.NewStepResult("ok"), nil })
 			require.NoError(t, err)
 
 			require.NotEmpty(t, script.ctxs)
@@ -148,7 +148,7 @@ func TestApplyStepIdentityOperationHookUsesGlobalAuth(t *testing.T) {
 	ctx.AtmosConfig = globalAuthAtmosConfig()
 	vars := runnerstep.NewVariables()
 
-	restore, err := applyStepIdentity(context.Background(), ctx, vars, &schema.WorkflowStep{Name: "notify", Identity: "dev"})
+	_, restore, err := applyStepIdentity(context.Background(), ctx, vars, &schema.WorkflowStep{Name: "notify", Identity: "dev"})
 	require.NoError(t, err)
 	defer restore()
 
@@ -185,7 +185,7 @@ func TestRunHookStepWithImagesAuthenticatesOnlyWhenConditionNeedsRegistry(t *tes
 			run, vars, _ := newHookStepRun(t, prober, step)
 
 			executed := 0
-			result, err := runHookStep(run, func() (*runnerstep.StepResult, error) {
+			result, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) {
 				executed++
 				return runnerstep.NewStepResult("ok"), nil
 			})
@@ -218,7 +218,7 @@ func TestRunHookStepSkippedWithImagesDoesNotResolveProbeEnv(t *testing.T) {
 	prober := &imageProbe{}
 	run, _, _ := newHookStepRun(t, prober, step)
 
-	result, err := runHookStep(run, func() (*runnerstep.StepResult, error) { return runnerstep.NewStepResult("ok"), nil })
+	result, err := runHookStep(run, func(context.Context) (*runnerstep.StepResult, error) { return runnerstep.NewStepResult("ok"), nil })
 	require.NoError(t, err)
 	assert.Nil(t, result)
 	assert.Empty(t, prober.images)

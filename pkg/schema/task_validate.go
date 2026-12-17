@@ -30,6 +30,11 @@ type execStepView struct {
 	hasRetry    bool
 	hasTimeout  bool
 	output      string
+	// hasInputs and hasArtifacts report `inputs:` and `artifacts:`. Their success record is saved,
+	// and their artifact locks released, after the command ends, which never happens once the
+	// process is replaced.
+	hasInputs    bool
+	hasArtifacts bool
 }
 
 // scriptStepView is the type-independent projection of a step used by script validation.
@@ -50,20 +55,22 @@ type scriptStepView struct {
 // ValidateExecTasks validates exec steps in a task list (custom command steps).
 // Any `type: exec` step must be the final step and must not set fields that
 // are meaningless once the process is replaced (tty, interactive, retry,
-// timeout, output).
+// timeout, output, inputs, artifacts).
 func ValidateExecTasks(tasks Tasks) error {
 	views := make([]execStepView, 0, len(tasks))
 	scriptViews := make([]scriptStepView, 0, len(tasks))
 	for i := range tasks {
 		task := &tasks[i]
 		views = append(views, execStepView{
-			name:        task.Name,
-			stepType:    task.Type,
-			tty:         task.Tty,
-			interactive: task.Interactive,
-			hasRetry:    task.Retry != nil,
-			hasTimeout:  strings.TrimSpace(task.Timeout) != "",
-			output:      task.Output,
+			name:         task.Name,
+			stepType:     task.Type,
+			tty:          task.Tty,
+			interactive:  task.Interactive,
+			hasRetry:     task.Retry != nil,
+			hasTimeout:   strings.TrimSpace(task.Timeout) != "",
+			output:       task.Output,
+			hasInputs:    task.Inputs != nil,
+			hasArtifacts: task.Artifacts != nil,
 		})
 		scriptViews = append(scriptViews, scriptStepView{
 			name:         task.Name,
@@ -89,13 +96,15 @@ func ValidateExecWorkflowSteps(steps []WorkflowStep) error {
 	for i := range steps {
 		step := &steps[i]
 		views = append(views, execStepView{
-			name:        step.Name,
-			stepType:    step.Type,
-			tty:         step.Tty,
-			interactive: step.Interactive,
-			hasRetry:    step.Retry != nil,
-			hasTimeout:  step.Timeout != "",
-			output:      step.Output,
+			name:         step.Name,
+			stepType:     step.Type,
+			tty:          step.Tty,
+			interactive:  step.Interactive,
+			hasRetry:     step.Retry != nil,
+			hasTimeout:   step.Timeout != "",
+			output:       step.Output,
+			hasInputs:    step.Inputs != nil,
+			hasArtifacts: step.Artifacts != nil,
 		})
 		scriptViews = append(scriptViews, scriptStepView{
 			name:         step.Name,
@@ -113,7 +122,7 @@ func ValidateExecWorkflowSteps(steps []WorkflowStep) error {
 	return validateScriptSteps(scriptViews)
 }
 
-// containerStepType is the step type that supports background services in v1.
+// containerStepType is the container step type, which runs background services.
 const containerStepType = "container"
 
 // ValidateWorkflowSteps validates top-level workflow steps and any control-step children.
@@ -132,14 +141,19 @@ func ValidateWorkflowSteps(steps []WorkflowStep) error {
 
 // validateBackgroundSteps enforces the background-step rules over the top-level
 // workflow step list:
-//   - `background: true` is supported only for `type: container` in v1, and a
-//     background step must be non-interactive.
+//   - `background: true` is supported for `type: container` and `type: shell`, and a
+//     background step must be non-interactive. A background shell step cannot set
+//     retry, expect, output: viewport, or a container, and `ready` is accepted only on
+//     a top-level background shell step. No background step can declare inputs or artifacts.
 //   - a background step's name must be unique while it is live: the registry keys
 //     handles by name, so a duplicate would overwrite (and leak) the earlier one.
 //     Reuse is allowed only after the earlier step is `cancel`led.
 //   - a `wait`/`cancel` step's `for:` targets must reference a background step
 //     declared earlier in the workflow (and not already cancelled).
 func validateBackgroundSteps(steps []WorkflowStep) error {
+	if err := validateReadyPlacement(steps, ""); err != nil {
+		return err
+	}
 	live := make(map[string]bool)
 	for i := range steps {
 		step := &steps[i]
@@ -167,12 +181,17 @@ func validateBackgroundSteps(steps []WorkflowStep) error {
 
 // validateBackgroundStep checks a single `background: true` step.
 func validateBackgroundStep(step *WorkflowStep, index int, stepType string) error {
-	if stepType != containerStepType {
-		return fmt.Errorf("%w: %s sets `background: true` but is type %q; v1 supports background only for `type: container` (shell/atmos background is planned)",
-			ErrWorkflowControlStepInvalid, workflowStepLabel(step, index), stepType)
+	if err := validateBackgroundStepType(step, index, stepType); err != nil {
+		return err
 	}
 	if step.Tty || step.Interactive {
 		return fmt.Errorf("%w: background %s cannot set tty or interactive", ErrWorkflowControlStepInvalid, workflowStepLabel(step, index))
+	}
+	if err := validateBackgroundFreshness(step, index); err != nil {
+		return err
+	}
+	if stepType == TaskTypeShell {
+		return validateBackgroundShellStep(step, index)
 	}
 	return nil
 }
@@ -229,6 +248,10 @@ func execStepInvalidField(view *execStepView) string {
 		return "timeout"
 	case view.output != "":
 		return "output"
+	case view.hasInputs:
+		return "inputs"
+	case view.hasArtifacts:
+		return "artifacts"
 	}
 	return ""
 }

@@ -14,6 +14,7 @@ import (
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -38,6 +39,9 @@ func (h *ShellHandler) Validate(step *schema.WorkflowStep) error {
 	if err := h.ValidateOutput(step); err != nil {
 		return err
 	}
+	if _, err := CompileCommandExpect(step); err != nil {
+		return err
+	}
 	return h.ValidateRequired(step, "command", step.Command)
 }
 
@@ -56,6 +60,12 @@ func (h *ShellHandler) Execute(ctx context.Context, step *schema.WorkflowStep, v
 	}
 
 	envVars, err := h.resolveEnv(step, vars)
+	if err != nil {
+		return nil, err
+	}
+
+	// Compile `expect` before anything runs, so an invalid pattern fails the step.
+	matcher, err := CompileCommandExpect(step)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +100,8 @@ func (h *ShellHandler) Execute(ctx context.Context, step *schema.WorkflowStep, v
 	writer := NewOutputModeWriter(mode, step.Name, step.Viewport, GetShowConfig(step, nil))
 	writer.writers = vars.OutputWriters
 	stdout, stderr, err := h.runInterpreter(ctx, writer, &shellRunSpec{stepName: step.Name, command: command, workDir: workDir, env: envVars, params: vars.ScriptArgs, stdin: vars.HookStdin.take()})
-	return shellExecutionResult(stdout, stderr, err, deadline, false)
+	result, runErr := shellExecutionResult(stdout, stderr, err, deadline, false)
+	return result, CheckCommandExpect(matcher, result, runErr)
 }
 
 // shellRunSpec holds the resolved inputs for a single shell execution.
@@ -111,6 +122,10 @@ type shellRunSpec struct {
 // the same cross-platform, masked, exit-code-preserving shell semantics the
 // workflow executor already used, instead of depending on the host `/bin/sh`.
 func (h *ShellHandler) runInterpreter(ctx context.Context, writer *OutputModeWriter, spec *shellRunSpec) (string, string, error) {
+	env := writer.ChildEnvironment(spec.env)
+	if len(env) == 0 {
+		env = nil
+	}
 	stdin := spec.stdin
 	if stdin == nil {
 		stdin = os.Stdin
@@ -121,15 +136,17 @@ func (h *ShellHandler) runInterpreter(ctx context.Context, writer *OutputModeWri
 		masked := iolib.NewMaskedStreams(stdin, stdout, stderr)
 		// External commands start through the process runner, so a step timeout or cancellation ends
 		// each command's whole process tree and not only the command the script started.
-		err := process.RunShellInterpreter(ctx, &process.ShellInterpreterSpec{
-			Command: spec.command,
-			Name:    spec.stepName,
-			Dir:     spec.workDir,
-			Env:     writer.ChildEnvironment(spec.env),
-			Params:  spec.params,
-			Stdin:   stdin,
-			Stdout:  masked.Stdout,
-			Stderr:  masked.Stderr,
+		err := guard.LaunchWithCredentials(ctx, env, func(checked []string) error {
+			return process.RunShellInterpreter(ctx, &process.ShellInterpreterSpec{
+				Command: spec.command,
+				Name:    spec.stepName,
+				Dir:     spec.workDir,
+				Env:     checked,
+				Params:  spec.params,
+				Stdin:   stdin,
+				Stdout:  masked.Stdout,
+				Stderr:  masked.Stderr,
+			})
 		})
 		return masked.Finish(err)
 	})
@@ -163,7 +180,11 @@ func (h *ShellHandler) executeShellSessionStep(ctx context.Context, step *schema
 		Env:         envVars,
 		TTY:         step.Tty,
 		Interactive: step.Interactive,
+		Launch:      guard.LaunchWithCredentials,
 	})
+	if guard.IsCredentialPolicyFailure(err) {
+		return nil, err
+	}
 	if err != nil {
 		return NewStepResult("").WithMetadata(exitCodeMetadata, getExitCode(err)), err
 	}
@@ -185,6 +206,12 @@ func (h *ShellHandler) ExecuteWithWorkflow(ctx context.Context, step *schema.Wor
 	}
 
 	envVars, err := h.resolveEnv(step, vars)
+	if err != nil {
+		return nil, err
+	}
+
+	// Compile `expect` before anything runs, so an invalid pattern fails the step.
+	matcher, err := CompileCommandExpect(step)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +245,8 @@ func (h *ShellHandler) ExecuteWithWorkflow(ctx context.Context, step *schema.Wor
 	writer := NewOutputModeWriter(mode, step.Name, viewport, show)
 	writer.writers = vars.OutputWriters
 	stdout, stderr, err := h.runInterpreter(ctx, writer, &shellRunSpec{stepName: step.Name, command: command, workDir: workDir, env: envVars, params: vars.ScriptArgs, stdin: vars.HookStdin.take()})
-	return shellExecutionResult(stdout, stderr, err, deadline, true)
+	result, runErr := shellExecutionResult(stdout, stderr, err, deadline, true)
+	return result, CheckCommandExpect(matcher, result, runErr)
 }
 
 func (h *ShellHandler) resolveEnv(step *schema.WorkflowStep, vars *Variables) ([]string, error) {

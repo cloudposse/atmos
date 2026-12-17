@@ -2,7 +2,7 @@ package list
 
 import (
 	"fmt"
-	"strings"
+	"os"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -39,6 +39,7 @@ type ComponentsOptions struct {
 	Format           string
 	Columns          []string
 	Sort             string
+	Query            string
 	Abstract         bool
 	ProcessTemplates bool
 	ProcessFunctions bool
@@ -107,12 +108,13 @@ func parseComponentsOptions(cmd *cobra.Command, v *viper.Viper) *ComponentsOptio
 	return &ComponentsOptions{
 		Flags:            flags.ParseGlobalFlags(cmd, v),
 		Stack:            v.GetString("stack"),
-		Type:             v.GetString("type"),
+		Type:             explicitComponentType(cmd, v),
 		Enabled:          enabledPtr,
 		Locked:           lockedPtr,
 		Format:           v.GetString("format"),
 		Columns:          v.GetStringSlice("columns"),
 		Sort:             v.GetString("sort"),
+		Query:            v.GetString("query"),
 		Abstract:         v.GetBool("abstract"),
 		ProcessTemplates: v.GetBool("process-templates"),
 		ProcessFunctions: v.GetBool("process-functions"),
@@ -158,6 +160,7 @@ func init() {
 		WithFormatFlag,
 		WithComponentsColumnsFlag,
 		WithSortFlag,
+		WithQueryFlag,
 		WithStackFlag,
 		WithTypeFlag,
 		WithEnabledFlag,
@@ -174,6 +177,11 @@ func init() {
 
 	// Register flags.
 	componentsParser.RegisterFlags(componentsCmd)
+
+	// Customize query flag usage for the components command: the query selects rows.
+	if queryFlag := componentsCmd.Flags().Lookup("query"); queryFlag != nil {
+		queryFlag.Usage = "Filter components using a YQ select expression (e.g., 'select(.locked == true)')"
+	}
 
 	// Register dynamic tab completion for --columns flag.
 	if err := componentsCmd.RegisterFlagCompletionFunc("columns", columnsCompletionForComponents); err != nil {
@@ -193,6 +201,14 @@ func init() {
 func listComponentsWithOptions(cmd *cobra.Command, args []string, opts *ComponentsOptions) error {
 	defer perf.Track(nil, "list.components.listComponentsWithOptions")()
 
+	// Reject a malformed --query before any work, so it fails the same way whether or not
+	// components are found.
+	if opts.Query != "" {
+		if err := filter.ValidateSelectQuery(opts.Query); err != nil {
+			return err
+		}
+	}
+
 	// Initialize configuration and extract components.
 	result, err := initAndExtractComponents(cmd, args, opts)
 	if err != nil {
@@ -207,6 +223,19 @@ func listComponentsWithOptions(cmd *cobra.Command, args []string, opts *Componen
 
 	// Build and execute render pipeline.
 	return renderComponents(result.atmosConfig, opts, result.components)
+}
+
+// explicitComponentType returns the --type value only when the user supplied it, through the
+// flag or the ATMOS_COMPONENT_TYPE environment variable, and "" for the implicit default.
+func explicitComponentType(cmd *cobra.Command, v *viper.Viper) string {
+	if cmd.Flags().Changed("type") {
+		return v.GetString("type")
+	}
+	// An empty value counts as unset: viper ignores it and falls back to the default.
+	if value, set := os.LookupEnv("ATMOS_COMPONENT_TYPE"); set && value != "" {
+		return v.GetString("type")
+	}
+	return ""
 }
 
 // componentsExtractResult bundles initAndExtractComponents' outputs so the function stays
@@ -380,6 +409,15 @@ func renderComponents(atmosConfig *schema.AtmosConfiguration, opts *ComponentsOp
 		return err
 	}
 
+	// Apply --query last so it selects among the rows the other filters kept.
+	if opts.Query != "" {
+		queryFilter, err := filter.NewYQSelectFilter(opts.Query, atmosConfig)
+		if err != nil {
+			return err
+		}
+		filters = append(filters, queryFilter)
+	}
+
 	// Get column configuration.
 	columns := getComponentColumns(atmosConfig, opts.Columns)
 
@@ -413,12 +451,21 @@ func buildComponentFilters(opts *ComponentsOptions) ([]filter.Filter, error) {
 	// "list components" shows unique component definitions, not per-stack instances.
 	// Use "atmos list instances --stack=xxx" for per-stack filtering.
 
-	// Type filter (authoritative when provided, targets component_type field).
-	if opts.Type != "" && opts.Type != "all" {
-		filters = append(filters, filter.NewColumnFilter("component_type", opts.Type))
-	} else if opts.Type == "" && !opts.Abstract {
-		// Only apply default abstract filter when Type is not set.
-		filters = append(filters, filter.NewColumnFilter("component_type", "real"))
+	// Type filter (targets the component_type field). --abstract is equivalent to
+	// --type all: --type defaults to "real", so without this check the default
+	// would always hide abstract components and --abstract would have no effect.
+	// An explicit --type abstract still narrows the output to abstract components.
+	// An empty Type means --type was not supplied (see explicitComponentType), so only
+	// the implicit default is widened; an explicit --type real stays real.
+	componentType := opts.Type
+	if componentType == "" {
+		componentType = componentTypeReal
+		if opts.Abstract {
+			componentType = componentTypeAll
+		}
+	}
+	if componentType != componentTypeAll {
+		filters = append(filters, filter.NewColumnFilter("component_type", componentType))
 	}
 
 	// Enabled filter (tri-state: nil = all, true = enabled only, false = disabled only).
@@ -527,54 +574,14 @@ func buildComponentSorters(sortSpec string) ([]*listSort.Sorter, error) {
 //	--columns component,stack,type
 //	--columns "Component={{ .component }},Stack={{ .stack }}"
 //	--columns component --columns stack
+//
+// Parsing is shared with other list commands through column.ParseSpecs.
 func parseColumnsFlag(columnsFlag []string) []column.Config {
-	defer perf.Track(nil, "list.components.parseColumnsFlag")()
-
-	var configs []column.Config
-
-	for _, spec := range columnsFlag {
-		cfg := parseColumnSpec(spec)
-		if cfg.Name != "" {
-			configs = append(configs, cfg)
-		}
-	}
-
-	return configs
+	return column.ParseSpecs(columnsFlag)
 }
 
 // parseColumnSpec parses a single column specification.
-// Format: "name" or "Name=template".
+// Format: "name" or "Name=template". See column.ParseSpec.
 func parseColumnSpec(spec string) column.Config {
-	defer perf.Track(nil, "list.components.parseColumnSpec")()
-
-	spec = strings.TrimSpace(spec)
-	if spec == "" {
-		return column.Config{}
-	}
-
-	// Check for Name=template format.
-	if idx := strings.Index(spec, "="); idx > 0 {
-		name := strings.TrimSpace(spec[:idx])
-		value := strings.TrimSpace(spec[idx+1:])
-
-		// If value doesn't contain template syntax, wrap it.
-		if !strings.Contains(value, "{{") {
-			value = "{{ ." + value + " }}"
-		}
-
-		return column.Config{
-			Name:  name,
-			Value: value,
-		}
-	}
-
-	// Simple field name: auto-generate template.
-	// Use title case for display name.
-	name := strings.Title(spec) //nolint:staticcheck // strings.Title is deprecated but works for simple ASCII column names
-	value := "{{ ." + spec + " }}"
-
-	return column.Config{
-		Name:  name,
-		Value: value,
-	}
+	return column.ParseSpec(spec)
 }

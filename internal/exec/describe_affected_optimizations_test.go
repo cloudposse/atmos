@@ -1716,6 +1716,66 @@ module "subnets" {
 	})
 }
 
+// TestAreTerraformComponentModulesChangedIndexed_ModuleOutsideBasePath verifies that a local module
+// that lives outside the Terraform components base path (for example `modules/label` referenced as
+// `../../modules/label`) still marks the component as affected when one of its files changes.
+func TestAreTerraformComponentModulesChangedIndexed_ModuleOutsideBasePath(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+
+	componentPath := filepath.Join(tempDir, "components", "terraform", "vpc")
+	modulePath := filepath.Join(tempDir, "modules", "label")
+	require.NoError(t, os.MkdirAll(componentPath, 0o755))
+	require.NoError(t, os.MkdirAll(modulePath, 0o755))
+
+	mainTf := `
+module "label" {
+  source = "../../../modules/label"
+}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(componentPath, "main.tf"), []byte(mainTf), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(modulePath, "main.tf"), []byte("# module"), 0o644))
+
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePath: tempDir,
+		Components: schema.Components{
+			Terraform: schema.Terraform{
+				BasePath: filepath.Join("components", "terraform"),
+			},
+		},
+	}
+
+	tests := []struct {
+		name         string
+		changedFiles []string
+		expected     bool
+	}{
+		{
+			name:         "module file outside base path changed",
+			changedFiles: []string{filepath.Join("modules", "label", "main.tf")},
+			expected:     true,
+		},
+		{
+			name:         "unrelated file outside base path changed",
+			changedFiles: []string{filepath.Join("modules", "other", "main.tf")},
+			expected:     false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			filesIndex := newChangedFilesIndex(atmosConfig, tc.changedFiles, tempDir)
+			patternCache := newComponentPathPatternCache()
+
+			changed, err := areTerraformComponentModulesChangedIndexed("vpc", atmosConfig, filesIndex, patternCache)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, changed)
+		})
+	}
+}
+
 func TestIsComponentDependentFolderOrFileChangedIndexed(t *testing.T) {
 	t.Parallel()
 

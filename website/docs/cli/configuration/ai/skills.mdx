@@ -77,7 +77,7 @@ Each skill in the `skills` map supports the following settings:
 
 ## Installing Skills
 
-Atmos AI skills are distributed via the [Agent Skills marketplace](https://agentskills.io). The official Atmos skills package contains 25 specialized skills covering all aspects of infrastructure orchestration.
+Atmos AI skills are distributed via the [Agent Skills marketplace](https://agentskills.io). The official Atmos skills package contains specialized skills covering all aspects of infrastructure orchestration.
 
 <Terminal title="shell">
 ```bash
@@ -155,11 +155,11 @@ configuration, Atmos falls back to the default skill and logs a debug message.
 
 ## Skill Prompt System
 
-Atmos AI uses SKILL.md files that follow the [Agent Skills open standard](https://agentskills.io). Skills are installed from the marketplace and stored in `~/.atmos/skills/`.
+Atmos AI uses SKILL.md files that follow the [Agent Skills open standard](https://agentskills.io). Skills installed with `atmos ai skill install` are stored in `~/.atmos/skills/` and copied into the skill directories of detected AI clients. Skills managed through [declarative sources](#declarative-sources) keep their project copies under `.atmos/skills/` instead (see [Ownership and removal](#ownership-and-removal)).
 
 ### Architecture
 
-The system separates Go code (`pkg/ai/skills/`) for infrastructure and tool execution from SKILL.md files (`~/.atmos/skills/`) for skill metadata and instructions. This means you can update skills without recompiling Atmos by running `atmos ai skill install --force`, and the community can contribute improvements via pull requests.
+The system separates Go code (`pkg/ai/skills/`) for infrastructure and tool execution from SKILL.md files for skill metadata and instructions. This means you can update skills without recompiling Atmos by running `atmos ai skill install --force`, and the community can contribute improvements via pull requests.
 
 Skills are loaded when the TUI initializes, and each skill's instructions are only sent to the model when that skill is active (progressive disclosure for token efficiency).
 
@@ -170,18 +170,16 @@ Each skill follows this format with YAML frontmatter and Markdown body:
 ```markdown
 ---
 name: skill-name
-display_name: "Skill Display Name"
 description: Brief description of the skill
-version: 1.0.0
-category: general|analysis|refactor|security|validation|optimization
-icon: wrench
-
-tools:
-  allowed:
-    - tool_name1
-    - tool_name2
-  restricted:
-    - tool_name3
+metadata:
+  display_name: "Skill Display Name"
+  version: "1.0.0"
+  category: general
+allowed-tools:
+  - tool_name1
+  - tool_name2
+restricted-tools:
+  - tool_name3
 ---
 
 # Skill: [Name]
@@ -209,6 +207,8 @@ How the skill should format and present information
 ## Tool Safety Patterns
 
 See [Tools Configuration](/cli/configuration/ai/tools) for the full list of available tools.
+
+In a SKILL.md frontmatter these lists are named `allowed-tools` and `restricted-tools`; in an `atmos.yaml` custom skill they are `allowed_tools` and `restricted_tools`.
 
 **Allowed Tools** control which tools a skill can access. An empty list means all tools are available:
 
@@ -300,7 +300,7 @@ For custom skills, keep them focused on a single domain. A skill that tries to h
 
 ## Marketplace Skills
 
-Atmos includes 25 marketplace skills covering all aspects of infrastructure orchestration:
+Atmos includes marketplace skills covering all aspects of infrastructure orchestration. Commonly used skills include the following; browse the [Agent Skills Directory](/ai/skills) for the full set:
 
 <dl>
   <dt>`atmos-terraform`</dt>
@@ -354,8 +354,8 @@ Atmos includes 25 marketplace skills covering all aspects of infrastructure orch
   <dt>`atmos-hooks`</dt>
   <dd>Lifecycle hooks for Terraform operations, store publishing, scanners, git, commands, and steps.</dd>
 
-  <dt>`atmos-gitops`</dt>
-  <dd>CI/CD: GitHub Actions, Spacelift, Atlantis, `atmos describe affected` for change detection.</dd>
+  <dt>`atmos-ci`</dt>
+  <dd>CI/CD: native CI with GitHub Actions, affected/all matrix workflows, OIDC profiles, Atlantis integration, and `atmos describe affected` for change detection.</dd>
 
   <dt>`atmos-helmfile`</dt>
   <dd>Helmfile sync/apply/destroy/diff, Kubernetes deployments, and EKS integration.</dd>

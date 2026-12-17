@@ -64,6 +64,8 @@ Atmos-specific configuration options that control how containers are managed.
 
     **Default:** Auto-detect (checks Docker first, then Podman)
 
+    The `ATMOS_CONTAINER_RUNTIME` environment variable, when set, overrides this setting.
+
     When omitted, Atmos will automatically detect which runtime is available on your system. This is useful for teams where some members use Docker and others use Podman.
 
     **Example:**
@@ -290,12 +292,12 @@ The `spec` section follows the [Development Container Specification](https://con
     Whether to override the image's ENTRYPOINT/CMD.
 
     **Type:** boolean
-    **Default:** `false`
+    **Default:** `true` (matches the devcontainer specification). Set it to `false` to run the image's own ENTRYPOINT/CMD.
 
     **Example:**
     ```yaml
     spec:
-      overrideCommand: true
+      overrideCommand: false
     ```
   </dd>
 
@@ -425,7 +427,7 @@ atmos devcontainer shell geodesic --instance prod
 atmos devcontainer shell geodesic --instance testing
 ```
 
-Each instance gets a unique container name: `atmos-<config>-<instance>`.
+Each instance gets a unique container name: `atmos-devcontainer.<name>.<instance>`.
 
 ## Common Patterns
 

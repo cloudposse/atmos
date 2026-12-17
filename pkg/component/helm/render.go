@@ -14,13 +14,19 @@ func resolveRenderOptions(flags map[string]any, componentSection map[string]any)
 	options := renderOptionsFromComponent(componentSection)
 	options.Noun = renderNoun
 
-	if value, ok := flags["output"].(string); ok && value != "" {
-		options.Output = value
+	outputFlag, _ := flags["output"].(string)
+	outputDirFlag, _ := flags["output_dir"].(string)
+	if outputFlag != "" {
+		options.Output = outputFlag
 		options.OutputDir = ""
 	}
-	if value, ok := flags["output_dir"].(string); ok && value != "" {
-		options.OutputDir = value
-		options.Output = ""
+	if outputDirFlag != "" {
+		options.OutputDir = outputDirFlag
+		// Keep an explicit --output so validation rejects the conflicting flags
+		// instead of silently preferring --output-dir.
+		if outputFlag == "" {
+			options.Output = ""
+		}
 	}
 	if value, ok := flags["split"].(bool); ok && value {
 		options.Split = true

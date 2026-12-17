@@ -13,6 +13,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/template/compatibility/netaddr"
 )
 
+//go:generate go run go.uber.org/mock/mockgen@v0.6.0 -source=$GOFILE -destination=mock_namespaces_test.go -package=$GOPACKAGE -mock_names=nativeNetFuncs=MockNativeNetFuncs,nativeEnvFuncs=MockNativeEnvFuncs
+
 // policyNetFuncs preserves pure IP helpers while guarding every DNS lookup method.
 // Native network functions describe the Gomplate namespace capabilities guarded below.
 type nativeNetFuncs interface {

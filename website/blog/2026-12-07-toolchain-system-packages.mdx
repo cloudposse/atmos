@@ -1,63 +1,30 @@
 ---
 slug: toolchain-system-packages
-title: "Use local package managers with the Atmos toolchain"
+title: "Manage system packages alongside Atmos tools"
 authors: [osterman]
 tags: [feature]
 ---
 
-When your laptop uses Homebrew and your CI runner uses apt, adding a dependency often means editing two setup scripts. Now both machines can read the same checked-in `.tool-versions` file for the tools and system packages your project needs. Run [`atmos toolchain packages install`](/cli/commands/toolchain/packages) on either machine and Atmos checks the local package manager’s records, reuses packages that satisfy your list, and installs what’s missing.
+When we built the [Atmos toolchain](/cli/commands/toolchain/usage), we made a deliberate choice to install tools in a directory Atmos manages. That way, each project can pin the versions it needs without changing what’s installed system-wide. Sometimes you’d rather use your [system’s package manager](/cli/commands/toolchain/packages). Now you can choose who manages each dependency and keep the whole list in one [`.tool-versions` file](/cli/commands/toolchain/usage#version-file).
 
 <!--truncate-->
 
-## The Problem
-
-A build that needs OpenSSL headers asks for Homebrew’s `openssl@3` on a Mac, `libssl-dev` on Debian, or `openssl-dev` on Alpine. Those are three package names for one project requirement.
-
-## The Fix
-
-Suppose your build needs jq 1.7.1 and the OpenSSL development headers. Check these two lines into `.tool-versions`.
+## Pin Terraform and let the system supply Git
 
 ```text
-mise:jq 1.7.1
-openssl-dev present
+hashicorp/terraform 1.15.8
+system:git present
 ```
 
-With `mise:jq`, you can pin jq by its mise name without knowing its Aqua identifier. Atmos resolves it to `jqlang/jq` and applies your verification policy during installation. By default, it checks the upstream checksum when one is available. [Mise registry support](/cli/commands/toolchain/registry/usage#mise-registry)
+Atmos installs Terraform 1.15.8 for the project. For Git, `present` means any installed version will do. Atmos [prefers the host package manager](/cli/commands/toolchain/packages#provider-selection), such as Homebrew on macOS or apt on Debian. If the manager already has Git installed, Atmos reuses it. If the manager can’t satisfy the request, Atmos can fall back to a managed binary when the package supports it.
 
-## How to Use It
-
-In `atmos.yaml`, keep the mise registry for jq and map `openssl-dev` to each manager’s package.
-
-```yaml
-toolchain:
-  aliases:
-    openssl-dev: project/openssl-headers
-  registries:
-    - name: mise-public
-      type: mise
-    - name: project
-      type: atmos
-      priority: 150
-      tools:
-        project/openssl-headers:
-          type: system
-          managers:
-            brew: openssl@3
-            apt: libssl-dev
-            apk: openssl-dev
-```
-
-The `present` requirement accepts the version recorded by the local package manager. If your Debian runner already has `libssl-dev`, Atmos reuses it. On a Mac missing the headers, Atmos selects `openssl@3`.
-
-Check what this machine has, then preview the command Atmos would run for any missing packages.
+Check which package manager Atmos selected and preview what it would run for missing packages.
 
 ```shell
 atmos toolchain packages status
 atmos toolchain packages install --dry-run
 ```
 
-When you want both jq and the headers, run [`atmos toolchain install`](/cli/commands/toolchain/install) to apply the whole list.
+Run [`atmos toolchain install`](/cli/commands/toolchain/install) to install the whole list. If your CI image already puts Git on `PATH`, use [`git system`](/cli/commands/toolchain/packages#use-a-tool-already-on-path) instead of `system:git present`. Atmos skips installation for that entry.
 
-## Get Involved
-
-Which packages do you currently install in a separate bootstrap script? Share your configuration in [Atmos discussions](https://github.com/cloudposse/atmos/discussions).
+We took inspiration from how [mise declares system packages](https://mise.jdx.dev/bootstrap/packages/). In Atmos, your system’s package manager supplies those packages. Separately, the [`mise:jq` registry shorthand](/cli/commands/toolchain/registry/usage#mise-registry) selects an Aqua recipe for Atmos to install.

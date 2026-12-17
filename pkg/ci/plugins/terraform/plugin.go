@@ -199,6 +199,9 @@ func (p *Plugin) getOutputVariables(result *plugin.OutputResult, command string)
 			vars["resources_to_change"] = strconv.Itoa(data.ResourceCounts.Change)
 			vars["resources_to_replace"] = strconv.Itoa(data.ResourceCounts.Replace)
 			vars["resources_to_destroy"] = strconv.Itoa(data.ResourceCounts.Destroy)
+			if command == "plan" {
+				addPlanOutputVariables(vars, data)
+			}
 		}
 		if data, ok := result.Data.(*plugin.TerraformTestOutputData); ok {
 			vars["tests_total"] = strconv.Itoa(data.Total)

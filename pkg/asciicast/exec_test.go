@@ -10,8 +10,79 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
+	envpkg "github.com/cloudposse/atmos/pkg/env"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 )
+
+func TestCastCredentialLaunch(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	t.Setenv("AWS_PROFILE", "inherited")
+	denied := errors.New("synthetic profile denied")
+	for _, profile := range []string{"denied", "allowed"} {
+		t.Run(profile, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "child-profile")
+			ctx := guard.WithCredentialLaunchCheck(t.Context(), func(_ context.Context, env []string) error {
+				require.Equal(t, profile, envpkg.SliceToMap(env)["AWS_PROFILE"])
+				if profile == "denied" {
+					return denied
+				}
+				return nil
+			})
+			env := append(execHelperEnv(t, "credential-profile"), "AWS_PROFILE="+profile, "ATMOS_CAST_CREDENTIAL_TEST_MARKER="+marker)
+			_, err := ExecRecord(ctx, &ExecOptions{
+				Command: []string{exe}, Env: env, Path: filepath.Join(t.TempDir(), "profile.cast"),
+			})
+			if profile == "denied" {
+				require.ErrorIs(t, err, denied)
+				require.NoFileExists(t, marker)
+				return
+			}
+			require.NoError(t, err)
+			content, err := os.ReadFile(marker)
+			require.NoError(t, err)
+			require.Equal(t, profile, string(content))
+		})
+	}
+}
+
+func TestCastPersistentCredentialLaunch(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	t.Setenv("AWS_PROFILE", "inherited")
+	denied := errors.New("synthetic profile denied")
+	for _, profile := range []string{"denied", "allowed"} {
+		t.Run(profile, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "child-profile")
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			ctx = guard.WithCredentialLaunchCheck(ctx, func(_ context.Context, env []string) error {
+				require.Equal(t, profile, envpkg.SliceToMap(env)["AWS_PROFILE"])
+				if profile == "denied" {
+					return denied
+				}
+				return nil
+			})
+			err := RunSession(ctx, &SessionOptions{Shell: exe, Env: map[string]string{
+				"AWS_PROFILE":                       profile,
+				asciicastExecHelperEnv:              "credential-session",
+				"ATMOS_CAST_CREDENTIAL_TEST_MARKER": marker,
+			}})
+			if profile == "denied" {
+				require.ErrorIs(t, err, denied)
+				require.NoFileExists(t, marker)
+				return
+			}
+			require.NoError(t, err)
+			content, err := os.ReadFile(marker)
+			require.NoError(t, err)
+			require.Equal(t, profile, string(content))
+		})
+	}
+}
 
 func execHelperEnv(t *testing.T, mode string) []string {
 	t.Helper()
