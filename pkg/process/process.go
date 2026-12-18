@@ -40,6 +40,8 @@ type TaskSpec struct {
 	// ForwardSignals preserves an owned shutdown signal during context cancellation.
 	// Callers must retain signal ownership until the child and their cleanup finish.
 	ForwardSignals bool
+	// DirectChild keeps the child in the caller's group and targets only its process handle.
+	DirectChild bool
 }
 
 // Streams contains the standard streams passed to a subprocess.
@@ -133,13 +135,7 @@ func (r DefaultRunner) run(ctx context.Context, spec *TaskSpec, wait func(*exec.
 		outputErrors = trackOutputErrors(cmd)
 	}
 
-	// Run the child in its own process group (unless it needs the terminal) so
-	// cancellation and Atmos being signalled terminate its whole process tree.
-	group := newChildGroup(cmd)
-	if spec.ForwardSignals {
-		group.forwardCancellationSignal(executionCtx)
-	}
-
+	group := prepareChildGroup(executionCtx, cmd, spec)
 	if err := cmd.Start(); err != nil {
 		result.Err = fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrProcessStartFailed, err)
 		result.ExitCode = -1
@@ -158,6 +154,21 @@ func (r DefaultRunner) run(ctx context.Context, spec *TaskSpec, wait func(*exec.
 	outcomeCtx, err := reconcileWaitOutcome(ctx, executionCtx, cmd, &result, err)
 	recordWaitOutcome(outcomeCtx, cmd, &result, err, !spec.SkipMetrics)
 	return result
+}
+
+// prepareChildGroup normally isolates the process tree unless a terminal or the
+// caller requires the direct child to remain in the parent's group.
+func prepareChildGroup(ctx context.Context, cmd *exec.Cmd, spec *TaskSpec) *childGroup {
+	var group *childGroup
+	if spec.DirectChild {
+		group = &childGroup{cmd: cmd}
+	} else {
+		group = newChildGroup(cmd)
+	}
+	if spec.ForwardSignals {
+		group.forwardCancellationSignal(ctx)
+	}
+	return group
 }
 
 // recordStreamErrors collects I/O failures after the child and its stream copies finish.

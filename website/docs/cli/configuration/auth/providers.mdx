@@ -218,8 +218,15 @@ The temporary file cleanup described below currently covers AWS credential and c
 Atmos never caches the token or derived AWS credentials in the keyring or the process-level
 credential cache. Each authentication through an `aws/assume-role` identity reads the current
 job token and exchanges it with AWS STS through the identity chain. AWS credentials are written to
-managed credential files for external tools. Use `auth env --login` to export environment variables
-for the current job. Running `auth env` without `--login` cannot reuse a previous job's AWS session.
+managed credential files for external tools.
+
+Each `auth env --login` export points to a separate private set of AWS files so overlapping jobs
+cannot overwrite each other's profiles. A standalone export leaves these files available after Atmos
+exits. **Your job must clean them up.** Use a job-specific temporary directory (`TMPDIR` on Unix,
+`TMP` or `TEMP` on Windows) and remove it after the last consumer exits. When you run the export
+inside `auth exec` or `auth shell` with private storage, the enclosing invocation removes the files.
+Running `auth env` without `--login` cannot reuse a previous job's AWS session.
+
 The [`atmos auth exec`](/cli/commands/auth/exec) and [`auth shell`](/cli/commands/auth/shell) commands use a private temporary directory for AWS
 credential and config files, separate from existing login profiles and overlapping invocations.
 They remove that directory when the child exits, including on errors.
@@ -234,8 +241,9 @@ If directory removal fails, Atmos reports a cleanup error and unexpired credenti
 Resolve the error and remove the affected invocation's private directory and any remaining files.
 
 On Linux and macOS, `auth exec` and `auth shell` wait for the child to exit before removing private files.
-After `SIGINT` or `SIGTERM`, Atmos sends `SIGKILL` if the child is still running after two seconds.
-Use `SIGTERM` when sending a signal only to Atmos while the child is in the terminal's foreground process group.
+A foreground child handles terminal Ctrl-C and may continue running. To stop the session, send
+`SIGTERM` to Atmos. For `SIGTERM` or a forwarded non-interactive `SIGINT`, Atmos gives the direct child
+two seconds to exit before sending `SIGKILL`. The child is responsible for stopping its descendants.
 Uncatchable termination (`SIGKILL`), a process crash, or loss of the runner can skip cleanup and leave
 unexpired credentials on disk. Later Atmos invocations do not discover the private files. Use a
 job-owned temporary directory (`TMPDIR` on Unix, `TMP` or `TEMP` on Windows) with independent

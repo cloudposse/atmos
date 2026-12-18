@@ -123,3 +123,26 @@ func TestAuthShellGitLabCredentialScope(t *testing.T) {
 		})
 	}
 }
+
+// TestAuthShellShutdownAtRelease verifies that a late shutdown wins only when the child did not handle it.
+func TestAuthShellShutdownAtRelease(t *testing.T) {
+	for _, handled := range []bool{false, true} {
+		t.Run(strconv.FormatBool(handled), func(t *testing.T) {
+			ctx, release := signals.WithShutdownContext(t.Context())
+			defer release()
+			dir := t.TempDir()
+			scope := &authExecContext{ctx: ctx, credentialDir: dir, releaseSignals: func() {
+				require.NoDirExists(t, dir)
+				require.True(t, signals.HandleShutdownSignal(syscall.SIGTERM))
+				release()
+			}}
+			var resultErr error = errUtils.ExitCodeError{Code: 7}
+			finishAuthShell(scope, &resultErr, true, handled)
+			if handled {
+				assert.Equal(t, 7, errUtils.GetExitCode(resultErr))
+			} else {
+				assert.Equal(t, 143, errUtils.GetExitCode(resultErr))
+			}
+		})
+	}
+}

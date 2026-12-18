@@ -18,6 +18,11 @@ import (
 // prepareAuthCredentialScope isolates files before authentication can write them.
 // It preserves the configured realm and process cache without changing global environment.
 func prepareAuthCredentialScope(execCtx *authExecContext, config *schema.AtmosConfiguration, prefix string) error {
+	return prepareAuthCredentialScopeAt(execCtx, config, os.TempDir(), prefix)
+}
+
+// prepareAuthCredentialScopeAt lets a nested export live under its owning invocation.
+func prepareAuthCredentialScopeAt(execCtx *authExecContext, config *schema.AtmosConfiguration, parent, prefix string) error {
 	defer perf.Track(nil, "auth.exec.prepareAuthCredentialScope")()
 
 	if !types.ManagerRequiresFreshAuthentication(execCtx.authManager, execCtx.identity) {
@@ -28,7 +33,7 @@ func prepareAuthCredentialScope(execCtx *authExecContext, config *schema.AtmosCo
 		return err
 	}
 
-	basePath, err := filepath.Abs(os.TempDir())
+	basePath, err := filepath.Abs(parent)
 	if err != nil {
 		return fmt.Errorf("%w: invocation credential directory: %w", errUtils.ErrPathResolution, err)
 	}

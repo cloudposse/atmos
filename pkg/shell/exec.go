@@ -95,9 +95,14 @@ func RunCommandContext(ctx context.Context, args []string, env []string) (bool, 
 	if err != nil {
 		return false, err
 	}
+	// Foreground Ctrl-C belongs to the interactive child, which may keep running.
+	// SIGTERM still cancels the scoped context and waits for the child to stop.
+	if terminalDeliversInterruptFn() {
+		defer signals.SuspendInterruptExit()()
+	}
 	result := process.NewDefaultRunner().Run(ctx, process.TaskSpec{
 		Command: path, Path: path, Args: args[1:], Env: env,
-		Streams: process.OSStreams(), SkipMetrics: true, ForwardSignals: true,
+		Streams: process.OSStreams(), SkipMetrics: true, ForwardSignals: true, DirectChild: true,
 	})
 	if result.Started && result.ExitCode >= 0 {
 		if result.ExitCode == 0 {

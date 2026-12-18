@@ -21,6 +21,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/shell"
 )
 
 const (
@@ -125,15 +126,8 @@ func runAuthenticatedShell(cmd *cobra.Command, v *viper.Viper, authManager auth.
 ) (resultErr error) {
 	scope := &authExecContext{ctx: cmd.Context(), authManager: authManager, identity: identityName}
 	setupComplete := false
-	defer func() {
-		if !setupComplete {
-			cleanupFailedAuthCredentialScope(scope, &resultErr)
-			return
-		}
-		if cleanupErr := cleanupAuthCredentialScope(scope); cleanupErr != nil {
-			resultErr = errors.Join(resultErr, cleanupErr)
-		}
-	}()
+	childHandledShutdown := false
+	defer func() { finishAuthShell(scope, &resultErr, setupComplete, childHandledShutdown) }()
 	if err := prepareAuthCredentialScope(scope, atmosConfig, "atmos-auth-shell-"); err != nil {
 		return errUtils.EnsureAuthenticationFailed(err)
 	}
@@ -141,14 +135,25 @@ func runAuthenticatedShell(cmd *cobra.Command, v *viper.Viper, authManager auth.
 	if err != nil {
 		return err
 	}
-	var options []exec.ShellCommandOption
+	var options []shell.SessionOption
 	if scope.credentialDir != "" {
 		envList = envpkg.UpdateEnvVar(envList, auth.AuthExecCredentialFilesBasePathEnv, scope.credentialDir)
-		options = append(options, exec.WithProcessContext(scope.ctx))
+		options = append(options, shell.WithSessionContext(scope.ctx))
+	} else {
+		options = append(options, shell.WithSessionGlobals(atmosConfig.Env))
 	}
 	setupComplete = true
-	return exec.ExecAuthShellCommand(atmosConfig, scope.identity, providerName, envList,
+	childHandledShutdown, resultErr = exec.ExecAuthShellCommand(atmosConfig, scope.identity, providerName, envList,
 		v.GetString(shellFlagName), getSeparatedArgs(cmd), options...)
+	return resultErr
+}
+
+func finishAuthShell(scope *authExecContext, resultErr *error, setupComplete, childHandledShutdown bool) {
+	if !setupComplete {
+		cleanupFailedAuthCredentialScope(scope, resultErr)
+		return
+	}
+	cleanupFinishedAuthExec(scope, resultErr, childHandledShutdown)
 }
 
 // resolveIdentityNameForShell resolves the identity name from flags, viper, or prompts for selection.

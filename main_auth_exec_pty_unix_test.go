@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
@@ -69,9 +72,39 @@ func testAuthExecPTYInterrupt(t *testing.T, controlling bool) {
 	received, err := os.ReadFile(filepath.Join(dir, "received"))
 	require.NoError(t, err)
 	assert.Equal(t, strconv.Itoa(int(syscall.SIGINT)), string(received))
+	if controlling {
+		// Ctrl-C is an interactive event. The child can stay open beyond the shutdown grace period.
+		select {
+		case <-process.done:
+			t.Fatal("terminal Ctrl-C terminated the session")
+		case <-time.After(2500 * time.Millisecond):
+		}
+	}
 	assertAuthExecSignalStillRunning(t, process)
 	assertAuthExecSignalFiles(t, ready)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0o600))
 	waitAuthExecSignalProcess(t, process, 7)
+	assertAuthExecSignalRemoved(t, ready)
+}
+
+// TestMainAuthShellPTYTerminalInterrupt exercises the shell entrypoint with a real foreground terminal.
+func TestMainAuthShellPTYTerminalInterrupt(t *testing.T) {
+	t.Setenv(authSignalCommandEnv, "shell")
+	testAuthExecPTYInterrupt(t, true)
+}
+
+// TestMainAuthExecDirectChild verifies non-terminal commands do not acquire a numeric group to signal.
+func TestMainAuthExecDirectChild(t *testing.T) {
+	dir, process, _ := startAuthExecSignalProcess(t, 0, false)
+	ready := readAuthExecSignalReady(t, dir, process)
+	parentGroup, err := unix.Getpgid(process.command.Process.Pid)
+	require.NoError(t, err)
+	childGroup, err := unix.Getpgid(ready.PID)
+	require.NoError(t, err)
+	assert.Equal(t, parentGroup, childGroup)
+	require.NoError(t, process.command.Process.Signal(syscall.SIGTERM))
+	awaitAuthExecSignalFile(t, filepath.Join(dir, "received"), process)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0o600))
+	waitAuthExecSignalProcess(t, process, 0)
 	assertAuthExecSignalRemoved(t, ready)
 }

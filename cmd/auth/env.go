@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -131,13 +132,36 @@ func executeAuthEnvCommand(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Optionally trigger authentication if credentials are missing or expired.
 	if v.GetBool(LoginFlagName) {
-		if loginErr := loginIfNeeded(cmd.Context(), authManager, identityName); loginErr != nil {
-			return loginErr
-		}
+		return exportAfterLogin(cmd.Context(), authManager, identityName, atmosConfig, v)
 	}
+	return exportIdentityEnvironment(authManager, identityName, atmosConfig, v)
+}
 
+// exportAfterLogin keeps successful exports readable by downstream tools. An enclosing
+// invocation owns nested exports. Otherwise the job owns the temporary directory.
+func exportAfterLogin(ctx context.Context, manager auth.AuthManager, identity string, config *schema.AtmosConfiguration, v *viper.Viper) (resultErr error) {
+	scope := &authExecContext{ctx: ctx, authManager: manager, identity: identity}
+	parent := os.Getenv(auth.AuthExecCredentialFilesBasePathEnv) //nolint:forbidigo // Internal runtime marker from the enclosing command.
+	if parent == "" {
+		parent = os.TempDir()
+	}
+	defer finishAuthLogin(scope, &resultErr)
+	if err := prepareAuthCredentialScopeAt(scope, config, parent, "atmos-auth-env-"); err != nil {
+		return errUtils.EnsureAuthenticationFailed(err)
+	}
+	if err := loginIfNeeded(scope.ctx, scope.authManager, identity); err != nil {
+		return err
+	}
+	if err := exportIdentityEnvironment(scope.authManager, identity, config, v); err != nil {
+		return err
+	}
+	// Transfer ownership only after the output was written successfully.
+	scope.credentialDir = ""
+	return nil
+}
+
+func exportIdentityEnvironment(authManager auth.AuthManager, identityName string, atmosConfig *schema.AtmosConfiguration, v *viper.Viper) error {
 	// Get environment variables using file-based credentials.
 	envVars, err := authManager.GetEnvironmentVariables(identityName)
 	if err != nil {

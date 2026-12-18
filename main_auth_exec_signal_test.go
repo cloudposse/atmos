@@ -296,6 +296,7 @@ func authExecSignalEnvironment(t *testing.T, dir string, exitCode int, ignore bo
 		require.NoError(t, os.Mkdir(filepath.Join(dir, name), 0o700))
 	}
 	return append(environ,
+		"ATMOS_TEST_SKIP_TOOL_PROVISION=true",
 		authSignalCommandEnv+"="+os.Getenv(authSignalCommandEnv),
 		authExecSignalHelperEnv+"=parent", authExecSignalDirEnv+"="+dir,
 		authExecSignalExitEnv+"="+strconv.Itoa(exitCode), authExecSignalIgnoreEnv+"="+strconv.FormatBool(ignore),
@@ -421,4 +422,16 @@ func killAuthExecSignalChild(dir string) {
 		_ = child.Kill()
 		_ = child.Release()
 	}
+}
+
+func TestAuthExecSignalEnvironmentSkipsProvisioning(t *testing.T) {
+	t.Setenv("ATMOS_TEST_SKIP_TOOL_PROVISION", "false")
+	environ := authExecSignalEnvironment(t, t.TempDir(), 0, false)
+	var flags []string
+	for _, entry := range environ {
+		if value, ok := strings.CutPrefix(entry, "ATMOS_TEST_SKIP_TOOL_PROVISION="); ok {
+			flags = append(flags, value)
+		}
+	}
+	require.Equal(t, []string{"true"}, flags)
 }
