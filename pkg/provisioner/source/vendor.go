@@ -155,9 +155,11 @@ func downloadSourceWithMetadata(ctx context.Context, atmosConfig *schema.AtmosCo
 // their own `retry:`. A `terraform plan` that provisions its component source
 // just in time shouldn't fail on a single dropped DNS query or reset
 // connection -- the same blip a hosted CI runner hits a few times a day --
-// so git operations get three attempts with short exponential backoff.
-// Only transient transport failures are retried (see the git getter's
-// retry predicate); authentication and "not found" errors still fail fast.
+// so remote downloads get three attempts with short exponential backoff
+// (Git always; HTTP, S3, Mercurial and OCI from the vendor.retry_all_sources
+// edition on). Only transient transport failures are retried (see the git
+// getter's retry predicate and the downloader's isTransientDownloadError);
+// authentication and "not found" errors still fail fast.
 const (
 	defaultSourceRetryAttempts     = 3
 	defaultSourceRetryInitialDelay = 1 * time.Second
