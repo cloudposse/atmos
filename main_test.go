@@ -108,3 +108,33 @@ func TestSignalExitNoticeCoversDirectExit(t *testing.T) {
 	require.NoError(t, err, "%s", output)
 	assert.Equal(t, 1, strings.Count(string(output), "Interrupted."), "%s", output)
 }
+
+// A signal after a pending credential handoff committed success must not print a
+// termination notice for an exit that still reports success.
+func TestSignalExitNoticeMatchesCommittedHandoff(t *testing.T) {
+	const helperEnv = "_ATMOS_TEST_SIGNAL_EXIT_HANDOFF"
+	if os.Getenv(helperEnv) == "1" {
+		var codes []int
+		errUtils.OsExit = func(code int) { codes = append(codes, code) }
+		installSignalExitNotice()
+		rolledBack := 0
+		signals.OnExitFailure(func() { rolledBack++ })
+		cleaned := 0
+		unregister := signals.RegisterExitCleanup(func() { cleaned++ })
+		defer unregister()
+		errUtils.OsExit(0)
+		signals.RequestExit(syscall.SIGTERM)
+		errUtils.OsExit(143)
+		assert.Equal(t, []int{0, 0}, codes, "the committed success wins")
+		assert.Zero(t, rolledBack, "the handed-off files are kept")
+		assert.Equal(t, 1, cleaned, "exit cleanups still run after the signal")
+		return
+	}
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	child := exec.CommandContext(t.Context(), executable, "-test.run=^TestSignalExitNoticeMatchesCommittedHandoff$")
+	child.Env = append(os.Environ(), helperEnv+"=1")
+	output, err := child.CombinedOutput()
+	require.NoError(t, err, "%s", output)
+	assert.NotContains(t, string(output), "Terminated.", "%s", output)
+}

@@ -18,6 +18,9 @@ var (
 	// The deliveredSignal value records that the active owners were already canceled. It is
 	// cleared when the last owner releases, so later operations get their own graceful shutdown.
 	deliveredSignal os.Signal
+	// Protected by shutdownMu so a pending handoff and a hard exit agree on the result.
+	exitRollbacks []func()
+	handoffCode   *int
 )
 
 type shutdownCause struct{ signal os.Signal }
@@ -91,6 +94,42 @@ func HandleShutdownSignal(sig os.Signal) bool {
 		cancel(shutdownCause{signal: sig})
 	}
 	return true
+}
+
+// OnExitFailure retains a rollback until the CLI commits its actual exit status.
+// Register it before releasing the shutdown owner that prepared the handoff.
+func OnExitFailure(rollback func()) {
+	defer perf.Track(nil, "signals.OnExitFailure")()
+
+	shutdownMu.Lock()
+	defer shutdownMu.Unlock()
+	exitRollbacks = append(exitRollbacks, sync.OnceFunc(rollback))
+}
+
+// CommitExitCode arbitrates competing normal and signal exits only for pending
+// handoffs. Both callers must finish the same rollback before either can exit.
+func CommitExitCode(code int) int {
+	defer perf.Track(nil, "signals.CommitExitCode")()
+
+	shutdownMu.Lock()
+	rollbacks := exitRollbacks
+	if len(rollbacks) != 0 {
+		if handoffCode == nil {
+			// A hard exit can be committed just before RequestExit records its code.
+			if committedSignal != nil && code == 0 {
+				code = ExitCodeForSignal(committedSignal)
+			}
+			handoffCode = &code
+		}
+		code = *handoffCode
+	}
+	shutdownMu.Unlock()
+	if code != 0 {
+		for _, rollback := range rollbacks {
+			rollback()
+		}
+	}
+	return code
 }
 
 // CancellationSignal returns the shutdown signal that canceled ctx, if any.

@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -164,18 +165,24 @@ func exportAfterLogin(ctx context.Context, manager auth.AuthManager, identity st
 
 // finishAuthEnvExport keeps failed exports under shutdown protection through cleanup.
 func finishAuthEnvExport(scope *authExecContext, resultErr *error, exported bool) {
-	if !exported || *resultErr != nil || signals.CancellationSignal(scope.ctx) != nil {
+	if !exported || *resultErr != nil || scope.credentialDir == "" || signals.CancellationSignal(scope.ctx) != nil {
 		finishAuthLogin(scope, resultErr)
 		return
 	}
 
-	// Keep the files pending until finishAuthLogin releases ownership and checks
-	// for a signal that raced with the handoff.
+	// Cover the gap between releasing the shutdown owner and the CLI exiting.
+	// A signal during release can also trigger synchronous cleanup below.
 	dir := scope.credentialDir
+	remove := sync.OnceValue(func() error { return removeAuthCredentialDir(dir) })
+	signals.OnExitFailure(func() {
+		if err := remove(); err != nil {
+			log.Warn("Failed to remove interrupted auth export", "error", err)
+		}
+	})
 	scope.credentialDir = ""
 	finishAuthLogin(scope, resultErr)
 	if *resultErr != nil {
-		*resultErr = errors.Join(*resultErr, removeAuthCredentialDir(dir))
+		*resultErr = errors.Join(*resultErr, remove())
 	}
 }
 

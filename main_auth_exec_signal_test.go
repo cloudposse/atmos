@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -121,18 +122,60 @@ func TestAuthExecSignalHelper(t *testing.T) {
 		binary, err := os.Executable()
 		require.NoError(t, err)
 		t.Setenv(authExecSignalHelperEnv, "child")
-		if os.Getenv(authSignalCommandEnv) == "shell" {
+		switch os.Getenv(authSignalCommandEnv) {
+		case "env":
+			prepareAuthEnvExitTest(t)
+		case "shell":
 			os.Args = []string{
 				"atmos", "auth", "shell", "--identity=runner", "--shell=" + binary,
 				"--", "-test.run=^TestAuthExecSignalHelper$",
 			}
-		} else {
+		default:
 			os.Args = []string{"atmos", "auth", "exec", "--identity=runner", "--", binary, "-test.run=^TestAuthExecSignalHelper$"}
 		}
 		main()
 		t.Fatal("main unexpectedly returned without exiting")
 	case "child":
 		runAuthExecSignalChild(t)
+	}
+}
+
+// Pause after RunE returns, while the CLI can still fail before reporting success.
+func prepareAuthEnvExitTest(t *testing.T) {
+	t.Helper()
+	os.Args = []string{"atmos", "auth", "env", "--identity=runner", "--login", "--format=json"}
+	cobra.OnFinalize(func() {
+		require.NoError(t, os.WriteFile("exported", nil, 0o600))
+		require.Eventually(t, func() bool {
+			_, err := os.Stat("release")
+			return err == nil
+		}, authExecSignalWait, 10*time.Millisecond)
+	})
+}
+
+func TestMainAuthEnvExitHandoff(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("parent-only SIGTERM requires Unix")
+	}
+	t.Setenv(authSignalCommandEnv, "env")
+	for _, outcome := range []string{"success", "interrupted"} {
+		t.Run(outcome, func(t *testing.T) {
+			dir, process, requests := startAuthExecSignalProcess(t, 0, false)
+			awaitAuthExecSignalFile(t, filepath.Join(dir, "exported"), process)
+			require.EqualValues(t, 1, requests.Load())
+			dirs, err := filepath.Glob(filepath.Join(dir, "tmp", "atmos-auth-env-*"))
+			require.NoError(t, err)
+			require.Len(t, dirs, 1)
+			if outcome == "interrupted" {
+				require.NoError(t, process.command.Process.Signal(syscall.SIGTERM))
+				waitAuthExecSignalProcess(t, process, 143)
+				assert.NoDirExists(t, dirs[0])
+				return
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0o600))
+			waitAuthExecSignalProcess(t, process, 0)
+			assert.DirExists(t, dirs[0])
+		})
 	}
 }
 

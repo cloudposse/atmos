@@ -15,6 +15,8 @@ func resetShutdownForTest(t *testing.T) {
 	t.Helper()
 	shutdownMu.Lock()
 	old, oldDelivered := committedSignal, deliveredSignal
+	oldRollbacks, oldCode := exitRollbacks, handoffCode
+	exitRollbacks, handoffCode = nil, nil
 	committedSignal, deliveredSignal = nil, nil
 	shutdownMu.Unlock()
 	t.Cleanup(func() {
@@ -22,7 +24,33 @@ func resetShutdownForTest(t *testing.T) {
 		defer shutdownMu.Unlock()
 		assert.Empty(t, shutdownOwners, "operations must release shutdown ownership")
 		committedSignal, deliveredSignal = old, oldDelivered
+		exitRollbacks, handoffCode = oldRollbacks, oldCode
 	})
+}
+
+func TestShutdownExitHandoff(t *testing.T) {
+	for _, outcome := range []string{"success first", "signal first", "command failure"} {
+		t.Run(outcome, func(t *testing.T) {
+			resetShutdownForTest(t)
+			removed := 0
+			OnExitFailure(func() { removed++ })
+			switch outcome {
+			case "success first":
+				require.Equal(t, 0, CommitExitCode(0))
+				require.False(t, HandleShutdownSignal(syscall.SIGTERM))
+				assert.Equal(t, 0, CommitExitCode(143))
+				assert.Zero(t, removed)
+			case "signal first":
+				require.False(t, HandleShutdownSignal(syscall.SIGTERM))
+				require.Equal(t, 143, CommitExitCode(0))
+				assert.Equal(t, 143, CommitExitCode(143))
+				assert.Equal(t, 1, removed)
+			case "command failure":
+				assert.Equal(t, 1, CommitExitCode(1))
+				assert.Equal(t, 1, removed)
+			}
+		})
+	}
 }
 
 func TestShutdownCancelsAllOwnersWithOriginalSignal(t *testing.T) {

@@ -68,11 +68,16 @@ func installSignalExitNotice() {
 	exit := errUtils.OsExit
 	var notice sync.Once
 	errUtils.OsExit = func(code int) {
-		code = signals.ResolveExitCode(code)
+		// Commit first so the notice matches the status Atmos actually exits with.
+		// A pending credential handoff can keep a successful exit after a late signal.
+		code = signals.CommitExitCode(signals.ResolveExitCode(code))
 		// Script sessions own SIGINT and may return 130 without the global handler.
 		if signals.ExitRequested() || code == signalExitCodeBase+int(syscall.SIGINT) || code == signalExitCodeBase+int(syscall.SIGTERM) {
 			notice.Do(func() {
 				signals.RunExitCleanups()
+				if code == 0 {
+					return
+				}
 				if code == signalExitCodeBase+int(syscall.SIGINT) {
 					ui.Warning("Interrupted.")
 				} else {
