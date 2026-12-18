@@ -294,7 +294,7 @@ func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Con
 		retained := filterMessages(conversation, provider, compacted.archived)
 
 		// Add any summaries to the limited history, at their places in the conversation.
-		messages := compacted.merge(retained, m.applyHistoryLimits(historyMessages(retained)))
+		messages := compacted.merge(conversation, provider, m.applyHistoryLimits(historyMessages(retained)))
 
 		// Add current user message.
 		messages = append(messages, aiTypes.Message{

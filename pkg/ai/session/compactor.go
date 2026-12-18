@@ -294,7 +294,7 @@ func DefaultCompactConfig() CompactConfig {
 		TriggerThreshold:   defaultTriggerThreshold, // Trigger at 75% capacity
 		CompactRatio:       defaultCompactRatio,     // Compact oldest 40%
 		PreserveRecent:     defaultMinMessages,      // Always keep last 10 messages
-		UseAISummary:       true,                    // Use AI (when implemented in Phase 2)
+		UseAISummary:       false,                   // Opt-in: it sends the messages to an AI provider
 		ShowSummaryMarkers: false,                   // Don't show markers by default
 	}
 }

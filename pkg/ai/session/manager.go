@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -204,8 +205,7 @@ func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID strin
 	// kept as they are.
 	summaries = usableSummaries(summaries, activeMessages)
 	uncovered := uncoveredMessages(storedMessages, activeMessages, summaries)
-	archived := m.archivedConversation(storedMessages, summaries, uncovered, compactConfig)
-	combinedMessages := slices.Concat(archived, activeMessages)
+	combinedMessages := combineConversation(storedMessages, summaryMessages(summaries, compactConfig), uncovered, activeMessages)
 
 	// Apply limit if specified.
 	if limit > 0 && len(combinedMessages) > limit {
@@ -373,26 +373,10 @@ func anyMessageIn(ids []int64, set map[int64]bool) bool {
 	return false
 }
 
-// archivedConversation returns the archived part of a conversation: the summaries and the archived
-// messages without a summary. It comes before every active message, because a compaction always
-// replaces the oldest active messages.
-//
-// It is ordered by the place of the first message that each part carries in stored, the stored
-// messages in conversation order. Summaries cannot be ordered by time, because a summary is
-// written after the recent messages that the compaction kept, nor by message ID, because
-// messages saved at the same time can get their IDs in another order.
-//
-// A summary is a user message: Anthropic models reject a conversation that starts with an
-// assistant message.
-func (m *Manager) archivedConversation(stored []*Message, summaries []*Summary, uncovered []*Message, config *CompactConfig) []*Message {
-	storedAt := make(map[int64]int, len(stored))
-	for i, msg := range stored {
-		storedAt[msg.ID] = i
-	}
-	combined := make([]*Message, 0, len(summaries)+len(uncovered))
-	position := make(map[*Message]int, len(summaries)+len(uncovered))
-
-	// Add summaries as labeled user messages.
+// summaryMessages returns the summaries as labeled user messages. A summary is a user message,
+// because Anthropic models reject a conversation that starts with an assistant message.
+func summaryMessages(summaries []*Summary, config *CompactConfig) []*Message {
+	messages := make([]*Message, 0, len(summaries))
 	for _, summary := range summaries {
 		content := summary.SummaryContent
 
@@ -404,26 +388,47 @@ func (m *Manager) archivedConversation(stored []*Message, summaries []*Summary, 
 			content = summaryHeader + content
 		}
 
-		message := &Message{
-			ID:        -1, // Negative ID to indicate it's a summary.
-			SessionID: summary.SessionID,
-			Role:      RoleUser,
-			Content:   content,
-			CreatedAt: summary.CompactedAt,
-			Archived:  false,
-			IsSummary: true,
+		messages = append(messages, &Message{
+			ID:         -1, // Negative ID to indicate it's a summary.
+			SessionID:  summary.SessionID,
+			Role:       RoleUser,
+			Content:    content,
+			CreatedAt:  summary.CompactedAt,
+			Archived:   false,
+			IsSummary:  true,
+			Summarizes: summary.OriginalMessageIDs,
+		})
+	}
+	return messages
+}
+
+// combineConversation combines summary messages, archived messages without a summary, and active
+// messages in conversation order: each one is placed by its position in stored, the stored
+// messages in conversation order, and a summary by the first message it replaces. Active
+// messages stored after stored was read come last.
+//
+// Summaries cannot be ordered by time, because a summary is written after the recent messages
+// that the compaction kept, nor by message ID, because messages saved at the same time can get
+// their IDs in another order. An active message can come before a summary when it was saved
+// after later messages were already compacted.
+func combineConversation(stored, summaries, uncovered, active []*Message) []*Message {
+	storedAt := make(map[int64]int, len(stored))
+	for i, msg := range stored {
+		storedAt[msg.ID] = i
+	}
+	position := func(msg *Message) int {
+		if msg.IsSummary {
+			return firstPosition(msg.Summarizes, storedAt)
 		}
-		position[message] = firstPosition(summary.OriginalMessageIDs, storedAt)
-		combined = append(combined, message)
+		if at, ok := storedAt[msg.ID]; ok {
+			return at
+		}
+		return len(stored)
 	}
 
-	// Add archived messages without a summary between them.
-	for _, msg := range uncovered {
-		position[msg] = storedAt[msg.ID]
-		combined = append(combined, msg)
-	}
-	sort.SliceStable(combined, func(i, j int) bool {
-		return position[combined[i]] < position[combined[j]]
+	combined := slices.Concat(summaries, uncovered, active)
+	slices.SortStableFunc(combined, func(a, b *Message) int {
+		return cmp.Compare(position(a), position(b))
 	})
 	return combined
 }
@@ -454,7 +459,7 @@ func (m *Manager) getCompactConfig() *CompactConfig {
 		TriggerThreshold:   getOrDefault(config.TriggerThreshold, defaultTriggerThreshold),
 		CompactRatio:       getOrDefault(config.CompactRatio, defaultCompactRatio),
 		PreserveRecent:     getOrDefaultInt(config.PreserveRecent, defaultMinMessages),
-		UseAISummary:       getOrDefaultBool(config.UseAISummary, true),
+		UseAISummary:       config.UseAISummary, // Off unless atmos.yaml enables it.
 		ShowSummaryMarkers: config.ShowSummaryMarkers,
 	}
 }
@@ -480,12 +485,6 @@ func getOrDefaultInt(value int, defaultValue int) int {
 	if value == 0 {
 		return defaultValue
 	}
-	return value
-}
-
-func getOrDefaultBool(value bool, defaultValue bool) bool {
-	// Note: false is the zero value, so we can't distinguish between false and unset.
-	// For now, we'll use the provided value directly.
 	return value
 }
 

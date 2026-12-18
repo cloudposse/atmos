@@ -109,13 +109,16 @@ exist, the documentation is corrected instead.
   - Compacted messages are matched by their storage ID, so a message that was never saved is still sent.
   - A summary and the archive of its messages are stored in one transaction. A compaction that overlaps one
     from another process is discarded (`pkg/ai/session/sqlite_compaction.go`).
-  - Summaries come before the messages that are still active. `atmos ai ask` and `atmos ai exec` with
-    `--session` sent them after the recent messages. They are sent as labeled user messages, because
+  - A summary takes the place of the messages it replaces. `atmos ai ask` and `atmos ai exec` with
+    `--session` sent summaries after the recent messages. They are sent as labeled user messages, because
     Anthropic models reject a conversation that starts with an assistant message
     (`pkg/ai/session/manager.go`).
   - Overlapping summaries stored by earlier versions no longer repeat part of the conversation. Archived
     messages that then have no summary are sent as they are.
-  - Summaries and archived messages keep the order of the stored conversation.
+  - Summaries, archived messages and active messages keep the order of the conversation, including messages
+    that could not be stored.
+  - `use_ai_summary` stays off unless it is set, as documented: the messages are not sent to a provider to
+    summarize them.
 - Provider of a resumed chat session (`cmd/ai/chat.go`, `pkg/ai/tui/keys.go`, `sessions.go`): a session resumed
   with `--session` or selected in the session picker continues with its own provider. Before, its history was
   sent to the provider that was active. When the session's provider is not available, the chat keeps the

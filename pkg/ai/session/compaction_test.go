@@ -302,10 +302,10 @@ func TestGetMessagesWithCompaction_SummariesComeFirst(t *testing.T) {
 	assert.Equal(t, []string{"message 6", "message 7"}, messageContents(got))
 }
 
-// TestArchivedConversation_LabelsSummaries verifies a summary is a user message, because
+// TestSummaryMessages_LabelsSummaries verifies a summary is a user message, because
 // Anthropic rejects a conversation that starts with an assistant message, and that its text
 // always says once that it is a summary, so it is not taken for a request of the user.
-func TestArchivedConversation_LabelsSummaries(t *testing.T) {
+func TestSummaryMessages_LabelsSummaries(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
@@ -317,10 +317,8 @@ func TestArchivedConversation_LabelsSummaries(t *testing.T) {
 		{summaryHeader + "[user]: hi", false, summaryHeader + "[user]: hi"},
 		{"Uses a VPC.", true, "[SUMMARY: Messages 1-4]\n\nUses a VPC.\n\n[END SUMMARY]"},
 	} {
-		got := (&Manager{}).archivedConversation(
-			nil,
+		got := summaryMessages(
 			[]*Summary{{MessageRange: "Messages 1-4", SummaryContent: tt.content}},
-			nil,
 			&CompactConfig{ShowSummaryMarkers: tt.markers},
 		)
 		require.Len(t, got, 1)
@@ -438,4 +436,52 @@ func TestGetMessagesWithCompaction_OrdersByConversation(t *testing.T) {
 	got, err := manager.GetMessagesWithCompaction(ctx, sess.ID, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"summary 1", "message 2", "summary 3", "message 4"}, messageContents(got))
+}
+
+// TestGetMessagesWithCompaction_LateActiveMessageKeepsItsPlace verifies a message that was saved
+// after later messages were already compacted comes before their summary: it is the older one.
+func TestGetMessagesWithCompaction_LateActiveMessageKeepsItsPlace(t *testing.T) {
+	t.Parallel()
+
+	manager, storage, messages := newCommitTestSession(t)
+	ctx := context.Background()
+	sessionID := messages[0].SessionID
+	require.NoError(t, storage.CommitCompaction(ctx, testSummary(sessionID, "summary", messages[:4])))
+	late := &Message{SessionID: sessionID, Role: RoleUser, Content: "late", CreatedAt: messages[0].CreatedAt.Add(-time.Second)}
+	require.NoError(t, storage.AddMessage(ctx, late))
+
+	got, err := manager.GetMessagesWithCompaction(ctx, sessionID, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"late", "summary", "message 5", "message 6"}, messageContents(got))
+}
+
+// TestCombineConversation_NewActiveMessagesComeLast verifies active messages that another process
+// stored after the stored messages were read come last, in their order.
+func TestCombineConversation_NewActiveMessagesComeLast(t *testing.T) {
+	t.Parallel()
+
+	stored := []*Message{{ID: 7, Content: "first"}, {ID: 3, Content: "second"}}
+	active := []*Message{stored[1], {ID: 9, Content: "new"}, {ID: 8, Content: "newer"}}
+	summary := &Message{ID: -1, IsSummary: true, Summarizes: []int64{7}, Content: "summary"}
+
+	got := combineConversation(stored, []*Message{summary}, nil, active)
+
+	assert.Equal(t, []string{"summary", "second", "new", "newer"}, messageContents(got))
+}
+
+// TestGetCompactConfig_AISummaryIsOptIn verifies auto-compact does not send the messages to an AI
+// provider to summarize them unless atmos.yaml enables it.
+func TestGetCompactConfig_AISummaryIsOptIn(t *testing.T) {
+	t.Parallel()
+
+	for _, enabled := range []bool{false, true} {
+		atmosConfig := &schema.AtmosConfiguration{}
+		atmosConfig.AI.Sessions.AutoCompact.Enabled = true
+		atmosConfig.AI.Sessions.AutoCompact.UseAISummary = enabled
+
+		config := (&Manager{atmosConfig: atmosConfig}).getCompactConfig()
+
+		assert.True(t, config.Enabled)
+		assert.Equal(t, enabled, config.UseAISummary)
+	}
 }

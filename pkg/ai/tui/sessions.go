@@ -116,15 +116,54 @@ func (m *ChatModel) convertSessionMessages(messages []*session.Message, sessionP
 	}
 }
 
+// switchRepeatedMsg is the result of a session switch that was repeated (see needsSessionClient).
+type switchRepeatedMsg struct {
+	result sessionSwitchedMsg
+}
+
 // handleTransition applies the result of a background command that changes the chat's session or
 // client. A result that arrives during a turn is applied when the turn ends: the turn's requests,
 // its compaction and its response belong to the session and the provider it started with.
 func (m *ChatModel) handleTransition(msg tea.Msg) tea.Cmd {
-	if m.isLoading {
+	if _, repeated := msg.(switchRepeatedMsg); repeated {
+		// The changes that are waiting arrived after the one that was repeated.
+		m.transitions = append([]tea.Msg{msg}, m.transitions...)
+	} else {
 		m.transitions = append(m.transitions, msg)
+	}
+	if m.isLoading {
 		return nil
 	}
+	return m.applyPendingTransitions()
+}
 
+// applyPendingTransitions applies the waiting session and provider changes in the order they
+// arrived. When a session switch has to be repeated, the changes after it wait for its result,
+// so the last change still wins.
+func (m *ChatModel) applyPendingTransitions() tea.Cmd {
+	var cmds []tea.Cmd
+	for len(m.transitions) > 0 {
+		next := m.transitions[0]
+		if repeated, ok := next.(switchRepeatedMsg); ok {
+			m.repeatingSwitch = false
+			next = repeated.result
+		}
+		if m.repeatingSwitch {
+			break
+		}
+		m.transitions = m.transitions[1:]
+		if cmd := m.applyTransition(next); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(cmds...)
+}
+
+// applyTransition applies one session or provider change.
+func (m *ChatModel) applyTransition(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case sessionSwitchedMsg:
 		return m.handleSessionSwitched(&msg)
@@ -138,22 +177,14 @@ func (m *ChatModel) handleTransition(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-// applyPendingTransitions applies the session and provider changes that arrived during the turn
-// that just ended, in the order they arrived.
-func (m *ChatModel) applyPendingTransitions() tea.Cmd {
-	pending := m.transitions
-	m.transitions = nil
-
-	var cmds []tea.Cmd
-	for _, msg := range pending {
-		if cmd := m.handleTransition(msg); cmd != nil {
-			cmds = append(cmds, cmd)
-		}
+// repeatSwitch switches to sess again, with a client for its provider.
+func (m *ChatModel) repeatSwitch(sess *session.Session) tea.Cmd {
+	m.repeatingSwitch = true
+	switchSession := m.switchSession(sess)
+	return func() tea.Msg {
+		result, _ := switchSession().(sessionSwitchedMsg)
+		return switchRepeatedMsg{result: result}
 	}
-	if len(cmds) == 0 {
-		return nil
-	}
-	return tea.Batch(cmds...)
 }
 
 // needsSessionClient reports whether a change to sess has to be repeated to get a client for its
@@ -171,7 +202,7 @@ func (m *ChatModel) handleSessionSwitched(msg *sessionSwitchedMsg) tea.Cmd {
 		return nil
 	}
 	if m.needsSessionClient(msg.session, msg.client, msg.current) {
-		return m.switchSession(msg.session)
+		return m.repeatSwitch(msg.session)
 	}
 
 	if msg.client != nil {

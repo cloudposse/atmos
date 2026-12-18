@@ -20,13 +20,14 @@ type Session struct {
 
 // Message represents a single message in a session.
 type Message struct {
-	ID        int64     `json:"id"`
-	SessionID string    `json:"session_id"`
-	Role      string    `json:"role"` // user, assistant, system
-	Content   string    `json:"content"`
-	CreatedAt time.Time `json:"created_at"`
-	Archived  bool      `json:"archived"`   // True if message has been compacted into a summary
-	IsSummary bool      `json:"is_summary"` // True if this is a summary message (for display purposes)
+	ID         int64     `json:"id"`
+	SessionID  string    `json:"session_id"`
+	Role       string    `json:"role"` // user, assistant, system
+	Content    string    `json:"content"`
+	CreatedAt  time.Time `json:"created_at"`
+	Archived   bool      `json:"archived"`   // True if message has been compacted into a summary
+	IsSummary  bool      `json:"is_summary"` // True if this is a summary message (for display purposes)
+	Summarizes []int64   `json:"-"`          // The IDs of the messages that a summary message replaces
 }
 
 // ContextItem represents a piece of context associated with a session.
@@ -71,7 +72,7 @@ type CompactConfig struct {
 	TriggerThreshold   float64 `json:"trigger_threshold" yaml:"trigger_threshold"`       // 0.0-1.0, default 0.75
 	CompactRatio       float64 `json:"compact_ratio" yaml:"compact_ratio"`               // 0.0-1.0, default 0.4
 	PreserveRecent     int     `json:"preserve_recent" yaml:"preserve_recent"`           // Default 10
-	UseAISummary       bool    `json:"use_ai_summary" yaml:"use_ai_summary"`             // Default true
+	UseAISummary       bool    `json:"use_ai_summary" yaml:"use_ai_summary"`             // Default false
 	ShowSummaryMarkers bool    `json:"show_summary_markers" yaml:"show_summary_markers"` // Default false
 }
 

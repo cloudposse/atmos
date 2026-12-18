@@ -205,7 +205,7 @@ func (m *ChatModel) handleSessionCreated(msg sessionCreatedMsg) tea.Cmd {
 		// The session exists: close the form, and switch to it with its provider's client.
 		m.createForm = newCreateSessionForm()
 		m.currentView = viewModeChat
-		return m.switchSession(msg.session)
+		return m.repeatSwitch(msg.session)
 	}
 
 	// Switch to the newly created session, and to its provider's client.

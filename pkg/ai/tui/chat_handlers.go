@@ -98,7 +98,7 @@ func (m *ChatModel) handleMessage(msg tea.Msg, cmds *[]tea.Cmd) (bool, tea.Cmd) 
 		m.handleSessionListLoaded(msg)
 		return true, nil
 
-	case sessionSwitchedMsg, sessionCreatedMsg, sessionDeletedMsg, providerSwitchedMsg:
+	case sessionSwitchedMsg, sessionCreatedMsg, sessionDeletedMsg, providerSwitchedMsg, switchRepeatedMsg:
 		return true, m.handleTransition(msg)
 
 	case sessionRenamedMsg:

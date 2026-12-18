@@ -126,7 +126,8 @@ type ChatModel struct {
 	renderedMessages     []string              // Cache of rendered messages to avoid re-rendering
 	cancelFunc           context.CancelFunc    // Function to cancel ongoing AI request
 	isCancelling         bool                  // Whether we're in the process of cancelling
-	transitions          []tea.Msg             // Session and provider changes that arrived during a turn, applied when it ends
+	transitions          []tea.Msg             // Session and provider changes waiting for a turn or a repeated switch to end
+	repeatingSwitch      bool                  // Whether a session switch is being repeated; later changes wait for it
 	cumulativeUsage      aiTypes.Usage         // Cumulative token usage for the session
 	lastUsage            *aiTypes.Usage        // Usage from the last AI response
 	maxHistoryMessages   int                   // Maximum conversation messages to keep in history (0 = unlimited)

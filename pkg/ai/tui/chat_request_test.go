@@ -321,9 +321,10 @@ func TestChatModel_AutoCompactMatchesArchivedMessagesByIdentity(t *testing.T) {
 	for _, msg := range (*calls)[0].messages {
 		contents = append(contents, msg.Content)
 	}
-	require.Len(t, contents, 7, "summary + unsaved + 4 recent + new message")
-	assert.Contains(t, contents[0], "SUMMARY OF EARLIER CONVERSATION")
-	assert.Equal(t, []string{"unsaved question", "message 5", "message 6", "message 7", "message 8", "hello"}, contents[1:])
+	require.Len(t, contents, 7, "unsaved + summary + 4 recent + new message")
+	assert.Equal(t, "unsaved question", contents[0], "the summary takes the place of the messages it replaces")
+	assert.Contains(t, contents[1], "SUMMARY OF EARLIER CONVERSATION")
+	assert.Equal(t, []string{"message 5", "message 6", "message 7", "message 8", "hello"}, contents[2:])
 }
 
 // requestContents returns the message texts of the only provider request.
@@ -352,10 +353,10 @@ func TestChatModel_AutoCompactKeepsUnsavedMessageWithArchivedText(t *testing.T) 
 	_ = model.getAIResponseWithContext("hello", context.Background())()
 
 	contents := requestContents(t, calls)
-	require.NotEmpty(t, contents)
-	assert.Contains(t, contents[0], "SUMMARY OF EARLIER CONVERSATION")
-	assert.Equal(t, []string{"message 1", "unsaved question", "message 5", "message 6", "message 7", "message 8", "hello"}, contents[1:],
-		"the unsaved message keeps its place; only the stored one is replaced")
+	require.Len(t, contents, 8)
+	assert.Equal(t, []string{"message 1", "unsaved question"}, contents[:2], "the unsaved messages keep their place")
+	assert.Contains(t, contents[2], "SUMMARY OF EARLIER CONVERSATION")
+	assert.Equal(t, []string{"message 5", "message 6", "message 7", "message 8", "hello"}, contents[3:], "only the stored ones are replaced")
 }
 
 // TestChatModel_AddMessageRecordsStorageID verifies a message added in the chat gets the ID
@@ -727,4 +728,45 @@ func TestApplyPendingTransitions_ReturnsCommands(t *testing.T) {
 
 	assert.NotNil(t, model.applyPendingTransitions())
 	assert.Empty(t, model.transitions)
+}
+
+// TestRepeatedSwitch_LaterChangesWait verifies changes that arrive after a session switch that has
+// to be repeated wait for its result, so the last selected session stays selected, also when
+// a turn starts while the switch is repeated.
+func TestRepeatedSwitch_LaterChangesWait(t *testing.T) {
+	for _, duringTurn := range []bool{false, true} {
+		t.Run(fmt.Sprintf("result during a turn %t", duringTurn), func(t *testing.T) {
+			model, _ := newCreateSessionTestModel(t)
+			ctx := context.Background()
+			results := make([]tea.Msg, 0, 3)
+			for _, s := range []struct{ name, provider string }{
+				{"B", testSwitchProvider}, {"A", "anthropic"}, {"C", testSwitchProvider},
+			} {
+				sess, err := model.manager.CreateSession(ctx, session.CreateSessionParams{Name: s.name, Model: "m", Provider: s.provider})
+				require.NoError(t, err)
+				results = append(results, model.switchSession(sess)())
+			}
+			model.isLoading = true
+			for _, result := range results {
+				require.Nil(t, model.handleTransition(result))
+			}
+			model.isLoading = false
+
+			repeat := model.applyPendingTransitions()
+			require.NotNil(t, repeat)
+			assert.Equal(t, "B", model.sess.Name, "C waits for A")
+
+			model.isLoading = duringTurn
+			_, _ = model.Update(repeat())
+			if duringTurn {
+				assert.Equal(t, "B", model.sess.Name, "the turn keeps its session")
+				_, _ = model.Update(aiResponseMsg{content: "done"})
+			}
+
+			assert.Equal(t, "C", model.sess.Name)
+			assert.Equal(t, testSwitchProvider, model.getCurrentProvider())
+			assert.Empty(t, model.transitions)
+			assert.False(t, model.repeatingSwitch)
+		})
+	}
 }
