@@ -91,6 +91,7 @@ const (
 // ChatModel represents the state of the chat TUI.
 type ChatModel struct {
 	client               ai.Client
+	clientFactory        func(*schema.AtmosConfiguration) (ai.Client, error) // Creates clients on a provider switch; ai.NewClient when nil.
 	atmosConfig          *schema.AtmosConfiguration // Configuration for recreating clients when switching providers
 	manager              *session.Manager
 	sess                 *session.Session
@@ -425,47 +426,61 @@ func (m *ChatModel) loadSessionMessages() error {
 // PERFORMANCE: Creating AI clients can take 1-3 seconds, so we do it async.
 func (m *ChatModel) switchProviderAsync(provider string) tea.Cmd {
 	return func() tea.Msg {
-		if m.atmosConfig == nil {
-			return providerSwitchedMsg{
-				provider: provider,
-				err:      errUtils.ErrAIConfigNil,
-			}
-		}
-
-		// Get provider-specific configuration to validate it exists.
-		providerConfig, err := ai.GetProviderConfig(m.atmosConfig, provider)
-		if err != nil {
-			return providerSwitchedMsg{
-				provider: provider,
-				err:      fmt.Errorf("cannot switch to provider %s: %w", provider, err),
-			}
-		}
-
-		// Store old provider for rollback on failure.
-		oldDefaultProvider := m.atmosConfig.AI.DefaultProvider
-
-		// Update atmosConfig to use the new provider.
-		m.atmosConfig.AI.DefaultProvider = provider
-
-		// Create new client with the updated provider.
-		// PERFORMANCE: This can take 1-3 seconds, which is why we run it async.
-		newClient, err := ai.NewClient(m.atmosConfig)
-		if err != nil {
-			// Restore old settings on failure.
-			m.atmosConfig.AI.DefaultProvider = oldDefaultProvider
-			return providerSwitchedMsg{
-				provider: provider,
-				err:      fmt.Errorf("failed to create new client for provider %s: %w", provider, err),
-			}
-		}
-
+		providerConfig, newClient, err := m.newProviderClient(provider)
 		return providerSwitchedMsg{
 			provider:       provider,
 			providerConfig: providerConfig,
 			newClient:      newClient,
-			err:            nil,
+			err:            err,
 		}
 	}
+}
+
+// newProviderClient creates a client for provider and makes it the configured default
+// provider. On failure the previous default provider is kept. The provider's settings are
+// returned too; they are nil when atmos.yaml lists the provider without settings.
+// PERFORMANCE: creating a client can take 1-3 seconds, so callers run this asynchronously.
+func (m *ChatModel) newProviderClient(provider string) (*schema.AIProviderConfig, ai.Client, error) {
+	if m.atmosConfig == nil {
+		return nil, nil, errUtils.ErrAIConfigNil
+	}
+
+	// Get provider-specific configuration to validate it exists.
+	providerConfig, err := ai.GetProviderConfig(m.atmosConfig, provider)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cannot switch to provider %s: %w", provider, err)
+	}
+
+	// Store old provider for rollback on failure.
+	oldDefaultProvider := m.atmosConfig.AI.DefaultProvider
+
+	// Update atmosConfig to use the new provider.
+	m.atmosConfig.AI.DefaultProvider = provider
+
+	// Create new client with the updated provider.
+	factory := m.clientFactory
+	if factory == nil {
+		factory = ai.NewClient
+	}
+	newClient, err := factory(m.atmosConfig)
+	if err != nil {
+		// Restore old settings on failure.
+		m.atmosConfig.AI.DefaultProvider = oldDefaultProvider
+		return nil, nil, fmt.Errorf("failed to create new client for provider %s: %w", provider, err)
+	}
+	return providerConfig, newClient, nil
+}
+
+// providerModel returns the model a provider switch uses: the model set in the provider's
+// settings, or the new client's own default when the settings are omitted or set no model.
+func providerModel(providerConfig *schema.AIProviderConfig, client ai.Client) string {
+	if providerConfig != nil && providerConfig.Model != "" {
+		return providerConfig.Model
+	}
+	if client != nil {
+		return client.GetModel()
+	}
+	return ""
 }
 
 func (m *ChatModel) addMessage(role, content string) {

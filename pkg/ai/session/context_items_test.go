@@ -98,7 +98,9 @@ func TestImportSession_HonorsContextOption(t *testing.T) {
 	items, err := target.GetContext(ctx, imported.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "source instructions", contextValues(items)[ContextTypeATMOSMD+"/"+ContextKeyProjectInstructions])
-	assert.Equal(t, "source instructions", target.extractContext(ctx, imported.ID).ProjectInstructions,
+	reExported, err := target.extractContext(ctx, imported.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "source instructions", reExported.ProjectInstructions,
 		"re-exporting keeps the imported instructions when the project has none")
 
 	// Negative path: --context=false imports the conversation only.
@@ -133,9 +135,11 @@ func TestImportContext_AllFields(t *testing.T) {
 		ContextTypeFileAccessed + "/b.yaml":                      "b.yaml",
 	}, contextValues(items))
 
-	exported := manager.extractContext(ctx, sess.ID)
+	exported, err := manager.extractContext(ctx, sess.ID)
+	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"a.yaml", "b.yaml"}, exported.FilesAccessed)
 	assert.Equal(t, "rules", exported.ProjectInstructions)
+	assert.Equal(t, "work", exported.WorkingDirectory, "the imported working directory is kept")
 }
 
 // sqliteDB returns the database of the manager's SQLite storage, so a test can make one table
@@ -178,23 +182,47 @@ func TestImportSession_ContextWriteFailureRollsBack(t *testing.T) {
 	assert.Equal(t, 2, imported.MessageCount)
 }
 
-// TestExtractContext_ContextReadFailureKeepsInstructions verifies a failure to read the stored
-// session context still exports the project instructions and working directory.
-func TestExtractContext_ContextReadFailureKeepsInstructions(t *testing.T) {
+// TestExportSession_ContextReadFailureFails verifies a failure to read the stored session
+// context fails an export with --context instead of silently writing a checkpoint without it.
+// An export without --context does not read it and still succeeds.
+func TestExportSession_ContextReadFailureFails(t *testing.T) {
 	t.Parallel()
 
-	projectDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "ATMOS.md"), []byte("project rules"), 0o600))
-	manager := newContextTestManager(t, projectDir, nil)
-	sess := createSessionWithMessages(t, manager, "broken-context")
+	manager := newContextTestManager(t, t.TempDir(), nil)
+	createSessionWithMessages(t, manager, "broken-context")
 	ctx := context.Background()
 	_, err := sqliteDB(t, manager).ExecContext(ctx, `DROP TABLE session_context`)
 	require.NoError(t, err)
 
-	extracted := manager.extractContext(ctx, sess.ID)
-	assert.Equal(t, "project rules", extracted.ProjectInstructions)
-	assert.NotEmpty(t, extracted.WorkingDirectory)
-	assert.Empty(t, extracted.FilesAccessed)
+	err = manager.ExportSessionByName(ctx, "broken-context", filepath.Join(t.TempDir(), "with.json"), ExportOptions{IncludeContext: true})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read session context")
+
+	require.NoError(t, manager.ExportSessionByName(ctx, "broken-context", filepath.Join(t.TempDir(), "without.json"),
+		ExportOptions{IncludeContext: false}))
+}
+
+// TestExtractContext_KeepsImportedWorkingDirectory verifies re-exporting an imported session
+// keeps the working directory from its checkpoint, while a session without one uses the
+// current directory.
+func TestExtractContext_KeepsImportedWorkingDirectory(t *testing.T) {
+	t.Parallel()
+
+	manager := newContextTestManager(t, t.TempDir(), nil)
+	ctx := context.Background()
+	imported := createSessionWithMessages(t, manager, "imported")
+	require.NoError(t, manager.importContext(ctx, imported.ID, &CheckpointContext{WorkingDirectory: "/source/project"}))
+
+	extracted, err := manager.extractContext(ctx, imported.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "/source/project", extracted.WorkingDirectory)
+
+	fresh := createSessionWithMessages(t, manager, "fresh")
+	extracted, err = manager.extractContext(ctx, fresh.ID)
+	require.NoError(t, err)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	assert.Equal(t, wd, extracted.WorkingDirectory)
 }
 
 // TestLoadProjectInstructions_UnreadableFileIsSkipped verifies an ATMOS.md that exists but
@@ -208,4 +236,45 @@ func TestLoadProjectInstructions_UnreadableFileIsSkipped(t *testing.T) {
 	manager := newContextTestManager(t, projectDir, nil)
 
 	assert.Empty(t, manager.loadProjectInstructions(context.Background()))
+}
+
+// TestImportSession_FailedOverwriteKeepsOriginal verifies an import that replaces an existing
+// session deletes it only after the import succeeded: a failed context write leaves the
+// original session and its messages in place.
+func TestImportSession_FailedOverwriteKeepsOriginal(t *testing.T) {
+	t.Parallel()
+
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "ATMOS.md"), []byte("instructions"), 0o600))
+	manager := newContextTestManager(t, projectDir, nil)
+	ctx := context.Background()
+	original := createSessionWithMessages(t, manager, "shared")
+	checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
+	require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{IncludeContext: true}))
+
+	_, err := sqliteDB(t, manager).ExecContext(ctx,
+		`CREATE TRIGGER fail_context BEFORE INSERT ON session_context BEGIN SELECT RAISE(FAIL, 'context write failed'); END`)
+	require.NoError(t, err)
+
+	_, err = manager.ImportSession(ctx, checkpointPath, ImportOptions{Name: "shared", IncludeContext: true, OverwriteExisting: true})
+	require.Error(t, err)
+
+	sessions, err := manager.ListSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1, "only the original session remains")
+	assert.Equal(t, original.ID, sessions[0].ID)
+	messages, err := manager.GetMessages(ctx, original.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "question", messages[0].Content)
+	assert.Equal(t, "answer", messages[1].Content)
+
+	// Negative path: a successful overwrite replaces the original.
+	replaced, err := manager.ImportSession(ctx, checkpointPath, ImportOptions{Name: "shared", IncludeContext: false, OverwriteExisting: true})
+	require.NoError(t, err)
+	sessions, err = manager.ListSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, replaced.ID, sessions[0].ID)
+	assert.NotEqual(t, original.ID, replaced.ID)
 }

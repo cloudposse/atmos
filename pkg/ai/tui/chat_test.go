@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/ai/agent/anthropic"
 	"github.com/cloudposse/atmos/pkg/ai/agent/grok"
+	aiRegistry "github.com/cloudposse/atmos/pkg/ai/registry"
 	"github.com/cloudposse/atmos/pkg/ai/session"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	"github.com/cloudposse/atmos/pkg/ai/types"
@@ -3826,4 +3828,152 @@ func TestChatModel_CompactStatusCallback_Integration(t *testing.T) {
 	// the message handling logic works correctly.
 	assert.NotNil(t, manager)
 	_ = capturedStatus
+}
+
+// Providers for the provider-switch tests: switching to testSwitchProvider builds a client,
+// switching to testFailingProvider fails. Both are registered providers, so the pickers offer
+// them; fakeClientFactory stands in for their real clients.
+const (
+	testSwitchProvider       = "grok"
+	testFailingProvider      = "openai"
+	testSwitchProviderModel  = "fake-default-model"
+	testCurrentProviderModel = "current-model"
+)
+
+// fakeClientFactory creates a fake client for the configured default provider.
+func fakeClientFactory(atmosConfig *schema.AtmosConfiguration) (aiRegistry.Client, error) {
+	if atmosConfig.AI.DefaultProvider == testFailingProvider {
+		return nil, assert.AnError
+	}
+	return &mockAIClient{model: testSwitchProviderModel, maxTokens: 4096}, nil
+}
+
+// TestHandleProviderSwitched_OmittedProviderSettings verifies a provider listed without
+// settings (for example `claude-code: null`) can be switched to: the client's own model is
+// used instead of dereferencing the missing settings.
+func TestHandleProviderSwitched_OmittedProviderSettings(t *testing.T) {
+	model, err := NewChatModel(ChatModelParams{Client: &mockAIClient{model: testCurrentProviderModel, maxTokens: 4096}})
+	require.NoError(t, err)
+	model.sess = &session.Session{Provider: "anthropic", Model: testCurrentProviderModel}
+
+	newClient := &mockAIClient{model: testSwitchProviderModel, maxTokens: 4096}
+	require.NotPanics(t, func() {
+		model.handleProviderSwitched(providerSwitchedMsg{provider: testSwitchProvider, newClient: newClient})
+	})
+
+	assert.Equal(t, newClient, model.client)
+	assert.Equal(t, testSwitchProvider, model.sess.Provider)
+	assert.Equal(t, testSwitchProviderModel, model.sess.Model)
+	assert.Contains(t, model.messages[len(model.messages)-1].Content, testSwitchProviderModel)
+
+	// Without a session the switch works too.
+	model.sess = nil
+	require.NotPanics(t, func() {
+		model.handleProviderSwitched(providerSwitchedMsg{provider: testSwitchProvider, newClient: newClient})
+	})
+}
+
+// TestSwitchProviderAsync_OmittedProviderSettings verifies the async switch builds a client
+// for a provider listed without settings and reports the client's model.
+func TestSwitchProviderAsync_OmittedProviderSettings(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.AI.DefaultProvider = "anthropic"
+	atmosConfig.AI.Providers = map[string]*schema.AIProviderConfig{"anthropic": {Model: testCurrentProviderModel}, testSwitchProvider: nil}
+	model, err := NewChatModel(ChatModelParams{Client: &mockAIClient{model: testCurrentProviderModel, maxTokens: 4096}, AtmosConfig: atmosConfig})
+	require.NoError(t, err)
+	model.clientFactory = fakeClientFactory
+
+	msg, ok := model.switchProviderAsync(testSwitchProvider)().(providerSwitchedMsg)
+	require.True(t, ok)
+	require.NoError(t, msg.err)
+	assert.Nil(t, msg.providerConfig)
+	assert.Equal(t, testSwitchProviderModel, providerModel(msg.providerConfig, msg.newClient))
+	assert.Equal(t, testSwitchProvider, atmosConfig.AI.DefaultProvider)
+}
+
+// newCreateSessionTestModel returns a chat model on the current provider "anthropic", with
+// the fake providers configured and a session manager.
+func newCreateSessionTestModel(t *testing.T) (*ChatModel, *mockAIClient) {
+	t.Helper()
+	isolateChatHome(t)
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.AI.DefaultProvider = "anthropic"
+	atmosConfig.AI.Providers = map[string]*schema.AIProviderConfig{
+		"anthropic":         {Model: testCurrentProviderModel},
+		testSwitchProvider:  nil,
+		testFailingProvider: {Model: "never"},
+	}
+	storage, err := session.NewSQLiteStorage(filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = storage.Close() })
+	manager := session.NewManager(storage, t.TempDir(), 10, atmosConfig)
+
+	current := &mockAIClient{model: testCurrentProviderModel, maxTokens: 4096}
+	model, err := NewChatModel(ChatModelParams{Client: current, AtmosConfig: atmosConfig, Manager: manager})
+	require.NoError(t, err)
+	model.clientFactory = fakeClientFactory
+	return model, current
+}
+
+// selectCreateProvider fills the create-session form with name and provider.
+func selectCreateProvider(t *testing.T, model *ChatModel, name, provider string) {
+	t.Helper()
+	model.createForm = newCreateSessionForm()
+	model.createForm.nameInput.SetValue(name)
+	for i, choice := range model.getConfiguredProvidersForCreate() {
+		if choice.Name == provider {
+			model.createForm.selectedProvider = i
+			return
+		}
+	}
+	t.Fatalf("provider %s is not offered by the create-session form", provider)
+}
+
+// TestCreateSession_OtherProviderSwitchesClient verifies a session created for another
+// provider is used with that provider's client, not the client of the previous session.
+func TestCreateSession_OtherProviderSwitchesClient(t *testing.T) {
+	model, current := newCreateSessionTestModel(t)
+	selectCreateProvider(t, model, "fake-session", testSwitchProvider)
+
+	msg, ok := model.submitCreateSession()().(sessionCreatedMsg)
+	require.True(t, ok)
+	require.NoError(t, msg.err)
+	model.handleSessionCreated(msg)
+
+	require.NotNil(t, model.sess)
+	assert.Equal(t, testSwitchProvider, model.sess.Provider)
+	assert.NotEqual(t, current, model.client, "the new session uses its provider's client")
+	assert.Equal(t, testSwitchProviderModel, model.client.GetModel())
+	assert.Equal(t, testSwitchProvider, model.getCurrentProvider())
+
+	// Negative path: a session for the current provider keeps the current client.
+	sameModel, sameClient := newCreateSessionTestModel(t)
+	selectCreateProvider(t, sameModel, "same-provider", "anthropic")
+	msg, ok = sameModel.submitCreateSession()().(sessionCreatedMsg)
+	require.True(t, ok)
+	require.NoError(t, msg.err)
+	assert.Nil(t, msg.client)
+	sameModel.handleSessionCreated(msg)
+	assert.Equal(t, sameClient, sameModel.client)
+}
+
+// TestCreateSession_ClientFailureKeepsCurrentSession verifies a provider whose client cannot
+// be created fails the form: no session is created and the current client and default
+// provider are kept.
+func TestCreateSession_ClientFailureKeepsCurrentSession(t *testing.T) {
+	model, current := newCreateSessionTestModel(t)
+	selectCreateProvider(t, model, "broken", testFailingProvider)
+
+	msg, ok := model.submitCreateSession()().(sessionCreatedMsg)
+	require.True(t, ok)
+	require.ErrorIs(t, msg.err, assert.AnError)
+	model.handleSessionCreated(msg)
+
+	assert.NotEmpty(t, model.createForm.error)
+	assert.Nil(t, model.sess)
+	assert.Equal(t, current, model.client)
+	assert.Equal(t, "anthropic", model.atmosConfig.AI.DefaultProvider)
+	sessions, err := model.manager.ListSessions(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, sessions)
 }

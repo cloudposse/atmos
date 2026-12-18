@@ -331,11 +331,13 @@ func (m *ChatModel) handleProviderSwitched(msg providerSwitchedMsg) {
 
 	// Replace the client.
 	m.client = msg.newClient
+	// Provider settings may be omitted (for example `claude-code: null`): use the client's model.
+	model := providerModel(msg.providerConfig, msg.newClient)
 
 	// Update session if available.
 	if m.sess != nil {
 		m.sess.Provider = msg.provider
-		m.sess.Model = msg.providerConfig.Model
+		m.sess.Model = model
 
 		// Persist session update asynchronously.
 		if m.manager != nil {
@@ -353,7 +355,7 @@ func (m *ChatModel) handleProviderSwitched(msg providerSwitchedMsg) {
 
 	// Add system message indicating the switch.
 	providerName := providerMetaFor(msg.provider).Description
-	m.addMessage(roleSystem, fmt.Sprintf("\U0001f504 Switched to %s (model: %s)\n\nStarting fresh conversation with this provider.", providerName, msg.providerConfig.Model))
+	m.addMessage(roleSystem, fmt.Sprintf("\U0001f504 Switched to %s (model: %s)\n\nStarting fresh conversation with this provider.", providerName, model))
 
 	// Force viewport update to show the message immediately.
 	m.updateViewportContent()

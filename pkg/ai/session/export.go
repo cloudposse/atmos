@@ -30,7 +30,10 @@ func (m *Manager) ExportSession(ctx context.Context, sessionID string, outputPat
 	}
 
 	// Build checkpoint.
-	checkpoint := m.buildCheckpoint(ctx, session, messages, opts)
+	checkpoint, err := m.buildCheckpoint(ctx, session, messages, opts)
+	if err != nil {
+		return err
+	}
 
 	// Determine format from file extension if not specified.
 	format := opts.Format
@@ -62,8 +65,9 @@ func (m *Manager) ExportSessionByName(ctx context.Context, sessionName string, o
 	return m.ExportSession(ctx, session.ID, outputPath, opts)
 }
 
-// buildCheckpoint builds a checkpoint from a session and messages.
-func (m *Manager) buildCheckpoint(ctx context.Context, session *Session, messages []*Message, opts ExportOptions) *Checkpoint {
+// buildCheckpoint builds a checkpoint from a session and messages. It fails only when the
+// project context was requested and the session's stored context cannot be read.
+func (m *Manager) buildCheckpoint(ctx context.Context, session *Session, messages []*Message, opts ExportOptions) (*Checkpoint, error) {
 	warnIfCheckpointMayNotReimport(session, messages)
 
 	checkpoint := &Checkpoint{
@@ -113,7 +117,11 @@ func (m *Manager) buildCheckpoint(ctx context.Context, session *Session, message
 
 	// Add context if requested.
 	if opts.IncludeContext {
-		checkpoint.Context = m.extractContext(ctx, session.ID)
+		checkpointContext, err := m.extractContext(ctx, session.ID)
+		if err != nil {
+			return nil, err
+		}
+		checkpoint.Context = checkpointContext
 	}
 
 	// Get current user for exported_by field.
@@ -121,7 +129,7 @@ func (m *Manager) buildCheckpoint(ctx context.Context, session *Session, message
 		checkpoint.ExportedBy = currentUser.Username
 	}
 
-	return checkpoint
+	return checkpoint, nil
 }
 
 // warnIfCheckpointMayNotReimport warns (without blocking the export) when a

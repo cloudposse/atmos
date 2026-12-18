@@ -21,32 +21,37 @@ const (
 // extractContext extracts project context for the checkpoint: the project instructions
 // (ATMOS.md), the working directory and the files recorded for the session. When the project
 // has no ATMOS.md, the instructions stored with the session (for example, from an imported
-// checkpoint) are used.
-func (m *Manager) extractContext(ctx context.Context, sessionID string) *CheckpointContext {
-	checkpointContext := &CheckpointContext{
-		ProjectInstructions: m.loadProjectInstructions(ctx),
-	}
-
-	// Get working directory.
-	if wd, err := os.Getwd(); err == nil {
-		checkpointContext.WorkingDirectory = wd
-	}
-
+// checkpoint) are used. A working directory stored with the session (from an imported
+// checkpoint) is kept; otherwise the current directory is used. A failure to read the stored
+// context is returned, so an export never silently drops it.
+func (m *Manager) extractContext(ctx context.Context, sessionID string) (*CheckpointContext, error) {
 	items, err := m.storage.GetContext(ctx, sessionID)
 	if err != nil {
-		log.Debugf("Failed to read session context: %v", err)
-		return checkpointContext
+		return nil, fmt.Errorf("failed to read session context: %w", err)
+	}
+
+	checkpointContext := &CheckpointContext{
+		ProjectInstructions: m.loadProjectInstructions(ctx),
 	}
 	for _, item := range items {
 		switch {
 		case item.ContextType == ContextTypeATMOSMD && checkpointContext.ProjectInstructions == "":
 			checkpointContext.ProjectInstructions = item.ContextValue
+		case item.ContextType == ContextTypeSetting && item.ContextKey == ContextKeyWorkingDirectory:
+			checkpointContext.WorkingDirectory = item.ContextValue
 		case item.ContextType == ContextTypeFileAccessed:
 			checkpointContext.FilesAccessed = append(checkpointContext.FilesAccessed, item.ContextValue)
 		}
 	}
 
-	return checkpointContext
+	// Get working directory.
+	if checkpointContext.WorkingDirectory == "" {
+		if wd, err := os.Getwd(); err == nil {
+			checkpointContext.WorkingDirectory = wd
+		}
+	}
+
+	return checkpointContext, nil
 }
 
 // loadProjectInstructions returns the content of the project's ATMOS.md (the file configured

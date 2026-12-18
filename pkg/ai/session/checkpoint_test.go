@@ -1147,7 +1147,8 @@ func TestManager_BuildCheckpoint(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			checkpoint := manager.buildCheckpoint(context.Background(), session, tt.messages, tt.opts)
+			checkpoint, err := manager.buildCheckpoint(context.Background(), session, tt.messages, tt.opts)
+			require.NoError(t, err)
 			require.NotNil(t, checkpoint)
 			tt.check(t, checkpoint)
 		})
@@ -1158,7 +1159,8 @@ func TestExtractContext(t *testing.T) {
 	manager, cleanup := setupTestManager(t)
 	defer cleanup()
 
-	checkpointContext := manager.extractContext(context.Background(), "no-such-session")
+	checkpointContext, err := manager.extractContext(context.Background(), "no-such-session")
+	require.NoError(t, err)
 
 	assert.NotNil(t, checkpointContext)
 	// Working directory should be set.

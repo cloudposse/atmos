@@ -23,12 +23,17 @@ func (m *ChatModel) runAutoCompact(ctx context.Context) ([]aiTypes.Message, int)
 		return nil, 0
 	}
 
-	combined, err := m.manager.GetMessagesWithCompaction(ctx, m.sess.ID, 0)
+	// Count the stored messages before loading the compacted history. Messages are saved
+	// asynchronously, and compaction only archives messages that exist when it runs: a message
+	// saved between the two reads then lowers the archived count below, so at worst an
+	// already-summarized message is also sent. Counting afterwards would raise it instead and
+	// drop a message that no summary covers.
+	total, err := m.manager.GetMessageCount(ctx, m.sess.ID)
 	if err != nil {
 		log.Debugf("Auto-compact skipped: %v", err)
 		return nil, 0
 	}
-	total, err := m.manager.GetMessageCount(ctx, m.sess.ID)
+	combined, err := m.manager.GetMessagesWithCompaction(ctx, m.sess.ID, 0)
 	if err != nil {
 		log.Debugf("Auto-compact skipped: %v", err)
 		return nil, 0

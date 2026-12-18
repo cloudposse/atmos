@@ -112,7 +112,7 @@ atmos ai sessions export <session-name> [flags]
   <dd>Explicit output format: `json`, `yaml`, or `markdown`. If not specified, format is detected from the file extension.</dd>
 
   <dt>`--context`</dt>
-  <dd>Include project context: the project's ATMOS.md (the file set in `ai.instructions.file`, `ATMOS.md` by default), the working directory, and the files recorded for the session. When the project has no ATMOS.md, the instructions imported with the session are used. Default: `false`</dd>
+  <dd>Include project context: the project's ATMOS.md (the file set in `ai.instructions.file`, `ATMOS.md` by default), the working directory, and the files recorded for the session. When the project has no ATMOS.md, the instructions imported with the session are used. A working directory imported with the session is kept; otherwise the current directory is used. If the stored context cannot be read, the export fails. Default: `false`</dd>
 
   <dt>`--metadata`</dt>
   <dd>Include session metadata. Default: `true`</dd>

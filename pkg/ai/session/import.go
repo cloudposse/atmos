@@ -25,8 +25,10 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 	sessionName := resolveImportName(opts.Name, checkpoint.Session.Name)
 	projectPath := resolveImportPath(opts.ProjectPath, m.projectPath)
 
-	// Handle existing session conflicts.
-	if err := m.handleExistingSession(ctx, projectPath, sessionName, opts.OverwriteExisting); err != nil {
+	// Handle existing session conflicts. An existing session is replaced only after the import
+	// fully succeeded, so a failed import leaves it intact.
+	existing, err := m.existingSessionToReplace(ctx, projectPath, sessionName, opts.OverwriteExisting)
+	if err != nil {
 		return nil, err
 	}
 
@@ -47,6 +49,14 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 		if err := m.importContext(ctx, session.ID, checkpoint.Context); err != nil {
 			_ = m.storage.DeleteSession(ctx, session.ID)
 			return nil, err
+		}
+	}
+
+	// Replace the existing session now that the import is complete.
+	if existing != nil {
+		if err := m.storage.DeleteSession(ctx, existing.ID); err != nil {
+			_ = m.storage.DeleteSession(ctx, session.ID)
+			return nil, fmt.Errorf("failed to delete existing session: %w", err)
 		}
 	}
 
@@ -82,19 +92,18 @@ func resolveImportPath(override, fallback string) string {
 	return fallback
 }
 
-// handleExistingSession checks for an existing session and deletes it if overwrite is allowed.
-func (m *Manager) handleExistingSession(ctx context.Context, projectPath, sessionName string, overwrite bool) error {
+// existingSessionToReplace returns the session an import replaces: the existing session with
+// the same name when overwrite is allowed, or nil when there is none. It fails when the name
+// is taken and overwrite is not allowed. The caller deletes the session after the import.
+func (m *Manager) existingSessionToReplace(ctx context.Context, projectPath, sessionName string, overwrite bool) (*Session, error) {
 	existing, err := m.storage.GetSessionByName(ctx, projectPath, sessionName)
 	if err != nil || existing == nil {
-		return nil //nolint:nilerr // If lookup fails, treat as no existing session.
+		return nil, nil //nolint:nilerr,nilnil // If lookup fails, treat as no existing session.
 	}
 	if !overwrite {
-		return fmt.Errorf("%w: session '%s' already exists in project '%s'", errUtils.ErrAISessionAlreadyExists, sessionName, projectPath)
+		return nil, fmt.Errorf("%w: session '%s' already exists in project '%s'", errUtils.ErrAISessionAlreadyExists, sessionName, projectPath)
 	}
-	if err := m.storage.DeleteSession(ctx, existing.ID); err != nil {
-		return fmt.Errorf("failed to delete existing session: %w", err)
-	}
-	return nil
+	return existing, nil
 }
 
 // buildImportedSession creates a Session from checkpoint data.

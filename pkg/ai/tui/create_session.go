@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ai"
 	"github.com/cloudposse/atmos/pkg/ai/session"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
 )
@@ -49,7 +50,9 @@ func newCreateSessionForm() createSessionForm {
 // sessionCreatedMsg is sent when a new session has been created.
 type sessionCreatedMsg struct {
 	session *session.Session
-	err     error
+	// client is the new session's provider client when it differs from the current provider.
+	client ai.Client
+	err    error
 }
 
 // handleCreateSessionKeys processes keyboard input for the create session form.
@@ -153,6 +156,24 @@ func (m *ChatModel) submitCreateSession() tea.Cmd {
 			skillName = m.currentSkill.Name
 		}
 
+		// A session for another provider needs that provider's client. Create it first, so a
+		// failure leaves the current session and client in place.
+		var client ai.Client
+		previousDefault := ""
+		if m.atmosConfig != nil {
+			previousDefault = m.atmosConfig.AI.DefaultProvider
+		}
+		if provider.Name != m.getCurrentProvider() {
+			var err error
+			if _, client, err = m.newProviderClient(provider.Name); err != nil {
+				return sessionCreatedMsg{err: err}
+			}
+			if err := m.configureProviderApproval(client); err != nil {
+				m.atmosConfig.AI.DefaultProvider = previousDefault
+				return sessionCreatedMsg{err: err}
+			}
+		}
+
 		// Create session.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -167,10 +188,13 @@ func (m *ChatModel) submitCreateSession() tea.Cmd {
 			},
 		)
 		if err != nil {
+			if client != nil {
+				m.atmosConfig.AI.DefaultProvider = previousDefault
+			}
 			return sessionCreatedMsg{err: fmt.Errorf("failed to create session: %w", err)}
 		}
 
-		return sessionCreatedMsg{session: sess}
+		return sessionCreatedMsg{session: sess, client: client}
 	}
 }
 
@@ -181,7 +205,10 @@ func (m *ChatModel) handleSessionCreated(msg sessionCreatedMsg) {
 		return
 	}
 
-	// Switch to the newly created session.
+	// Switch to the newly created session, and to its provider's client.
+	if msg.client != nil {
+		m.client = msg.client
+	}
 	m.sess = msg.session
 	m.messages = make([]ChatMessage, 0)
 	m.updateViewportContent()
