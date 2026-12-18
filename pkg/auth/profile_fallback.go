@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -490,12 +491,21 @@ func reExecWithProfile(profileName string, reExecCtx ReExecContext) error {
 	// re-prompt for both right after the user just picked a profile. Values
 	// the user typed on the command line are already present in origArgs
 	// above and must not be duplicated, hence the *Prompted guards.
+	inferred := make([]string, 0, 3)
 	if reExecCtx.StackPrompted && reExecCtx.Stack != "" {
-		newArgs = append(newArgs, "--stack", reExecCtx.Stack)
+		inferred = append(inferred, "--stack", reExecCtx.Stack)
 	}
 	if reExecCtx.ComponentPrompted && reExecCtx.Component != "" {
-		newArgs = append(newArgs, reExecCtx.Component)
+		inferred = append(inferred, reExecCtx.Component)
 	}
+	newArgs = reexec.StripBeforeScript(newArgs, reexec.ScriptArgs(), func(args []string) []string {
+		// The script suffix shares the original backing array.
+		args = slices.Clip(args)
+		if separator := slices.Index(args, "--"); separator >= 0 {
+			return slices.Insert(args, separator, inferred...)
+		}
+		return append(args, inferred...)
+	})
 
 	// Propagate environment + loop guard. ATMOS_CHDIR is filtered for the
 	// same reason --chdir is stripped from argv. NextEnv increments

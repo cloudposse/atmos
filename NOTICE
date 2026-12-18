@@ -1188,7 +1188,7 @@ BSD LICENSED DEPENDENCIES
 
   - golang.org/x/crypto
     License: BSD-3-Clause
-    URL: https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE
+    URL: https://cs.opensource.google/go/x/crypto/+/v0.60.0:LICENSE
 
   - golang.org/x/exp
     License: BSD-3-Clause
@@ -1204,7 +1204,7 @@ BSD LICENSED DEPENDENCIES
 
   - golang.org/x/net
     License: BSD-3-Clause
-    URL: https://cs.opensource.google/go/x/net/+/v0.62.0:LICENSE
+    URL: https://cs.opensource.google/go/x/net/+/v0.64.0:LICENSE
 
   - golang.org/x/oauth2
     License: BSD-3-Clause
