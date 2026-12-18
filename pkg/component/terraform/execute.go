@@ -16,6 +16,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/auth/broker"
 	"github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/execution"
 	"github.com/cloudposse/atmos/pkg/component/terragruntexec"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/dependencies"
@@ -365,7 +366,14 @@ func captureExecMetadataSync(atmosConfig *schema.AtmosConfiguration, subCommand 
 
 	var data any
 	if params.Parser != nil {
-		data = params.Parser(subCommand, info.ComponentFromArg, rawExitCode, info.ExecMetadataRawOutput)
+		// `apply -destroy` is a destroy, so the parser sees the effective command name and never
+		// records it as an apply.
+		command := execution.CommandName(subCommand, info.AdditionalArgsAndFlags)
+		data = params.Parser(command, info.ComponentFromArg, rawExitCode, info.ExecMetadataRawOutput)
+		// A saved plan can describe a teardown, so a successful apply from it asserts no sync state.
+		if proexec.AppliesSavedPlan(command, info) {
+			proexec.WithholdStateOnSuccess(data)
+		}
 	}
 
 	// info.ExecMetadataRawMetrics is typed `any` (not *process.ProcessMetrics)
