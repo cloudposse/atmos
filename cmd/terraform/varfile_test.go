@@ -25,6 +25,7 @@ func TestParseVarfileFlags(t *testing.T) {
 				v.Set(flagProcessTemplates, true)
 				v.Set(flagProcessFunctions, false)
 				v.Set(flagSkip, []string{"func1", "func2"})
+				v.Set(flagDryRun, true)
 			},
 			expected: VarfileConfig{
 				Stack:            "dev",
@@ -32,6 +33,7 @@ func TestParseVarfileFlags(t *testing.T) {
 				ProcessTemplates: true,
 				ProcessFunctions: false,
 				Skip:             []string{"func1", "func2"},
+				DryRun:           true,
 			},
 		},
 		{
@@ -75,6 +77,7 @@ func TestParseVarfileFlags(t *testing.T) {
 			assert.Equal(t, tt.expected.ProcessTemplates, result.ProcessTemplates, "ProcessTemplates should match")
 			assert.Equal(t, tt.expected.ProcessFunctions, result.ProcessFunctions, "ProcessFunctions should match")
 			assert.Equal(t, tt.expected.Skip, result.Skip, "Skip should match")
+			assert.Equal(t, tt.expected.DryRun, result.DryRun, "DryRun should match")
 		})
 	}
 }

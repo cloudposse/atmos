@@ -41,6 +41,9 @@ You can override the following sections in the component(s) configuration:
 For Terraform components, `terraform.overrides` also supports:
 
 - [`generate`](/stacks/generate) - Override generated file definitions for Terraform components
+- [`flags`](/cli/configuration/components/terraform#flags) - Override Terraform CLI execution flag defaults, such as `lock_timeout`
+
+Overrides also support [`provision`](/stacks/components/provision) (workdir and delivery-target settings, plus state backend provisioning for Terraform components) for component types that support provisioning.
 
 The `overrides` section can be used in the global scope or in the Terraform and Helmfile scopes.
 
@@ -92,6 +95,8 @@ terraform:
     vars: {}
     providers: {}
     generate: {}
+    flags: {}
+    provision: {}
     command: "<command to execute>"
 
 helmfile:
