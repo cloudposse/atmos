@@ -368,7 +368,12 @@ func captureExecMetadataSync(atmosConfig *schema.AtmosConfiguration, subCommand 
 	if params.Parser != nil {
 		// `apply -destroy` is a destroy, so the parser sees the effective command name and never
 		// records it as an apply.
-		data = params.Parser(execution.CommandName(subCommand, info.AdditionalArgsAndFlags), info.ComponentFromArg, rawExitCode, info.ExecMetadataRawOutput)
+		command := execution.CommandName(subCommand, info.AdditionalArgsAndFlags)
+		data = params.Parser(command, info.ComponentFromArg, rawExitCode, info.ExecMetadataRawOutput)
+		// A saved plan can describe a teardown, so a successful apply from it asserts no sync state.
+		if proexec.AppliesSavedPlan(command, info) {
+			proexec.WithholdStateOnSuccess(data)
+		}
 	}
 
 	// info.ExecMetadataRawMetrics is typed `any` (not *process.ProcessMetrics)
