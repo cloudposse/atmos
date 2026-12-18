@@ -211,7 +211,7 @@ func (m *ChatModel) handleActionIntentRetry(reqCtx *aiRequestCtx, response *aiTy
 
 	// Handle empty retry response.
 	if retryResponse == nil || retryResponse.Content == "" {
-		return aiResponseMsg{content: response.Content, usage: response.Usage}
+		return aiResponseMsg{content: response.Content, usage: combineUsage(response.Usage, retryResponse.Usage)}
 	}
 
 	// If still no tool use after retry, combine both responses.
