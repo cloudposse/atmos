@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -92,6 +91,7 @@ const (
 // ChatModel represents the state of the chat TUI.
 type ChatModel struct {
 	client               ai.Client
+	clientProvider       string                                              // The provider that client sends to; empty when unknown.
 	clientFactory        func(*schema.AtmosConfiguration) (ai.Client, error) // Creates clients on a provider switch; ai.NewClient when nil.
 	atmosConfig          *schema.AtmosConfiguration                          // Configuration for recreating clients when switching providers
 	manager              *session.Manager
@@ -145,16 +145,61 @@ type ChatMessage struct {
 	Time     time.Time
 	Provider string // The AI provider that generated this message (for assistant messages)
 
-	// The message's ID in session storage, or 0 until it is saved. Saving is asynchronous, so
-	// copies of the message share it. It is nil for a message that is never stored.
-	storedID *atomic.Int64
+	// The save of the message to session storage. Saving is asynchronous, so copies of the
+	// message share it. It is nil for a message that is never stored.
+	save *messageSave
 }
 
-// storedMessageID returns the storage ID of a message loaded from session storage.
-func storedMessageID(id int64) *atomic.Int64 {
-	stored := &atomic.Int64{}
-	stored.Store(id)
-	return stored
+// messageSave is the asynchronous save of a chat message to session storage.
+type messageSave struct {
+	done chan struct{} // Closed when the save succeeded or failed.
+	id   int64         // The message's storage ID, or 0 when the save failed. Set before done is closed.
+}
+
+// newMessageSave returns a save that is in progress.
+func newMessageSave() *messageSave {
+	return &messageSave{done: make(chan struct{})}
+}
+
+// savedMessage returns the finished save of a message loaded from session storage.
+func savedMessage(id int64) *messageSave {
+	save := newMessageSave()
+	save.finish(id)
+	return save
+}
+
+// finish ends the save with the message's storage ID, or 0 when it failed.
+func (s *messageSave) finish(id int64) {
+	s.id = id
+	close(s.done)
+}
+
+// storageID returns the message's storage ID, or 0 when it is not stored (yet).
+func (s *messageSave) storageID() int64 {
+	if s == nil {
+		return 0
+	}
+	select {
+	case <-s.done:
+		return s.id
+	default:
+		return 0
+	}
+}
+
+// waitForSaves waits until every save of the conversation's messages succeeded or failed, or until
+// ctx is done. Each save has its own short timeout.
+func waitForSaves(ctx context.Context, conversation []ChatMessage) {
+	for _, msg := range conversation {
+		if msg.save == nil {
+			continue
+		}
+		select {
+		case <-msg.save.done:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // ChatModelParams holds the parameters for creating a new ChatModel.
@@ -216,6 +261,10 @@ func NewChatModel(p ChatModelParams) (*ChatModel, error) {
 		loadingText:          "AI is thinking...",
 	}
 
+	if atmosConfig != nil {
+		model.clientProvider = atmosConfig.AI.DefaultProvider
+	}
+
 	registerCompactionCallback(model, manager)
 	if err := model.configureProviderApproval(client); err != nil {
 		return nil, fmt.Errorf("failed to configure provider approvals: %w", err)
@@ -226,6 +275,7 @@ func NewChatModel(p ChatModelParams) (*ChatModel, error) {
 		if loadErr := model.loadSessionMessages(); loadErr != nil {
 			log.Debugf("Failed to load session messages: %v", loadErr)
 		}
+		model.notifyProviderMismatch()
 	}
 
 	// A resumed session keeps the skill it was using, as when switching sessions in the TUI.
@@ -424,7 +474,7 @@ func (m *ChatModel) loadSessionMessages() error {
 			Content:  msg.Content,
 			Time:     msg.CreatedAt,
 			Provider: provider,
-			storedID: storedMessageID(msg.ID),
+			save:     savedMessage(msg.ID),
 		})
 		// Add user messages to history for navigation
 		if msg.Role == roleUser {
@@ -480,6 +530,27 @@ func (m *ChatModel) newProviderClient(provider string) (*schema.AIProviderConfig
 	return providerConfig, newClient, nil
 }
 
+// useClient makes client, which sends to provider, the chat's client, and makes the provider the
+// default for later client creation.
+func (m *ChatModel) useClient(client ai.Client, provider string) {
+	m.client = client
+	m.clientProvider = provider
+	if m.atmosConfig != nil {
+		m.atmosConfig.AI.DefaultProvider = provider
+	}
+}
+
+// notifyProviderMismatch tells the user when the chat continues a session with another provider
+// than the session's, because that one is not available. The messages of the session stay
+// visible, but are not sent to the other provider.
+func (m *ChatModel) notifyProviderMismatch() {
+	if m.sess == nil || m.sess.Provider == "" || m.sess.Provider == m.getCurrentProvider() {
+		return
+	}
+	m.addMessage(roleSystem, fmt.Sprintf("This session was using %s, which is not available. You are now using %s. The earlier messages are not sent to it.",
+		m.sess.Provider, m.getCurrentProvider()))
+}
+
 // providerModel returns the model a provider switch uses: the model set in the provider's
 // settings, or the new client's own default when the settings are omitted or set no model.
 func providerModel(providerConfig *schema.AIProviderConfig, client ai.Client) string {
@@ -508,7 +579,7 @@ func (m *ChatModel) addMessage(role, content string) {
 	}
 	saveMessage := m.manager != nil && m.sess != nil && role != roleSystem
 	if saveMessage {
-		message.storedID = &atomic.Int64{}
+		message.save = newMessageSave()
 	}
 	m.messages = append(m.messages, message)
 
@@ -525,9 +596,8 @@ func (m *ChatModel) addMessage(role, content string) {
 			id, err := manager.SaveMessage(ctx, sessionID, role, content)
 			if err != nil {
 				log.Debugf("Failed to save message to session: %v", err)
-				return
 			}
-			message.storedID.Store(id)
+			message.save.finish(id)
 		}()
 	}
 }

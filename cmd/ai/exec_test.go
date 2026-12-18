@@ -24,6 +24,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/formatter"
+	"github.com/cloudposse/atmos/pkg/ai/session"
 	"github.com/cloudposse/atmos/pkg/ansi"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -3151,6 +3152,68 @@ ai:
 	assert.Equal(t, "Second question", messages[2].Content)
 	assert.Equal(t, "assistant", messages[3].Role)
 	assert.Equal(t, "Second answer", messages[3].Content)
+}
+
+// TestNewChatClient_UsesSessionProvider verifies a resumed chat session continues with its own
+// provider instead of the configured one, and that the configured provider is used for a new
+// session and when the session's provider is not available.
+func TestNewChatClient_UsesSessionProvider(t *testing.T) {
+	tests := []struct {
+		name string
+		sess *session.Session
+		want string
+	}{
+		{"new session", nil, "ollama"},
+		{"same provider", &session.Session{Name: "s", Provider: "ollama"}, "ollama"},
+		{"no provider", &session.Session{Name: "s"}, "ollama"},
+		{"other provider", &session.Session{Name: "s", Provider: "openai"}, "openai"},
+		{"not configured", &session.Session{Name: "s", Provider: "grok"}, "ollama"},
+		{"unknown", &session.Session{Name: "s", Provider: "no-such-provider"}, "ollama"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			atmosConfig := &schema.AtmosConfiguration{AI: schema.AISettings{
+				Enabled:         true,
+				DefaultProvider: "ollama",
+				Providers: map[string]*schema.AIProviderConfig{
+					"ollama":           {Model: "ollama-model", BaseURL: "http://localhost:1"},
+					"openai":           {Model: "openai-model", ApiKey: "test"},
+					"no-such-provider": {},
+				},
+			}}
+
+			client, err := newChatClient(atmosConfig, tt.sess, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want+"-model", client.GetModel())
+			assert.Equal(t, tt.want, atmosConfig.AI.DefaultProvider, "tools are set up for the same provider")
+		})
+	}
+}
+
+// TestChatSessions_FindAndCreate verifies a named chat session is created once and resumed
+// afterwards, and that a chat without a name gets an anonymous session.
+func TestChatSessions_FindAndCreate(t *testing.T) {
+	storage, err := session.NewSQLiteStorage(filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	manager := session.NewManager(storage, t.TempDir(), 10, nil)
+	ctx := context.Background()
+
+	assert.Nil(t, findChatSession(ctx, manager, ""))
+	assert.Nil(t, findChatSession(ctx, manager, "named"))
+	created, err := createChatSession(ctx, manager, "named", "m", "openai")
+	require.NoError(t, err)
+	found := findChatSession(ctx, manager, "named")
+	require.NotNil(t, found)
+	assert.Equal(t, created.ID, found.ID)
+	assert.Equal(t, "openai", found.Provider)
+
+	anonymous, err := createChatSession(ctx, manager, "", "m", "openai")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(anonymous.Name, "session-"))
+
+	require.NoError(t, storage.Close())
+	_, err = createChatSession(ctx, manager, "closed", "m", "openai")
+	require.Error(t, err)
 }
 
 // TestPrepareSession_SummaryPrecedesRecentMessages verifies the history atmos ai ask and exec send

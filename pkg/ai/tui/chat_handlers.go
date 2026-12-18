@@ -331,10 +331,7 @@ func (m *ChatModel) handleProviderSwitched(msg providerSwitchedMsg) {
 	}
 
 	// Replace the client, and make the provider the default for later client creation.
-	m.client = msg.newClient
-	if m.atmosConfig != nil {
-		m.atmosConfig.AI.DefaultProvider = msg.provider
-	}
+	m.useClient(msg.newClient, msg.provider)
 	// Provider settings may be omitted (for example `claude-code: null`): use the client's model.
 	model := providerModel(msg.providerConfig, msg.newClient)
 

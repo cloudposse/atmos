@@ -54,4 +54,10 @@ func isolateUserDirs(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	// The system configuration directory on Windows.
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	// Settings that select another configuration than the test's.
+	for _, name := range []string{"ATMOS_CONFIG", "ATMOS_CONFIG_PATH", "ATMOS_CLI_CONFIG_PATH", "ATMOS_BASE_PATH", "ATMOS_PROFILE"} {
+		t.Setenv(name, "")
+	}
 }

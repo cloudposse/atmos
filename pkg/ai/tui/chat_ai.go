@@ -87,7 +87,7 @@ func filterMessages(conversation []ChatMessage, currentProvider string, archived
 		}
 
 		// Skip the conversation messages that were compacted into a summary.
-		if msg.storedID != nil && archived[msg.storedID.Load()] {
+		if archived[msg.save.storageID()] {
 			continue
 		}
 
@@ -280,7 +280,7 @@ func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Con
 
 		// Run auto-compact for the session when enabled. Compacted messages are replaced
 		// by their summaries.
-		messages, archived := m.runAutoCompact(ctx)
+		messages, archived := m.runAutoCompact(ctx, conversation)
 
 		// Build message history filtered by provider.
 		history := filterMessages(conversation, provider, archived)

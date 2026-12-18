@@ -199,10 +199,7 @@ func (m *ChatModel) handleSessionCreated(msg sessionCreatedMsg) {
 
 	// Switch to the newly created session, and to its provider's client.
 	if msg.client != nil {
-		m.client = msg.client
-		if m.atmosConfig != nil {
-			m.atmosConfig.AI.DefaultProvider = msg.session.Provider
-		}
+		m.useClient(msg.client, msg.session.Provider)
 	}
 	m.sess = msg.session
 	m.messages = make([]ChatMessage, 0)

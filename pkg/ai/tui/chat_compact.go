@@ -27,10 +27,14 @@ func (m *ChatModel) autoCompactEnabled() bool {
 // reached storage is always sent. When the session cannot be read completely, including after
 // a compaction whose reload failed, compaction is skipped for the turn and the full in-memory
 // history is sent.
-func (m *ChatModel) runAutoCompact(ctx context.Context) ([]aiTypes.Message, map[int64]bool) {
+//
+// The conversation's messages that are still being saved are waited for first: a message that is
+// stored, and can be compacted, before its storage ID is known would be sent with its summary.
+func (m *ChatModel) runAutoCompact(ctx context.Context, conversation []ChatMessage) ([]aiTypes.Message, map[int64]bool) {
 	if !m.autoCompactEnabled() {
 		return nil, nil
 	}
+	waitForSaves(ctx, conversation)
 
 	stored, err := m.manager.GetMessages(ctx, m.sess.ID, 0)
 	if err != nil {

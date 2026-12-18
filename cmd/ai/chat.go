@@ -83,15 +83,6 @@ var chatCmd = &cobra.Command{
 
 		log.Debug("Starting AI chat session")
 
-		// Create AI client using factory. When --mcp was given, filter MCP.Servers
-		// for CLI providers, whose clients otherwise read atmosConfig.MCP.Servers
-		// directly and ignore --mcp entirely (see clientConfigForMCP).
-		clientConfig := clientConfigForMCP(&atmosConfig, mcpServers)
-		client, err := ai.NewClient(&clientConfig)
-		if err != nil {
-			return fmt.Errorf("failed to create AI client: %w", err)
-		}
-
 		// Initialize session management if enabled.
 		var manager *session.Manager
 		var sess *session.Session
@@ -109,32 +100,21 @@ var chatCmd = &cobra.Command{
 			// Create session manager.
 			manager = session.NewManager(storage, atmosConfig.BasePath, atmosConfig.AI.Sessions.MaxSessions, &atmosConfig)
 
-			// Get session flag from Viper (supports CLI > ENV > config > defaults).
-			sessionName := v.GetString("session")
+			// Try to resume the session from the session flag (supports CLI > ENV > config > defaults).
+			sess = findChatSession(context.Background(), manager, v.GetString("session"))
+		}
 
-			ctx := context.Background()
-			if sessionName != "" {
-				// Try to resume existing session.
-				sess, err = manager.GetSessionByName(ctx, sessionName)
-				if err != nil {
-					// Session doesn't exist, create new one.
-					log.Debugf("Session '%s' not found, creating new session", sessionName)
-					sess, err = manager.CreateSession(ctx, session.CreateSessionParams{Name: sessionName, Model: client.GetModel(), Provider: getProviderFromConfig(&atmosConfig)})
-					if err != nil {
-						return fmt.Errorf("failed to create session: %w", err)
-					}
-					log.Debugf("Created new session: %s", sessionName)
-				} else {
-					log.Debugf("Resumed session: %s (%d messages)", sess.Name, 0)
-				}
-			} else {
-				// Create anonymous session with timestamp.
-				sessionName = fmt.Sprintf("session-%s", time.Now().Format("20060102-150405"))
-				sess, err = manager.CreateSession(ctx, session.CreateSessionParams{Name: sessionName, Model: client.GetModel(), Provider: getProviderFromConfig(&atmosConfig)})
-				if err != nil {
-					return fmt.Errorf("failed to create session: %w", err)
-				}
-				log.Debugf("Created new session: %s", sessionName)
+		// Create the AI client, for the provider of the resumed session if there is one.
+		client, err := newChatClient(&atmosConfig, sess, mcpServers)
+		if err != nil {
+			return fmt.Errorf("failed to create AI client: %w", err)
+		}
+
+		// Create a new session when none was resumed.
+		if manager != nil && sess == nil {
+			sess, err = createChatSession(context.Background(), manager, v.GetString("session"), client.GetModel(), getProviderFromConfig(&atmosConfig))
+			if err != nil {
+				return err
 			}
 		}
 
@@ -197,6 +177,67 @@ var chatCmd = &cobra.Command{
 
 		return nil
 	},
+}
+
+// findChatSession returns the existing session with the given name, or nil when the name is empty
+// or no such session exists.
+func findChatSession(ctx context.Context, manager *session.Manager, name string) *session.Session {
+	if name == "" {
+		return nil
+	}
+	sess, err := manager.GetSessionByName(ctx, name)
+	if err != nil {
+		log.Debugf("Session '%s' not found, creating new session", name)
+		return nil
+	}
+	log.Debugf("Resumed session: %s", sess.Name)
+	return sess
+}
+
+// createChatSession creates a session for a new chat. Without a name, the session is anonymous
+// and named after the current time.
+func createChatSession(ctx context.Context, manager *session.Manager, name, model, provider string) (*session.Session, error) {
+	if name == "" {
+		name = fmt.Sprintf("session-%s", time.Now().Format("20060102-150405"))
+	}
+	sess, err := manager.CreateSession(ctx, session.CreateSessionParams{Name: name, Model: model, Provider: provider})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create session: %w", err)
+	}
+	log.Debugf("Created new session: %s", name)
+	return sess, nil
+}
+
+// newChatClient creates the AI client of a chat. A resumed session continues with the provider it
+// was using, also when atmos.yaml selects another one by now: its conversation belongs to that
+// provider. The provider is made the default, so tools are set up for it too. When it is no longer
+// available, the chat uses the configured provider, which does not get the earlier messages.
+func newChatClient(atmosConfig *schema.AtmosConfiguration, sess *session.Session, mcpServers []string) (ai.Client, error) {
+	configured := atmosConfig.AI.DefaultProvider
+	if sess != nil && sess.Provider != "" && sess.Provider != configured {
+		client, err := newProviderChatClient(atmosConfig, sess.Provider, mcpServers)
+		if err == nil {
+			atmosConfig.AI.DefaultProvider = sess.Provider
+			return client, nil
+		}
+		ui.Warningf("Session %s used the AI provider %s, which is not available: %v. Using %s instead.", sess.Name, sess.Provider, err, configured)
+	}
+
+	clientConfig := clientConfigForMCP(atmosConfig, mcpServers)
+	return ai.NewClient(&clientConfig)
+}
+
+// newProviderChatClient creates a chat client for a provider configured in atmos.yaml.
+func newProviderChatClient(atmosConfig *schema.AtmosConfiguration, provider string, mcpServers []string) (ai.Client, error) {
+	if _, err := ai.GetProviderConfig(atmosConfig, provider); err != nil {
+		return nil, err
+	}
+	providerConfig := *atmosConfig
+	providerConfig.AI.DefaultProvider = provider
+	// When --mcp was given, filter MCP.Servers for CLI providers, whose clients otherwise read
+	// atmosConfig.MCP.Servers directly and ignore --mcp entirely (see clientConfigForMCP).
+	clientConfig := clientConfigForMCP(&providerConfig, mcpServers)
+	return ai.NewClient(&clientConfig)
 }
 
 func init() {

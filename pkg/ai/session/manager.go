@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -174,6 +175,13 @@ func (m *Manager) GetMessages(ctx context.Context, sessionID string, limit int) 
 func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID string, limit int) ([]*Message, error) {
 	compactConfig := m.getCompactConfig()
 
+	// Load all messages. They are read before the active ones, so a message saved by another
+	// process in between is only among the active messages.
+	storedMessages, err := m.storage.GetMessages(ctx, sessionID, 0)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get messages: %w", err)
+	}
+
 	// Load active (non-archived) messages.
 	activeMessages, err := m.storage.GetActiveMessages(ctx, sessionID, 0)
 	if err != nil {
@@ -192,8 +200,11 @@ func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID strin
 		return nil, err
 	}
 
-	// Combine summaries and active messages.
-	combinedMessages := m.combineMessagesAndSummaries(usableSummaries(summaries, activeMessages), activeMessages, compactConfig)
+	// Combine summaries and active messages. Archived messages without a usable summary are
+	// kept as they are.
+	summaries = usableSummaries(summaries, activeMessages)
+	uncovered := uncoveredMessages(storedMessages, activeMessages, summaries)
+	combinedMessages := m.combineMessagesAndSummaries(summaries, uncovered, activeMessages, compactConfig)
 
 	// Apply limit if specified.
 	if limit > 0 && len(combinedMessages) > limit {
@@ -270,7 +281,8 @@ func (m *Manager) notifyCompactStatus(stage string, messageCount, estimatedSavin
 // messages and reading the summaries looks the same. Using every stored summary would send
 // that part of the conversation twice. A summary is therefore used only when none of its
 // messages is still active (the active messages carry that conversation), and only when no
-// newer usable summary already covers all of its messages. This holds for any partial state,
+// newer usable summary already covers any of its messages. The archived messages that then have
+// no summary are sent as they are (see uncoveredMessages). This holds for any partial state,
 // including sessions stored before.
 func usableSummaries(summaries []*Summary, activeMessages []*Message) []*Summary {
 	if len(summaries) == 0 {
@@ -282,7 +294,7 @@ func usableSummaries(summaries []*Summary, activeMessages []*Message) []*Summary
 	covered := make(map[int64]bool)
 	for _, i := range newestFirst(summaries) {
 		ids := summaries[i].OriginalMessageIDs
-		if !summaryUsable(ids, active, covered) {
+		if anyMessageIn(ids, active) || anyMessageIn(ids, covered) {
 			continue
 		}
 		keep[i] = true
@@ -293,13 +305,23 @@ func usableSummaries(summaries []*Summary, activeMessages []*Message) []*Summary
 	return keptSummaries(summaries, keep)
 }
 
-// summaryUsable reports whether a summary of the messages ids is used: none of them is still
-// active, and newer usable summaries do not already cover all of them.
-func summaryUsable(ids []int64, active, covered map[int64]bool) bool {
-	if anyMessageIn(ids, active) {
-		return false
+// uncoveredMessages returns the archived messages that no summary covers, in their stored order:
+// the stored messages that are neither active nor in a summary. Overlapping compactions of
+// earlier versions leave such messages when only one of their summaries is used.
+func uncoveredMessages(stored, active []*Message, summaries []*Summary) []*Message {
+	carried := messageIDSet(active)
+	for _, summary := range summaries {
+		for _, id := range summary.OriginalMessageIDs {
+			carried[id] = true
+		}
 	}
-	return len(ids) == 0 || !allMessagesIn(ids, covered)
+	var uncovered []*Message
+	for _, msg := range stored {
+		if !carried[msg.ID] {
+			uncovered = append(uncovered, msg)
+		}
+	}
+	return uncovered
 }
 
 // messageIDSet returns the IDs of messages as a set.
@@ -350,25 +372,17 @@ func anyMessageIn(ids []int64, set map[int64]bool) bool {
 	return false
 }
 
-// allMessagesIn reports whether every one of ids is in set.
-func allMessagesIn(ids []int64, set map[int64]bool) bool {
-	for _, id := range ids {
-		if !set[id] {
-			return false
-		}
-	}
-	return true
-}
-
-// combineMessagesAndSummaries combines summaries and active messages in conversation order. A
-// compaction always replaces the oldest active messages, so the summaries, oldest first, come
-// before every active message. They cannot be ordered by time: a summary is written after the
-// recent messages that the compaction kept.
+// combineMessagesAndSummaries combines summaries, archived messages without a summary, and active
+// messages in conversation order. A compaction always replaces the oldest active messages, so
+// everything archived comes before every active message, ordered by the first message it
+// carries. Summaries cannot be ordered by time: a summary is written after the recent messages
+// that the compaction kept.
 //
 // A summary is a user message: Anthropic models reject a conversation that starts with an
 // assistant message.
-func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, messages []*Message, config *CompactConfig) []*Message {
-	var combined []*Message
+func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, uncovered, messages []*Message, config *CompactConfig) []*Message {
+	combined := make([]*Message, 0, len(summaries)+len(uncovered)+len(messages))
+	position := make(map[*Message]int64, len(summaries)+len(uncovered))
 
 	// Add summaries as labeled user messages.
 	for _, summary := range summaries {
@@ -382,7 +396,7 @@ func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, messages []*
 			content = summaryHeader + content
 		}
 
-		combined = append(combined, &Message{
+		message := &Message{
 			ID:        -1, // Negative ID to indicate it's a summary.
 			SessionID: summary.SessionID,
 			Role:      RoleUser,
@@ -390,8 +404,21 @@ func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, messages []*
 			CreatedAt: summary.CompactedAt,
 			Archived:  false,
 			IsSummary: true,
-		})
+		}
+		if len(summary.OriginalMessageIDs) > 0 {
+			position[message] = slices.Min(summary.OriginalMessageIDs)
+		}
+		combined = append(combined, message)
 	}
+
+	// Add archived messages without a summary between them.
+	for _, msg := range uncovered {
+		position[msg] = msg.ID
+		combined = append(combined, msg)
+	}
+	sort.SliceStable(combined, func(i, j int) bool {
+		return position[combined[i]] < position[combined[j]]
+	})
 
 	// Add active messages.
 	return append(combined, messages...)

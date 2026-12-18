@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ai"
 	"github.com/cloudposse/atmos/pkg/ai/session"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
@@ -30,6 +31,7 @@ type sessionListLoadedMsg struct {
 type sessionSwitchedMsg struct {
 	session  *session.Session
 	messages []*session.Message
+	client   ai.Client // The client for the session's provider, or nil to keep the current one.
 	err      error
 }
 
@@ -108,7 +110,7 @@ func (m *ChatModel) convertSessionMessages(messages []*session.Message, sessionP
 			Content:  sessionMsg.Content,
 			Time:     sessionMsg.CreatedAt,
 			Provider: provider,
-			storedID: storedMessageID(sessionMsg.ID),
+			save:     savedMessage(sessionMsg.ID),
 		})
 	}
 }
@@ -120,6 +122,9 @@ func (m *ChatModel) handleSessionSwitched(msg sessionSwitchedMsg) {
 		return
 	}
 
+	if msg.client != nil {
+		m.useClient(msg.client, msg.session.Provider)
+	}
 	m.sess = msg.session
 	m.messages = make([]ChatMessage, 0)
 
@@ -131,6 +136,7 @@ func (m *ChatModel) handleSessionSwitched(msg sessionSwitchedMsg) {
 	}
 
 	m.convertSessionMessages(msg.messages, sessionProvider)
+	m.notifyProviderMismatch()
 	m.updateViewportContent()
 	m.currentView = viewModeChat
 	m.textarea.Focus()

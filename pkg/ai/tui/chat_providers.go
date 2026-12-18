@@ -135,13 +135,15 @@ func (m *ChatModel) providerSelectView() string {
 	return content.String()
 }
 
-// getCurrentProvider returns the name of the currently active provider: the persisted
-// session's provider when session persistence is enabled (kept stable across a resumed
-// session), the active atmosConfig default otherwise, or providerAnthropic as a last
-// resort. Session persistence (ai.sessions.enabled) is opt-in and off by default, so the
+// getCurrentProvider returns the name of the currently active provider: the one the chat's
+// client sends to when it is known, so messages of another provider are never sent to it.
+// Otherwise it is the persisted session's provider when session persistence is enabled, the
+// active atmosConfig default, or providerAnthropic as a last resort. Session persistence (ai.sessions.enabled) is opt-in and off by default, so the
 // atmosConfig fallback is what makes the common case resolve to a real provider name.
 func (m *ChatModel) getCurrentProvider() string {
 	switch {
+	case m.clientProvider != "":
+		return m.clientProvider
 	case m.sess != nil && m.sess.Provider != "":
 		return m.sess.Provider
 	case m.atmosConfig != nil && m.atmosConfig.AI.DefaultProvider != "":

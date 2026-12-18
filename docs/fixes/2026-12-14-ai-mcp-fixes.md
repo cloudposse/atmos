@@ -113,6 +113,12 @@ exist, the documentation is corrected instead.
     `--session` sent them after the recent messages. They are sent as labeled user messages, because
     Anthropic models reject a conversation that starts with an assistant message
     (`pkg/ai/session/manager.go`).
+  - Overlapping summaries stored by earlier versions no longer repeat part of the conversation. Archived
+    messages that then have no summary are sent as they are.
+- Provider of a resumed chat session (`cmd/ai/chat.go`, `pkg/ai/tui/keys.go`, `sessions.go`): a session resumed
+  with `--session` or selected in the session picker continues with its own provider. Before, its history was
+  sent to the provider that was active. When the session's provider is not available, the chat keeps the
+  active provider, which does not get the earlier messages.
 - Chat requests (`pkg/ai/tui/chat_handlers.go`): the message being sent reaches the provider once instead of
   twice.
 - Resumed chat history (`pkg/ai/tui/chat.go`, `sessions.go`): a resumed conversation sends the stored user
