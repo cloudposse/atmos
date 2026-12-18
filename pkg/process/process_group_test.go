@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -37,6 +38,8 @@ const (
 	modeStubbornChild  = "stubborn-child"
 	// Mode sleep records its pid and sleeps.
 	modeSleep = "sleep"
+	// The modeIgnoreTerm helper ignores SIGTERM and keeps the default SIGHUP action.
+	modeIgnoreTerm = "ignore-term"
 	// Mode input waits for stdin to close before exiting successfully.
 	modeInput = "input"
 	// Mode holder spawns a grandchild (modeSleep) that inherits stdout, so the pipe stays open after
@@ -76,6 +79,11 @@ func runProcessHelper(mode string) {
 	case modeStubbornChild:
 		// Ignoring every incoming signal is portable; SIGKILL remains effective.
 		signal.Ignore()
+		writePIDFile(dir, "child")
+		time.Sleep(helperSleep)
+	case modeIgnoreTerm:
+		// Like an interactive shell: SIGTERM is ignored and SIGHUP terminates.
+		signal.Ignore(syscall.SIGTERM)
 		writePIDFile(dir, "child")
 		time.Sleep(helperSleep)
 	case modeSleep:

@@ -88,15 +88,16 @@ func testMainAuthSignalWaitsForChild(t *testing.T) {
 // are removed, and the actual child status must survive the main signal path.
 func TestMainAuthExecSignalKillsIgnoringChild(t *testing.T) {
 	t.Setenv(authSignalCommandEnv, "")
-	testMainAuthSignalKillsIgnoringChild(t)
+	testMainAuthSignalKillsIgnoringChild(t, syscall.SIGKILL)
 }
 
+// A shell that ignores SIGTERM, like an interactive shell, receives SIGHUP before any SIGKILL.
 func TestMainAuthShellSignalKillsIgnoringChild(t *testing.T) {
 	t.Setenv(authSignalCommandEnv, "shell")
-	testMainAuthSignalKillsIgnoringChild(t)
+	testMainAuthSignalKillsIgnoringChild(t, syscall.SIGHUP)
 }
 
-func testMainAuthSignalKillsIgnoringChild(t *testing.T) {
+func testMainAuthSignalKillsIgnoringChild(t *testing.T, want syscall.Signal) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("parent-only Unix signals cannot be delivered with os.Process.Signal on Windows")
@@ -107,7 +108,7 @@ func testMainAuthSignalKillsIgnoringChild(t *testing.T) {
 	// Check while the ignoring child is still alive, before bounded escalation.
 	assertAuthExecSignalStillRunning(t, process)
 	assertAuthExecSignalFiles(t, ready)
-	waitAuthExecSignalProcess(t, process, 128+int(syscall.SIGKILL))
+	waitAuthExecSignalProcess(t, process, 128+int(want))
 	assert.NoFileExists(t, filepath.Join(dir, "child-exited"), "the ignoring child must require escalation")
 	assertAuthExecSignalRemoved(t, ready)
 }

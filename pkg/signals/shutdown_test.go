@@ -14,14 +14,14 @@ import (
 func resetShutdownForTest(t *testing.T) {
 	t.Helper()
 	shutdownMu.Lock()
-	old := committedSignal
-	committedSignal = nil
+	old, oldDelivered := committedSignal, deliveredSignal
+	committedSignal, deliveredSignal = nil, nil
 	shutdownMu.Unlock()
 	t.Cleanup(func() {
 		shutdownMu.Lock()
 		defer shutdownMu.Unlock()
 		assert.Empty(t, shutdownOwners, "operations must release shutdown ownership")
-		committedSignal = old
+		committedSignal, deliveredSignal = old, oldDelivered
 	})
 }
 
@@ -36,8 +36,23 @@ func TestShutdownCancelsAllOwnersWithOriginalSignal(t *testing.T) {
 	require.ErrorIs(t, first.Err(), context.Canceled)
 	require.ErrorIs(t, second.Err(), context.Canceled)
 	assert.Equal(t, os.Interrupt, CancellationSignal(first))
-	require.True(t, HandleShutdownSignal(syscall.SIGTERM))
+	require.False(t, HandleShutdownSignal(syscall.SIGTERM), "a repeated signal forces the exit")
 	assert.Equal(t, os.Interrupt, CancellationSignal(second), "the first signal determines shutdown")
+}
+
+// TestShutdownRepeatedSignalResetsAfterOwnersRelease verifies that the forced-exit rule
+// applies only while the owners canceled by the first signal are still active.
+func TestShutdownRepeatedSignalResetsAfterOwnersRelease(t *testing.T) {
+	resetShutdownForTest(t)
+	_, releaseFirst := WithShutdownContext(context.Background())
+	require.True(t, HandleShutdownSignal(syscall.SIGTERM))
+	releaseFirst()
+
+	ctx, releaseSecond := WithShutdownContext(context.Background())
+	defer releaseSecond()
+
+	require.True(t, HandleShutdownSignal(os.Interrupt), "a new owner gets its own graceful shutdown")
+	assert.Equal(t, os.Interrupt, CancellationSignal(ctx))
 }
 
 func TestShutdownReleaseDoesNotRemoveSuccessor(t *testing.T) {
@@ -103,4 +118,19 @@ func TestShutdownCauseAndExitCodes(t *testing.T) {
 	assert.Equal(t, 130, ExitCodeForSignal(os.Interrupt))
 	assert.Equal(t, 143, ExitCodeForSignal(syscall.SIGTERM))
 	assert.Equal(t, 130, ExitCodeForSignal(nil))
+}
+
+// TestShutdownCancelsOwnerRegisteredDuringShutdown verifies that an operation started
+// after the first signal is canceled immediately rather than outliving a forced exit.
+func TestShutdownCancelsOwnerRegisteredDuringShutdown(t *testing.T) {
+	resetShutdownForTest(t)
+	_, releaseFirst := WithShutdownContext(context.Background())
+	defer releaseFirst()
+	require.True(t, HandleShutdownSignal(syscall.SIGTERM))
+
+	ctx, releaseLate := WithShutdownContext(context.Background())
+	defer releaseLate()
+
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	assert.Equal(t, syscall.SIGTERM, CancellationSignal(ctx))
 }

@@ -221,8 +221,9 @@ job token and exchanges it with AWS STS through the identity chain. AWS credenti
 managed credential files for external tools.
 
 Each `auth env --login` export points to a separate private set of AWS files so overlapping jobs
-cannot overwrite each other's profiles. A standalone export leaves these files available after Atmos
-exits. **Your job must clean them up.** Use a job-specific temporary directory (`TMPDIR` on Unix,
+cannot overwrite each other's profiles. A successful standalone export leaves these files available after Atmos
+exits. **Your job must clean them up.** If the export fails or is interrupted, Atmos removes the files
+itself. Use a job-specific temporary directory (`TMPDIR` on Unix,
 `TMP` or `TEMP` on Windows) and remove it after the last consumer exits. When you run the export
 inside `auth exec` or `auth shell` with private storage, the enclosing invocation removes the files.
 Running `auth env` without `--login` cannot reuse a previous job's AWS session.
@@ -243,7 +244,11 @@ Resolve the error and remove the affected invocation's private directory and any
 On Linux and macOS, `auth exec` and `auth shell` wait for the child to exit before removing private files.
 A foreground child handles terminal Ctrl-C and may continue running. To stop the session, send
 `SIGTERM` to Atmos. For `SIGTERM` or a forwarded non-interactive `SIGINT`, Atmos gives the direct child
-two seconds to exit before sending `SIGKILL`. The child is responsible for stopping its descendants.
+two seconds to exit. `auth exec` then sends `SIGKILL`. `auth shell` first sends `SIGHUP`, because an
+interactive shell ignores `SIGTERM`, and sends `SIGKILL` only if the shell is still running two seconds
+later. The child is responsible for stopping its descendants. To request a forced exit
+during shutdown, send another `SIGTERM` to Atmos. Registered exit handlers may still run,
+but Atmos can skip credential cleanup.
 Uncatchable termination (`SIGKILL`), a process crash, or loss of the runner can skip cleanup and leave
 unexpired credentials on disk. Later Atmos invocations do not discover the private files. Use a
 job-owned temporary directory (`TMPDIR` on Unix, `TMP` or `TEMP` on Windows) with independent

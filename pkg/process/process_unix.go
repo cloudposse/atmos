@@ -108,9 +108,16 @@ func waitForDirectChild(child *os.Process) bool {
 	return true
 }
 
-func finishDirectChildCancellation(child *os.Process) {
+// finishDirectChildCancellation sends each escalation signal to a surviving child,
+// childShutdownGrace apart, and kills it only when it outlives all of them.
+func finishDirectChildCancellation(child *os.Process, escalation []os.Signal) {
 	if waitForDirectChild(child) {
 		return
+	}
+	for _, sig := range escalation {
+		if child.Signal(sig) != nil || waitForDirectChild(child) {
+			return
+		}
 	}
 	_ = child.Kill()
 	waitForDirectChild(child)
@@ -138,7 +145,7 @@ func (g *childGroup) cancelSignal(sig os.Signal) (bool, error) {
 	if g.grouped {
 		finishChildCancellation(pid, true)
 	} else {
-		finishDirectChildCancellation(g.cmd.Process)
+		finishDirectChildCancellation(g.cmd.Process, g.escalation)
 	}
 	return childRunning, nil
 }

@@ -57,10 +57,14 @@ func cleanupAuthCredentialScope(execCtx *authExecContext) error {
 	if execCtx.releaseSignals != nil {
 		defer execCtx.releaseSignals()
 	}
-	if execCtx.credentialDir == "" {
+	return removeAuthCredentialDir(execCtx.credentialDir)
+}
+
+func removeAuthCredentialDir(dir string) error {
+	if dir == "" {
 		return nil
 	}
-	if err := os.RemoveAll(execCtx.credentialDir); err != nil {
+	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("%w: invocation credential directory: %w", errUtils.ErrRemoveDirectory, err)
 	}
 	return nil

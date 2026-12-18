@@ -125,7 +125,7 @@ func TestDirectCancellationDoesNotSignalReusedPID(t *testing.T) {
 	group := &childGroup{cmd: completed}
 
 	forwarded, err := group.cancelSignal(syscall.SIGTERM)
-	finishDirectChildCancellation(completed.Process)
+	finishDirectChildCancellation(completed.Process, []os.Signal{syscall.SIGHUP})
 
 	assert.False(t, forwarded)
 	assert.ErrorIs(t, err, os.ErrProcessDone)
@@ -154,6 +154,43 @@ func TestRunShellSession_CancellationKillsDescendants(t *testing.T) {
 	}
 	requireGone(t, parent, "session child")
 	require.True(t, processGone(child), "stubborn descendant must stop before the session returns")
+}
+
+// A direct child that ignores SIGTERM, like an interactive shell, ends on the
+// escalation signal instead of SIGKILL, so it can still run its own exit handling.
+func TestRun_DirectChildShutdownEscalatesBeforeKill(t *testing.T) {
+	for name, tc := range map[string]struct {
+		escalation []os.Signal
+		want       syscall.Signal
+	}{
+		"SIGHUP escalation": {escalation: []os.Signal{syscall.SIGHUP}, want: syscall.SIGHUP},
+		"no escalation":     {want: syscall.SIGKILL},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			killAtCleanup(t, dir, "child")
+			ctx, release := signals.WithShutdownContext(t.Context())
+			defer release()
+			spec := helperSpec(t, modeIgnoreTerm, dir, nil)
+			spec.ForwardSignals = true
+			spec.DirectChild = true
+			spec.ShutdownEscalation = tc.escalation
+			done := runAsync(ctx, &spec)
+			pid := waitForPID(t, dir, "child")
+
+			require.True(t, signals.HandleShutdownSignal(syscall.SIGTERM))
+			result := awaitRun(t, done)
+
+			assert.True(t, result.ShutdownForwarded)
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, result.Err, &exitErr)
+			status, ok := exitErr.Sys().(syscall.WaitStatus)
+			require.True(t, ok)
+			require.True(t, status.Signaled())
+			assert.Equal(t, tc.want, status.Signal())
+			requireGone(t, pid, "direct child")
+		})
+	}
 }
 
 func TestRun_ForwardedShutdownKillsDescendantAfterSuccessfulLeader(t *testing.T) {

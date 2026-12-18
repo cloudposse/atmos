@@ -56,6 +56,8 @@ type childGroup struct {
 	grouped bool
 	once    sync.Once
 	child   *childProc
+	// The escalation list is sent to a surviving direct child before SIGKILL.
+	escalation []os.Signal
 	// Cmd.Wait waits for the cancellation callback before this outcome is read.
 	shutdownForwarded atomic.Bool
 }

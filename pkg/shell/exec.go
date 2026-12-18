@@ -91,6 +91,12 @@ func childExitCode(status syscall.WaitStatus) int {
 func RunCommandContext(ctx context.Context, args []string, env []string) (bool, error) {
 	defer perf.Track(nil, "shell.RunCommandContext")()
 
+	return runCommandContext(ctx, args, env, nil)
+}
+
+// runCommandContext sends escalation to a direct child that outlives the forwarded
+// shutdown signal before it is killed.
+func runCommandContext(ctx context.Context, args []string, env []string, escalation []os.Signal) (bool, error) {
 	path, err := commandPath(args)
 	if err != nil {
 		return false, err
@@ -103,6 +109,7 @@ func RunCommandContext(ctx context.Context, args []string, env []string) (bool, 
 	result := process.NewDefaultRunner().Run(ctx, process.TaskSpec{
 		Command: path, Path: path, Args: args[1:], Env: env,
 		Streams: process.OSStreams(), SkipMetrics: true, ForwardSignals: true, DirectChild: true,
+		ShutdownEscalation: escalation,
 	})
 	if result.Started && result.ExitCode >= 0 {
 		if result.ExitCode == 0 {

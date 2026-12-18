@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"os"
 	"strconv"
 
 	envpkg "github.com/cloudposse/atmos/pkg/env"
@@ -48,9 +49,18 @@ func RunSession(command string, args []string, identity string, prepared []strin
 	if options.ctx != nil {
 		// Reapplying global settings could restore credentials removed during authentication.
 		env := authShellEnv(prepared, identity, level, nil)
-		return RunCommandContext(options.ctx, append([]string{command}, args...), env)
+		return runCommandContext(options.ctx, append([]string{command}, args...), env, shellEscalation())
 	}
 	return false, StartInteractive(command, args, authShellEnv(prepared, identity, level, options.globals))
+}
+
+// shellEscalation returns the signals that follow SIGTERM for an interactive shell,
+// which ignores SIGTERM: SIGHUP on Unix and none on Windows.
+func shellEscalation() []os.Signal {
+	if len(shellTerminationSignals) < 2 {
+		return nil
+	}
+	return shellTerminationSignals[1:]
 }
 
 // kubeconfigEnvVar is the path list Kubernetes clients read their kubeconfig files from.

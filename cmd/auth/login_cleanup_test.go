@@ -41,7 +41,8 @@ func TestFinishGitLabAuthLoginSignalAtRelease(t *testing.T) {
 				require.True(t, signals.HandleShutdownSignal(syscall.SIGINT))
 			}
 			releaseSignals := func() {
-				if timing != "uninterrupted" {
+				// A repeated signal while the owner is active forces a hard exit instead.
+				if timing == "during release" {
 					require.True(t, signals.HandleShutdownSignal(syscall.SIGTERM))
 				}
 				release()
@@ -62,6 +63,53 @@ func TestFinishGitLabAuthLoginSignalAtRelease(t *testing.T) {
 				assert.Equal(t, 143, errUtils.GetExitCode(resultErr), "the final check must include shutdown during release")
 				assert.Equal(t, syscall.SIGTERM, signals.CancellationSignal(ctx))
 			}
+		})
+	}
+}
+
+// TestFinishAuthEnvExportHandsOffOnlyOnSuccess verifies that a signal reaching the
+// export during output fails the command and keeps cleanup of its private files.
+func TestFinishAuthEnvExportHandsOffOnlyOnSuccess(t *testing.T) {
+	for _, timing := range []string{"uninterrupted", "during output", "during release", "write failed"} {
+		t.Run(timing, func(t *testing.T) {
+			ctx, release := signals.WithShutdownContext(t.Context())
+			defer release()
+			dir := t.TempDir()
+			if timing == "during output" {
+				require.True(t, signals.HandleShutdownSignal(syscall.SIGTERM))
+			}
+			var resultErr error
+			if timing == "write failed" {
+				resultErr = context.Canceled
+			}
+			releases := 0
+			scope := &authExecContext{ctx: ctx, credentialDir: dir}
+			scope.releaseSignals = func() {
+				releases++
+				if timing == "during output" || timing == "write failed" {
+					assert.NoDirExists(t, dir, "failed exports must clean up before release")
+				}
+				if timing == "during release" && releases == 1 {
+					require.True(t, signals.HandleShutdownSignal(syscall.SIGTERM))
+				}
+				release()
+			}
+
+			finishAuthEnvExport(scope, &resultErr, timing != "write failed")
+
+			assert.Equal(t, 1, releases)
+			if timing == "write failed" {
+				require.ErrorIs(t, resultErr, context.Canceled)
+				assert.NoDirExists(t, dir)
+				return
+			}
+			if timing != "uninterrupted" {
+				assert.Equal(t, 143, errUtils.GetExitCode(resultErr))
+				assert.NoDirExists(t, dir, "a failed export must not hand off its files")
+				return
+			}
+			require.NoError(t, resultErr)
+			assert.DirExists(t, dir, "a successful export hands its files to the caller")
 		})
 	}
 }

@@ -42,6 +42,10 @@ type TaskSpec struct {
 	ForwardSignals bool
 	// DirectChild keeps the child in the caller's group and targets only its process handle.
 	DirectChild bool
+	// ShutdownEscalation lists signals sent, childShutdownGrace apart, to a direct child that
+	// survives a forwarded shutdown signal before it is killed. Interactive shells ignore
+	// SIGTERM, so they receive SIGHUP here and can still run their own exit handling.
+	ShutdownEscalation []os.Signal
 }
 
 // Streams contains the standard streams passed to a subprocess.
@@ -161,7 +165,7 @@ func (r DefaultRunner) run(ctx context.Context, spec *TaskSpec, wait func(*exec.
 func prepareChildGroup(ctx context.Context, cmd *exec.Cmd, spec *TaskSpec) *childGroup {
 	var group *childGroup
 	if spec.DirectChild {
-		group = &childGroup{cmd: cmd}
+		group = &childGroup{cmd: cmd, escalation: spec.ShutdownEscalation}
 	} else {
 		group = newChildGroup(cmd)
 	}

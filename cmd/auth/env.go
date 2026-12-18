@@ -25,6 +25,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/signals"
 )
 
 const (
@@ -146,7 +147,8 @@ func exportAfterLogin(ctx context.Context, manager auth.AuthManager, identity st
 	if parent == "" {
 		parent = os.TempDir()
 	}
-	defer finishAuthLogin(scope, &resultErr)
+	exported := false
+	defer func() { finishAuthEnvExport(scope, &resultErr, exported) }()
 	if err := prepareAuthCredentialScopeAt(scope, config, parent, "atmos-auth-env-"); err != nil {
 		return errUtils.EnsureAuthenticationFailed(err)
 	}
@@ -156,9 +158,25 @@ func exportAfterLogin(ctx context.Context, manager auth.AuthManager, identity st
 	if err := exportIdentityEnvironment(scope.authManager, identity, config, v); err != nil {
 		return err
 	}
-	// Transfer ownership only after the output was written successfully.
-	scope.credentialDir = ""
+	exported = true
 	return nil
+}
+
+// finishAuthEnvExport keeps failed exports under shutdown protection through cleanup.
+func finishAuthEnvExport(scope *authExecContext, resultErr *error, exported bool) {
+	if !exported || *resultErr != nil || signals.CancellationSignal(scope.ctx) != nil {
+		finishAuthLogin(scope, resultErr)
+		return
+	}
+
+	// Keep the files pending until finishAuthLogin releases ownership and checks
+	// for a signal that raced with the handoff.
+	dir := scope.credentialDir
+	scope.credentialDir = ""
+	finishAuthLogin(scope, resultErr)
+	if *resultErr != nil {
+		*resultErr = errors.Join(*resultErr, removeAuthCredentialDir(dir))
+	}
 }
 
 func exportIdentityEnvironment(authManager auth.AuthManager, identityName string, atmosConfig *schema.AtmosConfiguration, v *viper.Viper) error {
