@@ -65,6 +65,11 @@ func NewSimpleClient(atmosConfig *schema.AtmosConfiguration) (*SimpleClient, err
 			Err()
 	}
 
+	// Never send the API key in cleartext over http (except to a local loopback endpoint).
+	if err := base.ValidateProviderBaseURL(config.BaseURL, true); err != nil {
+		return nil, err
+	}
+
 	// Extract Anthropic-specific cache settings.
 	cache := extractCacheConfig(atmosConfig)
 
@@ -74,10 +79,17 @@ func NewSimpleClient(atmosConfig *schema.AtmosConfiguration) (*SimpleClient, err
 	if atmosConfig != nil && atmosConfig.AI.TimeoutSeconds > 0 {
 		requestTimeout = time.Duration(atmosConfig.AI.TimeoutSeconds) * time.Second
 	}
-	client := anthropic.NewClient(
+	opts := []option.RequestOption{
 		option.WithAPIKey(apiKey),
 		option.WithRequestTimeout(requestTimeout),
-	)
+		// Do not follow redirects that would send the API key in cleartext.
+		option.WithHTTPClient(base.NewProviderHTTPClient(0)),
+	}
+	// Honor a custom base_url (e.g. a proxy or compatible gateway) when configured.
+	if config.BaseURL != "" {
+		opts = append(opts, option.WithBaseURL(config.BaseURL))
+	}
+	client := anthropic.NewClient(opts...)
 
 	return &SimpleClient{
 		client: &client,
