@@ -7,7 +7,9 @@ import (
 
 	"github.com/cloudposse/atmos/cmd/internal"
 	"github.com/cloudposse/atmos/pkg/component"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
+	"github.com/cloudposse/atmos/pkg/stack/lifecycle"
 )
 
 // playbookCmd represents the `atmos ansible playbook` command.
@@ -26,11 +28,15 @@ Example usage:
 To see all available options, refer to https://docs.ansible.com/ansible/latest/cli/ansible-playbook.html
 `,
 	// FParseErrWhitelist allows unknown flags to pass through to ansible-playbook.
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	RunE:               runPlaybook,
 }
 
 func init() {
+	handler := lifecycle.NativeHandler(cfg.AnsibleComponentType, "playbook")
+	handler.AllowCustomOverride = true
+	lifecycle.MustRegister(cfg.AnsibleComponentType, lifecycle.Deploy, handler)
+
 	// Declare the positional-args contract through the flag handler. The
 	// builder-generated validator is separator-aware: pass-through args after
 	// "--" (forwarded to ansible-playbook) are not counted as positional args.

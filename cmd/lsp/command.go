@@ -52,7 +52,7 @@ func NewLSPCommand() *cobra.Command {
 		Use:                "lsp",
 		Short:              "Language Server Protocol commands",
 		Long:               "Start and manage the Atmos Language Server Protocol (LSP) server for IDE integration",
-		FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	}
 
 	cmd.AddCommand(NewLSPStartCommand())

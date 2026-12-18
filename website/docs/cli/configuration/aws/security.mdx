@@ -3,7 +3,7 @@ title: Security Configuration
 sidebar_label: security
 sidebar_class_name: command
 id: security
-description: Configure AWS security scanning sources, severity filters, tag mapping, and compliance frameworks.
+description: Configure AWS security scanning, severity filters, tag mapping, and compliance frameworks.
 ---
 import File from '@site/src/components/File'
 import Terminal from '@site/src/components/Terminal'
@@ -32,7 +32,8 @@ aws:
 </File>
 
 This enables security scanning with Atmos Auth credentials targeting the Security Hub
-delegated admin account. Default sources: Security Hub, Config, Inspector, GuardDuty.
+delegated admin account. Findings come from Security Hub (which aggregates Config, GuardDuty, and other
+integrated services) and Amazon Inspector; use the `--source` flag to narrow them.
 Default severity: `CRITICAL` and `HIGH`.
 
 ## Full Configuration
@@ -49,21 +50,12 @@ aws:
     # Default AWS region (Security Hub aggregation region).
     region: "us-east-2"
 
-    # AWS security services to query
-    sources:
-      security_hub: true       # AWS Security Hub (aggregates all services)
-      config: true             # AWS Config compliance rules
-      inspector: true          # Amazon Inspector vulnerability scans
-      guardduty: true          # Amazon GuardDuty threat detection
-      macie: false             # Amazon Macie sensitive data findings
-      access_analyzer: false   # IAM Access Analyzer
-
     # Default severity filter (when --severity flag is not specified)
     default_severity:
       - CRITICAL
       - HIGH
 
-    # Maximum findings per analysis run
+    # Maximum findings per analysis run (0 or unset uses the default of 500)
     max_findings: 500
 
     # Tag keys for mapping AWS resources to Atmos components
@@ -96,14 +88,11 @@ aws:
   <dt>`region`</dt>
   <dd>Default AWS region for Security Hub queries (typically the finding aggregation region). Overridable with `--region` flag. Default: `us-east-1`.</dd>
 
-  <dt>`sources`</dt>
-  <dd>Configure which AWS security services to query for findings. See [Sources](#sources) below.</dd>
-
   <dt>`default_severity`</dt>
   <dd>Default severity filter when `--severity` flag is not specified. Valid values: `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`. Default: `["CRITICAL", "HIGH"]`.</dd>
 
   <dt>`max_findings`</dt>
-  <dd>Maximum findings per analysis run. Controls the number of findings fetched from AWS. Default: `500`. Set to `0` for **unlimited** — recommended for export pipelines (`json`, `sarif`, `ocsf`) where downstream tools need every finding. A warning is logged whenever the limit truncates results.</dd>
+  <dd>Maximum findings per analysis run. Controls the number of findings fetched from AWS. Default: `500`. A value of `0` (or leaving the key unset) uses the default, because the configuration cannot distinguish `0` from unset. For **unlimited** results, pass `--max-findings 0` on the command line or set `ATMOS_AWS_SECURITY_MAX_FINDINGS=0` - recommended for export pipelines (`json`, `sarif`, `ocsf`) where downstream tools need every finding. A warning is logged whenever the limit truncates results.</dd>
 
   <dt>`tag_mapping`</dt>
   <dd>Tag keys used for mapping AWS resources back to Atmos components and stacks. See [Tag Mapping](#tag-mapping) below.</dd>
@@ -113,31 +102,6 @@ aws:
 
   <dt>`frameworks`</dt>
   <dd>Compliance frameworks to track with `atmos aws compliance report`. Supported: `cis-aws`, `pci-dss`, `soc2`, `hipaa`, `nist`.</dd>
-</dl>
-
-## Sources
-
-AWS Security Hub acts as a central aggregator for findings from multiple AWS security services.
-Each source can be enabled or disabled independently.
-
-<dl>
-  <dt>`security_hub`</dt>
-  <dd>Query AWS Security Hub for aggregated findings from all integrated services. This is the primary source and should usually be enabled. Default: `true`.</dd>
-
-  <dt>`config`</dt>
-  <dd>Query AWS Config for configuration compliance rule evaluations. Detects resources that don't comply with your Config rules. Default: `true`.</dd>
-
-  <dt>`inspector`</dt>
-  <dd>Query Amazon Inspector for automated vulnerability assessments of EC2 instances, Lambda functions, and container images. Default: `true`.</dd>
-
-  <dt>`guardduty`</dt>
-  <dd>Query Amazon GuardDuty for intelligent threat detection findings. Identifies malicious activity and unauthorized behavior. Default: `true`.</dd>
-
-  <dt>`macie`</dt>
-  <dd>Query Amazon Macie for sensitive data discovery findings in S3 buckets. Useful for data classification and privacy compliance. Default: `false`.</dd>
-
-  <dt>`access_analyzer`</dt>
-  <dd>Query IAM Access Analyzer for findings about resources shared with external entities. Helps identify unintended public or cross-account access. Default: `false`.</dd>
 </dl>
 
 ## Tag Mapping
@@ -191,7 +155,7 @@ The `frameworks` list determines which compliance standards are reported by `atm
   <dd>Health Insurance Portability and Accountability Act. Required for protected health information (PHI).</dd>
 
   <dt>`nist`</dt>
-  <dd>NIST Cybersecurity Framework. Voluntary framework for managing cybersecurity risk.</dd>
+  <dd>NIST Special Publication 800-53 (Security and Privacy Controls), evaluated through the AWS Security Hub NIST SP 800-53 standard.</dd>
 </dl>
 
 ## AI-Powered Analysis

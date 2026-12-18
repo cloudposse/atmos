@@ -19,6 +19,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/yaml/scalar"
 )
 
 // filePermissions is the default permission mode for generated config files.
@@ -612,6 +613,10 @@ func toCtyValue(value any) (cty.Value, error) {
 		return cty.NumberIntVal(int64(v)), nil
 	case int64:
 		return cty.NumberIntVal(v), nil
+	case uint64:
+		return cty.NumberUIntVal(v), nil
+	case scalar.Number:
+		return preservedCtyNumber(v)
 	case float64:
 		return cty.NumberFloatVal(v), nil
 	case []any:
@@ -657,4 +662,24 @@ func mapToCtyObject(v map[string]any) (cty.Value, error) {
 		vals[key] = val
 	}
 	return cty.ObjectVal(vals), nil
+}
+
+// hclwrite expands numbers in fixed-point notation. Limit the binary exponent
+// before rendering so even a 512-bit cty mantissa fits in about 5 KiB of text.
+const maxHCLBinaryExponent = 1 << 14
+
+func preservedCtyNumber(n scalar.Number) (cty.Value, error) {
+	if _, err := n.MarshalJSON(); err != nil {
+		return cty.NilVal, fmt.Errorf("%w: %w", errUtils.ErrInvalidConfig, err)
+	}
+	value, err := cty.ParseNumberVal(string(n))
+	if err != nil {
+		return cty.NilVal, fmt.Errorf("%w: %w", errUtils.ErrInvalidConfig, err)
+	}
+	number := value.AsBigFloat()
+	exponent := number.MantExp(nil)
+	if number.IsInf() || exponent > maxHCLBinaryExponent || exponent < -maxHCLBinaryExponent {
+		return cty.NilVal, fmt.Errorf("%w: number exceeds the HCL range", errUtils.ErrInvalidConfig)
+	}
+	return value, nil
 }

@@ -45,13 +45,13 @@ ci:
 <dl>
   <dt>`ci.enabled`</dt>
   <dd>
-    Explicitly enable or disable CI mode. When not set, CI mode is auto-detected from
-    environment variables (`CI=true` or `GITHUB_ACTIONS=true`). Reporting writes (summaries, outputs, annotations,
+    Master switch for CI reporting. CI detection (from `CI=true`, `GITHUB_ACTIONS=true`, `--ci`, or `ATMOS_CI`) only
+    decides which CI provider is used; it does not turn this key on. Reporting writes (summaries, outputs, annotations,
     comments, checks, and the [`ci` module](/functions/automation/ci) calls) happen only when this key is `true`.
     Atmos never turns it on for you inside a CI run, so set it explicitly in `atmos.yaml`. When it is off, a warning
     names `ci.enabled` as the switch to turn on.
 
-    **Default:** Auto-detected
+    **Default:** `false`
   </dd>
 
   <dt>`ci.allow_unsafe_fork_execution`</dt>
@@ -139,7 +139,9 @@ CI mode is auto-enabled when any of these environment variables are set:
 - `CI=true` (set by most CI providers)
 - `GITHUB_ACTIONS=true` (set by GitHub Actions)
 
-Override with the `--ci` flag, `ATMOS_CI`, or `ci.enabled` configuration.
+Force CI mode with the `--ci` flag or `ATMOS_CI=true`. These only force CI detection and the CI provider; they do not
+replace `ci.enabled`. Summaries, outputs, annotations, comments, and checks are still written only when `ci.enabled` is
+`true` in `atmos.yaml`.
 
 Forced CI mode (`--ci`, `ATMOS_CI=true`, or `CI=true` when no CI platform is recognized) makes the `generic` provider the
 detected provider. The `ci.*` switches then apply as they do on a recognized platform, `ci.context.local` is `false`, and

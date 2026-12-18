@@ -36,7 +36,7 @@ var (
 
 // Error format strings.
 const (
-	ErrFmtWrapErr = "%w: %v" // Format for wrapping errors.
+	ErrFmtWrapErr = "%w: %w" // Format for wrapping errors; keeps the cause in the chain (e.g. its exit code).
 )
 
 const varsQuery = ".vars"

@@ -31,7 +31,8 @@ func TestBackendMutations_HonorInheritedDryRun(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					mockConfig := setupTestWithMocks(t)
-					setupViperForTest(t, map[string]any{"stack": "dev", "dry-run": tc.config})
+					// Delete's required --force is set so normal execution reaches authentication.
+					setupViperForTest(t, map[string]any{"stack": "dev", "dry-run": tc.config, "force": true})
 
 					// Copy the command's flags into a fresh tree so Cobra's cached
 					// inherited flags cannot leak between runs of this test.

@@ -45,6 +45,33 @@ func TestExecuteDelete_RequiresStack(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrRequiredFlagNotProvided)
 }
 
+// Without --force, delete fails before authenticating or describing anything.
+func TestExecuteDelete_RequiresForceBeforeAuth(t *testing.T) {
+	t.Cleanup(ResetDependencies)
+
+	ctrl := gomock.NewController(t)
+	// Strict mocks: any authentication or provisioner call fails the test.
+	SetConfigInitializer(NewMockConfigInitializer(ctrl))
+	SetProvisioner(NewMockProvisioner(ctrl))
+
+	err := executeDelete(t.Context(), deleteRequest{Component: "vpc", Stack: "dev"})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrForceRequired)
+}
+
+// A dry run still previews the deletion without --force.
+func TestExecuteDelete_DryRunDoesNotRequireForce(t *testing.T) {
+	t.Cleanup(ResetDependencies)
+
+	ctrl := gomock.NewController(t)
+	mockCI := NewMockConfigInitializer(ctrl)
+	mockCI.EXPECT().DescribeComponentStatic("vpc", "dev").Return(singleS3TargetComponentConfig(), nil)
+	SetConfigInitializer(mockCI)
+	SetProvisioner(NewMockProvisioner(ctrl))
+
+	require.NoError(t, executeDelete(t.Context(), deleteRequest{Component: "vpc", Stack: "dev", DryRun: true}))
+}
+
 func TestExecuteDelete_ConfigInitError(t *testing.T) {
 	t.Cleanup(ResetDependencies)
 

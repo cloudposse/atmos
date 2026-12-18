@@ -50,8 +50,8 @@ import (
 // cmd/internal.ListProviders() to obtain the live *cobra.Command tree and
 // wrapping each top-level command with NewCommandNodeFromCobra, then
 // calling SetCommandTreeProvider with the result -- must happen from a
-// package rooted at cmd/. cmd/internal/commandtree.Install does it; both
-// `atmos mcp start` and `atmos ai chat`/`ask`/`exec` call it before
+// package rooted at cmd/. The MCP server and the AI chat, ask, and exec
+// commands call cmd/internal/commandtree.Install before
 // atmosTools.RegisterTools. Until SetCommandTreeProvider is called, both
 // tools return errUtils.ErrAICommandTreeNotConfigured instead of panicking
 // or silently returning an empty tree.

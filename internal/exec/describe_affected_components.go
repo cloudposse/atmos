@@ -10,10 +10,12 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/component/configuration"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/helm/valuesfile"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets"
 	"github.com/cloudposse/atmos/pkg/tags"
+	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // Affected reason constants.
@@ -80,6 +82,7 @@ const (
 	affectedReasonStackDisableRollback       = "stack.disable_rollback"
 	affectedReasonStackTerminationProtection = "stack.termination_protection"
 	affectedReasonStackTimeoutInMinutes      = "stack.timeout_in_minutes"
+	affectedReasonStackTimeout               = "stack.timeout"
 )
 
 // Deletion type constants.
@@ -121,6 +124,7 @@ const (
 	sectionNameDisableRollback       = "disable_rollback"
 	sectionNameTerminationProtection = "termination_protection"
 	sectionNameTimeoutInMinutes      = "timeout_in_minutes"
+	sectionNameTimeout               = "timeout"
 )
 
 // AffectedFilter narrows which components `describe affected` reports.
@@ -753,7 +757,9 @@ func processHelmComponentsIndexed(
 
 // helmValuesFileChanged reports whether a native Helm component consumes a
 // values file changed by the compared git refs. Relative paths are resolved
-// from the physical component directory, matching Helm values loading. The
+// with valuesfile.Resolve, the same rules Helm values loading uses: against the
+// physical component directory when the file exists there (or the reference
+// starts with "."), otherwise against the current directory. The
 // target may live outside the Helm component base path, so lookup uses the
 // complete changed-file set rather than the component-path index.
 func helmValuesFileChanged(
@@ -766,13 +772,14 @@ func helmValuesFileChanged(
 		return false
 	}
 
-	componentPath := filepath.Join(atmosConfig.BasePath, atmosConfig.Components.Helm.BasePath, component)
+	// Resolve the component directory the way Helm does at run time, so an absolute
+	// components.helm.base_path is not prefixed with the project base path again.
+	componentPath, err := u.GetComponentPath(atmosConfig, cfg.HelmComponentType, "", component)
+	if err != nil {
+		return false
+	}
 	for _, ref := range stringSlice(componentSection[cfg.ValuesFilesSectionName]) {
-		path := ref
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(componentPath, path)
-		}
-		absPath, err := filepath.Abs(path)
+		absPath, err := filepath.Abs(valuesfile.Resolve(ref, componentPath))
 		if err == nil && filesIndex.isChangedFile(absPath) {
 			return true
 		}
@@ -951,7 +958,7 @@ func checkCloudFormationSettingsAffected(
 // sections together with aws/cloudformation-specific first-class sections
 // (stack_name, template, path, parameters, capabilities, tags,
 // stack_policy, role_arn, notification_arns, disable_rollback,
-// termination_protection, timeout_in_minutes) for inline config changes
+// termination_protection, timeout, timeout_in_minutes) for inline config changes
 // between the remote and current stacks, mirroring addHelmSectionAffected.
 func addCloudFormationSectionAffected(
 	affected *[]schema.Affected,
@@ -983,6 +990,7 @@ func addCloudFormationSectionAffected(
 		{sectionNameNotificationArns, affectedReasonStackNotificationArns},
 		{sectionNameDisableRollback, affectedReasonStackDisableRollback},
 		{sectionNameTerminationProtection, affectedReasonStackTerminationProtection},
+		{sectionNameTimeout, affectedReasonStackTimeout},
 		{sectionNameTimeoutInMinutes, affectedReasonStackTimeoutInMinutes},
 	}
 

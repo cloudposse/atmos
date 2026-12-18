@@ -26,6 +26,7 @@ type defaultsRecorder struct {
 	encryptionErr error
 	tags          []types.Tag
 	tagsErr       error
+	publicErr     error
 
 	getEncryptionCalls int
 	getTaggingCalls    int
@@ -65,6 +66,9 @@ func (r *defaultsRecorder) client() *mockS3Client {
 		},
 		putPublicAccessBlockFunc: func(_ context.Context, _ *s3.PutPublicAccessBlockInput, _ ...func(*s3.Options)) (*s3.PutPublicAccessBlockOutput, error) {
 			r.putPublicAccess = true
+			if r.publicErr != nil {
+				return nil, r.publicErr
+			}
 			return &s3.PutPublicAccessBlockOutput{}, nil
 		},
 	}
@@ -236,6 +240,8 @@ func TestApplyS3BucketDefaults_ExistingBucketReadFailures(t *testing.T) {
 			assert.Nil(t, warnings)
 			assert.Nil(t, tt.recorder.putEncryption, "encryption must not be written after a failed read")
 			assert.Nil(t, tt.recorder.putTagging, "tags must not be written after a failed read")
+			assert.True(t, tt.recorder.putVersioning, "versioning is enabled before any read")
+			assert.True(t, tt.recorder.putPublicAccess, "public access is blocked before any read can fail")
 		})
 	}
 }
@@ -359,4 +365,80 @@ func TestApplyS3BucketDefaults_SkipUnsupportedTestOps(t *testing.T) {
 	assert.Zero(t, r.getTaggingCalls)
 	assert.Nil(t, r.putEncryption)
 	assert.Nil(t, r.putTagging)
+}
+
+// When custom tags leave no room for a standard tag, the result says which standard tags were not
+// applied, so the operator can free capacity and retry.
+func TestApplyS3BucketDefaults_ReportsSkippedStandardTags(t *testing.T) {
+	tests := []struct {
+		name        string
+		existing    []types.Tag
+		wantSkipped string
+	}{
+		{name: "no room for either standard tag", existing: customTags(50), wantSkipped: "Name, ManagedBy"},
+		{name: "room for Name only", existing: customTags(49), wantSkipped: "ManagedBy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &defaultsRecorder{encryption: kmsEncryption(), tags: tt.existing}
+			warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
+			require.NoError(t, err)
+			require.Len(t, warnings, 2, "the existing-bucket warning and the skipped-tags warning")
+			assert.Contains(t, warnings[1], "Standard tags not applied to bucket `existing-bucket`: "+tt.wantSkipped)
+			assert.Contains(t, warnings[1], "50 tags")
+		})
+	}
+}
+
+// With room for both standard tags, no skipped-tags warning is returned.
+func TestApplyS3BucketDefaults_NoSkippedTagsWarningWhenTagsFit(t *testing.T) {
+	r := &defaultsRecorder{encryption: kmsEncryption(), tags: customTags(48)}
+	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
+	require.NoError(t, err)
+	require.Len(t, warnings, 1)
+	assert.NotContains(t, warnings[0], "not applied")
+}
+
+// TestApplyS3BucketDefaults_PublicAccessFailureStillAppliesEncryption verifies that the public
+// access block and the default encryption do not depend on each other: a failed public access
+// write still lets encryption be applied, and both failures are reported together.
+func TestApplyS3BucketDefaults_PublicAccessFailureStillAppliesEncryption(t *testing.T) {
+	tests := []struct {
+		name           string
+		recorder       *defaultsRecorder
+		alreadyExisted bool
+		wantErrs       []error
+	}{
+		{
+			name:     "new bucket",
+			recorder: &defaultsRecorder{publicErr: errTestS3Read},
+			wantErrs: []error{errUtils.ErrBlockPublicAccess},
+		},
+		{
+			name:           "existing bucket without encryption",
+			recorder:       &defaultsRecorder{publicErr: errTestS3Read, encryptionErr: &smithy.GenericAPIError{Code: s3ErrCodeNoEncryptionConfig}},
+			alreadyExisted: true,
+			wantErrs:       []error{errUtils.ErrBlockPublicAccess},
+		},
+		{
+			name:           "both steps fail",
+			recorder:       &defaultsRecorder{publicErr: errTestS3Read, encryptionErr: errTestS3Read},
+			alreadyExisted: true,
+			wantErrs:       []error{errUtils.ErrBlockPublicAccess, errUtils.ErrReadBucketEncryption},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			warnings, err := applyS3BucketDefaults(context.Background(), tt.recorder.client(), "bucket", tt.alreadyExisted)
+			for _, want := range tt.wantErrs {
+				require.ErrorIs(t, err, want)
+			}
+			assert.Nil(t, warnings)
+			assert.True(t, tt.recorder.putPublicAccess, "the public access block is attempted")
+			if len(tt.wantErrs) == 1 {
+				assertAES256Applied(t, tt.recorder.putEncryption)
+			}
+			assert.Nil(t, tt.recorder.putTagging, "tags are not written after a failed step")
+		})
+	}
 }

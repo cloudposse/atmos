@@ -87,6 +87,12 @@ no-op (no changes to apply), and the predicted changes — the same diff summary
 changeset later with
 [`changeset execute`](/cli/commands/aws/cloudformation/changeset/execute).
 
+The changeset name is always generated as `atmos-<cloudformation-stack-name>-<timestamp>`
+(for example `atmos-vpc-dev-1787654321000000000`, where the timestamp is in Unix
+nanoseconds); it cannot be set. When the CloudFormation stack name already starts with
+`atmos-`, the prefix is not repeated. Pass that name to `--changeset-name` on
+`changeset execute` and `changeset delete`.
+
 This command fires the `before.aws/cloudformation.changeset-create` and
 `after.aws/cloudformation.changeset-create` [lifecycle hooks](/stacks/components/aws-cloudformation#lifecycle-hooks).
 These events are separate from `apply`, so a hook listed only for

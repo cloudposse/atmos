@@ -142,7 +142,7 @@ confirm each call. So the server applies `ai.tools` like this:
 
 <dl>
   <dt>`ai.tools.mode` not set</dt>
-  <dd>Behaves as `allow`: tools run without a server-side prompt, because the client already confirms calls.</dd>
+  <dd>Behaves as `allow`: tools run without a server-side prompt, including non-restricted write tools. Whether anyone confirms a call depends on your MCP client, and some clients call tools without asking, so do not rely on client confirmation. To limit what the server can do, list tools in `ai.tools.blocked` (always refused) or `ai.tools.restricted` (refused unless also in `ai.tools.allowed`), or set `mode: require_confirmation`. This default applies only when the deprecated `require_confirmation` and `yolo_mode` settings are also absent: `require_confirmation: true` selects confirmation mode and `yolo_mode: true` bypasses blocked tools. If both are true, `yolo_mode` wins and blocked tools run. Set `mode: allow` explicitly to select allow behavior.</dd>
 
   <dt>`ai.tools.blocked`</dt>
   <dd>Always enforced. A blocked tool comes back to the client as an error result.</dd>
@@ -160,8 +160,10 @@ confirm each call. So the server applies `ai.tools` like this:
   <dd>`atmos mcp start` fails and lists the valid values.</dd>
 </dl>
 
-A refused call returns an error result to the client, with hints that say how to let the tool run
-(for example, add it to `ai.tools.allowed` or set `ai.tools.mode: allow`). Tool output is masked
+A call refused because it needs confirmation returns an error result with hints that say how to let the
+tool run (for example, add it to `ai.tools.allowed` or set `ai.tools.mode: allow`). A call to a tool listed
+in `ai.tools.blocked` returns an error result with no hint, and `allowed` and `mode: allow` do not override
+`blocked`; remove the matching entry from `ai.tools.blocked` to let the tool run. Tool output is masked
 before it is returned, so registered secrets and known secret patterns are not sent to the client.
 
 ## Client Setup
@@ -537,7 +539,8 @@ server's own opt-in; `ai.enabled`/`ai.tools.enabled` are unrelated to it.
 
 **Tools not executing** -- Check `ai.tools.allowed`, `ai.tools.restricted`, and `ai.tools.blocked` in your AI
 tool config. A tool that is blocked, restricted, or (with `mode: require_confirmation`) needs approval is refused
-with an error result; the result's hints say how to let it run. See [Tool Permissions](#tool-permissions).
+with an error result. For a confirmation refusal, the result's hints say how to let it run; for a blocked
+tool there is no hint, so remove the matching `ai.tools.blocked` entry. See [Tool Permissions](#tool-permissions).
 
 **Slow responses** -- Increase `ai.timeout_seconds` (default varies by provider). For HTTP transport,
 check network latency. Monitor resource usage via `/health`.

@@ -234,6 +234,15 @@ func TestExecuteBulk_All(t *testing.T) {
 	assert.False(t, gotOpts.ReverseOrder, "apply must preserve dependency order")
 	require.NoError(t, executeBulk(ctx, atmosConfig, info, OperationDelete))
 	assert.True(t, gotOpts.ReverseOrder, "delete must remove consumers before dependencies")
+	require.NoError(t, executeBulk(ctx, atmosConfig, info, OperationStackSetDelete))
+	assert.True(t, gotOpts.ReverseOrder, "stackset delete must remove consumers before dependencies")
+	require.NoError(t, executeBulk(ctx, atmosConfig, info, OperationStackSetCreate))
+	assert.False(t, gotOpts.ReverseOrder, "stackset create must preserve dependency order")
+	require.NoError(t, executeBulk(ctx, atmosConfig, info, OperationRender))
+	stream, ok := gotOpts.Flags[bulkRenderStreamKey].(*renderStream)
+	require.True(t, ok, "a bulk render must hand every node the shared render stream")
+	assert.NotNil(t, stream)
+	assert.NotContains(t, ctx.Flags, bulkRenderStreamKey, "the caller's flags must not be modified")
 
 	require.NotNil(t, gotCtx)
 	assert.ErrorIs(t, gotCtx.Err(), context.Canceled,
@@ -346,4 +355,24 @@ func TestExecuteBulk_FmtStateIsAttachedAndFinished(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+// A graph failure and a render flush failure are both reported.
+func TestJoinGraphAndFlushErrors(t *testing.T) {
+	graphErr := errors.New("graph failed")
+	flushErr := errors.New("flush failed")
+
+	both := joinGraphAndFlushErrors(graphErr, flushErr)
+	require.ErrorIs(t, both, graphErr)
+	require.ErrorIs(t, both, flushErr)
+
+	onlyGraph := joinGraphAndFlushErrors(graphErr, nil)
+	require.ErrorIs(t, onlyGraph, graphErr)
+	assert.NotErrorIs(t, onlyGraph, flushErr)
+
+	onlyFlush := joinGraphAndFlushErrors(nil, flushErr)
+	require.ErrorIs(t, onlyFlush, flushErr)
+	assert.NotErrorIs(t, onlyFlush, graphErr)
+
+	assert.NoError(t, joinGraphAndFlushErrors(nil, nil))
 }

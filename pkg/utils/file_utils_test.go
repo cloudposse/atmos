@@ -495,6 +495,16 @@ func TestGetFileNameFromURL(t *testing.T) {
 			wantErr:  false,
 		},
 		{
+			name:    "URL with only a root path",
+			url:     "https://example.com/",
+			wantErr: true,
+		},
+		{
+			name:    "URL without a path",
+			url:     "https://example.com",
+			wantErr: true,
+		},
+		{
 			name:     "Invalid URL",
 			url:      "not a url",
 			expected: "not a url",

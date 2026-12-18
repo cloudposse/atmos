@@ -57,7 +57,7 @@ and project-local profile fragments — against the schema generated from the At
 configuration code (the same document ` + "`" + `atmos config schema` + "`" + ` prints). Define your
 own ` + "`" + `schemas.config` + "`" + ` entry to override or disable it.
 `,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runValidateSchema(cmd, args)

@@ -157,6 +157,9 @@ var (
 	// processing already applies (internal/exec's ErrDuplicateComponentsFound) for the
 	// --stack/--tags declared-tags resolution path.
 	ErrDuplicateVendorComponent = errors.New("duplicate component declared in vendor manifest")
+	// ErrVendorSelectorNoLockMatch indicates a vendor selector (--component, --stack/--labels,
+	// --tags) resolved to components that have no entry in the vendor lock file.
+	ErrVendorSelectorNoLockMatch = errors.New("no vendor lock entries match the selected components")
 )
 
 // GitHub Enterprise Server (GHES) endpoint resolution errors.

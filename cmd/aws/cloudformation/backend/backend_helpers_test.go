@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -70,6 +71,58 @@ func TestDefaultConfigInitializer_DescribeComponent_FailsFastWithoutRealConfig(t
 	_, err := ci.DescribeComponent(&schema.AtmosConfiguration{}, nil, "nonexistent-component", "nonexistent-stack")
 
 	assert.Error(t, err)
+}
+
+// writeStaticDescribeProject writes a project whose component bucket is the given template.
+func writeStaticDescribeProject(t *testing.T, bucket string) {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"atmos.yaml": `base_path: "./"
+components:
+  "aws/cloudformation":
+    base_path: "components/cloudformation"
+stacks:
+  base_path: "stacks"
+  included_paths:
+    - "*.yaml"
+  name_template: "{{ .vars.stage }}"
+`,
+		filepath.Join("stacks", "dev.yaml"): `vars:
+  stage: dev
+  namespace: acme
+components:
+  aws/cloudformation:
+    vpc:
+      stack_name: vpc
+      vars:
+        bucket: '` + bucket + `'
+`,
+	}
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	t.Chdir(dir)
+}
+
+// A dry run renders local values such as .vars but never calls live template functions.
+func TestDefaultConfigInitializer_DescribeComponentStatic_RendersLocalValues(t *testing.T) {
+	writeStaticDescribeProject(t, "{{ .vars.namespace }}-templates")
+
+	section, err := (&defaultConfigInitializer{}).DescribeComponentStatic("vpc", "dev")
+	require.NoError(t, err)
+	vars, _ := section["vars"].(map[string]any)
+	assert.Equal(t, "acme-templates", vars["bucket"])
+}
+
+func TestDefaultConfigInitializer_DescribeComponentStatic_RejectsLiveTemplateFunctions(t *testing.T) {
+	writeStaticDescribeProject(t, `{{ (atmos.Component "producer" "dev").outputs.BucketName }}`)
+
+	_, err := (&defaultConfigInitializer{}).DescribeComponentStatic("vpc", "dev")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
 }
 
 func TestSetConfigInitializer_NilResetsToDefault(t *testing.T) {

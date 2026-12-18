@@ -170,9 +170,10 @@ func newOperationCommand(name, short string) *cobra.Command {
 // operationFlagOptions returns the standard-parser options for a Helm operation
 // command: the shared selection/affected flags plus operation-specific output and target flags.
 func operationFlagOptions(name string) []flags.Option {
+	order := selectionOrder(name)
 	options := []flags.Option{
-		flags.WithBoolFlag("all", "", false, "Process all Helm components in dependency order."),
-		flags.WithBoolFlag("affected", "", false, "Process affected Helm components in dependency order."),
+		flags.WithBoolFlag("all", "", false, "Process all Helm components in "+order+"."),
+		flags.WithBoolFlag("affected", "", false, "Process affected Helm components in "+order+"."),
 		flags.WithBoolFlag("ci", "", false, "Enable CI mode for automated pipelines (writes job summary)."),
 		flags.WithBoolFlag("include-dependents", "", false, "Include dependent components when processing affected Helm components."),
 		flags.WithStringFlag("repo-path", "", "", "Path to the already cloned target repository to use as the affected baseline."),
@@ -292,6 +293,15 @@ func validateOperationArgs(cmd *cobra.Command, args []string) error {
 		return errUtils.ErrHelmComponentArgRequired
 	}
 	return nil
+}
+
+// selectionOrder describes the order bulk selection processes components in:
+// delete removes dependents before their dependencies, so it runs in reverse.
+func selectionOrder(name string) string {
+	if name == "delete" {
+		return "reverse dependency order"
+	}
+	return "dependency order"
 }
 
 func hasSelectionFlags(cmd *cobra.Command) bool {

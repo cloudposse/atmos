@@ -67,9 +67,7 @@ This creates an S3 bucket (if it doesn't exist) with:
 - Public access blocked
 - Resource tags applied
 
-If the bucket already exists, Atmos only strengthens it: versioning is enabled and public access is blocked,
-but an existing default encryption (for example SSE-KMS) is kept and existing tags are preserved. See
-[Hardcoded Defaults](#s3-aws) below.
+For an existing bucket, see [S3 defaults and concurrent changes](#s3-aws) before running this command.
 
 ### List Backends
 
@@ -201,7 +199,7 @@ When you run `atmos terraform backend create`:
 
 1. **Load Configuration** - Atmos loads the component's stack configuration
 2. **Check Provisioning** - Verifies `provision.backend.enabled: true` is set
-3. **Select Provisioner** - Chooses provisioner based on `backend_type` (s3, gcs, azurerm)
+3. **Select Provisioner** - Chooses provisioner based on `backend_type` (`s3` or `azurerm`)
 4. **Check Existence** - Verifies if backend already exists (idempotent)
 5. **Provision** - Creates backend with hardcoded security defaults if needed
 6. **Apply Settings** - Configures versioning, encryption, access controls, and tags
@@ -248,7 +246,7 @@ Enable backend provisioning in your stack manifest:
 components:
   terraform:
     vpc:
-      backend_type: s3  # Must be at component level
+      backend_type: s3  # Can also be set once under terraform.backend_type and inherited
 
       backend:
         bucket: acme-ue1-dev-tfstate
@@ -351,15 +349,18 @@ components:
 
 **Existing Buckets:**
 
-When the bucket already exists, `backend create` and `backend update` never weaken it:
+For an existing bucket, `backend create` and `backend update` apply these settings:
 - Versioning is enabled and public access is blocked, as for a new bucket.
-- An existing default encryption configuration (for example SSE-KMS with a customer-managed key) is kept.
-  AES-256 is applied only when the bucket has no default encryption.
+- Atmos keeps the default encryption rule it reads and applies AES-256 only if it finds no rule.
 - Existing tags are kept. The `Name` and `ManagedBy=Atmos` tags are added, or updated if they already exist.
+
+Avoid changing bucket encryption while Atmos applies these settings. If Atmos reads no default rule
+and another writer sets SSE-KMS before Atmos writes AES-256, the AES-256 rule can replace that
+SSE-KMS setting.
 
 **Required Configuration:**
 ```yaml
-backend_type: s3  # Must be at component level
+backend_type: s3  # Component level or inherited from terraform.backend_type
 
 backend:
   bucket: my-terraform-state     # Required

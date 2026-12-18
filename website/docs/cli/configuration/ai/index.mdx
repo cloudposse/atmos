@@ -149,7 +149,7 @@ ai:
   <dd>Maximum tokens in conversation history. More precise, approximate counting (~10-20% accuracy). If both limits are set, whichever is hit first wins (default: `0` = unlimited)</dd>
 
   <dt>`timeout_seconds`</dt>
-  <dd>Request timeout in seconds for every provider (default: `60`). It is a global setting; providers have no timeout of their own. For the `claude-code` provider this counts the AI's working time. Time spent waiting for you at a tool approval prompt does not count.</dd>
+  <dd>Request timeout in seconds for every provider (default: `60`). It is a global setting; providers have no timeout of their own. For the `claude-code` provider this counts the AI's working time. Time spent waiting for you at a tool approval prompt does not count. Output analysis with the global [`--ai` flag](/cli/global-flags) uses its own default of `120` seconds when `timeout_seconds` is not set; a configured `timeout_seconds` applies to it too.</dd>
 
   <dt>`max_tool_iterations`</dt>
   <dd>Maximum number of tool execution loops per AI request. Increase for complex queries that require many tool calls (e.g., IAM audit across multiple regions). Default: `25`</dd>
@@ -286,7 +286,7 @@ The `context` section controls automatic file discovery for AI context:
 
 <dl>
   <dt>`context.enabled`</dt>
-  <dd>Enable automatic context loading (default: `true`)</dd>
+  <dd>Enable automatic context loading (default: `false`). Context discovery sends matching file contents to your AI provider, so it is opt-in.</dd>
 
   <dt>`context.auto_include`</dt>
   <dd>Glob patterns for files to automatically include (e.g., `["stacks/**/*.yaml"]`)</dd>
@@ -301,16 +301,16 @@ The `context` section controls automatic file discovery for AI context:
   <dd>Maximum total size in MB (default: `10`)</dd>
 
   <dt>`context.follow_gitignore`</dt>
-  <dd>Respect `.gitignore` patterns (default: `true`)</dd>
+  <dd>Respect `.gitignore` patterns (default: `false`)</dd>
 
   <dt>`context.show_files`</dt>
   <dd>Show included files in UI output (default: `false`)</dd>
 
   <dt>`context.cache_enabled`</dt>
-  <dd>Cache discovered files for faster subsequent requests (default: `true`)</dd>
+  <dd>Cache discovered files for faster subsequent requests (default: `false`)</dd>
 
-  <dt>`context.cache_ttl`</dt>
-  <dd>Cache time-to-live in seconds (default: `300`)</dd>
+  <dt>`context.cache_ttl_seconds`</dt>
+  <dd>Cache time-to-live in seconds when `cache_enabled` is `true` (default: `300`)</dd>
 </dl>
 
 ## Web Search

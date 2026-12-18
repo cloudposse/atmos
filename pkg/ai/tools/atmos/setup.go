@@ -42,26 +42,48 @@ func isToolAllowed(atmosConfig *schema.AtmosConfiguration, toolName string) bool
 	return false
 }
 
-// networkToolNames lists tools that need no approval but still reach the network, for example
-// by cloning or querying remote sources. The network-free registry leaves them out.
-var networkToolNames = map[string]bool{
+// unattendedExcludedToolNames lists tools that need no approval but still have effects an
+// unattended caller must not offer: they reach the network (cloning or querying remote sources,
+// AWS Security Hub), start authentication that can run a credential process and write
+// credential files, evaluate YAML functions such as !exec across stacks (atmos_validate_component
+// among them), or fetch remote JSON schemas (atmos_validate_stacks downloads a remote manifest schema).
+var unattendedExcludedToolNames = map[string]bool{
 	"atmos_vendor_check_updates": true,
-	"atmos_vendor_diff":          true,
 	"atmos_version_track_status": true,
+	"atmos_vendor_diff":          true,
+	"atmos_list_findings":        true,
+	"atmos_describe_finding":     true,
+	"atmos_analyze_finding":      true,
+	"atmos_compliance_report":    true,
+	"atmos_auth_whoami":          true,
+	"atmos_describe_dependents":  true,
+	"get_template_context":       true,
+	"describe_affected":          true,
+	"atmos_secret_list":          true,
+	"atmos_validate_file":        true,
+	"atmos_validate_schema":      true,
+	"atmos_validate_stacks":      true,
+	"atmos_validate_component":   true,
 }
 
 // RegisterReadOnlyTools registers only the Atmos tools that never need approval: tools
 // that read, describe, list, or validate. Tools that write files, change configuration,
-// run commands, or reach the network are left out, so a caller that cannot ask a person
+// run commands, reach the network, or authenticate are left out, so a caller that cannot ask a person
 // (for example unattended AI analysis) never offers them to the model. As with
 // RegisterTools, a non-empty ai.tools.allowed list further limits the set.
+//
+// The stack readers that stay (describe component, list stacks, list components, list values)
+// load the local stack files and the import cache without evaluating templates or YAML functions
+// in stack values. Loading still renders Go templates in import paths when
+// templates.settings.enabled is true, as every stack load does. On a cold cache they can fetch remote stack imports that the repository's own stack
+// configuration declares; finding text cannot choose what they fetch.
 func RegisterReadOnlyTools(registry *tools.Registry, atmosConfig *schema.AtmosConfiguration) error {
 	defer perf.Track(atmosConfig, "atmos.RegisterReadOnlyTools")()
 
 	candidates := append(coreToolList(atmosConfig), writeAndExecutionToolList(atmosConfig)...)
 	readOnly := make([]tools.Tool, 0, len(candidates))
 	for _, t := range candidates {
-		if !t.RequiresPermission() && !t.IsRestricted() && !networkToolNames[t.Name()] {
+		if !t.RequiresPermission() && !t.IsRestricted() && !unattendedExcludedToolNames[t.Name()] {
 			readOnly = append(readOnly, t)
 		}
 	}

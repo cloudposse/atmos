@@ -123,7 +123,7 @@ are omitted from the diff so their data is never printed or written to the summa
 
 <TryExample example="kubernetes">
 
-Requires Docker or Podman and network access. Use the local Kubernetes emulator and stop it when finished. Diff reports pending changes with a nonzero exit status.
+Requires Docker or Podman and network access. Use the local Kubernetes emulator and stop it when finished. Diff exits 0 whether or not changes are pending; read the printed diff to see them.
 
 ```shell
 atmos emulator up kubernetes -s dev

@@ -24,7 +24,7 @@ ai:
   sessions:
     enabled: true
     path: ".atmos/sessions"
-    max_sessions: 10
+    max_sessions: 40
 ```
 </File>
 
@@ -38,7 +38,7 @@ ai:
   <dd>Directory path where the session database is stored, relative to project root (default: `.atmos/sessions`). The SQLite database is created automatically at `<path>/sessions.db`.</dd>
 
   <dt>`sessions.max_sessions`</dt>
-  <dd>Maximum number of sessions to keep per project (default: `10`). When this limit is reached, the oldest sessions are automatically cleaned up.</dd>
+  <dd>Maximum number of sessions shown when sessions are listed, for example by `atmos ai sessions list` and the `Ctrl+L` session picker in chat (default: `40`). The most recently updated sessions are shown first. This setting only limits listing: older sessions are not deleted automatically. Use [`atmos ai sessions clean`](/cli/commands/ai/sessions) to remove old sessions.</dd>
 </dl>
 
 ## Conversation Memory
@@ -172,7 +172,7 @@ ai:
       trigger_threshold: 0.75           # Compact at 75% capacity
       compact_ratio: 0.4                # Summarize oldest 40%
       preserve_recent: 10               # Always keep last 10 messages verbatim
-      use_ai_summary: true              # Use AI for smart summaries
+      use_ai_summary: true              # Use AI for smart summaries (default: false)
       show_summary_markers: false       # Show [SUMMARY] tags for debugging
 ```
 </File>
@@ -184,7 +184,7 @@ ai:
   <dd>Enable intelligent auto-compaction (default: `false`). When disabled, uses traditional truncation that drops old messages.</dd>
 
   <dt>`auto_compact.trigger_threshold`</dt>
-  <dd>Percentage (0.0-1.0) of `max_history_messages` at which to trigger compaction (default: `0.75`). For example, with a 50-message limit, triggers at 38 messages.</dd>
+  <dd>Percentage (0.0-1.0) of `max_history_messages` at which to trigger compaction (default: `0.75`). For example, with a 50-message limit, triggers at 37 messages (the threshold is rounded down).</dd>
 
   <dt>`auto_compact.compact_ratio`</dt>
   <dd>Percentage (0.0-1.0) of oldest messages to summarize when compaction triggers (default: `0.4`). For example, with 50 messages, summarizes the oldest 20.</dd>
@@ -193,7 +193,7 @@ ai:
   <dd>Number of most recent messages to never compact (default: `10`). Ensures immediate context is always available verbatim.</dd>
 
   <dt>`auto_compact.use_ai_summary`</dt>
-  <dd>Use AI to generate intelligent summaries that preserve infrastructure decisions and technical details (default: `true`). If `false`, uses simple concatenation.</dd>
+  <dd>Use AI to generate intelligent summaries that preserve infrastructure decisions and technical details (default: `false`). If `false`, uses simple concatenation. Set it to `true` explicitly to get AI-generated summaries.</dd>
 
   <dt>`auto_compact.show_summary_markers`</dt>
   <dd>Display visual markers `[SUMMARY: Messages 1-20]` around summaries (default: `false`). Enable for debugging.</dd>

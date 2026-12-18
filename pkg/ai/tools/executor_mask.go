@@ -42,6 +42,12 @@ func maskValue(value interface{}) interface{} {
 			out[i] = maskValue(item)
 		}
 		return out
+	case []map[string]interface{}:
+		out := make([]map[string]interface{}, len(v))
+		for i, item := range v {
+			out[i] = maskData(item)
+		}
+		return out
 	case []string:
 		out := make([]string, len(v))
 		for i, item := range v {

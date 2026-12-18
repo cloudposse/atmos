@@ -350,6 +350,20 @@ These environment variables configure Atmos behavior and can override settings i
     - **YAML Path:** `components.helmfile.helm_aws_profile_pattern`
   </dd>
 
+  <dt>`ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME`</dt>
+  <dd>
+    Explicit EKS cluster name to use when executing `atmos helmfile` commands.
+
+    - **YAML Path:** `components.helmfile.cluster_name`
+  </dd>
+
+  <dt>`ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_TEMPLATE`</dt>
+  <dd>
+    Go template for the EKS cluster name to use when executing `atmos helmfile` commands.
+
+    - **YAML Path:** `components.helmfile.cluster_name_template`
+  </dd>
+
   <dt>`ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_PATTERN`</dt>
   <dd>
     Pattern for EKS cluster name to use when executing `atmos helmfile` commands.
@@ -434,8 +448,10 @@ These environment variables configure Atmos behavior and can override settings i
 <dl>
   <dt><code>ATMOS_POLICY_DIR</code></dt>
   <dd>
-    Directory containing <code>atmos/v1</code> <code>Policy</code> documents. No default;
-    unset or empty disables directory-based policies. Use an absolute, protected path in CI.
+    Directory containing <code>atmos/v1</code> <code>Policy</code> documents. When unset or empty, Atmos uses a
+    <code>policy.d</code> directory found next to the discovered <code>atmos.yaml</code> (the same search order as
+    configuration discovery, including the working directory); when no <code>policy.d</code> exists, no
+    directory-based policies are loaded. Use an absolute, protected path in CI.
     There is no corresponding <code>atmos.yaml</code> field.
     See <a href="/policies/configuration">Policy Configuration</a> for loading rules and schema.
   </dd>
@@ -733,7 +749,7 @@ backends, the toolchain installer, and the aqua-registry client).
 
   <dt>`ATMOS_AI_SEND_CONTEXT`</dt>
   <dd>
-    Control whether stack configurations are sent to the AI provider for context-aware answers (`true` or `false`). Overrides `ai.send_context`. When `ai.prompt_on_send` is `true`, Atmos still asks before sending. Default: `false`.
+    Control whether stack configurations are sent to the AI provider with `atmos ai ask` questions for context-aware answers (`true` or `false`). `1`, `t`, `yes`, and `on` also turn it on, and `0`, `f`, `no`, and `off` turn it off, in any case; any other value counts as `false`. An empty value counts as unset, so `ai.send_context` applies. Overrides `ai.send_context`. When `ai.prompt_on_send` is `true`, Atmos still asks before sending. `atmos ai exec --context` is an explicit request and includes stack context regardless of this setting. Default: `false`.
   </dd>
 
   <dt>`ATMOS_AI_MCP`</dt>

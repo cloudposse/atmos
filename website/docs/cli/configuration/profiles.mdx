@@ -243,6 +243,9 @@ Merge order:
 3. `developer` profile applied (overrides `base`)
 4. `debug` profile applied (overrides `developer`)
 
+Maps deep-merge, but lists do not: a list in a profile replaces the whole list from the base configuration (or from an
+earlier profile) instead of being appended to it. Custom `commands` are the exception and are merged by command name.
+
 ## Managing Profiles
 
 Use the `atmos profile` command to discover and inspect profiles:

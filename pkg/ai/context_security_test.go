@@ -26,6 +26,9 @@ const (
 	// PEM armor lines of a fake RSA key, split so secret scanners do not flag the test source.
 	testPEMBegin = "-----BEGIN " + "RSA PRIVATE KEY-----"
 	testPEMEnd   = "-----END " + "RSA PRIVATE KEY-----"
+	// PEM armor lines of a fake key with no algorithm prefix, split for the same reason.
+	testPEMBeginPlain = "-----BEGIN " + "PRIVATE KEY-----"
+	testPEMEndPlain   = "-----END " + "PRIVATE KEY-----"
 )
 
 // secretStackContent is a stack manifest that mixes secrets with ordinary settings.
@@ -147,6 +150,66 @@ func TestRedactSecrets(t *testing.T) {
 			notContains: []string{"MIIEvgIBADANBgkqhkiG9w0BAQEF"},
 		},
 		{
+			name:        "complete private key block without algorithm prefix",
+			input:       "key: |\n  " + testPEMBeginPlain + "\n  MIIEvgIBADANBgkqhkiG9w0BAQEF\n  " + testPEMEndPlain + "\nregion: us-east-2",
+			contains:    []string{"-----BEGIN *** PRIVATE KEY-----", "-----END *** PRIVATE KEY-----", "region: us-east-2"},
+			notContains: []string{"MIIEvgIBADANBgkqhkiG9w0BAQEF"},
+		},
+		{
+			name:        "unquoted password with spaces",
+			input:       "password: correct horse battery staple\nregion: us-east-2",
+			contains:    []string{`password: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"horse", "battery", "staple"},
+		},
+		{
+			name:        "suffixed secret key scalar",
+			input:       "db_password_value: unregistered-sentinel\nregion: us-east-2",
+			contains:    []string{`db_password_value: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"unregistered-sentinel"},
+		},
+		{
+			name:        "suffixed secret key block scalar",
+			input:       "db_password_value: |\n  unregistered-sentinel\nregion: us-east-2",
+			contains:    []string{`db_password_value: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"unregistered-sentinel"},
+		},
+		{
+			name:        "block scalar header with trailing comment",
+			input:       "db:\n  password: | # application credential\n    sentinel-block-body\n  host: db.example.com",
+			contains:    []string{`password: "***MASKED***"`, "  host: db.example.com"},
+			notContains: []string{"sentinel-block-body"},
+		},
+		{
+			name:        "CRLF block scalar",
+			input:       "password: |\r\n  sentinel-block-body\r\nregion: us-east-2\r\n",
+			contains:    []string{`password: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel-block-body"},
+		},
+		{
+			name:        "CRLF heredoc",
+			input:       "password = <<EOT\r\nsentinel-heredoc-body\r\nEOT\r\nregion = \"us-east-2\"\r\n",
+			contains:    []string{`password: "***MASKED***"`, `region = "us-east-2"`},
+			notContains: []string{"sentinel-heredoc-body"},
+		},
+		{
+			name:        "indented heredoc password",
+			input:       "password = <<-EOT\n  sentinel-heredoc-body\n  second-line\nEOT\nregion = \"us-east-2\"",
+			contains:    []string{`password: "***MASKED***"`, `region = "us-east-2"`},
+			notContains: []string{"sentinel-heredoc-body", "second-line", "EOT"},
+		},
+		{
+			name:        "flush heredoc secret keeps following lines",
+			input:       "resource \"x\" \"y\" {\n  db_secret = <<EOT\nsentinel-heredoc-body\nEOT\n  name = \"keep\"\n}",
+			contains:    []string{`db_secret: "***MASKED***"`, `name = "keep"`, "}"},
+			notContains: []string{"sentinel-heredoc-body"},
+		},
+		{
+			name:        "unterminated heredoc is masked to the end",
+			input:       "token = <<EOT\nsentinel-heredoc-body",
+			contains:    []string{`token: "***MASKED***"`},
+			notContains: []string{"sentinel-heredoc-body"},
+		},
+		{
 			name:        "quoted password with spaces",
 			input:       `password: "correct horse battery staple"` + "\nregion: us-east-2",
 			contains:    []string{`password: "***MASKED***"`, "region: us-east-2"},
@@ -169,6 +232,83 @@ func TestRedactSecrets(t *testing.T) {
 			input:       "db:\n  master_password  : >-\n    folded-secret\n  host: db.example.com",
 			contains:    []string{`  master_password: "***MASKED***"`, "  host: db.example.com"},
 			notContains: []string{"folded-secret", "master_password  :"},
+		},
+		{
+			name:        "JSON null secret keeps sibling fields",
+			input:       `{"password": null, "region": "us-east-2", "name": "vpc"}`,
+			contains:    []string{`"password": "***MASKED***"`, `"region": "us-east-2"`, `"name": "vpc"`},
+			notContains: []string{"null"},
+		},
+		{
+			name:        "JSON number secret keeps sibling fields",
+			input:       `{"password": 918273645, "region": "us-east-2"}`,
+			contains:    []string{`"password": "***MASKED***"`, `"region": "us-east-2"`},
+			notContains: []string{"918273645"},
+		},
+		{
+			name:        "JSON boolean secret keeps sibling fields",
+			input:       `{"token": true, "region": "us-east-2"}`,
+			contains:    []string{`"token": "***MASKED***"`, `"region": "us-east-2"`},
+			notContains: []string{"true"},
+		},
+		{
+			name:        "JSON last number secret keeps closing brace",
+			input:       `{"region": "us-east-2", "password": 918273645}`,
+			contains:    []string{`"password": "***MASKED***"}`, `"region": "us-east-2"`},
+			notContains: []string{"918273645"},
+		},
+		{
+			name:        "YAML number followed by words is fully masked",
+			input:       "password: 918273645, extra words\nregion: us-east-2",
+			contains:    []string{`password: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"918273645", "extra", "words"},
+		},
+		{
+			name:        "YAML list under secret key",
+			input:       "vars:\n  api_keys:\n    - sentinel-one\n    - sentinel-two\n  region: us-east-2",
+			contains:    []string{`  api_keys: "***MASKED***"`, "  region: us-east-2"},
+			notContains: []string{"sentinel-one", "sentinel-two"},
+		},
+		{
+			name:        "YAML list at the key indentation under secret key",
+			input:       "api_keys:\n- sentinel-one\n- sentinel-two\nregion: us-east-2",
+			contains:    []string{`api_keys: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel-one", "sentinel-two"},
+		},
+		{
+			name:        "YAML nested mapping under secret key",
+			input:       "secrets:\n  first: sentinel-one\n  nested:\n    second: sentinel-two\nregion: us-east-2",
+			contains:    []string{`secrets: "***MASKED***"`, "region: us-east-2"},
+			notContains: []string{"sentinel-one", "sentinel-two", "first", "nested"},
+		},
+		{
+			name:        "multiline JSON array under secret key",
+			input:       "{\n  \"api_keys\": [\n    \"sentinel-one\",\n    \"sentinel-two\"\n  ],\n  \"region\": \"us-east-2\"\n}",
+			contains:    []string{`"api_keys": "***MASKED***"`, `"region": "us-east-2"`},
+			notContains: []string{"sentinel-one", "sentinel-two"},
+		},
+		{
+			name:        "multiline JSON object under secret key",
+			input:       "{\n  \"secrets\": {\n    \"a\": \"sentinel-one\",\n    \"b\": {\"c\": \"sentinel-two]}\"}\n  },\n  \"region\": \"us-east-2\"\n}",
+			contains:    []string{`"secrets": "***MASKED***"`, `"region": "us-east-2"`},
+			notContains: []string{"sentinel-one", "sentinel-two"},
+		},
+		{
+			name:        "inline JSON array under secret key keeps sibling fields",
+			input:       `{"api_keys": ["sentinel-one", "sentinel-two"], "region": "us-east-2"}`,
+			contains:    []string{`"api_keys": "***MASKED***"`, `"region": "us-east-2"`},
+			notContains: []string{"sentinel-one", "sentinel-two"},
+		},
+		{
+			name:        "unterminated JSON collection under secret key is masked to the end",
+			input:       "{\"api_keys\": [\"sentinel-one\",",
+			contains:    []string{`"api_keys": "***MASKED***"`},
+			notContains: []string{"sentinel-one"},
+		},
+		{
+			name:     "ordinary list is unchanged",
+			input:    "regions:\n  - us-east-1\n  - us-east-2\nname: vpc",
+			contains: []string{"regions:\n  - us-east-1\n  - us-east-2\nname: vpc"},
 		},
 		{
 			name:        "password field",

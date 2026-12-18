@@ -85,3 +85,17 @@ func (mr *MockstepIdentityAuthMockRecorder) PrepareShellEnvironment(ctx, identit
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PrepareShellEnvironment", reflect.TypeOf((*MockstepIdentityAuth)(nil).PrepareShellEnvironment), ctx, identityName, currentEnv)
 }
+
+// withCredentialLaunch mocks base method.
+func (m *MockstepIdentityAuth) withCredentialLaunch(ctx context.Context, identity string) context.Context {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "withCredentialLaunch", ctx, identity)
+	ret0, _ := ret[0].(context.Context)
+	return ret0
+}
+
+// withCredentialLaunch indicates an expected call of withCredentialLaunch.
+func (mr *MockstepIdentityAuthMockRecorder) withCredentialLaunch(ctx, identity any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "withCredentialLaunch", reflect.TypeOf((*MockstepIdentityAuth)(nil).withCredentialLaunch), ctx, identity)
+}

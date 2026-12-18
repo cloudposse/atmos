@@ -113,6 +113,9 @@ func executeSingle(
 		log.Info("Component is not enabled and skipped", "component", info.ComponentFromArg)
 		return nil
 	}
+	if err := checkAbstractComponent(info, operation); err != nil {
+		return err
+	}
 
 	if err := (&ComponentProvider{}).ValidateComponent(info.ComponentSection); err != nil {
 		return err
@@ -149,6 +152,17 @@ func executeSingle(
 	defer restoreEnvironment()
 
 	return runWithPreparedHooks(ctx, atmosConfig, info, operation, componentPath, hookSet)
+}
+
+// checkAbstractComponent refuses to apply a component marked `metadata.type: abstract`.
+// Abstract components are blueprints for inheritance and are never deployed; read-only
+// operations such as template and diff stay available.
+func checkAbstractComponent(info *schema.ConfigAndStacksInfo, operation Operation) error {
+	if !info.ComponentIsAbstract || operation != OperationApply {
+		return nil
+	}
+	return fmt.Errorf("%w: the component '%s' cannot be provisioned because it's marked as abstract (metadata.type: abstract)",
+		errUtils.ErrAbstractComponentCantBeProvisioned, info.ComponentFromArg)
 }
 
 // setupExecutionEnvironment composes component, toolchain, auth, and endpoint-guard

@@ -1,58 +1,131 @@
 ---
 slug: computed-starlark-stacks
-title: "Plan a computed Starlark stack and convert manifests between YAML and HCL"
+title: "Define reusable stacks in Starlark"
 authors: [osterman]
+description: >-
+  Some stacks are easy to describe in YAML. Others are better expressed in code.
+  Over the years, templating has become one of the most popular features of Atmos. Ironically, it’s also one we tend to use sparingly at Cloud Posse. We’ve found that as templates grow in complexity, they become increasingly difficult to read, debug, and maintain.
+  YAML is great for describing what you want to deploy. But when you want to dynamically compose infrastructure based on a set of inputs, sometimes it’s just easier to write a function.
+  That’s why we’ve added support for defining stacks in Starlark.
 tags: [feature]
+cast: "/casts/examples/starlark-stacks/factory.cast"
+castTitle: "Declare two components with one Starlark factory"
 ---
 
-When a preview environment gets its name at runtime, your script may need to write a manifest under the stacks directory, run a plan, and clean up the file. A standalone Atmos script can now define the stack in memory and plan it in the same invocation. For stacks you keep in source control, you can also [convert existing manifests between YAML and native Atmos HCL](/cli/commands/stack/stack-convert#usage).
+Some stacks are easy to describe in YAML. Others are better expressed in code.
+
+Over the years, [templating](/cli/configuration/templates) has become one of the most popular features of Atmos. Ironically, it’s also one we tend to use sparingly at Cloud Posse. We’ve found that as templates grow in complexity, they become increasingly difficult to read, debug, and maintain.
+
+YAML is great for describing what you want to deploy. But when you want to dynamically compose infrastructure based on a set of inputs, sometimes it’s just easier to write a function.
+
+That’s why we’ve added support for [defining stacks in Starlark](/stacks#native-starlark-declarations).
 
 <!--truncate-->
 
-## The Problem
+import EmbedFile from '@site/src/components/EmbedFile'
+import CastEmbed from '@site/src/components/CastEmbed'
 
-Suppose each pull request gets its own network. Every preview uses the same Terraform component, but the stack name changes with the pull request number. Two jobs sharing a checkout would also have to keep their generated manifests out of each other’s inventory.
+## What if your architecture were a function?
 
-## The Fix
+Imagine being able to define your organization’s standard application architecture as a function. Every time you need to deploy another application, you simply call that function with the parameters that make it unique.
 
-Declare the component once with [`stack.new`](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack) and supply the stack name as a script argument. The returned stack has its own `plan`, `test`, `deploy`, and `destroy` methods. The declaration lasts for this invocation. Keep a version-controlled manifest for stacks you want to compare across revisions with [`atmos describe affected`](/cli/commands/describe/affected#usage).
+That function could declare a Packer component to build a machine image, a Terraform component to provision an EKS cluster using that image, and a Helmfile component to deploy your application. Each component could come from a centralized library, pinned to a specific version.
 
-## How to Use It
+It’s the same Atmos you know and love, just another way to express your infrastructure.
 
-In an Atmos project with a Terraform component called `vpc`, save this script as `preview-network`. The dry run shows which command Atmos would execute for the network.
+## A simple example
 
-```python title="preview-network"
-#!/usr/bin/env atmos
+For example, imagine you’re building an online storefront with two web applications — a public shop and an administrative interface. Both follow the same deployment pattern but have different scaling requirements.
 
-def main(args, flags):
-    preview = stack.new(args["name"], config = {
-        "components": {
-            "terraform": {"network": {"metadata": {"component": "vpc"}}},
-        },
-    })
-    return preview.plan(flags = {"component": "network", "dry-run": True})
+Let’s define that architecture as a reusable function.
 
-cli.command(run = main, args = [cli.arg("name")])
-```
+In `stacks/catalog/apps.star`, the two calls to [`component.new`](/stacks#component-declarations) give each instance its own name and inputs.
+
+<EmbedFile filePath="examples/starlark-stacks/stacks/catalog/apps.star" language="python" />
+
+This local example uses the same provider-free Terraform module in `components/terraform/site` twice. Each instance only echoes its replica count as an output.
+
+<CastEmbed src="/casts/examples/starlark-stacks/factory.cast" title="Declare two components with one Starlark factory" chrome controls scrubber />
+
+[View the full example](/examples/starlark-stacks)
+
+The development entry in `stacks/deploy/dev.atmos.star` keeps the default of two shop replicas.
+
+<EmbedFile filePath="examples/starlark-stacks/stacks/deploy/dev.atmos.star" language="python" />
+
+Production overrides that default in `stacks/deploy/prod.atmos.star`. The admin site still has one replica.
+
+<EmbedFile filePath="examples/starlark-stacks/stacks/deploy/prod.atmos.star" language="python" />
+
+Loading the catalog declares nothing. Each call to `web_app` declares a stack without deploying it. Atmos discovers the entries through `deploy/**/*.atmos.star` in [`stacks.included_paths`](/cli/configuration/stacks).
+
+From `examples/starlark-stacks`, run these commands with Atmos on your path. They work offline without Terraform or credentials.
 
 ```shell
-chmod +x preview-network
-./preview-network pr-42
+atmos list instances
+atmos describe stacks --query 'map_values(.components.terraform | map_values(.vars.replicas))'
 ```
 
-Atmos prints `Would plan terraform/pr-42/network`. Inside the same command you can inspect the computed stack with [`atmos.describe`](/functions/automation/atmos.describe#read-a-component-as-data). [Computed stack lifecycle guide](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack)
+The first command lists `admin` and `shop` in both stacks. The second shows their replica counts.
 
-### Convert a manifest you already maintain
+```yaml
+dev:
+  admin: 1
+  shop: 2
+prod:
+  admin: 1
+  shop: 4
+```
 
-To try native Atmos HCL on a version-controlled stack, write a preview outside your stacks directory. Convert it back to YAML on stdout to compare with the original.
+Use [`atmos stack export -s prod`](/cli/commands/stack/stack-export) for YAML or add `-f hcl` for native HCL.
+
+Some fields, including `env` and `backend`, work in YAML but aren't constructor keywords. If a shared stack uses them, standalone export stops and names the unsupported field. See [constructor and export limits](/examples/starlark-stacks#readme).
+
+### Run the local example
+
+The example includes a `storefront` script. This [Custom CLI App](/scripting/standalone-cli-apps) calls `atmos stack deploy` for `up` and `atmos stack destroy` for `down`. For a preview with Atmos alone, add `--dry-run` to each command.
 
 ```shell
-atmos stack convert stacks/deploy/prod.yaml --to hcl --output prod-preview.atmos.hcl
-atmos stack convert prod-preview.atmos.hcl --to yaml
+./storefront up dev --dry-run
+./storefront down dev --dry-run
 ```
 
-Conversion preserves import paths and deferred Atmos functions. For example, [`!env AWS_REGION`](/functions/yaml/env#usage) becomes `atmos::env("AWS_REGION")` in HCL. Comments and formatting can change. When you adopt the HCL file, update imports and discovery patterns so Atmos selects a single manifest for the stack. [Stack conversion guide](/cli/commands/stack/stack-convert)
+To run the example, start in a clean checkout with Terraform on your path. The recording uses Terraform 1.13.5. The module writes only local outputs in separate workspaces. It creates no cloud resources.
+
+```shell
+./storefront up dev
+atmos terraform output shop -s dev
+atmos terraform output admin -s dev
+```
+
+The shop reports `replicas = 2` and the admin site reports `replicas = 1`. Run the following commands to remove both outputs and check the result.
+
+```shell
+./storefront down dev
+atmos terraform output shop -s dev -json
+atmos terraform output admin -s dev -json
+```
+
+Both output commands now return `{}`. The example automatically approves removal of the local outputs for these two instances. Keep approval prompts when adapting the script to manage real resources.
+
+If the stack name depends on a runtime input such as a pull request number, a standalone script can also [declare and plan a stack in memory](/scripting/standalone-cli-apps#run-a-lifecycle-command-on-a-computed-stack).
+
+### Use components from a shared library
+
+The local example needs no downloads. Its `atmos.yaml` already sets `components.terraform.base_path` to `components/terraform`.
+
+To use a shared copy of `site`, define two strings above `def web_app` in `stacks/catalog/apps.star`. Set `repo_uri` to the module’s Git URI without a `ref` query parameter and `revision` to the commit SHA from your library repository. A `ref` in the URI takes precedence over `revision`.
+
+Inside `web_app`, replace only the `shop` call with this declaration to pin its [source](/cli/commands/terraform/source).
+
+```python
+component.new("shop", stack=app, vars={"replicas": replicas},
+              source={"uri": repo_uri, "version": revision},
+              provision={"workdir": {"enabled": True}})
+```
+
+The `source` argument tells `component.new` which revision supplies the code for `shop`. Declaring or discovering the stack does not fetch it. Run [`atmos terraform source pull shop -s dev`](/cli/commands/terraform/source/pull) to fetch it explicitly. Where supported, you can configure just-in-time provisioning to fetch the code on first use. The workdir setting keeps each stack’s copy separate.
 
 ## Get Involved
 
-How does your team name and configure preview stacks? Share an example in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).
+Which parts of your architecture would you share across environments? Share your experience in [Atmos Discussions](https://github.com/cloudposse/atmos/discussions).

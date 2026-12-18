@@ -22,7 +22,7 @@ import (
 
 // isolateChatHome points HOME and the XDG directories at a temporary directory, so no
 // installed skill or user configuration is read and nothing is written to the real home.
-func isolateChatHome(t *testing.T) string {
+func isolateChatHome(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -32,7 +32,6 @@ func isolateChatHome(t *testing.T) string {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	homedir.Reset()
 	t.Cleanup(homedir.Reset)
-	return home
 }
 
 // systemPromptCall is one recorded SendMessageWithSystemPromptAndTools call.

@@ -1,0 +1,116 @@
+---
+slug: automation-process-and-file-builtins
+title: "Pipelines, File Locks, Background Processes, and Output Expectations for Automation Scripts"
+authors: [osterman]
+tags: [feature, enhancement]
+---
+Over the past month, as we have migrated projects to Starlark and consolidated their automation in Atmos, a few common operations stood out as good candidates for native support in the Atmos Automation Language. Many of these capabilities already existed in Atmos. This release makes them available directly to Starlark scripts, alongside new builtins for composing and coordinating automation.
+<!--truncate-->
+
+## What We Learned Moving Automation into Atmos
+
+The same handful of operations came up in project after project:
+
+- **Checksumming large artifacts.** Builds verify VM disk images and release archives that can run to tens of gigabytes.
+- **Coordinating builds that share files.** Two builds that write the same cache or image need to take turns.
+- **Streaming one command into another.** Database dumps flow through compression straight to a file.
+- **Supervising helper processes.** A port-forward or local server starts, signals that it is ready, serves the rest of the script and stops when the script finishes.
+- **Waiting on external state.** Deployments wait until a resource reports that it is available.
+- **Controlling what a child process inherits.** A command sometimes needs to run without a variable such as `PGPASSWORD` from the parent environment.
+
+Workflow steps already covered several of these. The `http` step polls with `expect` and `retry`, and background container services work with the `wait`, `wait-all` and `cancel` steps. The builtins below bring the same capabilities to Starlark scripts and shell steps, and they stream data, clean up after themselves and behave the same on Linux, macOS and Windows.
+
+## What's New
+
+**Stream a file into a digest** with [`fs.digest`](/functions/automation/fs.digest). The file is read in chunks, so a 40 GB disk image costs the same memory as a 4 KB file:
+
+```python
+checksum = fs.digest("dist/disk.qcow2", algorithm="sha256")
+```
+
+**Hold a lock for the duration of a function** with [`fs.lock`](/functions/automation/fs.lock). Paths are locked in a stable sorted order, so two scripts that lock the same set never deadlock. Locks taken before a failure are released, and anything the function defers runs while the lock is still held:
+
+```python
+def build_vm(name):
+    exec.run(["packer", "build", name])
+
+fs.lock([".locks/vm.lock", ".locks/cache.lock"], build_vm, args=["base"], wait=True, timeout="10m")
+```
+
+Locking is real on every platform, including Windows.
+
+**Run a pipeline without buffering** with [`exec.pipeline`](/functions/automation/exec.pipeline). Stages are connected with operating-system pipes, the result reports an exit code per stage like the shell's `pipefail`, and every stage is stopped if the script is cancelled or the timeout expires:
+
+```python
+result = exec.pipeline(
+    [["pg_dumpall"], ["gzip", "-9"]],
+    stdout_file="backup.sql.gz",
+    env={"PGPASSWORD": None},
+)
+print(result.exit_codes)
+```
+
+[`exec.run`](/functions/automation/exec.run) gains the same file streams: `stdout_file=` writes straight to a file created with mode `0o600` (change it with `mode=`), and `stdin_file=` feeds the program from a file. An `env` value of `None` removes an inherited variable from the child's environment.
+
+**Download large files without curl** with the [`http` step](/steps/type/http). Set `response_file` to stream the body straight to disk and `checksum` to verify it. The file appears only after the download succeeds and the digest matches. Responses held in memory now fail clearly past 4 MiB instead of being cut short:
+
+```python
+steps.http(
+    url = "https://github.com/k3s-io/k3s/releases/download/" + version + "/k3s",
+    response_file = "bin/k3s",
+    checksum = "sha256:" + expected_sha256,
+    timeout = "5m",
+)
+```
+
+Set `check = False` to probe an endpoint. Any HTTP status comes back as a result, and a connection failure returns `status_code` 0 with an `error` message, so a script can tell "unreachable", "unauthorized", and "still pending" apart without parsing curl output.
+
+**Supervise a background process** with `exec.run(..., background=True)`. The returned handle waits for a readiness pattern, and the process is cancelled automatically when the script finishes. Cancelling stops only the process group Atmos started, so a listener that was already running keeps running:
+
+```python
+forward = exec.run(
+    ["kubectl", "port-forward", "svc/api", "8080:80"],
+    background=True,
+    ready="^Forwarding from",
+)
+forward.wait_ready(timeout="30s")
+exec.run(["curl", "-fsS", "http://127.0.0.1:8080/healthz"])
+```
+
+Workflows get the same supervisor: a [`shell` step](/steps/type/shell) can now set `background: true` and `ready:`, and the existing `wait`, `wait-all`, and `cancel` steps work with it the same way they work with background container services.
+
+**Poll until the output is right** with [`expect`](/steps/expect). Until now only the `http` step had `expect`. Now shell steps and `exec.run` accept `stdout`, `stderr`, and `output` patterns. The `http` step's rule still holds: `expect` says what success looks like, and `retry` says what to do when an attempt falls short. Atmos cannot know whether a command is safe to run again, so a mismatch is retried only when `retry` is set:
+
+```yaml
+steps:
+  - name: wait-for-database
+    type: shell
+    command: aws rds describe-db-instances --db-instance-identifier app --query 'DBInstances[0].DBInstanceStatus' --output text
+    expect:
+      output: ["/^available$/"]
+    retry:
+      max_elapsed_time: 20m
+      initial_delay: 15s
+```
+
+```python
+exec.run(
+    ["aws", "rds", "describe-db-instances", "--db-instance-identifier", "app",
+     "--query", "DBInstances[0].DBInstanceStatus", "--output", "text"],
+    expect={"output": ["/^available$/"]},
+    retry={"max_elapsed_time": "20m", "initial_delay": "15s"},
+)
+```
+
+## How to Use It
+
+Each builtin has a reference page with its arguments, errors, and examples:
+
+- [`fs.digest`](/functions/automation/fs.digest) and [`fs.lock`](/functions/automation/fs.lock)
+- [`exec.run`](/functions/automation/exec.run), including background processes, file streams, and `expect`
+- [`exec.pipeline`](/functions/automation/exec.pipeline)
+- [`expect`](/steps/expect) for shell and http steps, and [background shell steps](/steps/type/shell)
+
+## Get Involved
+
+Tell us which shell helpers your scripts still need by opening an issue or joining the conversation in the [SweetOps Slack](https://cloudposse.com/slack).

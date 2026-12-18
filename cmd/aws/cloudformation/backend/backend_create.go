@@ -18,7 +18,7 @@ var createParser *flags.StandardParser
 var createCmd = &cobra.Command{
 	Use:     "create [component]",
 	Short:   "Provision the template-packaging backend bucket",
-	Long:    `Create or update the S3 bucket referenced by the component's "kind: aws/s3" provision target, with secure defaults (versioning, encryption, public access blocking). This operation is idempotent.`,
+	Long:    `Create the S3 bucket referenced by the component's "kind: aws/s3" provision target, with secure defaults (versioning, encryption, public access blocking). If the bucket already exists, the command asks for confirmation (or proceeds with --auto-approve) and then reapplies the secure defaults, overwriting the bucket's existing encryption, versioning, public-access, and tag settings.`,
 	Example: `  atmos aws cloudformation backend create vpc --stack dev`,
 	// Args validator is auto-set by parser via SetPositionalArgs with prompt-aware validation.
 	RunE: func(cmd *cobra.Command, args []string) error {

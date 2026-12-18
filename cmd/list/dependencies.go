@@ -57,7 +57,7 @@ from selected roots. Optional component dependencies declared with
 required: false are included when their targets are available and skipped when
 targets are missing or disabled. See https://atmos.tools/stacks/dependencies/components.`,
 	Aliases:            []string{"deps"},
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.MaximumNArgs(1),
 	Example: "atmos list dependencies\n" +
 		"atmos list dependencies --stack plat-ue2-dev\n" +

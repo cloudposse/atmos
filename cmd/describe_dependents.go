@@ -31,8 +31,9 @@ var describeDependentsCmd = &cobra.Command{
 	Short:   "List Atmos components that depend on a given component",
 	Long:    "This command generates a list of Atmos components within stacks that depend on the specified Atmos component. Optional dependencies declared with required: false are included when available and ignored when their targets are missing or disabled. See https://atmos.tools/stacks/dependencies/components.",
 	Example: "atmos describe dependents vpc\n" +
-		"atmos describe dependents vpc --stack plat-ue2-dev",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+		"atmos describe dependents vpc --stack plat-ue2-dev\n" +
+		"atmos describe dependents nginx --stack plat-ue2-dev --type helmfile",
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.ExactArgs(1),
 	ValidArgsFunction:  ComponentsArgCompletion,
 	RunE: getRunnableDescribeDependentsCmd(
@@ -135,6 +136,11 @@ func setFlagsForDescribeDependentsCmd(flags *pflag.FlagSet, describe *exec.Descr
 		return err
 	}
 
+	err = setStringFlagIfChanged(flags, "type", &describe.ComponentType)
+	if err != nil {
+		return err
+	}
+
 	// `true` by default
 	describe.ProcessTemplates = true
 	err = setBoolFlagIfChanged(flags, "process-templates", &describe.ProcessTemplates)
@@ -186,6 +192,7 @@ func init() {
 	describeDependentsCmd.PersistentFlags().StringP("format", "f", "json", "The output format (`json` is default)")
 	describeDependentsCmd.PersistentFlags().String("file", "", "Write the result to the file")
 	describeDependentsCmd.PersistentFlags().StringP("query", "q", "", "Filter the output using a YQ expression")
+	describeDependentsCmd.PersistentFlags().String("type", "", "Component type (e.g. terraform, helmfile); required when the component name is defined under more than one type in the stack")
 	describeDependentsCmd.PersistentFlags().Bool("process-templates", true, "Enable/disable Go template processing in Atmos stack manifests when executing the command")
 	describeDependentsCmd.PersistentFlags().Bool("process-functions", true, "Enable/disable YAML functions processing in Atmos stack manifests when executing the command")
 	describeDependentsCmd.PersistentFlags().StringSlice("skip", nil, "Skip executing a YAML function when processing Atmos stack manifests")

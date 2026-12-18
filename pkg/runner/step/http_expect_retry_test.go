@@ -14,7 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-var _ = schema.WorkflowStep{Method: "", Expect: &schema.HTTPExpect{Status: []int{}, Response: []string{}}}
+var _ = schema.WorkflowStep{Method: "", Expect: &schema.Expect{Status: []int{}, Response: []string{}}}
 
 func TestHTTPHandler_ExpectationRetriesOnlySafeMethods(t *testing.T) {
 	t.Parallel()
@@ -35,12 +35,12 @@ func TestHTTPHandler_ExpectationRetriesOnlySafeMethods(t *testing.T) {
 		for _, mismatch := range []struct {
 			name    string
 			status  int
-			expect  *schema.HTTPExpect
+			expect  *schema.Expect
 			wantErr error
 		}{
-			{"successful response body", http.StatusOK, &schema.HTTPExpect{Response: []string{"ready"}}, errUtils.ErrHTTPStepUnexpectedResponse},
-			{"successful response status", http.StatusCreated, &schema.HTTPExpect{Status: []int{http.StatusOK}}, errUtils.ErrHTTPStepUnexpectedStatus},
-			{"client error status", http.StatusNotFound, &schema.HTTPExpect{Status: []int{http.StatusOK}}, errUtils.ErrHTTPStepUnexpectedStatus},
+			{"successful response body", http.StatusOK, &schema.Expect{Response: []string{"ready"}}, errUtils.ErrHTTPStepUnexpectedResponse},
+			{"successful response status", http.StatusCreated, &schema.Expect{Status: []int{http.StatusOK}}, errUtils.ErrHTTPStepUnexpectedStatus},
+			{"client error status", http.StatusNotFound, &schema.Expect{Status: []int{http.StatusOK}}, errUtils.ErrHTTPStepUnexpectedStatus},
 		} {
 			t.Run(method.name+"/"+mismatch.name, func(t *testing.T) {
 				t.Parallel()
@@ -88,7 +88,7 @@ func TestHTTPHandler_WriteRetryRulesRemainExplicit(t *testing.T) {
 				assert.NoError(t, err)
 			}))
 			defer server.Close()
-			step := &schema.WorkflowStep{Name: "write retry", Type: "http", URL: server.URL, Method: http.MethodPost, Expect: &schema.HTTPExpect{Status: []int{200}, Response: []string{"ready"}}, Retry: fastRetry(t, 3, tc.conditions...)}
+			step := &schema.WorkflowStep{Name: "write retry", Type: "http", URL: server.URL, Method: http.MethodPost, Expect: &schema.Expect{Status: []int{200}, Response: []string{"ready"}}, Retry: fastRetry(t, 3, tc.conditions...)}
 			result, err := mustGetHTTPHandler(t).Execute(context.Background(), step, NewVariables())
 			require.NoError(t, err)
 			require.NotNil(t, result)

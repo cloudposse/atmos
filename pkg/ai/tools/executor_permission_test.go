@@ -291,6 +291,7 @@ func TestExecute_MasksStructuredData(t *testing.T) {
 		"content": "token " + secret,
 		"nested":  map[string]interface{}{"list": []interface{}{"a", "b " + secret}},
 		"lines":   []string{"first", secret},
+		"entries": []map[string]interface{}{{"name": "a", "value": secret}, {"name": "b", "value": 1}},
 		"count":   3,
 	}
 	tool := &trackingTool{name: "read_file", output: "ok", data: original}
@@ -304,6 +305,11 @@ func TestExecute_MasksStructuredData(t *testing.T) {
 	assert.NotContains(t, string(serialized), secret, "registered secrets must not reach the client through data")
 	assert.Equal(t, 3, result.Data["count"], "non-string values are kept")
 	assert.Equal(t, "a", result.Data["nested"].(map[string]interface{})["list"].([]interface{})[0])
+	entries := result.Data["entries"].([]map[string]interface{})
+	require.Len(t, entries, 2)
+	assert.Equal(t, "a", entries[0]["name"])
+	assert.Equal(t, 1, entries[1]["value"])
+	assert.Contains(t, original["entries"].([]map[string]interface{})[0]["value"], secret, "typed slices are copied")
 	assert.Contains(t, original["content"], secret, "the tool's own data is not modified")
 }
 

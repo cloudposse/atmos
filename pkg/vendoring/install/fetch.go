@@ -52,7 +52,8 @@ type fetchOptions struct {
 	// PkgTypeLocal copy -- shared verbatim between the pre-unification atmos-vendor and
 	// component-source local-copy branches, which were already identical.
 	SourceIsLocalFile bool
-	// Retry carries a source's configured retry policy through to the go-getter downloader.
+	// Retry carries a source's configured retry policy through to the go-getter downloader. It is
+	// layered over the global vendor.retry (see effectiveRetryConfig).
 	Retry *schema.RetryConfig
 }
 
@@ -100,8 +101,9 @@ func fetchRemote(ctx context.Context, atmosConfig *schema.AtmosConfiguration, ur
 	}
 
 	ggOpts := []downloader.GoGetterOption{downloader.WithProgress(downloadProgress{notify: opts.Progress}), downloader.WithRetryObserver(opts.OnRetry)}
-	if opts.Retry != nil {
-		ggOpts = append(ggOpts, downloader.WithRetryConfig(opts.Retry))
+	// The global vendor.retry from atmos.yaml is the default; the source's own retry overrides it.
+	if retry := effectiveRetryConfig(atmosConfig, opts.Retry); retry != nil {
+		ggOpts = append(ggOpts, downloader.WithRetryConfig(retry))
 	}
 	metadata, err := downloader.NewGoGetterDownloader(atmosConfig, ggOpts...).(downloader.ContextFileDownloader).FetchWithMetadataContext(ctx, uri, target, opts.ClientMode, fetchTimeout)
 	if err != nil {
