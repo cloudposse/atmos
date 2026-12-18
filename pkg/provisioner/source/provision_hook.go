@@ -117,7 +117,7 @@ func AutoProvisionSource(
 
 func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) (retErr error) {
 	componentType, componentConfig, stack := params.ComponentType, params.ComponentConfig, params.Stack
-	// The Ansible target lock covers the entire wait, publication and receipt check.
+	// The checkout lock covers the entire wait, publication and receipt check.
 	if err := validateProvisionTarget(target, stack, sourceSpec); err != nil {
 		return err
 	}
@@ -132,6 +132,11 @@ func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *T
 	reused, finish, err := beginProvision(ctx, key, targetDir)
 	if err != nil {
 		return err
+	}
+	// An explicit pull can replace a cached selection within the same invocation.
+	// The checkout lock still spans this check and the subsequent refresh.
+	if reused && target.policy == verifiedCheckout && isWorkdir && !markerTargetMatches(target, stack, sourceSpec) {
+		return publishProvisionedSource(ctx, params, target, sourceSpec, writers)
 	}
 	if reused {
 		// beginProvision may have waited for an in-process peer; another process can claim an
@@ -164,7 +169,7 @@ func needsTargetProvisioning(target *Target, spec *schema.VendorComponentSource)
 	if target.IsWorkdir && target.policy == verifiedCheckout {
 		previous, _ := workdir.ReadMetadata(target.Dir)
 		if previous != nil && previous.SourceSelection == "" {
-			return true, "Refreshing Ansible workdir created without a file selection"
+			return true, "Refreshing source workdir created without a file selection"
 		}
 	}
 	return needsProvisioning(target.Dir, spec, target.IsWorkdir)
@@ -498,6 +503,9 @@ func isNonEmptyDir(path string) bool {
 // checkMetadataChanges compares metadata with source spec for version/URI changes.
 // Returns (true, reason) if changes detected, (false, "") if up-to-date.
 func checkMetadataChanges(metadata *workdir.WorkdirMetadata, sourceSpec *schema.VendorComponentSource) (bool, string) {
+	if metadata.RefreshPending {
+		return true, "Source publication was interrupted"
+	}
 	// Check for version changes (including version removal).
 	if sourceSpec.Version != metadata.SourceVersion {
 		oldVer := metadata.SourceVersion
@@ -514,7 +522,7 @@ func checkMetadataChanges(metadata *workdir.WorkdirMetadata, sourceSpec *schema.
 	if metadata.SourceSelection != "" {
 		selection := sourceSelection(sourceSpec)
 		if selection == "" || selection != metadata.SourceSelection || downloader.RedactSource(sourceSpec.Uri) != metadata.Source {
-			return true, "Ansible source selection changed or cannot be verified"
+			return true, "Source selection changed or cannot be verified"
 		}
 		return false, ""
 	}

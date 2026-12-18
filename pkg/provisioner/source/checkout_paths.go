@@ -20,14 +20,14 @@ func (p *sourcePublication) publishDirectories() error {
 	}
 	return filepath.WalkDir(p.stage, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
-			return fmt.Errorf("%w: walk staged Ansible directories: %w", errUtils.ErrSourceCopyFailed, err)
+			return fmt.Errorf("%w: walk staged checkout directories: %w", errUtils.ErrSourceCopyFailed, err)
 		}
 		if !entry.IsDir() || path == p.stage {
 			return nil
 		}
 		rel, err := filepath.Rel(p.stage, path)
 		if err != nil {
-			return fmt.Errorf("%w: resolve staged Ansible directory: %w", errUtils.ErrSourceCopyFailed, err)
+			return fmt.Errorf("%w: resolve staged checkout directory: %w", errUtils.ErrSourceCopyFailed, err)
 		}
 		if err := rejectSourceSymlinkAncestors(p.target, filepath.Join(rel, "child")); err != nil {
 			return err

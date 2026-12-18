@@ -88,6 +88,15 @@ func validatePullTarget(params *ProvisionParams, target *Target, spec *schema.Ve
 		if err := validateProvisionTarget(target, params.Stack, spec); err != nil {
 			return err
 		}
+		if target.policy == terraformRuntime && target.IsWorkdir {
+			owner, err := workdir.ReadMetadata(target.Dir)
+			if err != nil {
+				return err
+			}
+			if owner != nil && owner.RefreshPending {
+				return fmt.Errorf("%w: interrupted publication, inspect the workdir and run source pull --force to recover", errUtils.ErrSourceProvision)
+			}
+		}
 		return validateIsolatedPull(target, params.Stack, spec)
 	}
 	if target.policy == verifiedCheckout && target.IsWorkdir {
@@ -109,7 +118,7 @@ func validateIsolatedPull(target *Target, stack string, spec *schema.VendorCompo
 	}
 	changed, _ := checkMetadataChanges(owner, spec)
 	if changed || owner.SourceSelection == "" {
-		return fmt.Errorf("%w: cannot verify the isolated Ansible source, version and file filters. Inspect the workdir before running source pull --force", errUtils.ErrSourceProvision)
+		return fmt.Errorf("%w: cannot verify the isolated source, version and file filters. Inspect the workdir before running source pull --force", errUtils.ErrSourceProvision)
 	}
 	return nil
 }
@@ -120,7 +129,11 @@ func provisionTarget(ctx context.Context, params *ProvisionParams, target *Targe
 	}
 	targetDir := target.Dir
 	// Check if vendoring is needed.
-	if !params.Force && !needsVendoring(targetDir) {
+	exists := !needsVendoring(targetDir)
+	if target.policy == verifiedCheckout {
+		exists = isNonEmptyDir(targetDir)
+	}
+	if !params.Force && exists {
 		ui.Info(fmt.Sprintf("Component already exists at `%s` (use --force to re-vendor)", targetDir))
 		restorePullLock(params, targetDir)
 		return nil

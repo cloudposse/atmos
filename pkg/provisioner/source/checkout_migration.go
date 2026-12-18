@@ -21,17 +21,17 @@ func (p *sourcePublication) previousFiles(forced *Target, next sourceFiles) (sou
 		return sourceFiles{}, nil
 	}
 	if err != nil {
-		return sourceFiles{}, fmt.Errorf("%w: inspect Ansible destination: %w", errUtils.ErrSourceCopyFailed, err)
+		return sourceFiles{}, fmt.Errorf("%w: inspect checkout destination: %w", errUtils.ErrSourceCopyFailed, err)
 	}
 	if !info.IsDir() {
-		return sourceFiles{}, fmt.Errorf("%w: Ansible destination is not a directory: %s", errUtils.ErrSourceCopyFailed, p.target)
+		return sourceFiles{}, fmt.Errorf("%w: checkout destination is not a directory: %s", errUtils.ErrSourceCopyFailed, p.target)
 	}
 	entries, err := os.ReadDir(p.target)
 	if err == nil && len(entries) == 0 {
 		return sourceFiles{}, nil
 	}
 	if err != nil {
-		return sourceFiles{}, fmt.Errorf("%w: inspect Ansible checkout: %w", errUtils.ErrSourceCopyFailed, err)
+		return sourceFiles{}, fmt.Errorf("%w: inspect checkout: %w", errUtils.ErrSourceCopyFailed, err)
 	}
 	if err := p.checkCheckoutOrigin(forced); err != nil {
 		return sourceFiles{}, err
@@ -50,13 +50,13 @@ func (p *sourcePublication) adoptLegacyFiles(next sourceFiles) (sourceFiles, err
 		return sourceFiles{}, err
 	}
 	// Only incoming paths participate. Retain the entire private rename
-	// journal on success, including the old marker and any edited playbooks.
+	// journal on success, including the old marker and any edited files.
 	p.migrate = true
 	return next, nil
 }
 
 func migrationError(dir string) error {
-	return fmt.Errorf("%w: cannot safely migrate Ansible checkout %s; move it aside, pull into a clean directory and reconcile local edits manually", errUtils.ErrSourceCopyFailed, dir)
+	return fmt.Errorf("%w: cannot safely migrate checkout %s; move it aside, pull into a clean directory and reconcile local edits manually", errUtils.ErrSourceCopyFailed, dir)
 }
 
 func readCheckoutOrigin(dir string) (Provenance, error) {

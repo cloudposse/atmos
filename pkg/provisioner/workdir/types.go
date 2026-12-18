@@ -18,6 +18,11 @@ type WorkdirMetadata struct {
 	// Component is the component name.
 	Component string `json:"component"`
 
+	// ComponentType distinguishes same-named owners in an explicit workdir.
+	ComponentType string `json:"component_type,omitempty"`
+	// RefreshPending preserves ownership without authorizing reuse of partial content.
+	RefreshPending bool `json:"refresh_pending,omitempty"`
+
 	// Stack is the stack name (optional, for stack-specific workdirs).
 	Stack string `json:"stack,omitempty"`
 

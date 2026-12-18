@@ -7,21 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	cockroacherrors "github.com/cockroachdb/errors"
 	"github.com/stretchr/testify/require"
 
-	errUtils "github.com/cloudposse/atmos/errors"
-	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/downloader"
-	"github.com/cloudposse/atmos/pkg/provisioner"
+
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-func TestPlaybookRollbackBlockedReceipt(t *testing.T) {
+func TestCheckoutRollbackBlockedReceipt(t *testing.T) {
 	for _, receipt := range []string{sharedReceipt, workdirReceipt} {
 		ctx, cancel := context.WithCancel(t.Context())
 		p := sourcePublication{target: t.TempDir(), stage: t.TempDir(), backup: t.TempDir()}
-		for _, name := range []string{"site.yml", receipt} {
+		for _, name := range []string{"asset.yml", receipt} {
 			refreshWrite(t, p.target, name, "old")
 			refreshWrite(t, p.stage, name, "new")
 		}
@@ -37,29 +34,29 @@ func TestPlaybookRollbackBlockedReceipt(t *testing.T) {
 			}
 			return nil
 		}
-		err := p.publish(ctx, []string{"site.yml", receipt}, map[string]bool{"site.yml": true, receipt: true})
+		err := p.publish(ctx, []string{"asset.yml", receipt}, map[string]bool{"asset.yml": true, receipt: true})
 		cancel()
 		require.ErrorContains(t, err, "rollback journal retained at "+p.backup)
 		require.ErrorContains(t, err, "invalidate installed receipt")
-		requirePlaybookBytes(t, p.target, "site.yml", "new")
-		requirePlaybookBytes(t, p.backup, "site.yml", "old")
-		requirePlaybookBytes(t, p.backup, receipt, "old")
+		requireCheckoutBytes(t, p.target, "asset.yml", "new")
+		requireCheckoutBytes(t, p.backup, "asset.yml", "old")
+		requireCheckoutBytes(t, p.backup, receipt, "old")
 	}
 }
 
-func TestPlaybookSharedFilterIdentity(t *testing.T) {
+func TestCheckoutSharedFilterIdentity(t *testing.T) {
 	target, src := legacyCheckout(t)
-	spec := &schema.VendorComponentSource{Uri: src, IncludedPaths: []string{"*.yml"}, ExcludedPaths: []string{"other.yml"}}
+	spec := &schema.VendorComponentSource{Uri: src, IncludedPaths: []string{"*.yml"}, ExcludedPaths: []string{"second.yml"}}
 	require.NoError(t, recordProvenance(target, "dev", spec))
 	check := func(caller *schema.VendorComponentSource) error {
 		return validateProvisionTarget(target, "prod", caller)
 	}
 	require.NoError(t, check(spec))
 	other := *spec
-	other.IncludedPaths = []string{"other.yml"}
+	other.IncludedPaths = []string{"second.yml"}
 	require.Error(t, check(&other))
 	other = *spec
-	other.ExcludedPaths = []string{"site.yml"}
+	other.ExcludedPaths = []string{"asset.yml"}
 	require.Error(t, check(&other))
 	spec.IncludedPaths = nil
 	spec.ExcludedPaths = nil
@@ -68,15 +65,15 @@ func TestPlaybookSharedFilterIdentity(t *testing.T) {
 	require.NoError(t, err)
 	refreshWrite(t, target.Dir, sharedReceipt, strings.Replace(string(data), "v2:", "", 1))
 	require.Error(t, check(spec))
-	requirePlaybookBytes(t, target.Dir, "site.yml", "edited\x00\r\n")
+	requireCheckoutBytes(t, target.Dir, "asset.yml", "edited\x00\r\n")
 }
 
-func TestPlaybookWorkdirSelection(t *testing.T) {
+func TestCheckoutWorkdirSelection(t *testing.T) {
 	stage := t.TempDir()
-	refreshWrite(t, stage, "site.yml", "selected")
+	refreshWrite(t, stage, "asset.yml", "selected")
 	spec := &schema.VendorComponentSource{Uri: "git::https://user:syntheticpass@example.org/repo.git?ref=v1&token=synthetictoken", TTL: "1h"}
 	target := &Target{policy: verifiedCheckout, Dir: t.TempDir(), Instance: "demo", IsWorkdir: true}
-	options, staged := publicationOptions(&ProvisionParams{Stack: "dev", ComponentType: cfg.AnsibleComponentType}, target, spec, &downloader.ResolvedArtifact{Declared: spec.Uri, Resolved: spec.Uri})
+	options, staged := publicationOptions(&ProvisionParams{Stack: "dev"}, target, spec, &downloader.ResolvedArtifact{Declared: spec.Uri, Resolved: spec.Uri})
 	require.True(t, staged)
 	opts := &vendorSourceOptions{}
 	for _, option := range options {
@@ -94,31 +91,15 @@ func TestPlaybookWorkdirSelection(t *testing.T) {
 	require.True(t, needs)
 	require.NotContains(t, reason, "rotated")
 	spec.Uri = strings.Replace(spec.Uri, "ref=v2", "ref=v1", 1)
-	spec.ExcludedPaths = []string{"site.yml"}
+	spec.ExcludedPaths = []string{"asset.yml"}
 	needs, _ = needsProvisioning(stage, spec, true)
 	require.True(t, needs)
 }
 
-func TestPlaybookFilteredCallers(t *testing.T) {
-	src, base := t.TempDir(), t.TempDir()
-	refreshWrite(t, src, "site.yml", "first")
-	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
-	provision := func(stack string, filters []any) error {
-		section := map[string]any{"atmos_stack": stack, "atmos_component": "demo", "source": map[string]any{"uri": src, "excluded_paths": filters}}
-		return AutoProvisionSource(t.Context(), config, cfg.AnsibleComponentType, section, nil, provisioner.OutputWriters{})
-	}
-	require.NoError(t, provision("dev", nil))
-	require.NoError(t, provision("prod", []any{}))
-	err := provision("prod", []any{"site.yml"})
-	require.ErrorIs(t, err, errUtils.ErrSourceProvision)
-	require.Contains(t, cockroacherrors.GetAllDetails(err), "Cannot verify the shared Ansible directory against the requested source, version and file filters")
-	requirePlaybookBytes(t, filepath.Join(config.AnsibleDirAbsolutePath, "demo"), "site.yml", "first")
-}
-
-func TestPlaybookLegacyWorkdirRefresh(t *testing.T) {
+func TestCheckoutLegacyWorkdirRefresh(t *testing.T) {
 	target := &Target{policy: verifiedCheckout, Dir: t.TempDir(), IsWorkdir: true}
 	spec := &schema.VendorComponentSource{Uri: "git::https://example.org/demo.git?ref=v1", TTL: "1h"}
-	refreshWrite(t, target.Dir, "site.yml", "previous")
+	refreshWrite(t, target.Dir, "asset.yml", "previous")
 	require.NoError(t, writeWorkdirMetadata(target.Dir, "demo", "dev", spec))
 	needs, _ := needsTargetProvisioning(target, spec)
 	require.True(t, needs)

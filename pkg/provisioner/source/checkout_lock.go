@@ -12,7 +12,7 @@ import (
 
 type checkoutLockKey struct{}
 
-// WithCheckoutLock serializes Ansible publication and execution on the
+// WithCheckoutLock serializes checkout publication and execution on the
 // same checkout. The executor passes the locked context into automatic
 // provisioning so it can reuse the lock while preparing that exact target.
 func WithCheckoutLock(ctx context.Context, dir string, run func(context.Context) error) error {
@@ -43,7 +43,7 @@ func withTargetLock(ctx context.Context, target *Target, uri string, run func(co
 	// Reject it before either automatic provisioning or an explicit forced pull.
 	if !target.IsWorkdir && SourceFingerprint(uri) == "" {
 		return errUtils.Build(errUtils.ErrSourceInvalidSpec).
-			WithExplanation("Shared Ansible sources require recognized, well-formed query parameters").
+			WithExplanation("Shared checkout sources require recognized, well-formed query parameters").
 			WithHint("Check the source selectors or enable provision.workdir.enabled for a fresh isolated workdir").Err()
 	}
 	return WithCheckoutLock(ctx, target.Dir, run)

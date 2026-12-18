@@ -3,12 +3,15 @@ package source
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filesystem"
+	"github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -23,6 +26,7 @@ type sourcePublication struct {
 	journal               []sourceJournalEntry
 	created               []string
 	migrate               bool
+	pendingOwner          *workdir.WorkdirMetadata
 	policy                publicationPolicy
 }
 
@@ -47,7 +51,7 @@ func (p *sourcePublication) publish(ctx context.Context, changes []string, incom
 
 func (p *sourcePublication) finish(result *error) {
 	if *result == nil && p.migrate {
-		ui.Warningf("Legacy Ansible checkout refreshed. Recover original files from %s", p.backup)
+		ui.Warningf("Legacy checkout refreshed. Recover original files from %s", p.backup)
 		return
 	}
 	if *result != nil {
@@ -76,6 +80,12 @@ func (p *sourcePublication) invalidateReceipt(incoming map[string]bool) error {
 		if !incoming[name] {
 			continue
 		}
+		if p.policy == terraformRuntime && name == workdirReceipt {
+			if err := p.preserveRuntimeOwner(); err != nil {
+				return err
+			}
+			continue
+		}
 		item, err := p.backupFile(name)
 		if err != nil {
 			return fmt.Errorf("%w: invalidate source receipt: %w", errUtils.ErrSourceCopyFailed, err)
@@ -87,8 +97,64 @@ func (p *sourcePublication) invalidateReceipt(incoming map[string]bool) error {
 	return nil
 }
 
+// Preserve the owner across process loss. Replacing metadata atomically keeps
+// an interrupted tree identifiable without allowing a cache hit on partial files.
+// Keep the original bytes in the private journal until publication succeeds.
+func (p *sourcePublication) preserveRuntimeOwner() error {
+	path := workdir.MetadataPath(p.target)
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: unsafe workdir receipt", errUtils.ErrSourceCopyFailed)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var previous workdir.WorkdirMetadata
+	if err = json.Unmarshal(data, &previous); err != nil {
+		return fmt.Errorf("%w: invalid workdir owner: %w", errUtils.ErrWorkdirProvision, err)
+	}
+	saved := workdir.MetadataPath(p.backup)
+	if err = os.MkdirAll(filepath.Dir(saved), TargetDirPermissions); err != nil {
+		return err
+	}
+	if err = os.Link(path, saved); err != nil {
+		return fmt.Errorf("%w: preserve workdir receipt: %w", errUtils.ErrSourceCopyFailed, err)
+	}
+	owner := &workdir.WorkdirMetadata{Component: previous.Component, ComponentType: previous.ComponentType, Stack: previous.Stack, CreatedAt: previous.CreatedAt, RefreshPending: true}
+	if err = p.writePendingOwner(owner); err != nil {
+		return err
+	}
+	p.pendingOwner = owner
+	p.journal = append(p.journal, sourceJournalEntry{name: workdirReceipt, existed: true})
+	return nil
+}
+
+// The publication lock covers this replacement. Do not create metadata lock
+// sidecars in a legacy checkout during a transaction that may roll back.
+func (p *sourcePublication) writePendingOwner(owner *workdir.WorkdirMetadata) error {
+	data, err := json.Marshal(owner)
+	if err != nil {
+		return err
+	}
+	return filesystem.NewOSFileSystem().WriteFileAtomic(workdir.MetadataPath(p.target), data, workdir.FilePermissionsStandard)
+}
+
 func (p *sourcePublication) install(name string, incoming bool) error {
 	dest := filepath.Join(p.target, name)
+	if name == workdirReceipt && p.pendingOwner != nil {
+		if err := p.rename(filepath.Join(p.stage, name), dest); err != nil {
+			return err
+		}
+		p.journal = append(p.journal, sourceJournalEntry{name: name, installed: true})
+		return nil
+	}
 	if err := p.ensureDirectory(filepath.Dir(dest)); err != nil {
 		return err
 	}
@@ -112,6 +178,13 @@ func (p *sourcePublication) invalidateInstalledReceipts() error {
 	for i := len(p.journal) - 1; i >= 0; i-- {
 		item := &p.journal[i]
 		if !item.installed || !isPublicationReceipt(item.name) {
+			continue
+		}
+		if item.name == workdirReceipt && p.pendingOwner != nil {
+			if err := p.writePendingOwner(p.pendingOwner); err != nil {
+				return err
+			}
+			item.installed = false
 			continue
 		}
 		if err := os.Remove(filepath.Join(p.target, item.name)); err != nil && !os.IsNotExist(err) {

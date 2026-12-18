@@ -17,7 +17,7 @@ import (
 
 const workdirRecovery = "Set aside the entire workdir and any backup, pull into a clean destination and reconcile local edits manually."
 
-// Ansible checks ownership for generated paths too. A missing receipt can
+// Verified checkout policy checks ownership for generated paths too. A missing receipt can
 // indicate an interrupted refresh whose newly installed files are untracked.
 func checkCheckoutWorkdir(target *Target, stack string, spec *schema.VendorComponentSource, force bool) (bool, error) {
 	if !target.IsWorkdir {
@@ -43,7 +43,7 @@ func checkCheckoutInventory(dir string, owner *workdir.WorkdirMetadata, spec *sc
 		return false, migrationError(dir)
 	}
 	if !force {
-		return false, fmt.Errorf("%w: legacy Ansible workdir has no source inventory. Inspect it before running source pull --force. %s", errUtils.ErrSourceProvision, workdirRecovery)
+		return false, fmt.Errorf("%w: legacy source workdir has no source inventory. Inspect it before running source pull --force. %s", errUtils.ErrSourceProvision, workdirRecovery)
 	}
 	return true, nil
 }
@@ -77,7 +77,7 @@ func readCheckoutOwner(target *Target, stack string) (*workdir.WorkdirMetadata, 
 	if err != nil || json.Unmarshal(data, &owner) != nil {
 		return nil, migrationError(target.Dir)
 	}
-	if owner.Component == "" || owner.Stack == "" || owner.Component != target.Instance || owner.Stack != stack {
+	if !matchesOwnerKind(target, &owner) || owner.Component == "" || owner.Stack == "" || owner.Component != target.Instance || owner.Stack != stack {
 		return nil, migrationError(target.Dir)
 	}
 	return &owner, nil
@@ -103,7 +103,7 @@ func rejectCheckoutReceipts(stage string) error {
 			return err
 		}
 		if _, err := os.Lstat(filepath.Join(stage, name)); !os.IsNotExist(err) {
-			return fmt.Errorf("%w: reserved Ansible source receipt %s", errUtils.ErrSourceCopyFailed, name)
+			return fmt.Errorf("%w: reserved source receipt %s", errUtils.ErrSourceCopyFailed, name)
 		}
 	}
 	return nil
@@ -146,7 +146,7 @@ func (p *sourcePublication) swapWorkdir(ctx context.Context, backup, saved strin
 		_ = os.Remove(backup)
 		return errors.Join(migrationError(p.target), err)
 	}
-	ui.Warningf("Legacy Ansible workdir replaced. Recover the complete original checkout from %s", saved)
+	ui.Warningf("Legacy source workdir replaced. Recover the complete original checkout from %s", saved)
 	return nil
 }
 

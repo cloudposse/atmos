@@ -169,7 +169,8 @@ func dryRunPull(cmd *cobra.Command, cfg *Config, component, stack string) error 
 	if err != nil {
 		return err
 	}
-	target, err := source.ResolveTarget(atmosConfig, cfg.ComponentType, component, componentConfig)
+	// Preview only resolves a path. Publication checks ownership under the checkout lock.
+	target, err := source.ResolveProvisionPath(atmosConfig, cfg.ComponentType, component, componentConfig)
 	if err != nil {
 		return errUtils.Build(errUtils.ErrSourceProvision).
 			WithCause(err).

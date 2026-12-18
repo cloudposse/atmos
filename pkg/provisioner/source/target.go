@@ -17,7 +17,9 @@ import (
 // used by render/deploy/plan) and by the `source pull` / `source delete` commands, so the commands
 // always act on exactly the directory the runtime reads from.
 type Target struct {
-	policy publicationPolicy
+	policy        publicationPolicy
+	kind          string
+	customWorkdir bool
 	// Instance is the stack component identity owning a source workdir.
 	Instance string
 	// EnforceOwner rejects reuse of an explicit workdir owned by another instance.
@@ -55,7 +57,7 @@ func ResolveTarget(
 	return ownedTarget(target, componentConfig)
 }
 
-// ResolveProvisionPath defers Ansible ownership reads until the caller holds
+// ResolveProvisionPath defers checkout ownership reads until the caller holds
 // the publication lock. Never use the returned path alone to authorize writes.
 func ResolveProvisionPath(config *schema.AtmosConfiguration, kind, component string, section map[string]any) (*Target, error) {
 	defer perf.Track(nil, "source.ResolveProvisionPath")()
@@ -111,7 +113,18 @@ func resolveTargetPath(
 	if err != nil {
 		return nil, err
 	}
-	target := &Target{policy: policyFor(componentType), Dir: dir, IsWorkdir: isWorkdir, Component: component, Instance: instance, EnforceOwner: enforceOwner}
+	target := &Target{kind: componentType, policy: policyFor(componentType), Dir: dir, IsWorkdir: isWorkdir, Component: component, Instance: instance, EnforceOwner: enforceOwner}
+	if enforceOwner {
+		generated, buildErr := buildWorkdirPath(atmosConfig, componentType, component, componentConfig)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		canonical, absErr := filepath.Abs(generated)
+		if absErr != nil {
+			return nil, absErr
+		}
+		target.customWorkdir = canonical != dir
+	}
 	return target, nil
 }
 

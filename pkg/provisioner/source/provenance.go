@@ -11,11 +11,13 @@ import (
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/vendor"
 )
 
 // ProvenanceFile is the marker the source provisioner writes inside every shared (non-workdir)
@@ -117,7 +119,12 @@ func recordProvenance(target *Target, stack string, spec *schema.VendorComponent
 		if instance == "" {
 			instance = target.Component
 		}
-		return writeWorkdirMetadata(target.Dir, instance, stack, spec, receipts...)
+		metadata := buildWorkdirMetadata(target.Dir, instance, stack, spec, receipts...)
+		metadata.ComponentType = target.kind
+		if target.policy == terraformRuntime {
+			metadata.ComponentType = cfg.TerraformComponentType
+		}
+		return workdir.WriteMetadata(target.Dir, metadata)
 	}
 	p := &Provenance{
 		Component:         target.Component,
@@ -155,6 +162,19 @@ func withProvenance(target *Target, stack string, spec *schema.VendorComponentSo
 	}
 }
 
+// Only the verified checkout writer historically recorded SourceSelection.
+// A kind-less receipt elsewhere needs a kind-scoped generated path, not just
+// a matching component name and stack in a caller-selected directory.
+func matchesOwnerKind(target *Target, owner *workdir.WorkdirMetadata) bool {
+	if owner.ComponentType != "" {
+		return owner.ComponentType == target.kind || (target.kind == "" && policyFor(owner.ComponentType) == target.policy && target.policy != directCopy)
+	}
+	if owner.SourceSelection != "" {
+		return target.policy == verifiedCheckout
+	}
+	return !target.customWorkdir
+}
+
 // validateTargetOwner also runs under the publication lock before a new receipt is
 // staged, so two instances cannot race to claim one explicit working directory.
 func validateTargetOwner(target *Target, stack string) error {
@@ -162,17 +182,17 @@ func validateTargetOwner(target *Target, stack string) error {
 		_, err := checkoutWorkdirOwner(target, stack)
 		return err
 	}
-	if !target.EnforceOwner {
+	if !target.EnforceOwner && (!target.IsWorkdir || target.policy != terraformRuntime) {
 		return nil
 	}
 	metadata, err := workdir.ReadMetadata(target.Dir)
 	if err != nil || metadata == nil {
-		if !isNonEmptyDir(target.Dir) {
+		if !target.EnforceOwner || !isNonEmptyDir(target.Dir) {
 			return nil
 		}
 		return errUtils.Build(errUtils.ErrWorkdirProvision).WithExplanation("Explicit source working directory has files but no verifiable instance owner").WithContext("path", target.Dir).Err()
 	}
-	if metadata.Component != target.Instance || metadata.Stack != stack {
+	if !matchesOwnerKind(target, metadata) || (target.EnforceOwner && (metadata.Component != target.Instance || metadata.Stack != stack)) {
 		return errUtils.Build(errUtils.ErrWorkdirProvision).WithExplanation("Explicit source working directory belongs to another component instance").WithContext("path", target.Dir).WithContext("owner_component", metadata.Component).WithContext("owner_stack", metadata.Stack).Err()
 	}
 	return nil
@@ -207,6 +227,11 @@ func sourceSelection(spec *schema.VendorComponentSource) string {
 			}
 		}
 	}
+	// Local copying treats query and fragment delimiters literally. Bind their
+	// exact bytes without adding the raw suffix to the on-disk receipt.
+	if vendor.IsLocalPath(spec.Uri) && strings.ContainsAny(spec.Uri, "?#") {
+		pins.Set("local_path", spec.Uri)
+	}
 	pins["included_paths"] = spec.IncludedPaths
 	pins["excluded_paths"] = spec.ExcludedPaths
 	// codeql[go/weak-sensitive-data-hashing] -- public revision selectors and file filters enter this cache identity. The reported inputs are a home directory and provider names.
@@ -233,7 +258,7 @@ func matchesCheckoutPin(dir string, spec *schema.VendorComponentSource) bool {
 		marker.SourceFingerprint == sourceSelection(spec) && marker.Version == spec.Version
 }
 
-// validateProvisionTarget checks ownership and protects shared playbooks from a mismatched source.
+// validateProvisionTarget checks ownership and protects shared checkouts from a mismatched source.
 // Never replace an unmarked directory or a different pin on the user's behalf.
 func validateProvisionTarget(target *Target, stack string, spec *schema.VendorComponentSource) error {
 	if err := validateTargetOwner(target, stack); err != nil {
@@ -250,13 +275,13 @@ func validateProvisionTarget(target *Target, stack string, spec *schema.VendorCo
 		return nil
 	}
 	return errUtils.Build(errUtils.ErrSourceProvision).
-		WithExplanation("Cannot verify the shared Ansible directory against the requested source, version and file filters").
+		WithExplanation("Cannot verify the shared checkout against the requested source, version and file filters").
 		WithContext("path", target.Dir).
 		WithHint("Enable provision.workdir.enabled or inspect the directory before refreshing it with source pull --force").
 		Err()
 }
 
-// Build Ansible metadata from the previous timestamps without copying a
+// Build checkout metadata from the previous timestamps without copying a
 // legacy credential-bearing compatibility field into staging.
 func withCheckoutWorkdir(target *Target, stack string, spec *schema.VendorComponentSource, receipt *downloader.ResolvedArtifact) VendorSourceOption {
 	return func(opts *vendorSourceOptions) {
@@ -270,6 +295,7 @@ func withCheckoutWorkdir(target *Target, stack string, spec *schema.VendorCompon
 			metadata.Source = downloader.RedactSource(spec.Uri)
 			metadata.SourceURI = downloader.RedactSource(metadata.SourceURI)
 			metadata.SourceResolved = downloader.RedactSource(metadata.SourceResolved)
+			metadata.ComponentType = cfg.AnsibleComponentType
 			metadata.SourceSelection = sourceSelection(spec)
 			if metadata.SourceSelection == "" {
 				// Unknown selectors are allowed in isolated workdirs, but cannot be reused.

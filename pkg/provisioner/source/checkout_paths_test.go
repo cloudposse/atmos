@@ -10,16 +10,16 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 )
 
-func TestPlaybookDirectoryRollback(t *testing.T) {
+func TestCheckoutDirectoryRollback(t *testing.T) {
 	p := sourcePublication{policy: verifiedCheckout, target: t.TempDir(), stage: t.TempDir(), backup: t.TempDir(), rename: os.Rename}
 	require.NoError(t, os.MkdirAll(filepath.Join(p.stage, "files", "empty"), 0o700))
-	refreshWrite(t, p.target, "site.yml", "old")
-	require.Error(t, p.publish(t.Context(), []string{"site.yml"}, map[string]bool{"site.yml": true}))
+	refreshWrite(t, p.target, "asset.yml", "old")
+	require.Error(t, p.publish(t.Context(), []string{"asset.yml"}, map[string]bool{"asset.yml": true}))
 	require.NoDirExists(t, filepath.Join(p.target, "files"))
-	requirePlaybookBytes(t, p.target, "site.yml", "old")
+	requireCheckoutBytes(t, p.target, "asset.yml", "old")
 }
 
-func TestPlaybookPathErrors(t *testing.T) {
+func TestCheckoutPathErrors(t *testing.T) {
 	root := t.TempDir()
 	p := sourcePublication{stage: filepath.Join(root, "missing"), target: root, policy: verifiedCheckout}
 	err := p.publishDirectories()
