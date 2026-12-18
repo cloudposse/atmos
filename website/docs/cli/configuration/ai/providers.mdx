@@ -177,7 +177,7 @@ In addition to `model`, CLI providers support:
 
 ### Claude Code Tool Approval
 
-Claude Code approves some native tools itself and honors `allowed_tools` before asking Atmos. Those requests do not reach Atmos’s permission checker, so `ai.tools.blocked` does not override native or provider-side preapprovals. An `allowed_tools` entry for an Atmos MCP tool (`mcp__atmos__*`) skips only Claude Code’s prompt: the call still reaches the `atmos mcp start` server, which applies its own `ai.tools` policy and can deny it. Use Claude Code’s own permission configuration to restrict native tools. `ai.tools.enabled`, `ai.tools.allowed`, and `--no-tools` control Atmos’s registered tool set; they do not disable Claude’s native tools.
+Claude Code approves some native tools itself and honors `allowed_tools` before asking Atmos. Those requests do not reach Atmos’s permission checker, so `ai.tools.blocked` does not override native or provider-side preapprovals. An `allowed_tools` entry for an Atmos MCP tool (`mcp__atmos__*`) skips only Claude Code’s prompt: the call still reaches the `atmos mcp start` server, which applies its own `ai.tools` policy and can deny it. Use Claude Code’s own permission configuration to restrict native tools. `ai.tools.enabled`, `ai.tools.allowed`, and `--no-tools` control the tools Atmos runs in process; they do not disable Claude’s native tools. They also do not turn off the Atmos MCP tools: with `mcp.enabled: true`, `atmos mcp start` registers its tools even when `ai.tools.enabled` is false, and `--no-tools` does not stop that server. The server applies the `ai.tools` policy to each call when it runs.
 
 With the `claude-code` provider, `atmos ai ask` is interactive. When Claude needs to run a tool that is not already allowed, for example `atmos list stacks` through its `Bash` tool, Atmos shows its own approval prompt in the terminal while Claude waits. After you answer, Claude continues in the same run. No extra flags are needed and nothing has to be re-run.
 
@@ -196,7 +196,7 @@ Requests Claude delegates to Atmos are checked against the Atmos [permission sys
 </dl>
 
 :::warning Behavior change for Codex CLI with MCP servers
-Previously, when `mcp.servers` were configured, Atmos started Codex CLI with `--dangerously-bypass-approvals-and-sandbox` even without `full_auto`, which turned off Codex's approval prompts and its sandbox for every command it ran. Atmos now adds that flag only when you set `ai.providers.codex-cli.full_auto: true`. Without it, Codex keeps its approval policy and sandbox, which can refuse MCP tool calls in non-interactive runs. Set `full_auto: true` if you want MCP tool calls approved automatically and accept that the Codex sandbox is off.
+Previously, when `mcp.servers` were configured, Atmos started Codex CLI with `--dangerously-bypass-approvals-and-sandbox` even without `full_auto`, which turned off Codex's approval prompts and its sandbox for every command it ran. Atmos now adds that flag only when you set `ai.providers.codex-cli.full_auto: true`. Without it, Codex keeps its approval policy and sandbox, which can refuse MCP tool calls in non-interactive runs. Set `full_auto: true` if you want MCP tool calls approved automatically and accept that the Codex sandbox is off. `full_auto` bypasses only Codex’s approval: the Atmos MCP server still applies `ai.tools` to each call, so a blocked tool, or a restricted tool that is not also in `ai.tools.allowed`, is still denied.
 :::
 
 :::warning Behavior change with MCP servers

@@ -108,7 +108,8 @@ func NewClient(atmosConfig *schema.AtmosConfiguration) (*Client, error) {
 			ui.Info(fmt.Sprintf("MCP servers configured: %d (in ~/.codex/config.toml)", len(client.mcpServers)))
 			if !client.fullAuto {
 				ui.Info("Codex keeps its approval policy and sandbox, which can refuse MCP tool calls in non-interactive runs. " +
-					"Set `ai.providers.codex-cli.full_auto: true` to auto-approve them (this also turns off the Codex sandbox).")
+					"Set `ai.providers.codex-cli.full_auto: true` to auto-approve them (this also turns off the Codex sandbox). " +
+					"The Atmos MCP server still applies `ai.tools` to each call.")
 			}
 		}
 	}
