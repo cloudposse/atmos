@@ -714,11 +714,13 @@ type execNodeResult struct {
 // single-component-shaped TerraformExecData entry (FR-006a's restructured
 // {"components": [TerraformExecData, ...]} shape) for the aggregate
 // exec-metadata record built after the whole graph run completes. Safe for
-// concurrent use by multiple in-flight scheduler nodes. Skips nodes whose
+// concurrent use by multiple in-flight scheduler nodes. The postErr argument is the fatal
+// failure of the after-hooks and CI hooks, which fails the operation without changing the
+// raw subprocess exit code. Skips nodes whose
 // subCommand isn't covered by TerraformExecData at all (buildTerraformExecData
 // returns nil) — terraformNodeHooks fires for every graph node regardless of
 // subcommand, but only plan/apply/deploy runs reach this shape's coverage.
-func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, output string, execErr error) {
+func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, output string, execErr, postErr error) {
 	exitCode := 0
 	if execErr != nil {
 		exitCode = errUtils.GetExitCode(execErr)
@@ -748,6 +750,7 @@ func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, 
 		stack:      info.Stack,
 		exitCode:   exitCode,
 		notChanges: notChanges,
+		failure:    postErr != nil,
 	})
 	if data == nil {
 		return
@@ -1060,6 +1063,9 @@ type terraformExecInput struct {
 	stack      string
 	exitCode   int
 	notChanges bool
+	// failure marks an operation that failed after its subprocess finished, such as a
+	// required after-hook. It classifies as failed and leaves the raw exit code unchanged.
+	failure bool
 }
 
 // buildTerraformExecDataWithProvenance is buildTerraformExecData plus whether an exit code 2
@@ -1110,7 +1116,7 @@ func buildTerraformExecDataWithProvenance(in *terraformExecInput) any {
 		execData["errors"] = nonNilStrings(result.Errors)
 	}
 
-	applyTerraformEntry(execData, subCommand, exitCode, notChanges)
+	applyTerraformEntry(execData, subCommand, exitCode, notChanges, in.failure)
 
 	if component != "" {
 		execData["component"] = component
@@ -1297,7 +1303,7 @@ func (n *terraformNodeHooks) AfterWithWriters(_ context.Context, info *schema.Co
 	// Admission rejected this node before anything started, so there is no
 	// operation outcome to report to after.* or CI hooks.
 	if n.consumeAdmissionDenied(info) {
-		n.recordExecResult(info, output, execErr)
+		n.recordExecResult(info, output, execErr, nil)
 		return nil
 	}
 
@@ -1323,9 +1329,10 @@ func (n *terraformNodeHooks) AfterWithWriters(_ context.Context, info *schema.Co
 		ciErr = n.runCIHooksForNode(&atmosConfig, info, output, execErr)
 	}
 
-	n.recordExecResult(info, output, execErr)
+	postErr := errors.Join(hookErr, ciErr)
+	n.recordExecResult(info, output, execErr, postErr)
 
-	return errors.Join(hookErr, ciErr)
+	return postErr
 }
 
 // admitNodeComponent runs component admission (policy `component.command`) for

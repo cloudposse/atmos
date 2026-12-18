@@ -498,7 +498,7 @@ func TestTerraformNodeHooks_RecordExecResultAccumulates(t *testing.T) {
 func TestRecordExecResult_ReportsFullComponentNameForNestedComponent(t *testing.T) {
 	nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
 	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "baz", ComponentFromArg: "foo/bar/baz", ComponentType: "terraform"}
-	nodeHooks.recordExecResult(info, "", nil)
+	nodeHooks.recordExecResult(info, "", nil, nil)
 
 	require.Len(t, nodeHooks.results, 1)
 	data, ok := nodeHooks.results[0].(map[string]any)
@@ -522,7 +522,7 @@ func TestRecordExecResult_UsesRawExitCodeWhenErrorNeutralized(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
 			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", ExecMetadataRawExitCode: tt.raw}
-			nodeHooks.recordExecResult(info, "", nil)
+			nodeHooks.recordExecResult(info, "", nil, nil)
 
 			require.Len(t, nodeHooks.results, 1)
 			data, ok := nodeHooks.results[0].(map[string]any)
@@ -549,12 +549,39 @@ func TestRecordExecResult_ClassifiesExitTwoByProvenance(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
 			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", ExecMetadataRawExitCode: 2}
-			nodeHooks.recordExecResult(info, "", tt.err)
+			nodeHooks.recordExecResult(info, "", tt.err, nil)
 
 			require.Len(t, nodeHooks.results, 1)
 			data, ok := nodeHooks.results[0].(map[string]any)
 			require.True(t, ok)
 			assert.Equal(t, 2, data["exit_code"])
+			assert.Equal(t, tt.state, fmt.Sprint(data["state"]))
+		})
+	}
+}
+
+// TestRecordExecResult_AfterHookFailureFailsOperation verifies a fatal after-hook failure marks the
+// recorded state as failed while the raw subprocess exit code stays 0, and that no failure keeps
+// the successful state.
+func TestRecordExecResult_AfterHookFailureFailsOperation(t *testing.T) {
+	tests := []struct {
+		name    string
+		postErr error
+		state   string
+	}{
+		{name: "after-hook failure", postErr: errors.New("after-hook failed"), state: "failed"},
+		{name: "no after-hook failure", postErr: nil, state: "in_sync"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "apply"}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc"}
+			nodeHooks.recordExecResult(info, "", nil, tt.postErr)
+
+			require.Len(t, nodeHooks.results, 1)
+			data, ok := nodeHooks.results[0].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, 0, data["exit_code"])
 			assert.Equal(t, tt.state, fmt.Sprint(data["state"]))
 		})
 	}
@@ -576,7 +603,7 @@ func TestRecordExecResult_ApplyDestroyIsNotRecordedAsApply(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "apply"}
 			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", AdditionalArgsAndFlags: tt.args}
-			nodeHooks.recordExecResult(info, "", nil)
+			nodeHooks.recordExecResult(info, "", nil, nil)
 
 			assert.Len(t, nodeHooks.results, tt.want)
 		})
@@ -633,8 +660,8 @@ func TestCaptureMultiComponentExecMetadata_ExactlyOneRequestForWholeRun(t *testi
 	nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
 	info1 := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "myapp", ComponentFromArg: "myapp", ComponentType: "terraform"}
 	info2 := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "other", ComponentFromArg: "other", ComponentType: "terraform"}
-	nodeHooks.recordExecResult(info1, "", nil)
-	nodeHooks.recordExecResult(info2, "", nil)
+	nodeHooks.recordExecResult(info1, "", nil, nil)
+	nodeHooks.recordExecResult(info2, "", nil, nil)
 
 	info := &schema.ConfigAndStacksInfo{NodeHooks: nodeHooks}
 	captureMultiComponentExecMetadata(info, "plan", nil)
@@ -674,7 +701,7 @@ func TestRecordExecResult_StripsANSI(t *testing.T) {
 
 	nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "apply"}
 	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "myapp", ComponentFromArg: "myapp", ComponentType: "terraform"}
-	nodeHooks.recordExecResult(info, ansiOutput, nil)
+	nodeHooks.recordExecResult(info, ansiOutput, nil, nil)
 
 	require.Len(t, nodeHooks.results, 1)
 	data, ok := nodeHooks.results[0].(map[string]any)
