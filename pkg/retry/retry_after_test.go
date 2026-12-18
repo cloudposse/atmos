@@ -65,3 +65,24 @@ func TestRetryAfterRespectsRemainingBudgetAndAttempts(t *testing.T) {
 		})
 	}
 }
+
+func TestBackoffLongerThanRemainingBudgetStopsWithoutWaiting(t *testing.T) {
+	clock := &cooldownClock{}
+	// The second delay (1s * 1e10) saturates time.Duration; without a
+	// max_delay it must still be bounded by max_elapsed_time.
+	config := schema.RetryConfig{
+		BackoffStrategy: schema.BackoffExponential,
+		InitialDelay:    new(time.Second),
+		Multiplier:      new(1e10),
+		RandomJitter:    new(0.0),
+		MaxElapsedTime:  new(5 * time.Minute),
+	}
+	failure := errors.New("unavailable")
+	attempts := 0
+	err := New(config, WithClock(clock)).Execute(t.Context(), func() error { attempts++; return failure })
+	require.ErrorIs(t, err, failure)
+	var timeout MaxElapsedTimeError
+	require.ErrorAs(t, err, &timeout)
+	require.Equal(t, 2, attempts)
+	require.Equal(t, []time.Duration{time.Second}, clock.waits)
+}

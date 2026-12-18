@@ -981,3 +981,31 @@ func BenchmarkExecutor_Execute_Success(b *testing.B) {
 		_ = executor.Execute(context.Background(), fn)
 	}
 }
+
+func TestExecutor_CalculateDelay_ExponentialDoesNotOverflow(t *testing.T) {
+	// Unlimited attempts bounded by max_elapsed_time can reach attempt
+	// numbers where initial_delay * multiplier^(attempt-1) exceeds the
+	// largest time.Duration.
+	capped := New(schema.RetryConfig{
+		BackoffStrategy: schema.BackoffExponential,
+		InitialDelay:    durationPtr(1 * time.Second),
+		MaxDelay:        durationPtr(30 * time.Second),
+		RandomJitter:    float64Ptr(0.0),
+		Multiplier:      float64Ptr(2.0),
+	})
+	for _, attempt := range []int{35, 64, 100, 1000} {
+		if delay := capped.calculateDelay(attempt); delay != 30*time.Second {
+			t.Errorf("attempt %d: expected max_delay 30s, got %v", attempt, delay)
+		}
+	}
+
+	uncapped := New(schema.RetryConfig{
+		BackoffStrategy: schema.BackoffExponential,
+		InitialDelay:    durationPtr(1 * time.Second),
+		RandomJitter:    float64Ptr(0.0),
+		Multiplier:      float64Ptr(2.0),
+	})
+	if delay := uncapped.calculateDelay(100); delay <= 0 {
+		t.Errorf("attempt 100 without max_delay: expected a positive delay, got %v", delay)
+	}
+}
