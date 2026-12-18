@@ -192,6 +192,23 @@ func TestRunShellSession_InteractiveSuspendsInterruptExit(t *testing.T) {
 	assert.False(t, signals.InterruptExitSuspended(), "suspension must be released when the session ends")
 }
 
+func TestRunShellSession_InteractiveKeepsInterruptActiveDuringAdmission(t *testing.T) {
+	require.False(t, signals.InterruptExitSuspended())
+	denied := errors.New("test launch denied")
+
+	err := RunShellSession(t.Context(), &ShellSessionSpec{
+		Command:     "echo unexpected",
+		Interactive: true,
+		Launch: func(context.Context, []string, func([]string) error) error {
+			assert.False(t, signals.InterruptExitSuspended(), "Ctrl-C must still interrupt admission")
+			return denied
+		},
+	})
+
+	require.ErrorIs(t, err, denied)
+	assert.False(t, signals.InterruptExitSuspended())
+}
+
 func TestRunShellSession_PTYExitCode(t *testing.T) {
 	if !pty.IsSupported() {
 		t.Skipf("PTY not supported on %s", runtime.GOOS)

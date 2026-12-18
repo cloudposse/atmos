@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -63,6 +64,8 @@ func TestCommandDocumentationHelpTopics(t *testing.T) {
 func TestCommandDocumentationCatalog(t *testing.T) {
 	routes := map[string]string{"https://atmos.tools": "atmos"}
 	expected := make(map[string]string)
+	// Docusaurus lets authors give a section a stable fragment identifier.
+	headingID := regexp.MustCompile(`(?m)^#{1,6} [^\n]* \{#([A-Za-z0-9_-]+)\}[ \t]*$`)
 	base := "../website/docs"
 	require.NoError(t, filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -93,6 +96,9 @@ func TestCommandDocumentationCatalog(t *testing.T) {
 		}
 		url := commandDocumentationRoute(rel, metadata.ID, metadata.Slug)
 		routes[url] = metadata.Title
+		for _, heading := range headingID.FindAllStringSubmatch(parts[2], -1) {
+			routes[url+"#"+heading[1]] = metadata.Title
+		}
 		if strings.HasPrefix(metadata.Title, "atmos ") {
 			expected[metadata.Title] = url
 		}

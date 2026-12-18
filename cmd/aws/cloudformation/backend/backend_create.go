@@ -173,12 +173,12 @@ func confirmExistingBackendOverwrite(ctx context.Context, params *CreateBackendP
 	}
 
 	confirmed, err := flags.PromptForConfirmation(
-		fmt.Sprintf("Bucket for %q already exists — applying secure defaults will overwrite its existing encryption, versioning, public-access, and tags. Continue?", params.Component),
+		fmt.Sprintf("Bucket for %q already exists. Applying secure defaults enables versioning, blocks public access, adds AES-256 encryption only if it has no default encryption, and adds or updates the Name and ManagedBy tags. Continue?", params.Component),
 		false,
 	)
 	if errors.Is(err, errUtils.ErrInteractiveNotAvailable) {
 		return errUtils.Build(errUtils.ErrInteractiveNotAvailable).
-			WithExplanationf("The bucket for %q already exists, and re-applying secure defaults overwrites its encryption, versioning, public-access settings and tags, which requires confirmation. Stdin is not a terminal.", params.Component).
+			WithExplanationf("The bucket for %q already exists, and re-applying secure defaults changes its versioning, public-access settings, and tags (and its encryption if it has none), which requires confirmation. Stdin is not a terminal.", params.Component).
 			WithHint("Pass --auto-approve to explicitly authorize this in a non-interactive session.").
 			Err()
 	}

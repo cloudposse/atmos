@@ -12,6 +12,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	durationpkg "github.com/cloudposse/atmos/pkg/duration"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -186,7 +187,7 @@ func typeRunes(ctx context.Context, w io.Writer, text string, rate time.Duration
 			return err
 		}
 		if _, err := w.Write([]byte(string(r))); err != nil {
-			return err
+			return fmt.Errorf(errUtils.ErrWrapFormat, errSessionInputWrite, err)
 		}
 		if rate > 0 {
 			if err := sleepSessionAction(ctx, rate); err != nil {
@@ -219,7 +220,7 @@ func runKeyAction(ctx context.Context, input *syncWriter, action *SessionAction,
 				return
 			}
 			if _, err := w.Write([]byte(seq)); err != nil {
-				writeErr = err
+				writeErr = fmt.Errorf(errUtils.ErrWrapFormat, errSessionInputWrite, err)
 				return
 			}
 			if interval > 0 && i < repeat-1 {

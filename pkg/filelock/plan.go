@@ -135,10 +135,7 @@ func (p *Plan) Acquire(ctx context.Context, wait bool, timeout time.Duration) (f
 		release, err := p.acquireLock(ctx, waitCtx, i, wait, timeout)
 		if err != nil {
 			releaseAll()
-			var held *HeldError
-			if errors.As(err, &held) {
-				held.Detail = lockProcess(ctx, path)
-			}
+			describeHeldLock(ctx, path, err)
 			return nil, err
 		}
 		releases = append(releases, release)
@@ -148,6 +145,13 @@ func (p *Plan) Acquire(ctx context.Context, wait bool, timeout time.Duration) (f
 		return nil, err
 	}
 	return releaseAll, nil
+}
+
+func describeHeldLock(ctx context.Context, path string, err error) {
+	var held *HeldError
+	if errors.As(err, &held) {
+		held.Detail = lockProcess(ctx, path)
+	}
 }
 
 // A replacement can invalidate the acquisition order even without hard links.

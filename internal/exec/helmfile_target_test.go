@@ -69,3 +69,35 @@ func TestDeliverHelmfileToTarget_PropagatesError(t *testing.T) {
 	_, err := deliverHelmfileToTarget(&schema.AtmosConfiguration{}, &schema.ConfigAndStacksInfo{}, helmfileTargetDelivery{})
 	require.ErrorIs(t, err, sentinel)
 }
+
+// The delivery must run the helmfile binary resolved against the toolchain environment, so a
+// Helmfile installed during the same command is found, and fall back to the info command otherwise.
+func TestDeliverHelmfileToTarget_UsesResolvedCommand(t *testing.T) {
+	original := renderAndDeliver
+	t.Cleanup(func() { renderAndDeliver = original })
+
+	var captured *helmfile.RenderDeliverInput
+	renderAndDeliver = func(_ context.Context, in *helmfile.RenderDeliverInput) (string, error) {
+		captured = in
+		return "", nil
+	}
+
+	tests := []struct {
+		name     string
+		resolved string
+		want     string
+	}{
+		{name: "resolved command wins", resolved: "/toolchain/bin/helmfile", want: "/toolchain/bin/helmfile"},
+		{name: "empty resolved command falls back to info", resolved: "", want: "helmfile"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			captured = nil
+			info := &schema.ConfigAndStacksInfo{Command: "helmfile"}
+			_, err := deliverHelmfileToTarget(&schema.AtmosConfiguration{}, info, helmfileTargetDelivery{command: tt.resolved})
+			require.NoError(t, err)
+			require.NotNil(t, captured)
+			assert.Equal(t, tt.want, captured.Command)
+		})
+	}
+}

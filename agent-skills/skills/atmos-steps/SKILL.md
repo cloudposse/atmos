@@ -3,7 +3,7 @@ name: atmos-steps
 description: "Shared Atmos step DSL for workflows, custom commands, hooks, and cast recordings: step types, env, output, working_directory, retry, and native alternatives to shell glue"
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
-  version: "1.0.0"
+  version: "1.1.0"
   category: ci-automation
 ---
 
@@ -34,6 +34,10 @@ operation directly:
   and `cp`.
 - Use `type: atmos` for Atmos commands instead of shelling out to `atmos ...`
   when the surface supports typed steps.
+- Group example checks under `type: test` with named cases. Use `type: http`
+  for readiness and API assertions. Set a timeout, expected status and, when
+  useful, an expected response. Use `steps.http` for dynamic requests in
+  Starlark. Keep retries bounded and safe to repeat.
 - Use Atmos Terraform/OpenTofu `rc` configuration instead of hand-managing
   temporary `.terraformrc` or `.tofurc` files.
 

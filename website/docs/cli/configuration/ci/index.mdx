@@ -45,12 +45,13 @@ ci:
 <dl>
   <dt>`ci.enabled`</dt>
   <dd>
-    Enable CI reporting. Atmos can still detect the [runner environment](#ci-detection) when reporting is disabled. Reporting writes (summaries, outputs, annotations,
+    Enable CI reporting. Atmos detects the [runner environment](#ci-detection) and selects a CI provider even when
+    reporting is disabled. Detection alone never enables reporting. Reporting writes (summaries, outputs, annotations,
     comments, checks, and the [`ci` module](/functions/automation/ci) calls) happen only when this key is `true`.
     Atmos never turns it on for you inside a CI run, so set it explicitly in `atmos.yaml`. When it is off, a warning
     names `ci.enabled` as the switch to turn on.
 
-    **Default:** Auto-detected
+    **Default:** `false`
   </dd>
 
   <dt>`ci.allow_unsafe_fork_execution`</dt>
@@ -139,7 +140,9 @@ Atmos detects CI mode from the runner environment. Common signals include
 - `GITHUB_ACTIONS=true` (set by GitHub Actions)
 - A positive `PULL_NUM` together with a nonempty `ATLANTIS_TERRAFORM_VERSION` (set by Atlantis)
 
-Override with the `--ci` flag, `ATMOS_CI`, or `ci.enabled` configuration.
+Force CI mode with the `--ci` flag or `ATMOS_CI=true`. These only force CI detection and the CI provider; they do not
+replace `ci.enabled`. Summaries, outputs, annotations, comments, and checks are still written only when `ci.enabled` is
+`true` in `atmos.yaml`.
 
 Forced CI mode (`--ci`, `ATMOS_CI=true`, or `CI=true` when no CI platform is recognized) makes the `generic` provider the
 detected provider. The `ci.*` switches then apply as they do on a recognized platform, `ci.context.local` is `false`, and

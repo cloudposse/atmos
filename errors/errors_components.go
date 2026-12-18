@@ -32,6 +32,7 @@ var (
 	ErrKubernetesRenderOutput               = errors.New("failed to write rendered kubernetes manifests")
 	ErrKubernetesRender                     = errors.New("failed to render kubernetes object")
 	ErrKubernetesProviderType               = errors.New("provider must be a string")
+	ErrInvalidKubernetesProvider            = errors.New("invalid components.kubernetes.provider")
 	ErrManifestPathTraversal                = errors.New("manifest path escapes the component directory")
 	ErrKubernetesValidationFailed           = errors.New("kubernetes manifest validation failed")
 	ErrKubernetesManifestInvalidName        = errors.New("object metadata.name is not a valid DNS-1123 subdomain")

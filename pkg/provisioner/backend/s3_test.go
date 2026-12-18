@@ -25,8 +25,10 @@ type mockS3Client struct {
 	headBucketFunc           func(ctx context.Context, params *s3.HeadBucketInput, optFns ...func(*s3.Options)) (*s3.HeadBucketOutput, error)
 	createBucketFunc         func(ctx context.Context, params *s3.CreateBucketInput, optFns ...func(*s3.Options)) (*s3.CreateBucketOutput, error)
 	putBucketVersioningFunc  func(ctx context.Context, params *s3.PutBucketVersioningInput, optFns ...func(*s3.Options)) (*s3.PutBucketVersioningOutput, error)
+	getBucketEncryptionFunc  func(ctx context.Context, params *s3.GetBucketEncryptionInput, optFns ...func(*s3.Options)) (*s3.GetBucketEncryptionOutput, error)
 	putBucketEncryptionFunc  func(ctx context.Context, params *s3.PutBucketEncryptionInput, optFns ...func(*s3.Options)) (*s3.PutBucketEncryptionOutput, error)
 	putPublicAccessBlockFunc func(ctx context.Context, params *s3.PutPublicAccessBlockInput, optFns ...func(*s3.Options)) (*s3.PutPublicAccessBlockOutput, error)
+	getBucketTaggingFunc     func(ctx context.Context, params *s3.GetBucketTaggingInput, optFns ...func(*s3.Options)) (*s3.GetBucketTaggingOutput, error)
 	putBucketTaggingFunc     func(ctx context.Context, params *s3.PutBucketTaggingInput, optFns ...func(*s3.Options)) (*s3.PutBucketTaggingOutput, error)
 	listObjectVersionsFunc   func(ctx context.Context, params *s3.ListObjectVersionsInput, optFns ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error)
 	deleteObjectsFunc        func(ctx context.Context, params *s3.DeleteObjectsInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error)
@@ -54,6 +56,13 @@ func (m *mockS3Client) PutBucketVersioning(ctx context.Context, params *s3.PutBu
 	return &s3.PutBucketVersioningOutput{}, nil
 }
 
+func (m *mockS3Client) GetBucketEncryption(ctx context.Context, params *s3.GetBucketEncryptionInput, optFns ...func(*s3.Options)) (*s3.GetBucketEncryptionOutput, error) {
+	if m.getBucketEncryptionFunc != nil {
+		return m.getBucketEncryptionFunc(ctx, params, optFns...)
+	}
+	return &s3.GetBucketEncryptionOutput{}, nil
+}
+
 func (m *mockS3Client) PutBucketEncryption(ctx context.Context, params *s3.PutBucketEncryptionInput, optFns ...func(*s3.Options)) (*s3.PutBucketEncryptionOutput, error) {
 	if m.putBucketEncryptionFunc != nil {
 		return m.putBucketEncryptionFunc(ctx, params, optFns...)
@@ -66,6 +75,13 @@ func (m *mockS3Client) PutPublicAccessBlock(ctx context.Context, params *s3.PutP
 		return m.putPublicAccessBlockFunc(ctx, params, optFns...)
 	}
 	return &s3.PutPublicAccessBlockOutput{}, nil
+}
+
+func (m *mockS3Client) GetBucketTagging(ctx context.Context, params *s3.GetBucketTaggingInput, optFns ...func(*s3.Options)) (*s3.GetBucketTaggingOutput, error) {
+	if m.getBucketTaggingFunc != nil {
+		return m.getBucketTaggingFunc(ctx, params, optFns...)
+	}
+	return &s3.GetBucketTaggingOutput{}, nil
 }
 
 func (m *mockS3Client) PutBucketTagging(ctx context.Context, params *s3.PutBucketTaggingInput, optFns ...func(*s3.Options)) (*s3.PutBucketTaggingOutput, error) {
@@ -671,7 +687,7 @@ func TestApplyTags_Success(t *testing.T) {
 		},
 	}
 
-	err := applyTags(ctx, mockClient, "test-bucket")
+	err := applyTags(ctx, mockClient, "test-bucket", mergeStandardTags(nil, "test-bucket"))
 	require.NoError(t, err)
 	assert.Equal(t, "test-bucket", *capturedInput.Bucket)
 	require.Len(t, capturedInput.Tagging.TagSet, 2)
@@ -702,7 +718,7 @@ func TestApplyTags_Failure(t *testing.T) {
 		},
 	}
 
-	err := applyTags(ctx, mockClient, "test-bucket")
+	err := applyTags(ctx, mockClient, "test-bucket", mergeStandardTags(nil, "test-bucket"))
 	require.Error(t, err)
 }
 

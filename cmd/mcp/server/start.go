@@ -326,37 +326,27 @@ func initializeAIComponents(atmosConfig *schema.AtmosConfiguration) (interface{}
 
 	log.Debugf("Registered %d tools", registry.Count())
 
-	// Create permission checker with MCP-appropriate settings. Allowed/Restricted/Blocked
-	// still apply — they govern *which* tools and *how* they run, not whether tool-serving
-	// is enabled at all.
-	// For MCP server, use a non-interactive prompter since stdio is used for protocol.
-	permConfig := &permission.Config{
-		Mode:       getPermissionMode(atmosConfig),
-		Allowed:    atmosConfig.AI.Tools.Allowed,
-		Restricted: atmosConfig.AI.Tools.Restricted,
-		Blocked:    atmosConfig.AI.Tools.Blocked,
-		YOLOMode:   atmosConfig.AI.Tools.YOLOMode,
+	// Create the permission checker. The MCP server never prompts: stdio carries the
+	// protocol, and the MCP client asks the user to confirm each tool call. So:
+	//   - ai.tools.mode unset behaves as allow;
+	//   - ai.tools.blocked is always enforced;
+	//   - restricted tools (ai.tools.restricted or the tool's own flag) are refused with a
+	//     hint unless they are also in ai.tools.allowed;
+	//   - an explicit require_confirmation refuses tools that need approval, with a hint;
+	//   - yolo (ai.tools.mode: yolo or the deprecated yolo_mode) runs everything, blocked included;
+	//   - an invalid ai.tools.mode stops the server from starting.
+	permChecker, err := permission.NewFromConfig(
+		atmosConfig,
+		permission.WithNonInteractive(),
+		permission.WithDefaultMode(permission.ModeAllow),
+	)
+	if err != nil {
+		return nil, nil, err
 	}
-	// Use YOLO mode for MCP to avoid blocking on prompts (client handles permissions).
-	permConfig.YOLOMode = true
-	permChecker := permission.NewChecker(permConfig, permission.NewCLIPrompter())
 
 	// Create tool executor.
 	executor := tools.NewExecutor(registry, permChecker, tools.DefaultTimeout)
 	log.Debug("Tool executor initialized")
 
 	return registry, executor, nil
-}
-
-// getPermissionMode determines the permission mode from config.
-func getPermissionMode(atmosConfig *schema.AtmosConfiguration) permission.Mode {
-	if atmosConfig.AI.Tools.YOLOMode {
-		return permission.ModeYOLO
-	}
-
-	if atmosConfig.AI.Tools.RequireConfirmation != nil && *atmosConfig.AI.Tools.RequireConfirmation {
-		return permission.ModePrompt
-	}
-
-	return permission.ModeAllow
 }

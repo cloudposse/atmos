@@ -1437,8 +1437,8 @@ func (i *Installer) findInstalledBinary(owner, repo, version string, binaryName 
 
 	// Try the expected path first (binDir/owner/repo/version/binaryName)
 	expectedPath := i.GetBinaryPath(owner, repo, version, name)
-	if _, err := os.Stat(expectedPath); err == nil {
-		return expectedPath, nil
+	if path, ok := installedBinaryPath(expectedPath); ok {
+		return path, nil
 	}
 
 	// Aqua subpackages have always used their own package-specific directory.
@@ -1453,8 +1453,8 @@ func (i *Installer) findInstalledBinary(owner, repo, version string, binaryName 
 	}
 
 	alternativePath := filepath.Join(i.binDir, version, fallbackName)
-	if _, err := os.Stat(alternativePath); err == nil {
-		return alternativePath, nil
+	if path, ok := installedBinaryPath(alternativePath); ok {
+		return path, nil
 	}
 
 	// If neither path exists, return an error

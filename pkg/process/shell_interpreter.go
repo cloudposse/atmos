@@ -51,7 +51,7 @@ type ShellInterpreterSpec struct {
 	Name string
 	// Dir is the working directory.
 	Dir string
-	// Env is the environment. When empty, os.Environ() is used.
+	// Env is the environment. When nil, os.Environ() is used.
 	Env []string
 	// Params are the script's positional parameters ($1, $2, "$@"). Git hook arguments reach
 	// shell steps this way.
@@ -81,7 +81,7 @@ func RunShellInterpreter(ctx context.Context, spec *ShellInterpreterSpec) error 
 	}
 	// Use the provided environment directly to preserve PATH modifications.
 	environ := spec.Env
-	if len(environ) == 0 {
+	if environ == nil {
 		environ = os.Environ()
 	}
 	var stdin io.Reader = os.Stdin

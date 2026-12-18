@@ -261,6 +261,39 @@ func TestStartProcess_ForwardsLiveOutput(t *testing.T) {
 	assert.Equal(t, "warn\n", diag.String())
 }
 
+type gatedWriter struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (w *gatedWriter) Write(p []byte) (int, error) {
+	close(w.started)
+	<-w.release
+	return len(p), nil
+}
+
+func TestStartProcess_ReadyAfterForwarding(t *testing.T) {
+	out := &gatedWriter{started: make(chan struct{}), release: make(chan struct{})}
+	ctx := waitCtx(t)
+	h, err := StartProcess(ctx, &ProcessSpec{
+		Name: "svc", Run: serviceRun("ready\n", "", nil), Stdout: out,
+		Ready: outputMatcher(t, &schema.Expect{Stdout: []string{"^ready$"}}),
+	})
+	require.NoError(t, err)
+	defer func() { _ = h.Stop(ctx) }()
+	release := sync.OnceFunc(func() { close(out.release) })
+	defer release()
+
+	select {
+	case <-out.started:
+		assert.False(t, h.IsReady(), "the matching line is still being forwarded")
+	case <-ctx.Done():
+		t.Fatal("live writer never received the readiness line")
+	}
+	release()
+	require.NoError(t, h.WaitReady(ctx))
+}
+
 func TestStartProcess_BoundedOutput(t *testing.T) {
 	h, err := StartProcess(context.Background(), &ProcessSpec{
 		Name: "chatty", OutputLimit: 8,

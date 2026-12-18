@@ -33,6 +33,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/expect"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
@@ -175,6 +176,7 @@ func withFailedStepExplanation(builder *errUtils.ErrorBuilder, failedCmd string,
 // top, then handles auth if needed.
 // Returns the environment variables to use for the step.
 func prepareStepEnvironment(
+	ctx context.Context,
 	baseEnv []string,
 	stepIdentity string,
 	stepName string,
@@ -182,6 +184,7 @@ func prepareStepEnvironment(
 	workflowEnvMap map[string]string,
 	persistentEnvMap map[string]string,
 	stepEnvMap map[string]string,
+	deliversEnvironment bool,
 ) ([]string, error) {
 	// Make a copy of baseEnv to avoid modifying the caller's slice.
 	stepEnv := make([]string, len(baseEnv))
@@ -214,6 +217,9 @@ func prepareStepEnvironment(
 
 	// No identity specified, use base environment (system + global + toolchain + workflow + persistent + step env).
 	if stepIdentity == "" {
+		if deliversEnvironment {
+			return stepEnv, guard.UnmanagedEnvironment(ctx)
+		}
 		return stepEnv, nil
 	}
 
@@ -225,11 +231,12 @@ func prepareStepEnvironment(
 			Err()
 	}
 
-	ctx := context.Background()
-
 	// Try to use cached credentials first (passive check, no prompts).
 	// Only authenticate if cached credentials are not available or expired.
 	if _, err := authManager.GetCachedCredentials(ctx, stepIdentity); err != nil {
+		if guard.IsCredentialPolicyFailure(err) {
+			return nil, err
+		}
 		log.Debug("No valid cached credentials found, authenticating", "identity", stepIdentity, "error", err)
 		// No valid cached credentials - perform full authentication.
 		if _, err = authManager.Authenticate(ctx, stepIdentity); err != nil {
@@ -648,11 +655,16 @@ func ExecuteWorkflow(
 		// The step's env values, freshness patterns, and command all render with its own stack, so set
 		// it before anything renders; a stale stack from the previous step must never reach them.
 		workflowVars.SetFlag("stack", finalStack)
-		// Publishing authenticates only after target and dry-run validation, so its environment
-		// never carries the identity (see environmentIdentity below).
-		freshnessIdentity := stepIdentity
-		if strings.TrimSpace(step.Type) == "publish" {
-			freshnessIdentity = ""
+		commandType := strings.TrimSpace(step.Type)
+		if commandType == "" {
+			commandType = "atmos"
+		}
+		containerStep := workflowPkg.StepContainerOverride(&step) ||
+			workflowDefinition.Container.IsEnabled() && !workflowPkg.StepContainerDisabled(&step)
+		envCtx := StepCredentialContext(context.Background(), &step, commandType, atmosConfig.Env, containerStep)
+		environmentIdentity := stepIdentity
+		if commandType == "publish" {
+			environmentIdentity = "" // Publishing authenticates only after target and dry-run validation.
 		}
 
 		conditionContext := workflowPkg.BuildConditionContext(workflow, workflowDefinition, &step, commandLineStack, workflowDefinition.Env)
@@ -665,9 +677,9 @@ func ExecuteWorkflow(
 		// it skips never renders its environment, and an env template error on a skipped step
 		// neither fails the workflow nor flips the status later steps check.
 		renderTiming := freshness.PlanRender(effectiveWhen, declared)
-		freshnessEnv := workflowStepFreshnessEnv(&step, authManager, &workflowPkg.WorkflowFreshnessEnv{
+		freshnessEnv := workflowStepFreshnessEnv(envCtx, commandType, &step, authManager, &workflowPkg.WorkflowFreshnessEnv{
 			WorkflowEnv: workflowDefinition.Env, PersistentEnv: persistentEnv, BaseEnv: baseEnv,
-			Stack: finalStack, Identity: freshnessIdentity,
+			Stack: finalStack, Identity: environmentIdentity,
 		})
 		// renderDeclared renders the step's freshness declarations into declared. It reports false
 		// when the step failed on its environment (recorded as a step failure) and returns any
@@ -745,12 +757,8 @@ func ExecuteWorkflow(
 		}
 
 		command := strings.TrimSpace(step.Command)
-		commandType := strings.TrimSpace(step.Type)
-		log.Debug("Executing workflow step", logKeyStep, stepIdx, "name", step.Name, "command", command)
 
-		if commandType == "" {
-			commandType = "atmos"
-		}
+		log.Debug("Executing workflow step", logKeyStep, stepIdx, "name", step.Name, "command", command)
 
 		// Resolve step-variable templates in workflow/step env values (parity with
 		// custom command steps) so a value like `X: "{{ .steps.select.value }}"`
@@ -777,11 +785,7 @@ func ExecuteWorkflow(
 		// Prepare environment variables: start with baseEnv (system + global + toolchain).
 		// Then merge workflow-level, persistent env-step, and step-level env vars.
 		// If identity is specified, also authenticate and add credentials.
-		environmentIdentity := stepIdentity
-		if commandType == "publish" {
-			environmentIdentity = "" // Publishing authenticates only after target and dry-run validation.
-		}
-		stepEnv, err := prepareStepEnvironment(baseEnv, environmentIdentity, step.Name, authManager, resolvedWorkflowEnv, persistentEnv, resolvedStepEnv)
+		stepEnv, err := prepareStepEnvironment(envCtx, baseEnv, environmentIdentity, step.Name, authManager, resolvedWorkflowEnv, persistentEnv, resolvedStepEnv, StepDeliversEnvironment(commandType))
 		if err != nil {
 			if workflowErr == nil {
 				workflowErr = err
@@ -854,12 +858,13 @@ func ExecuteWorkflow(
 		// One option set for every extended-step call below so toolchain PATH and the
 		// auth manager are never dropped on any dispatch path.
 		extendedOpts := extendedStepOptions{
-			Identity:      stepIdentity,
-			DryRun:        dryRun,
-			FinalStack:    finalStack,
-			AtmosConfig:   &atmosConfig,
-			ToolchainPATH: tenv.PATH(),
-			AuthManager:   authManager,
+			Identity:            stepIdentity,
+			DryRun:              dryRun,
+			FinalStack:          finalStack,
+			AtmosConfig:         &atmosConfig,
+			ToolchainPATH:       tenv.PATH(),
+			AuthManager:         authManager,
+			EnvironmentIdentity: environmentIdentity,
 		}
 		// stepVars returns the variables a templated `timeout:` or `output:` renders against, so
 		// shell, atmos, container, and script steps all resolve them the same way.
@@ -1017,6 +1022,7 @@ func ExecuteWorkflow(
 				default:
 					// The step's timeout cancels the shell command through the context.
 					err = stepPkg.RunWithStepDeadline(stepParentCtx, &step, stepVars(), func(shellCtx context.Context) error {
+						shellCtx = auth.WithCredentialLaunch(shellCtx, authManager, environmentIdentity)
 						return stepPkg.RetryWithConditions(shellCtx, step.Retry, func() error {
 							return runCommandStep(func(stdoutCapture, stderrCapture io.Writer) error {
 								return process.RunShellStep(shellCtx, &process.ShellSessionSpec{
@@ -1027,11 +1033,13 @@ func ExecuteWorkflow(
 									TTY:         step.Tty,
 									Interactive: step.Interactive,
 									DryRun:      dryRun,
+									Launch:      guard.LaunchWithCredentials,
 								}, func() error {
 									writer := stepPkg.NewCommandOutputWriter(&step, workflowDefinition)
 									_, _, runErr := writer.ExecuteWithIO(func(stdout, stderr io.Writer) error {
 										return executeShellMasked(&ExecuteShellSpec{
 											Context: shellCtx, Command: command, Name: commandName, Dir: workDir, EnvVars: writer.ChildEnvironment(stepEnv), DryRun: dryRun,
+											Launch: guard.LaunchWithCredentials,
 										}, stdout, stderr, stdoutCapture, stderrCapture)
 									})
 									return runErr
@@ -1045,15 +1053,9 @@ func ExecuteWorkflow(
 				// Validated earlier to be the final step; no retry wrapper (the
 				// process is replaced, so a retry could never run).
 				stepPkg.RenderCommand(&step, workflowDefinition, command)
-				// A successful replacement skips the deferred flush, so write the artifact report first.
-				workflowVars.FlushArtifactReport()
-				err = process.ReplaceShellSession(&process.ExecSpec{
-					Command: command,
-					Name:    fmt.Sprintf("%s-step-%d", workflow, stepIdx),
-					Dir:     ".",
-					Env:     stepEnv,
-					DryRun:  dryRun,
-				})
+				err = executeWorkflowReplacement(auth.WithCredentialLaunch(context.Background(), authManager, environmentIdentity),
+					&process.ExecSpec{Command: command, Name: fmt.Sprintf("%s-step-%d", workflow, stepIdx), Dir: ".", Env: stepEnv, DryRun: dryRun},
+					workflowVars.FlushArtifactReport)
 			case commandType == "atmos":
 				// Parse command using shell.Fields for proper quote handling.
 				// This correctly handles arguments like -var="foo=bar" by stripping quotes.
@@ -1080,6 +1082,7 @@ func ExecuteWorkflow(
 				ui.Infof("Executing command: `atmos %s`", command)
 				// The step's timeout cancels the atmos subprocess through the context.
 				err = stepPkg.RunWithStepDeadline(stepParentCtx, &step, stepVars(), func(atmosCtx context.Context) error {
+					atmosCtx = auth.WithCredentialLaunch(atmosCtx, authManager, environmentIdentity)
 					return stepPkg.RetryWithConditions(atmosCtx, step.Retry, func() error {
 						return runCommandStep(func(stdoutCapture, stderrCapture io.Writer) error {
 							writer := stepPkg.NewCommandOutputWriter(&step, workflowDefinition)
@@ -1088,6 +1091,7 @@ func ExecuteWorkflow(
 									atmosConfig, "atmos", args, ".", stepEnv, dryRun, "",
 									WithProcessContext(atmosCtx), WithStdoutCapture(stdoutCapture), WithStderrCapture(stderrCapture),
 									WithProcessStreams(process.Streams{Stdin: os.Stdin, Stdout: stdout, Stderr: stderr}),
+									func(options *shellCommandConfig) { options.Launch = guard.LaunchWithCredentials },
 								)
 							})
 							return writer.MarkNestedAtmosFailure(runErr)
@@ -1324,21 +1328,22 @@ func stepExecutorVariables() *stepPkg.Variables {
 // workflowStepFreshnessEnv returns a workflow step's freshness environment, assembled by
 // prepareStepEnvironment exactly as the step's execution environment is (PATH merging and identity
 // credentials included). The caller's value is copied, not modified.
-func workflowStepFreshnessEnv(step *schema.WorkflowStep, authManager auth.AuthManager, base *workflowPkg.WorkflowFreshnessEnv) *workflowPkg.WorkflowFreshnessEnv {
+func workflowStepFreshnessEnv(ctx context.Context, commandType string, step *schema.WorkflowStep, authManager auth.AuthManager, base *workflowPkg.WorkflowFreshnessEnv) *workflowPkg.WorkflowFreshnessEnv {
 	env := *base
 	env.PrepareEnv = func(identity string, workflowEnv, persistentEnv, stepEnv map[string]string) ([]string, error) {
-		return prepareStepEnvironment(env.BaseEnv, identity, step.Name, authManager, workflowEnv, persistentEnv, stepEnv)
+		return prepareStepEnvironment(ctx, env.BaseEnv, identity, step.Name, authManager, workflowEnv, persistentEnv, stepEnv, StepDeliversEnvironment(commandType))
 	}
 	return &env
 }
 
 type extendedStepOptions struct {
-	Identity      string
-	DryRun        bool
-	FinalStack    string
-	AtmosConfig   *schema.AtmosConfiguration
-	ToolchainPATH string
-	AuthManager   auth.AuthManager
+	Identity            string
+	DryRun              bool
+	FinalStack          string
+	AtmosConfig         *schema.AtmosConfiguration
+	ToolchainPATH       string
+	AuthManager         auth.AuthManager
+	EnvironmentIdentity string
 }
 
 // executeExtendedStep runs an extended step type (input, confirm, choose, etc.).
@@ -1364,8 +1369,28 @@ func executeExtendedStep(ctx context.Context, workflowStep *schema.WorkflowStep,
 			stepCopy.WorkingDirectory = workDir
 		}
 	}
-	_, err := stepExecutorState.Execute(ctx, &stepCopy)
+	launchCtx := auth.WithCredentialLaunch(ctx, opts.AuthManager, opts.EnvironmentIdentity)
+	_, err := stepExecutorState.Execute(launchCtx, &stepCopy)
 	return err
+}
+
+func executeWorkflowReplacement(ctx context.Context, spec *process.ExecSpec, flush func()) error {
+	defer perf.Track(nil, "exec.executeWorkflowReplacement")()
+
+	if spec.DryRun {
+		flush()
+		return process.ReplaceShellSession(spec)
+	}
+	env := spec.Env
+	if len(env) == 0 {
+		env = nil
+	}
+	return guard.LaunchWithCredentials(ctx, env, func(checked []string) error {
+		// A successful replacement skips the deferred artifact flush.
+		flush()
+		spec.Env = checked
+		return process.ReplaceShellSession(spec)
+	})
 }
 
 // prepareExtendedStepExecutor initializes or reuses the shared step executor and loads the
@@ -1381,6 +1406,12 @@ func prepareExtendedStepExecutor(workflow *schema.WorkflowDefinition, envVars []
 	// Set workflow context for output mode inheritance.
 	stepExecutorState.SetWorkflow(workflow)
 	configureStepScannerContext(stepExecutorState.Variables(), opts.AtmosConfig, opts.ToolchainPATH, opts.AuthManager)
+
+	// Auth preparation returns a complete environment and can remove
+	// previously inherited credential variables.
+	if opts.AuthManager != nil && opts.EnvironmentIdentity != "" {
+		stepExecutorState.Variables().Env = envpkg.SliceToMap(envVars)
+	}
 
 	// Add environment variables to the executor.
 	for _, env := range envVars {
