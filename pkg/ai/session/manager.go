@@ -257,13 +257,45 @@ func usableSummaries(summaries []*Summary, activeMessages []*Message) []*Summary
 	if len(summaries) == 0 {
 		return summaries
 	}
-	active := make(map[int64]bool, len(activeMessages))
-	for _, msg := range activeMessages {
-		active[msg.ID] = true
-	}
+	active := messageIDSet(activeMessages)
 
-	// Newest first, so a summary written again for the same messages wins over the older one.
-	// Summaries are stored oldest first, so of two with the same time the later one is newer.
+	keep := make([]bool, len(summaries))
+	covered := make(map[int64]bool)
+	for _, i := range newestFirst(summaries) {
+		ids := summaries[i].OriginalMessageIDs
+		if !summaryUsable(ids, active, covered) {
+			continue
+		}
+		keep[i] = true
+		for _, id := range ids {
+			covered[id] = true
+		}
+	}
+	return keptSummaries(summaries, keep)
+}
+
+// summaryUsable reports whether a summary of the messages ids is used: none of them is still
+// active, and newer usable summaries do not already cover all of them.
+func summaryUsable(ids []int64, active, covered map[int64]bool) bool {
+	if anyMessageIn(ids, active) {
+		return false
+	}
+	return len(ids) == 0 || !allMessagesIn(ids, covered)
+}
+
+// messageIDSet returns the IDs of messages as a set.
+func messageIDSet(messages []*Message) map[int64]bool {
+	set := make(map[int64]bool, len(messages))
+	for _, msg := range messages {
+		set[msg.ID] = true
+	}
+	return set
+}
+
+// newestFirst returns the indexes of summaries ordered newest first, so a summary written again
+// for the same messages wins over the older one. Summaries are stored oldest first, so of two
+// with the same time the later one is newer.
+func newestFirst(summaries []*Summary) []int {
 	order := make([]int, len(summaries))
 	for i := range order {
 		order[i] = i
@@ -275,27 +307,18 @@ func usableSummaries(summaries []*Summary, activeMessages []*Message) []*Summary
 		}
 		return ta.After(tb)
 	})
+	return order
+}
 
-	keep := make([]bool, len(summaries))
-	covered := make(map[int64]bool)
-	for _, i := range order {
-		ids := summaries[i].OriginalMessageIDs
-		if anyMessageIn(ids, active) || (len(ids) > 0 && allMessagesIn(ids, covered)) {
-			continue
-		}
-		keep[i] = true
-		for _, id := range ids {
-			covered[id] = true
-		}
-	}
-
-	usable := make([]*Summary, 0, len(summaries))
+// keptSummaries returns the summaries whose keep flag is set, in their stored order.
+func keptSummaries(summaries []*Summary, keep []bool) []*Summary {
+	kept := make([]*Summary, 0, len(summaries))
 	for i, summary := range summaries {
 		if keep[i] {
-			usable = append(usable, summary)
+			kept = append(kept, summary)
 		}
 	}
-	return usable
+	return kept
 }
 
 // anyMessageIn reports whether any of ids is in set.
