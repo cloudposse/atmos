@@ -22,8 +22,6 @@ import (
 	uiutils "github.com/cloudposse/atmos/internal/tui/utils"
 	w "github.com/cloudposse/atmos/internal/tui/workflow"
 	"github.com/cloudposse/atmos/pkg/auth"
-	"github.com/cloudposse/atmos/pkg/auth/credentials"
-	"github.com/cloudposse/atmos/pkg/auth/validation"
 	"github.com/cloudposse/atmos/pkg/background"
 	"github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/config"
@@ -393,6 +391,8 @@ func ExecuteWorkflow(
 	if len(commandLineFilters) > 0 {
 		commandFilters = commandLineFilters[0]
 	}
+	var files workflowCredentialFiles
+	defer files.cleanup(&retErr)
 	var activeContainer *workflowPkg.ContainerSession
 	defer func() {
 		if activeContainer == nil {
@@ -541,7 +541,6 @@ func ExecuteWorkflow(
 	// Create auth manager if any runnable step has an identity or if command-line identity is specified.
 	// We check once upfront to avoid repeated initialization.
 	var authManager auth.AuthManager
-	var authStackInfo *schema.ConfigAndStacksInfo
 	needsAuth := false
 	for i := range steps {
 		step := &steps[i]
@@ -572,16 +571,8 @@ func ExecuteWorkflow(
 		}
 	}
 	if needsAuth {
-		// Create a ConfigAndStacksInfo for the auth manager to populate with AuthContext.
-		// This enables YAML template functions to access authenticated credentials.
-		authStackInfo = &schema.ConfigAndStacksInfo{
-			AuthContext: &schema.AuthContext{},
-		}
-
-		credStore := credentials.NewCredentialStoreWithConfig(&atmosConfig.Auth)
-		validator := validation.NewValidator()
-		var err error
-		authManager, err = auth.NewAuthManager(&atmosConfig.Auth, credStore, validator, authStackInfo, atmosConfig.CliConfigPath)
+		authManager, err = auth.NewDefaultManagerWithOptions(&atmosConfig.Auth, atmosConfig.CliConfigPath,
+			auth.WithCredentialFilesAllocator(files.allocate))
 		if err != nil {
 			return fmt.Errorf("%w: %w", errUtils.ErrFailedToInitializeAuthManager, err)
 		}
@@ -1049,13 +1040,11 @@ func ExecuteWorkflow(
 					})
 				}
 			case commandType == schema.TaskTypeExec:
-				// Replace the Atmos process with the command (shell exec semantics).
-				// Validated earlier to be the final step; no retry wrapper (the
-				// process is replaced, so a retry could never run).
+				// Exec steps are terminal and cannot be retried.
 				stepPkg.RenderCommand(&step, workflowDefinition, command)
 				err = executeWorkflowReplacement(auth.WithCredentialLaunch(context.Background(), authManager, environmentIdentity),
 					&process.ExecSpec{Command: command, Name: fmt.Sprintf("%s-step-%d", workflow, stepIdx), Dir: ".", Env: stepEnv, DryRun: dryRun},
-					workflowVars.FlushArtifactReport)
+					workflowVars.FlushArtifactReport, files.owned())
 			case commandType == "atmos":
 				// Parse command using shell.Fields for proper quote handling.
 				// This correctly handles arguments like -var="foo=bar" by stripping quotes.
@@ -1374,12 +1363,20 @@ func executeExtendedStep(ctx context.Context, workflowStep *schema.WorkflowStep,
 	return err
 }
 
-func executeWorkflowReplacement(ctx context.Context, spec *process.ExecSpec, flush func()) error {
+func executeWorkflowReplacement(ctx context.Context, spec *process.ExecSpec, flush func(), ownsFiles bool) error {
 	defer perf.Track(nil, "exec.executeWorkflowReplacement")()
 
 	if spec.DryRun {
 		flush()
 		return process.ReplaceShellSession(spec)
+	}
+	if ownsFiles {
+		// Unix exec would bypass cleanup. Wait for the final command with the terminal attached.
+		flush()
+		return process.RunShellSession(ctx, &process.ShellSessionSpec{
+			Command: spec.Command, Name: spec.Name, Dir: spec.Dir, Env: spec.Env,
+			Interactive: true, Launch: guard.LaunchWithCredentials,
+		})
 	}
 	env := spec.Env
 	if len(env) == 0 {

@@ -22,6 +22,25 @@ func WithCredentialFilesBasePath(basePath string) ManagerOption {
 	}
 }
 
+// WithCredentialFilesAllocator lets an invocation own private files only when
+// a fresh identity needs them. An inherited scope takes precedence.
+func WithCredentialFilesAllocator(allocate func() (string, error)) ManagerOption {
+	return func(m *manager) { m.allocateCredentialFiles = allocate }
+}
+
+func (m *manager) ensureCredentialFilesScope(identity string) error {
+	if m.allocateCredentialFiles == nil || m.credentialFilesBasePath != "" || !m.RequiresFreshAuthentication(identity) {
+		return nil
+	}
+	dir, err := m.allocateCredentialFiles()
+	if err != nil {
+		return err
+	}
+	m.credentialFilesBasePath = dir
+	m.configureScopedCredentialFiles()
+	return nil
+}
+
 // usesScopedCredentialFiles reports whether an identity supports invocation-owned files
 // and its root provider requires fresh authentication.
 func (m *manager) usesScopedCredentialFiles(identityName string) bool {

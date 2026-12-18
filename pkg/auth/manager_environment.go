@@ -99,6 +99,11 @@ func (m *manager) PrepareShellEnvironment(ctx context.Context, identityName stri
 		return nil, err
 	}
 
+	// Nested Atmos commands must use the same storage as their workflow step.
+	if m.allocateCredentialFiles != nil && m.usesScopedCredentialFiles(identityName) {
+		preparedEnvMap[AuthExecCredentialFilesBasePathEnv] = m.credentialFilesBasePath
+	}
+
 	if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialEnvironmentDelivery, nil, preparedEnvMap); err != nil {
 		return nil, err
 	}

@@ -119,6 +119,7 @@ type manager struct {
 	integrationFailuresMu sync.Mutex
 	// credentialFilesBasePath is inherited by nested Atmos commands during auth exec.
 	credentialFilesBasePath string
+	allocateCredentialFiles func() (string, error)
 	// authenticatedIdentities admits passive export only after current authentication succeeds.
 	authenticatedIdentities map[string]bool
 }
@@ -384,6 +385,10 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 	if m.inMemoryCredentialProcess(ctx) {
 		// Skip file creation and legacy profile removal only after the policy check.
 		return &types.WhoamiInfo{Identity: identityName, Credentials: finalCreds}, nil
+	}
+
+	if err := m.ensureCredentialFilesScope(identityName); err != nil {
+		return nil, err
 	}
 
 	// Call post-authentication hook on the identity (now part of Identity interface).
