@@ -322,6 +322,33 @@ func TestGenerateMCPConfig_PreservesEnvKeyCase(t *testing.T) {
 	assert.Equal(t, "lower", env["token"])
 }
 
+// TestCopyEnv_WindowsPathIsCanonical verifies a configured "Path" key becomes "PATH" on
+// Windows, where the OS treats PATH case-insensitively, so the toolchain PATH extends the
+// configured directories instead of adding a second spelling. On other platforms the key is
+// kept as written.
+func TestCopyEnv_WindowsPathIsCanonical(t *testing.T) {
+	t.Parallel()
+
+	result := copyEnv(map[string]string{"Path": "/configured/bin", "token": "lower"})
+	injectToolchainPATH(result, "/toolchain/bin")
+	if runtime.GOOS == "windows" {
+		assert.NotContains(t, result, "Path", "only one PATH spelling remains")
+		assert.Equal(t, "/toolchain/bin"+string(os.PathListSeparator)+"/configured/bin", result["PATH"])
+	} else {
+		assert.Equal(t, "/configured/bin", result["Path"], "Path is an ordinary variable on this platform")
+		assert.Contains(t, result["PATH"], "/toolchain/bin")
+	}
+	assert.Equal(t, "lower", result["token"], "other keys keep their case")
+
+	// When both spellings are set, PATH wins on Windows regardless of map order.
+	both := copyEnv(map[string]string{"Path": "/mixed", "PATH": "/upper"})
+	if runtime.GOOS == "windows" {
+		assert.Equal(t, map[string]string{"PATH": "/upper"}, both)
+	} else {
+		assert.Equal(t, map[string]string{"Path": "/mixed", "PATH": "/upper"}, both)
+	}
+}
+
 func TestCopyEnv_Nil(t *testing.T) {
 	result := copyEnv(nil)
 	assert.NotNil(t, result)

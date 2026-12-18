@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	envpkg "github.com/cloudposse/atmos/pkg/env"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -138,9 +139,20 @@ func WriteMCPConfigToTempFile(servers map[string]schema.MCPServerConfig, toolcha
 
 // copyEnv returns a copy of the env map with keys as written. Config loading
 // keeps the spelling of mcp.servers.<name>.env keys, so names that differ only
-// in case (TOKEN and token) are distinct variables and both are kept.
-func copyEnv(env map[string]string) map[string]string {
-	return copyStringMap(env)
+// in case (TOKEN and token) are distinct variables and both are kept. The one
+// exception is PATH on Windows, where the OS treats it case-insensitively: a
+// configured "Path" is stored as "PATH" so injectToolchainPATH extends it instead
+// of adding a second spelling. When both spellings are set, "PATH" wins.
+func copyEnv(envMap map[string]string) map[string]string {
+	result := make(map[string]string, len(envMap))
+	for k, v := range envMap {
+		key := envpkg.CanonicalEnvKey(k)
+		if _, taken := result[key]; taken && k != key {
+			continue
+		}
+		result[key] = v
+	}
+	return result
 }
 
 func copyStringMap(m map[string]string) map[string]string {

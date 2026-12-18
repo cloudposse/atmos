@@ -40,6 +40,7 @@ type Session struct {
 	config         *ParsedConfig
 	client         *mcpsdk.Client
 	session        *mcpsdk.ClientSession
+	conn           mcpsdk.Connection // Transport connection under session, closed if Close is stuck.
 	tools          []*mcpsdk.Tool
 	status         SessionStatus
 	lastError      error
@@ -157,7 +158,7 @@ func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 		Version: version.Version,
 	}, nil)
 
-	transport := s.buildTransport(context.WithoutCancel(ctx), env)
+	transport := &recordingTransport{Transport: s.buildTransport(context.WithoutCancel(ctx), env)}
 	startCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 	defer cancel()
 
@@ -168,6 +169,7 @@ func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 		return s.lastError
 	}
 	s.session = session
+	s.conn = transport.connection()
 
 	toolsResult, err := s.session.ListTools(startCtx, nil)
 	if err != nil {
@@ -197,10 +199,19 @@ type connectResult struct {
 // which for an unresponsive HTTP server can block well past the deadline; that cleanup
 // continues in the background so the timeout is honored. A session that connects after
 // the deadline is closed.
-func connectWithin(ctx context.Context, client *mcpsdk.Client, transport mcpsdk.Transport) (*mcpsdk.ClientSession, error) {
+//
+// The SDK does not close the connection on every failure (an unsupported protocol version
+// returns with the connection open). The transport is not tied to the caller's context, so
+// a stdio child would outlive the failed start; the connection is therefore recorded and
+// closed whenever the handshake fails, also after the deadline.
+func connectWithin(ctx context.Context, client *mcpsdk.Client, transport *recordingTransport) (*mcpsdk.ClientSession, error) {
 	done := make(chan connectResult, 1)
 	go func() {
 		session, err := client.Connect(ctx, transport, nil)
+		if err != nil {
+			// Closing a connection the SDK already closed is a harmless no-op.
+			go transport.closeConnection()
+		}
 		done <- connectResult{session: session, err: err}
 	}()
 	select {
@@ -213,6 +224,41 @@ func connectWithin(ctx context.Context, client *mcpsdk.Client, transport mcpsdk.
 			}
 		}()
 		return nil, ctx.Err()
+	}
+}
+
+// recordingTransport wraps a transport and keeps the connection it opens, so a failed
+// handshake can close it.
+type recordingTransport struct {
+	mcpsdk.Transport
+
+	mu   sync.Mutex
+	conn mcpsdk.Connection
+}
+
+// Connect opens the connection through the wrapped transport and records it.
+func (t *recordingTransport) Connect(ctx context.Context) (mcpsdk.Connection, error) {
+	conn, err := t.Transport.Connect(ctx)
+	if err == nil {
+		t.mu.Lock()
+		t.conn = conn
+		t.mu.Unlock()
+	}
+	return conn, err
+}
+
+// connection returns the recorded connection, or nil when none was opened.
+func (t *recordingTransport) connection() mcpsdk.Connection {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.conn
+}
+
+// closeConnection closes the recorded connection, if any. For a stdio server this closes
+// its stdin and, if it does not exit, terminates it.
+func (t *recordingTransport) closeConnection() {
+	if conn := t.connection(); conn != nil {
+		_ = conn.Close()
 	}
 }
 
@@ -273,45 +319,128 @@ func (s *Session) Stop() error {
 	}
 
 	log.Debug("Stopping MCP server", logFieldName, s.name)
-	err := s.session.Close()
+	err := closeSession(s.session, s.conn, stopGrace)
 	s.session = nil
+	s.conn = nil
 	s.client = nil
 	s.tools = nil
 	s.status = StatusStopped
 	return err
 }
 
+// stopGrace is how long Stop waits for the SDK to close a session gracefully before it closes
+// the transport connection under it, and again before it gives up.
+const stopGrace = 2 * time.Second
+
+// requestGrace is how long a request whose deadline passed may still take to return. The SDK
+// returns promptly once the context is done, after telling the server to cancel the request;
+// waiting for that keeps the server from running a canceled request. Only a request stuck
+// writing to a server that stopped reading takes longer, and it is abandoned.
+const requestGrace = time.Second
+
+// closeSession closes cs. The SDK closes the transport only after every in-flight request
+// finishes, so a request stuck writing to a server that stopped reading would block the close
+// forever. When the graceful close does not finish within grace, the transport connection
+// is closed directly: the stuck write then fails and the session close completes. For a stdio
+// server, closing the connection closes its stdin and terminates it if it does not exit. Stop
+// never waits longer than twice grace.
+func closeSession(cs *mcpsdk.ClientSession, conn mcpsdk.Connection, grace time.Duration) error {
+	done := make(chan error, 1)
+	go func() { done <- cs.Close() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(grace):
+	}
+	if conn != nil {
+		// Closing can block too (an HTTP connection sends a DELETE request), so it runs in
+		// the background.
+		go func() { _ = conn.Close() }()
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(grace):
+		return errUtils.ErrMCPServerStopTimeout
+	}
+}
+
 // CallTool calls a tool on the MCP server.
 func (s *Session) CallTool(ctx context.Context, toolName string, args map[string]any) (*mcpsdk.CallToolResult, error) {
 	defer perf.Track(nil, "mcp.client.Session.CallTool")()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 
-	if s.status != StatusRunning || s.session == nil {
-		return nil, fmt.Errorf("%w: %s", errUtils.ErrMCPServerNotRunning, s.name)
+	session, err := s.runningSession()
+	if err != nil {
+		return nil, err
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 	defer cancel()
-	return s.session.CallTool(callCtx, &mcpsdk.CallToolParams{
-		Name:      toolName,
-		Arguments: args,
+	return runWithin(callCtx, func() (*mcpsdk.CallToolResult, error) {
+		return session.CallTool(callCtx, &mcpsdk.CallToolParams{
+			Name:      toolName,
+			Arguments: args,
+		})
 	})
 }
 
 // Ping checks connectivity to the MCP server.
 func (s *Session) Ping(ctx context.Context) error {
 	defer perf.Track(nil, "mcp.client.Session.Ping")()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 
-	if s.status != StatusRunning || s.session == nil {
-		return fmt.Errorf("%w: %s", errUtils.ErrMCPServerNotRunning, s.name)
+	session, err := s.runningSession()
+	if err != nil {
+		return err
 	}
 
 	pingCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 	defer cancel()
-	return s.session.Ping(pingCtx, nil)
+	_, err = runWithin(pingCtx, func() (struct{}, error) {
+		return struct{}{}, session.Ping(pingCtx, nil)
+	})
+	return err
+}
+
+// runningSession returns the connected session, or ErrMCPServerNotRunning. The lock is held
+// only to read the session: a request in flight must not block Stop, which closes the
+// connection and so also ends a request stuck writing to a server that stopped reading.
+func (s *Session) runningSession() (*mcpsdk.ClientSession, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if s.status != StatusRunning || s.session == nil {
+		return nil, fmt.Errorf("%w: %s", errUtils.ErrMCPServerNotRunning, s.name)
+	}
+	return s.session, nil
+}
+
+// runWithin runs fn and returns its result, or ctx's error when fn has not returned
+// requestGrace after ctx is done. The SDK checks the context before writing a request but
+// not during the write, so a server that stops reading its input would otherwise block the
+// caller past the request timeout. Such a request is left to finish in the background; it
+// ends when the server reads or the session closes.
+func runWithin[T any](ctx context.Context, fn func() (T, error)) (T, error) {
+	type result struct {
+		value T
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		value, err := fn()
+		done <- result{value: value, err: err}
+	}()
+	select {
+	case r := <-done:
+		return r.value, r.err
+	case <-ctx.Done():
+	}
+	select {
+	case r := <-done:
+		return r.value, r.err
+	case <-time.After(requestGrace):
+		var zero T
+		return zero, ctx.Err()
+	}
 }
 
 // requestTimeout returns the server's configured timeout, or the default when none is set.
