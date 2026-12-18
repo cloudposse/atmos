@@ -23,6 +23,10 @@ func TestGitLabWorkflowCredentialFiles(t *testing.T) {
 		main()
 		return
 	case "workflow-step":
+		if os.Getenv(authSignalCommandEnv) == "workflow-signal" {
+			runAuthExecSignalChild(t)
+			return
+		}
 		recordWorkflowFiles(t)
 		return
 	}

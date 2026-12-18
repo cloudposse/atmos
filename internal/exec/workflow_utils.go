@@ -36,6 +36,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/signals"
 	"github.com/cloudposse/atmos/pkg/taskgraph"
 	"github.com/cloudposse/atmos/pkg/telemetry"
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -1373,9 +1374,11 @@ func executeWorkflowReplacement(ctx context.Context, spec *process.ExecSpec, flu
 	if ownsFiles {
 		// Unix exec would bypass cleanup. Wait for the final command with the terminal attached.
 		flush()
+		ctx, release := signals.WithShutdownContext(ctx)
+		defer release()
 		return process.RunShellSession(ctx, &process.ShellSessionSpec{
 			Command: spec.Command, Name: spec.Name, Dir: spec.Dir, Env: spec.Env,
-			Interactive: true, Launch: guard.LaunchWithCredentials,
+			Interactive: true, ForwardSignals: true, Launch: guard.LaunchWithCredentials,
 		})
 	}
 	env := spec.Env

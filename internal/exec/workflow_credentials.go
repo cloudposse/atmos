@@ -14,13 +14,24 @@ import (
 
 // workflowCredentialFiles owns only storage created by this workflow.
 type workflowCredentialFiles struct {
+	mu         sync.Mutex
+	dir        string
 	remove     func() error
 	unregister func()
 }
 
-func (f *workflowCredentialFiles) owned() bool { return f.remove != nil }
+func (f *workflowCredentialFiles) owned() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dir != ""
+}
 
 func (f *workflowCredentialFiles) allocate() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.dir != "" {
+		return f.dir, nil
+	}
 	base, err := filepath.Abs(os.TempDir())
 	if err != nil {
 		return "", fmt.Errorf("%w: workflow credential directory: %w", errUtils.ErrPathResolution, err)
@@ -29,14 +40,15 @@ func (f *workflowCredentialFiles) allocate() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: workflow credential directory: %w", errUtils.ErrCreateTempDir, err)
 	}
-	f.remove = sync.OnceValue(func() error {
+	remove := sync.OnceValue(func() error {
 		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("%w: workflow credential directory: %w", errUtils.ErrRemoveDirectory, err)
 		}
 		return nil
 	})
-	f.unregister = signals.RegisterExitCleanup(func() {
-		if err := f.remove(); err != nil {
+	f.dir, f.remove = dir, remove
+	f.unregister = signals.RegisterFinalExitCleanup(func() {
+		if err := remove(); err != nil {
 			log.Warn("Failed to remove workflow credential files", "error", err)
 		}
 	})
