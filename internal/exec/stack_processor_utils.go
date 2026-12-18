@@ -549,13 +549,14 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 
 func skipQuotedLiteral(str string, start int) int {
 	quote := str[start]
+	supportsEscape := quote == '"' || quote == '\''
 	escaped := false
 	for i := start + 1; i < len(str); i++ {
-		if quote == '"' && escaped {
+		if supportsEscape && escaped {
 			escaped = false
 			continue
 		}
-		if quote == '"' && str[i] == '\\' {
+		if supportsEscape && str[i] == '\\' {
 			escaped = true
 			continue
 		}
@@ -568,7 +569,7 @@ func skipQuotedLiteral(str string, start int) int {
 
 func findTemplateActionEnd(str string, start int, right string) int {
 	for i := start; i < len(str); i++ {
-		if str[i] == '"' || str[i] == '`' {
+		if str[i] == '"' || str[i] == '\'' || str[i] == '`' {
 			i = skipQuotedLiteral(str, i)
 			continue
 		}

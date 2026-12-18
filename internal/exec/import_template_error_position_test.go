@@ -335,4 +335,10 @@ func TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring(t *tes
 	customContext := "      prefix: blue\n      payload: '[[ .prefix ]]-[[ .vars.domain ]]'\n"
 	customRes := loadImportedStack(t, atmosConfig, customContext, customTemplate)
 	assert.Equal(t, "blue-[[ .vars.domain ]]", stackVars(t, customRes)["fqdn"])
+
+	// Go character literals (including quotes and escaped single quotes) inside an action
+	// must not confuse the action scanner and prevent subsequent import-only refs from resolving.
+	charLitContext := "      prefix: blue\n      payload: '{{ .vars.domain }}-{{ printf \"%c%c\" ''\"'' ''\\'''' }}-{{ .prefix }}'\n"
+	charLitRes := loadImportedStack(t, &schema.AtmosConfiguration{}, charLitContext, template)
+	assert.Equal(t, "{{ .vars.domain }}-\"'-blue", stackVars(t, charLitRes)["fqdn"])
 }
