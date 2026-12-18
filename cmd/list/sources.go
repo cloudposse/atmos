@@ -2,6 +2,8 @@ package list
 
 import (
 	"fmt"
+	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -490,13 +492,26 @@ func extractSourceEntry(stackName, componentType, componentName string, componen
 	}
 }
 
+// Only expose unambiguous revision names, never arbitrary query parameters.
+var inventoryRevision = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/-]*$`)
+
 // Remove credentials before sorting, filtering or rendering any output format.
 func inventoryURI(raw string) string {
 	address := artifact.RedactURL(raw)
-	if end := strings.IndexAny(address, "?#"); end >= 0 {
-		return address[:end]
+	if artifact.IsSCPAddress(raw) {
+		_, address, _ = strings.Cut(raw, "@")
 	}
-	return address
+	address, _, _ = strings.Cut(address, "#")
+	base, query, _ := strings.Cut(address, "?")
+	values, err := url.ParseQuery(query)
+	if err != nil || len(values["ref"]) != 1 {
+		return base
+	}
+	ref := values.Get("ref")
+	if !inventoryRevision.MatchString(ref) {
+		return base
+	}
+	return base + "?ref=" + url.QueryEscape(ref)
 }
 
 // extractSourceMetadataTagsLabels extracts metadata.tags/metadata.labels the

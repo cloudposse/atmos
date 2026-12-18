@@ -460,7 +460,17 @@ func maybeAutoGenerateFiles(
 	}
 
 	// Generate files before path validation.
-	if _, genErr := generate.GenerateFiles(generateSection, componentPath, generate.BuildTemplateContext(info), generate.GenerateConfig{}); genErr != nil {
+	results, genErr := generate.GenerateFiles(generateSection, componentPath, generate.BuildTemplateContext(info), generate.GenerateConfig{})
+	return generationErrors(results, genErr)
+}
+
+func generationErrors(results []generate.GenerateResult, genErr error) error {
+	for _, result := range results {
+		if result.Error != nil {
+			genErr = errors.Join(genErr, result.Error)
+		}
+	}
+	if genErr != nil {
 		return errors.Join(errUtils.ErrFileOperation, genErr)
 	}
 

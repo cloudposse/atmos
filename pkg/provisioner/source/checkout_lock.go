@@ -8,6 +8,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/provisioner"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 type checkoutLockKey struct{}
@@ -35,16 +36,21 @@ func WithCheckoutLock(ctx context.Context, dir string, run func(context.Context)
 	})
 }
 
-func withTargetLock(ctx context.Context, target *Target, uri string, run func(context.Context) error) error {
+func withTargetLock(ctx context.Context, target *Target, spec *schema.VendorComponentSource, force bool, run func(context.Context) error) error {
 	if target.policy != verifiedCheckout {
 		return run(ctx)
 	}
-	// A receipt with no verifiable identity could never authorize reuse.
-	// Reject it before either automatic provisioning or an explicit forced pull.
-	if !target.IsWorkdir && !sharedSourceIdentifiable(uri) {
+	return WithCheckoutLock(ctx, target.Dir, func(locked context.Context) error {
+		if target.IsWorkdir || sharedSourceIdentifiable(spec.Uri) {
+			return run(locked)
+		}
+		// A literal local directory can disappear after publication. Only a
+		// matching receipt permits reuse, never a download or forced refresh.
+		if !force && matchesCheckoutPin(target.Dir, spec) {
+			return run(locked)
+		}
 		return errUtils.Build(errUtils.ErrSourceInvalidSpec).
 			WithExplanation("Shared checkout sources require recognized, well-formed query parameters").
 			WithHint("Check the source selectors or enable provision.workdir.enabled for a fresh isolated workdir").Err()
-	}
-	return WithCheckoutLock(ctx, target.Dir, run)
+	})
 }

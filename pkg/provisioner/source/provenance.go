@@ -192,10 +192,23 @@ func legacyRuntimeOwner(target *Target, owner *workdir.WorkdirMetadata) bool {
 
 func hasRuntimeState(dir string) bool {
 	inventory, err := readSourceInventory(dir)
-	if err != nil || len(inventory.Files) == 0 || slices.Contains(inventory.Files, "terraform.tfstate") {
+	if err != nil || len(inventory.Files) == 0 {
 		return false
 	}
-	path := filepath.Join(dir, "terraform.tfstate")
+	return runtimeEvidence(dir, inventory.Files, "terraform.tfstate", false) ||
+		runtimeEvidence(dir, inventory.Files, ".terraform/terraform.tfstate", true)
+}
+
+// A remote backend stores its initialization record in the data directory.
+// Never use a vendored file or a symlink as proof of runtime ownership.
+func runtimeEvidence(dir string, files []string, name string, remote bool) bool {
+	vendored := slices.ContainsFunc(files, func(entry string) bool {
+		return strings.EqualFold(filepath.ToSlash(entry), name)
+	})
+	if vendored || rejectSourceSymlinkAncestors(dir, name) != nil {
+		return false
+	}
+	path := filepath.Join(dir, name)
 	state, err := os.Lstat(path)
 	if err != nil || !state.Mode().IsRegular() {
 		return false
@@ -208,8 +221,18 @@ func hasRuntimeState(dir string) bool {
 	var header struct {
 		Version int    `json:"version"`
 		Lineage string `json:"lineage"`
+		Backend struct {
+			Type   string                     `json:"type"`
+			Config map[string]json.RawMessage `json:"config"`
+		} `json:"backend"`
 	}
-	return json.NewDecoder(file).Decode(&header) == nil && header.Version > 0 && header.Lineage != ""
+	if json.NewDecoder(file).Decode(&header) != nil || header.Version <= 0 {
+		return false
+	}
+	if remote {
+		return header.Backend.Type != "" && header.Backend.Config != nil
+	}
+	return header.Lineage != ""
 }
 
 // validateTargetOwner also runs under the publication lock before a new receipt is

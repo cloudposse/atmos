@@ -10,6 +10,7 @@ import (
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
 
+	"github.com/cloudposse/atmos/pkg/provisioner"
 	"github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -241,4 +242,44 @@ func TestCorruptReceiptRollback(t *testing.T) {
 	require.ErrorIs(t, p.publish(t.Context(), []string{"main.tf", workdirReceipt}, map[string]bool{"main.tf": true, workdirReceipt: true}), os.ErrPermission)
 	requireCheckoutBytes(t, dir, workdirReceipt, "{")
 	requireCheckoutBytes(t, dir, "main.tf", "original")
+}
+
+func TestLegacyRemoteBackendEvidence(t *testing.T) {
+	dir := t.TempDir()
+	target := &Target{Dir: dir, Instance: "demo", kind: cfg.TerraformComponentType, IsWorkdir: true, EnforceOwner: true, customWorkdir: true, policy: terraformRuntime}
+	require.NoError(t, writeWorkdirMetadata(dir, "demo", "dev", &schema.VendorComponentSource{Uri: t.TempDir()}))
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["main.tf"]}`)
+	refreshWrite(t, dir, ".terraform/terraform.tfstate", `{"version":3,"backend":{"type":"s3","config":{},"hash":123}}`)
+	require.Error(t, validateTargetOwner(target, "other"))
+	require.NoError(t, validateTargetOwner(target, "dev"), "rejected remote backend")
+	target.Instance = "other"
+	require.Error(t, validateTargetOwner(target, "dev"))
+	target.Instance = "demo"
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["main.tf",".TERRAFORM/terraform.tfstate"]}`)
+	require.Error(t, validateTargetOwner(target, "dev"))
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["main.tf",".terraform/terraform.tfstate"]}`)
+	require.Error(t, validateTargetOwner(target, "dev"))
+}
+
+func TestOfflineLiteralCheckout(t *testing.T) {
+	for _, suffix := range []string{"#local", "?local"} {
+		if runtime.GOOS == "windows" && suffix == "?local" {
+			continue
+		}
+		params, _, _ := isolatedFixture(t)
+		delete(params.ComponentConfig, "provision")
+		src := filepath.Join(t.TempDir(), "content"+suffix)
+		refreshWrite(t, src, "site.yml", "saved")
+		params.ComponentConfig["source"] = src
+		require.NoError(t, Provision(t.Context(), params))
+		require.NoError(t, os.RemoveAll(src))
+		require.NoError(t, AutoProvisionSource(t.Context(), params.AtmosConfig, params.ComponentType, params.ComponentConfig, nil, provisioner.OutputWriters{}), "lost offline checkout")
+		require.NoError(t, Provision(t.Context(), params))
+		params.Force = true
+		require.Error(t, Provision(t.Context(), params))
+		params.Force = false
+		params.ComponentConfig["source"] = src + "-other"
+		require.Error(t, Provision(t.Context(), params))
+		requireCheckoutBytes(t, filepath.Join(params.AtmosConfig.AnsibleDirAbsolutePath, "demo"), "site.yml", "saved")
+	}
 }

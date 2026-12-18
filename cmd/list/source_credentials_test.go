@@ -30,3 +30,16 @@ func TestInventoryHidesCredentials(t *testing.T) {
 	require.NotContains(t, inventoryURI("https://example.org/path?sig=fake-query"), "fake-query")
 	require.NotContains(t, inventoryURI("https://user:fake-password/extra@example.org/repo"), "fake-password")
 }
+
+func TestInventorySCPAddress(t *testing.T) {
+	require.Equal(t, "example.org:org/repo.git", inventoryURI("git@example.org:org/repo.git"), "lost SCP identity")
+	require.Equal(t, "example.org:org/repo.git?ref=v1", inventoryURI("user@example.org:org/repo.git?token=fake&ref=v1"))
+	require.NotContains(t, inventoryURI("user:fake@example.org:repo"), "fake")
+}
+
+func TestInventorySafeRevision(t *testing.T) {
+	require.Equal(t, "git::https://example.org/repo?ref=feature%2Fone", inventoryURI("git::https://user:fake@example.org/repo?ref=feature%2Fone&token=synthetic&other=hidden#fragment"), "lost source revision")
+	for _, query := range []string{"ref=v1&ref=hidden", "ref=bad%26token%3Dhidden", "ref=%0Ahidden", "token=hidden", "ref=bad%zz"} {
+		require.Equal(t, "https://example.org/repo", inventoryURI("https://example.org/repo?"+query))
+	}
+}

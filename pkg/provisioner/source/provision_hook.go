@@ -110,7 +110,7 @@ func AutoProvisionSource(
 		AtmosConfig: atmosConfig, ComponentType: componentType, Component: component,
 		Stack: stack, ComponentConfig: componentConfig, AuthContext: authContext,
 	}
-	return withTargetLock(ctx, target, sourceSpec.Uri, func(locked context.Context) error {
+	return withTargetLock(ctx, target, sourceSpec, false, func(locked context.Context) error {
 		return autoProvisionTarget(locked, params, target, sourceSpec, writers)
 	})
 }

@@ -78,7 +78,7 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 			WithContext("stack", params.Stack).
 			Err()
 	}
-	return withTargetLock(ctx, target, sourceSpec.Uri, func(locked context.Context) error {
+	return withTargetLock(ctx, target, sourceSpec, params.Force, func(locked context.Context) error {
 		return provisionTarget(locked, params, target, sourceSpec)
 	})
 }

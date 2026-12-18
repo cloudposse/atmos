@@ -109,3 +109,23 @@ func TestAnsibleIndependentGeneration(t *testing.T) {
 	require.NoError(t, maybeAutoGenerateFiles(config, info, root))
 	require.FileExists(t, filepath.Join(root, "input.txt"), "Ansible generation inherited Terraform switch")
 }
+
+func generationFailure(t *testing.T, content string, block bool) error {
+	t.Helper()
+	root := t.TempDir()
+	if block {
+		require.NoError(t, os.Mkdir(filepath.Join(root, "input.txt"), 0o700))
+	}
+	config := &schema.AtmosConfiguration{}
+	config.Components.Ansible.AutoGenerateFiles = true
+	info := &schema.ConfigAndStacksInfo{FinalComponent: "demo", ComponentSection: map[string]any{"generate": map[string]any{"input.txt": content}}}
+	return maybeAutoGenerateFiles(config, info, root)
+}
+
+func TestGenerationRenderStopsExecution(t *testing.T) {
+	require.Error(t, generationFailure(t, "{{", false), "ignored render error")
+}
+
+func TestGenerationWriteStopsExecution(t *testing.T) {
+	require.Error(t, generationFailure(t, "text", true), "ignored write error")
+}

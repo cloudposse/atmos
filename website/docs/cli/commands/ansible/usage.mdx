@@ -231,7 +231,12 @@ Keep Atmos ownership files out of downloaded sources, including `.atmos/source.j
 
 For both default and explicit paths, a nonempty workdir with missing or ambiguous ownership data requires manual recovery.
 Even a forced pull will refuse to adopt it.
-Stop any users of the workdir and set aside the complete directory and its sibling backup.
+Stop all users of the workdir, including running pulls and playbooks.
+If the sibling file `<workdir>.atmos-source-migration` exists, inspect it for the backup path.
+Verify the backup belongs to this checkout before moving anything.
+Set aside the entire workdir (if present) and its sibling backup in a safe location.
+Then move the migration marker there too. Leaving it beside the workdir blocks the next pull.
+If you cannot identify the backup, keep the marker in place and investigate before proceeding.
 Keep the configured path unchanged and pull into the now-empty location with the original component and stack.
 Compare the fresh checkout with both saved copies before restoring trusted local edits.
 Do not copy old metadata into the new workdir or delete the recovery copies.
