@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
@@ -86,43 +88,35 @@ func (sc *spinnerControl) restart(message string) {
 }
 
 // resolveLatestVersionWithSpinner resolves "latest" to a concrete version number.
-func resolveLatestVersionWithSpinner(owner, repo, version string, isLatest bool, spinner *spinnerControl) (string, error) {
-	if !isLatest || version != "latest" {
-		return version, nil
+func resolveLatestVersionWithSpinner(inst *Installer, tool *toolInfo, isLatest bool, spinner *spinnerControl) (*Installer, error) {
+	if !isLatest || tool.version != "latest" {
+		return inst, nil
 	}
-
-	// Resolve "latest" version (network call - can be slow).
-	registry := NewAquaRegistry()
-	latestVersion, err := registry.GetLatestVersion(owner, repo)
+	resolved, owner, repo, version, err := inst.LatestTool(tool.owner, tool.repo)
 	if err != nil {
 		spinner.stop()
-		return "", fmt.Errorf("failed to get latest version for %s/%s: %w", owner, repo, err)
+		return nil, fmt.Errorf("failed to get latest version for %s/%s: %w", tool.owner, tool.repo, err)
 	}
-
-	// Update spinner message to show actual version.
+	tool.owner, tool.repo, tool.version = owner, repo, version
 	if spinner.showingSpinner {
 		spinner.stop()
-		ui.Toastf("📦", "Using latest version `%s`", latestVersion)
-		message := fmt.Sprintf("Installing %s/%s@%s", owner, repo, latestVersion)
-		spinner.restart(message)
+		ui.Toastf("📦", "Using latest version `%s`", version)
+		spinner.restart(fmt.Sprintf("Installing %s/%s@%s", owner, repo, version))
 	}
-
-	return latestVersion, nil
+	return resolved, nil
 }
 
 // handleInstallSuccess handles post-installation tasks and displays success messages.
-func handleInstallSuccess(result installResult, installer *Installer) {
+func handleInstallSuccess(ctx context.Context, result installResult, installer *Installer) error {
 	// Create latest file if this is a "latest" installation.
 	if result.isLatest {
-		if err := installer.CreateLatestFile(result.owner, result.repo, result.version); err != nil {
-			if result.showMessage {
-				ui.Errorf("Failed to create latest file for %s/%s: %v", result.owner, result.repo, err)
-			}
+		if err := installer.CreateLatestFileContext(ctx, result.owner, result.repo, result.version); err != nil {
+			return fmt.Errorf("record latest for %s/%s: %w", result.owner, result.repo, err)
 		}
 	}
 
 	if !result.showMessage {
-		return
+		return nil
 	}
 
 	// Calculate directory size for the installed version. Compute the version
@@ -131,12 +125,12 @@ func handleInstallSuccess(result installResult, installer *Installer) {
 	// to the real entrypoint nested inside the preserved .pkg tree, so
 	// filepath.Dir(binaryPath) would only cover its immediate parent, not the
 	// whole installed tree.
-	versionDir := filepath.Join(installer.GetBinDir(), result.owner, result.repo, result.version)
+	versionDir := filepath.Join(installer.GetToolDir(result.owner, result.repo), result.version)
 	sizeStr := ""
 	if dirSize, err := calculateDirectorySize(versionDir); err == nil {
 		sizeStr = fmt.Sprintf(" (%s)", formatBytes(dirSize))
 	}
-	ui.Successf("Installed `%s/%s@%s` to `%s`%s", result.owner, result.repo, result.version, result.binaryPath, sizeStr)
+	ui.Successf("Installed `%s/%s@%s` to `%s`%s", result.owner, result.repo, result.version, filesystem.DisplayPath(result.binaryPath), sizeStr)
 
 	// Register in .tool-versions (unless caller handles it separately).
 	if result.skipToolVersionsUpdate {
@@ -144,7 +138,7 @@ func handleInstallSuccess(result installResult, installer *Installer) {
 		if result.showHint {
 			ui.Hint(getPlatformPathHint())
 		}
-		return
+		return nil
 	}
 
 	if err := AddToolToVersions(DefaultToolVersionsFilePath, result.repo, result.version); err == nil {
@@ -154,4 +148,5 @@ func handleInstallSuccess(result installResult, installer *Installer) {
 			ui.Hint(getPlatformPathHint())
 		}
 	}
+	return nil
 }

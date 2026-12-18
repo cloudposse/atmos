@@ -9,6 +9,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 const describeConfigTitle = "Atmos Config"
@@ -48,7 +49,7 @@ func (d *describeConfigExec) ExecuteDescribeConfigCmd(query, format, output stri
 	var res any = d.atmosConfig
 	var err error
 	if query != "" {
-		res, err = u.EvaluateYqExpression(d.atmosConfig, d.atmosConfig, query)
+		res, err = atmosYaml.EvaluateYqExpressionWithSources(d.atmosConfig, d.atmosConfig, query)
 		if err != nil {
 			return err
 		}

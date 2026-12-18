@@ -106,6 +106,7 @@ var (
 	ErrIntegrationNotFound    = errors.New("integration not found")
 	ErrUnknownIntegrationKind = errors.New("unknown integration kind")
 	ErrIntegrationFailed      = errors.New("integration execution failed")
+	ErrIntegrationWrongKind   = errors.New("integration kind not supported by this command")
 	ErrNoLinkedIntegrations   = errors.New("identity has no linked integrations")
 
 	// ECR authentication errors.

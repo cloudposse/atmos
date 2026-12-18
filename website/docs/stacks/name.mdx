@@ -44,6 +44,20 @@ stacks:
 
 With this configuration, a stack with `vars.tenant: acme`, `vars.environment: ue1`, and `vars.stage: prod` will automatically be named `acme-ue1-prod`.
 
+Starting with edition `2026-12-13`, stack names use `templates.settings.delimiters` in both runtime commands and static inspection. An unpinned project uses this behavior. If you omit the setting, the delimiters are `{{` and `}}`.
+
+<File title="atmos.yaml">
+```yaml
+templates:
+  settings:
+    delimiters: ["[[", "]]"]
+stacks:
+  name_template: "[[ .vars.stage ]]"
+```
+</File>
+
+Earlier edition pins continue to parse stack names with braces, even when stack manifests use custom delimiters. When upgrading a project that uses custom delimiters, update its `name_template` to use that pair so its logical stack names stay the same. Text in the inactive syntax stays literal.
+
 ### Use `name` When
 
 You should use the `name` field in your stack manifest when:

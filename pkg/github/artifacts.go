@@ -254,16 +254,19 @@ func (f *ArtifactFetcher) getArtifactDownloadURL(ctx context.Context, owner, rep
 }
 
 // getArtifactNameForPlatform returns the artifact name for the current OS/arch.
-// Current CI builds:
-//   - linux/amd64 -> build-artifacts-linux
-//   - darwin/arm64 -> build-artifacts-macos
-//   - windows/amd64 -> build-artifacts-windows
 func getArtifactNameForPlatform() (string, error) {
 	defer perf.Track(nil, "github.getArtifactNameForPlatform")()
 
-	goos := runtime.GOOS
-	goarch := runtime.GOARCH
+	return artifactNameFor(runtime.GOOS, runtime.GOARCH)
+}
 
+// artifactNameFor returns the CI artifact name for an OS/arch pair.
+// Current CI builds (the matrix in .github/workflows/test.yml):
+//   - linux/amd64 -> build-artifacts-linux
+//   - darwin/arm64 -> build-artifacts-macos
+//   - darwin/amd64 -> build-artifacts-macos-intel
+//   - windows/amd64 -> build-artifacts-windows
+func artifactNameFor(goos, goarch string) (string, error) {
 	switch goos {
 	case "linux":
 		if goarch == "amd64" {
@@ -271,10 +274,13 @@ func getArtifactNameForPlatform() (string, error) {
 		}
 		return "", fmt.Errorf("%w: linux/%s (only linux/amd64 is built in CI)", ErrNoArtifactForPlatform, goarch)
 	case "darwin":
-		if goarch == "arm64" {
+		switch goarch {
+		case "arm64":
 			return "build-artifacts-macos", nil
+		case "amd64":
+			return "build-artifacts-macos-intel", nil
 		}
-		return "", fmt.Errorf("%w: darwin/%s (only darwin/arm64 is built in CI)", ErrNoArtifactForPlatform, goarch)
+		return "", fmt.Errorf("%w: darwin/%s (only darwin/arm64 and darwin/amd64 are built in CI)", ErrNoArtifactForPlatform, goarch)
 	case "windows":
 		if goarch == "amd64" {
 			return "build-artifacts-windows", nil
@@ -421,6 +427,7 @@ func SupportedPRPlatforms() []string {
 	return []string{
 		"linux/amd64",
 		"darwin/arm64",
+		"darwin/amd64",
 		"windows/amd64",
 	}
 }

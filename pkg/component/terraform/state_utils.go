@@ -279,7 +279,10 @@ func staticTerraformStateOutput(ac *schema.AtmosConfiguration, lookup *Terraform
 		return nil, fmt.Errorf("%w for component `%s` in stack `%s`\nin YAML function: `%s`\n%w", errUtils.ErrReadTerraformState, lookup.Component, lookup.Stack, lookup.YamlFunc, err)
 	}
 	if !exists {
-		return nil, fmt.Errorf("%w: output `%s` does not exist for component `%s` in stack `%s`\nin YAML function: `%s`", errUtils.ErrReadTerraformState, lookup.Output, lookup.Component, lookup.Stack, lookup.YamlFunc)
+		// A static backend's outputs are declared in the manifest, so a missing key is a typo,
+		// not an environmental condition. Tag it so callers can tell it apart.
+		return nil, fmt.Errorf("%w: %w `%s` for component `%s` in stack `%s`\nin YAML function: `%s`",
+			errUtils.ErrReadTerraformState, errUtils.ErrStaticRemoteStateOutputMissing, lookup.Output, lookup.Component, lookup.Stack, lookup.YamlFunc)
 	}
 	return result, nil
 }

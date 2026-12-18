@@ -9,6 +9,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -35,9 +36,9 @@ func matchesStackFilePattern(filePath, stackName string) bool {
 	defer perf.Track(nil, "config.matchesStackFilePattern")()
 
 	// Always include template files for normal operations (imports, etc.)
-	patterns := getStackFilePatterns(stackName, true)
+	patterns := stackManifestPatterns(stackName)
 	for _, pattern := range patterns {
-		if strings.HasSuffix(filePath, pattern) {
+		if filePath == pattern || strings.HasSuffix(filePath, "/"+pattern) {
 			return true
 		}
 	}
@@ -99,4 +100,10 @@ func SearchConfigFile(configPath string, atmosConfig *schema.AtmosConfiguration)
 	}
 
 	return "", fmt.Errorf("%w '%s' ('%s' + '%s')", errUtils.ErrImportMatchNotFound, configPath, dir, base)
+}
+
+// stackManifestPatterns includes native declarations only for stack searches.
+// General configuration discovery still accepts YAML and templates alone.
+func stackManifestPatterns(path string) []string {
+	return append(getStackFilePatterns(path, true), path+manifest.HCLExtension, path+manifest.StarExtension)
 }

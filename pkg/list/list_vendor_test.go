@@ -17,82 +17,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestFilterAndListVendor tests the vendor listing functionality
-
+// TestFilterAndListVendor tests the vendor listing functionality end to end against a real
+// vendor manifest located through vendor.base_path.
 func TestFilterAndListVendor(t *testing.T) {
-	// Create tempdir with a subdirectory containing "atmos-test-vendor"
-	// to trigger test mode in getVendorInfos.
-	baseTemp := t.TempDir()
-	tempDir := filepath.Join(baseTemp, "atmos-test-vendor")
-	err := os.Mkdir(tempDir, 0o755)
-	if err != nil {
-		t.Fatalf("Error creating test dir: %v", err)
-	}
+	tempDir := t.TempDir()
+	t.Chdir(tempDir)
 
 	vendorDir := filepath.Join(tempDir, "vendor.d")
-	err = os.Mkdir(vendorDir, 0o755)
-	if err != nil {
-		t.Fatalf("Error creating vendor dir: %v", err)
-	}
-
-	componentsDir := filepath.Join(tempDir, "components")
-	err = os.Mkdir(componentsDir, 0o755)
-	if err != nil {
-		t.Fatalf("Error creating components dir: %v", err)
-	}
-
-	terraformDir := filepath.Join(componentsDir, "terraform")
-	err = os.Mkdir(terraformDir, 0o755)
-	if err != nil {
-		t.Fatalf("Error creating terraform dir: %v", err)
-	}
-
-	vpcDir := filepath.Join(terraformDir, "vpc", "v1")
-	err = os.MkdirAll(vpcDir, 0o755)
-	if err != nil {
-		t.Fatalf("Error creating vpc dir: %v", err)
-	}
-
-	componentYaml := `apiVersion: atmos/v1
-kind: Component
-metadata:
-  name: vpc
-  description: VPC component
-spec:
-  source:
-    type: git
-    uri: github.com/cloudposse/terraform-aws-vpc
-    version: 1.0.0
-`
-	err = os.WriteFile(filepath.Join(vpcDir, "component.yaml"), []byte(componentYaml), 0o644)
-	if err != nil {
-		t.Fatalf("Error writing component.yaml: %v", err)
-	}
+	require.NoError(t, os.Mkdir(vendorDir, 0o755))
 
 	vendorYaml := `apiVersion: atmos/v1
 kind: AtmosVendorConfig
 metadata:
-  name: eks
-  description: EKS component
+  name: clusters
+  description: Cluster components
 spec:
   sources:
     - component: eks/cluster
       source: github.com/cloudposse/terraform-aws-eks-cluster
       version: 1.0.0
-      file: vendor.d/eks
       targets:
         - components/terraform/eks/cluster
     - component: ecs/cluster
       source: github.com/cloudposse/terraform-aws-ecs-cluster
       version: 1.0.0
-      file: vendor.d/ecs
       targets:
         - components/terraform/ecs/cluster
 `
-	err = os.WriteFile(filepath.Join(vendorDir, "vendor.yaml"), []byte(vendorYaml), 0o644)
-	if err != nil {
-		t.Fatalf("Error writing vendor.yaml: %v", err)
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(vendorDir, "vendor.yaml"), []byte(vendorYaml), 0o644))
 
 	atmosConfig := schema.AtmosConfiguration{
 		BasePath: tempDir,
@@ -105,144 +57,87 @@ spec:
 			BasePath: "vendor.d",
 			List: schema.ListConfig{
 				Columns: []schema.ListColumnConfig{
-					{
-						Name:  "Component",
-						Value: "{{ .atmos_component }}",
-					},
-					{
-						Name:  "Type",
-						Value: "{{ .atmos_vendor_type }}",
-					},
-					{
-						Name:  "Manifest",
-						Value: "{{ .atmos_vendor_file }}",
-					},
-					{
-						Name:  "Folder",
-						Value: "{{ .atmos_vendor_target }}",
-					},
+					{Name: "Component", Value: "{{ .atmos_component }}"},
+					{Name: "Type", Value: "{{ .atmos_vendor_type }}"},
+					{Name: "Manifest", Value: "{{ .atmos_vendor_file }}"},
+					{Name: "Folder", Value: "{{ .atmos_vendor_target }}"},
 				},
 			},
 		},
 	}
 
-	// Test table format (default)
 	t.Run("TableFormat", func(t *testing.T) {
-		options := &FilterOptions{
-			FormatStr: string(format.FormatTable),
-		}
-
-		output, err := FilterAndListVendor(&atmosConfig, options)
-		assert.NoError(t, err)
+		output, err := FilterAndListVendor(&atmosConfig, &FilterOptions{FormatStr: string(format.FormatTable)})
+		require.NoError(t, err)
 		assert.Contains(t, output, "Component")
 		assert.Contains(t, output, "Type")
 		assert.Contains(t, output, "Manifest")
 		assert.Contains(t, output, "Folder")
-		assert.Contains(t, output, "vpc/v1")
-		assert.Contains(t, output, "Component")
 		assert.Contains(t, output, "eks/cluster")
 		assert.Contains(t, output, "Vendor Manifest")
 		assert.Contains(t, output, "ecs/cluster")
 	})
 
-	// Test JSON format
 	t.Run("JSONFormat", func(t *testing.T) {
-		options := &FilterOptions{
-			FormatStr: string(format.FormatJSON),
-		}
-
-		output, err := FilterAndListVendor(&atmosConfig, options)
-		assert.NoError(t, err)
-		assert.Contains(t, output, "\"Component\": \"vpc/v1\"")
-		assert.Contains(t, output, "\"Type\": \"Component Manifest\"")
+		output, err := FilterAndListVendor(&atmosConfig, &FilterOptions{FormatStr: string(format.FormatJSON)})
+		require.NoError(t, err)
 		assert.Contains(t, output, "\"Component\": \"eks/cluster\"")
 		assert.Contains(t, output, "\"Type\": \"Vendor Manifest\"")
 		assert.Contains(t, output, "\"Component\": \"ecs/cluster\"")
 	})
 
-	// Test YAML format
 	t.Run("YAMLFormat", func(t *testing.T) {
-		options := &FilterOptions{
-			FormatStr: string(format.FormatYAML),
-		}
-
-		output, err := FilterAndListVendor(&atmosConfig, options)
-		assert.NoError(t, err)
-		assert.Contains(t, output, "component: vpc/v1")
-		assert.Contains(t, output, "type: Component Manifest")
+		output, err := FilterAndListVendor(&atmosConfig, &FilterOptions{FormatStr: string(format.FormatYAML)})
+		require.NoError(t, err)
 		assert.Contains(t, output, "component: eks/cluster")
 		assert.Contains(t, output, "type: Vendor Manifest")
 		assert.Contains(t, output, "component: ecs/cluster")
 	})
 
-	// Test CSV format
 	t.Run("CSVFormat", func(t *testing.T) {
-		options := &FilterOptions{
-			FormatStr: string(format.FormatCSV),
-		}
-
-		output, err := FilterAndListVendor(&atmosConfig, options)
-		assert.NoError(t, err)
+		output, err := FilterAndListVendor(&atmosConfig, &FilterOptions{FormatStr: string(format.FormatCSV)})
+		require.NoError(t, err)
 		assert.Contains(t, output, "Component,Type,Manifest,Folder")
-		assert.Contains(t, output, "vpc/v1,Component Manifest")
 		assert.Contains(t, output, "eks/cluster,Vendor Manifest")
 		assert.Contains(t, output, "ecs/cluster,Vendor Manifest")
 	})
 
-	// Test TSV format
 	t.Run("TSVFormat", func(t *testing.T) {
-		options := &FilterOptions{
-			FormatStr: string(format.FormatTSV),
-		}
-
-		output, err := FilterAndListVendor(&atmosConfig, options)
-		assert.NoError(t, err)
+		output, err := FilterAndListVendor(&atmosConfig, &FilterOptions{FormatStr: string(format.FormatTSV)})
+		require.NoError(t, err)
 		assert.Contains(t, output, "Component\tType\tManifest\tFolder")
-		assert.Contains(t, output, "vpc/v1\tComponent Manifest")
 		assert.Contains(t, output, "eks/cluster\tVendor Manifest")
 		assert.Contains(t, output, "ecs/cluster\tVendor Manifest")
 	})
 
-	// Test stack pattern filtering
 	t.Run("StackPatternFiltering", func(t *testing.T) {
-		options := &FilterOptions{
-			FormatStr:    string(format.FormatTable),
-			StackPattern: "vpc*",
-		}
-
-		output, err := FilterAndListVendor(&atmosConfig, options)
-		assert.NoError(t, err)
-		assert.Contains(t, output, "vpc/v1")
-		assert.NotContains(t, output, "eks/cluster")
+		output, err := FilterAndListVendor(&atmosConfig, &FilterOptions{FormatStr: string(format.FormatTable), StackPattern: "eks/*"})
+		require.NoError(t, err)
+		assert.Contains(t, output, "eks/cluster")
 		assert.NotContains(t, output, "ecs/cluster")
 	})
 
-	// Test multiple stack patterns
 	t.Run("MultipleStackPatterns", func(t *testing.T) {
-		options := &FilterOptions{
-			FormatStr:    string(format.FormatTable),
-			StackPattern: "vpc*,ecs*",
-		}
-
-		output, err := FilterAndListVendor(&atmosConfig, options)
-		assert.NoError(t, err)
-		assert.Contains(t, output, "vpc/v1")
+		output, err := FilterAndListVendor(&atmosConfig, &FilterOptions{FormatStr: string(format.FormatTable), StackPattern: "vpc/*,ecs/*"})
+		require.NoError(t, err)
 		assert.NotContains(t, output, "eks/cluster")
 		assert.Contains(t, output, "ecs/cluster")
 	})
 
-	// Test error when vendor.base_path not set
-	t.Run("ErrorVendorBasepathNotSet", func(t *testing.T) {
-		invalidConfig := atmosConfig
-		invalidConfig.Vendor.BasePath = ""
+	t.Run("InvalidFormat", func(t *testing.T) {
+		_, err := FilterAndListVendor(&atmosConfig, &FilterOptions{FormatStr: "not-a-format"})
+		require.Error(t, err)
+	})
 
-		options := &FilterOptions{
-			FormatStr: string(format.FormatTable),
-		}
+	t.Run("NoVendorConfigurations", func(t *testing.T) {
+		emptyConfig := atmosConfig
+		emptyConfig.BasePath = t.TempDir()
+		emptyConfig.Vendor.BasePath = ""
+		t.Chdir(emptyConfig.BasePath)
 
-		_, err := FilterAndListVendor(&invalidConfig, options)
-		assert.Error(t, err)
-		assert.Equal(t, ErrVendorBasepathNotSet, err)
+		_, err := FilterAndListVendor(&emptyConfig, &FilterOptions{FormatStr: string(format.FormatTable)})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrNoVendorConfigsFound)
 	})
 }
 
@@ -553,6 +448,33 @@ vars:
 			},
 		},
 		{
+			name: "ComponentVendorConfigKind",
+			content: `
+apiVersion: atmos/v1
+kind: ComponentVendorConfig
+metadata:
+  name: vpc
+`,
+			perms:       0o644,
+			expectError: false,
+			expectData: &schema.ComponentManifest{
+				APIVersion: "atmos/v1",
+				Kind:       "ComponentVendorConfig",
+				Metadata:   map[string]any{"name": "vpc"},
+			},
+		},
+		{
+			name: "UnknownKind",
+			content: `
+kind: AtmosVendorConfig
+metadata:
+  name: vpc
+`,
+			perms:       0o644,
+			expectError: true,
+			errorType:   ErrComponentManifestInvalid,
+		},
+		{
 			name:        "InvalidYAML",
 			content:     "metadata: { name: test",
 			perms:       0o644,
@@ -616,36 +538,6 @@ func assertExpectedError(t *testing.T, err, expectedError error) {
 	assert.Contains(t, err.Error(), expectedError.Error(), "Expected error message containing '%s', got: %v", expectedError.Error(), err)
 }
 
-// TestFormatTargetFolder tests placeholder replacement.
-func TestFormatTargetFolder(t *testing.T) {
-	testCases := []struct {
-		name      string
-		target    string
-		component string
-		version   string
-		expected  string
-	}{
-		{"ReplaceBoth", "path/{{ .Component }}/{{ .Version }}", "comp", "v1", "path/comp/v1"},
-		{"ReplaceBothSpaceless", "path/{{.Component}}/{{.Version}}", "comp", "v1", "path/comp/v1"},
-		{"ReplaceComponentOnly", "path/{{ .Component }}/fixed", "comp", "v1", "path/comp/fixed"},
-		{"ReplaceVersionOnly", "path/fixed/{{ .Version }}", "comp", "v1", "path/fixed/v1"},
-		{"VersionEmpty", "path/{{ .Component }}/{{ .Version }}", "comp", "", "path/comp/{{ .Version }}"},
-		{"VersionEmptySpaceless", "path/{{.Component}}/{{.Version}}", "comp", "", "path/comp/{{.Version}}"},
-		{"NoPlaceholders", "path/fixed/fixed", "comp", "v1", "path/fixed/fixed"},
-		{"EmptyTarget", "", "comp", "v1", ""},
-		{"OnlyComponentPlaceholder", "{{ .Component }}", "comp", "v1", "comp"},
-		{"OnlyVersionPlaceholder", "{{ .Version }}", "comp", "v1", "v1"},
-		{"OnlyVersionPlaceholderEmptyVersion", "{{ .Version }}", "comp", "", "{{ .Version }}"},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			actual := formatTargetFolder(tc.target, tc.component, tc.version)
-			assert.Equal(t, tc.expected, actual)
-		})
-	}
-}
-
 // TestApplyVendorFilters tests the filtering logic.
 func TestApplyVendorFilters(t *testing.T) {
 	initialInfos := []extract.VendorInfo{
@@ -677,6 +569,12 @@ func TestApplyVendorFilters(t *testing.T) {
 		{
 			name:     "FilterComponentNoMatch",
 			options:  FilterOptions{StackPattern: "nomatch"},
+			input:    initialInfos,
+			expected: []extract.VendorInfo{},
+		},
+		{
+			name:     "PatternSharingAPrefixDoesNotMatch",
+			options:  FilterOptions{StackPattern: "vpc-peering,ecs-service"},
 			input:    initialInfos,
 			expected: []extract.VendorInfo{},
 		},

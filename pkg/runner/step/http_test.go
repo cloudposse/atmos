@@ -79,7 +79,7 @@ func TestHTTPHandler_Validate(t *testing.T) {
 			name: "invalid expect regex",
 			step: &schema.WorkflowStep{
 				Name: "wh", Type: "http", URL: "https://example.com",
-				Expect: &schema.HTTPExpect{Response: []string{"("}},
+				Expect: &schema.Expect{Response: []string{"("}},
 			},
 			wantErr: errUtils.ErrHTTPStepInvalidExpectPattern,
 		},
@@ -87,7 +87,7 @@ func TestHTTPHandler_Validate(t *testing.T) {
 			name: "valid",
 			step: &schema.WorkflowStep{
 				Name: "wh", Type: "http", URL: "https://example.com", Method: "post",
-				Expect: &schema.HTTPExpect{Status: []int{200}, Response: []string{"/ok/"}},
+				Expect: &schema.Expect{Status: []int{200}, Response: []string{"/ok/"}},
 			},
 			wantErr: nil,
 		},
@@ -257,7 +257,7 @@ func TestHTTPHandler_ExpectStatusOverride(t *testing.T) {
 		Name:   "expect",
 		Type:   "http",
 		URL:    srv.URL,
-		Expect: &schema.HTTPExpect{Status: []int{202}},
+		Expect: &schema.Expect{Status: []int{202}},
 	}
 	require.NoError(t, handler.Validate(step))
 
@@ -292,7 +292,7 @@ func TestHTTPHandler_ExpectResponseRegex(t *testing.T) {
 				Name:   "regex",
 				Type:   "http",
 				URL:    srv.URL,
-				Expect: &schema.HTTPExpect{Response: []string{`/"status"\s*:\s*"deployed"/`}},
+				Expect: &schema.Expect{Response: []string{`/"status"\s*:\s*"deployed"/`}},
 			}
 			require.NoError(t, handler.Validate(step))
 
@@ -682,7 +682,7 @@ func TestHTTPHandler_ExpectStatusMismatch(t *testing.T) {
 	handler := mustGetHTTPHandler(t)
 	step := &schema.WorkflowStep{
 		Name: "expect-mismatch", Type: "http", URL: srv.URL,
-		Expect: &schema.HTTPExpect{Status: []int{201}},
+		Expect: &schema.Expect{Status: []int{201}},
 	}
 	require.NoError(t, handler.Validate(step))
 
@@ -846,7 +846,7 @@ func TestHTTPHandler_RetryOnExpectStatusMismatch(t *testing.T) {
 	handler := mustGetHTTPHandler(t)
 	step := &schema.WorkflowStep{
 		Name: "poll-status", Type: "http", URL: srv.URL,
-		Expect: &schema.HTTPExpect{Status: []int{200}},
+		Expect: &schema.Expect{Status: []int{200}},
 		Retry:  fastRetry(t, 5),
 	}
 	require.NoError(t, handler.Validate(step))
@@ -876,7 +876,7 @@ func TestHTTPHandler_RetryOnExpectResponseMismatch(t *testing.T) {
 	handler := mustGetHTTPHandler(t)
 	step := &schema.WorkflowStep{
 		Name: "poll-body", Type: "http", URL: srv.URL,
-		Expect: &schema.HTTPExpect{Response: []string{`"status":"ready"`}},
+		Expect: &schema.Expect{Response: []string{`"status":"ready"`}},
 		Retry:  fastRetry(t, 5),
 	}
 	require.NoError(t, handler.Validate(step))
@@ -901,7 +901,7 @@ func TestHTTPHandler_ExpectMismatchExhaustsRetry(t *testing.T) {
 	handler := mustGetHTTPHandler(t)
 	step := &schema.WorkflowStep{
 		Name: "poll-exhaust", Type: "http", URL: srv.URL,
-		Expect: &schema.HTTPExpect{Status: []int{200}},
+		Expect: &schema.Expect{Status: []int{200}},
 		Retry:  fastRetry(t, 3),
 	}
 	require.NoError(t, handler.Validate(step))
@@ -926,7 +926,7 @@ func TestHTTPHandler_ExpectMismatchExhaustsRetry(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}))
 		t.Cleanup(one.Close)
-		step := &schema.WorkflowStep{Name: "once", Type: "http", URL: one.URL, Expect: &schema.HTTPExpect{Status: []int{200}}}
+		step := &schema.WorkflowStep{Name: "once", Type: "http", URL: one.URL, Expect: &schema.Expect{Status: []int{200}}}
 		require.NoError(t, handler.Validate(step))
 		_, err := handler.Execute(context.Background(), step, NewVariables())
 		require.ErrorIs(t, err, errUtils.ErrHTTPStepUnexpectedStatus)

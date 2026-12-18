@@ -46,12 +46,20 @@ atmos stack validate
 
 Paths are component-relative (e.g. `vars.region`, `settings.spacelift.workspace_enabled`).
 
+## Export a Starlark stack
+
+Use [`atmos stack export`](/cli/commands/stack/stack-export) to print a [discovered Starlark stack](/stacks#native-starlark-declarations) as YAML or native HCL. Deferred output references stay intact.
+
+Use [`atmos stack convert`](/cli/commands/stack/stack-convert) to translate one YAML or HCL source file. Neither command generates Starlark code.
+
 ## Subcommands
 
 - [`atmos stack list`](/cli/commands/stack/stack-list) — alias of `atmos list stacks`.
 - [`atmos stack describe`](/cli/commands/stack/stack-describe) — alias of `atmos describe stacks`.
 - [`atmos stack instances`](/cli/commands/stack/stack-instances) — alias of `atmos list instances`.
 
+- [`atmos stack convert`](/cli/commands/stack/stack-convert) — convert a manifest between YAML and native Atmos HCL.
+- [`atmos stack export`](/cli/commands/stack/stack-export) — print a Starlark stack as YAML or native HCL.
 - [`atmos stack create`](/cli/commands/stack/stack-create) — create a new manifest.
 - [`atmos stack plan`](/cli/commands/stack/stack-plan) — run native component plans or diffs in dependency order.
 - [`atmos stack test`](/cli/commands/stack/stack-test) — run registered component tests in dependency order.

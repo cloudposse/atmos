@@ -16,9 +16,11 @@ var (
 	ErrInvalidClientMode                     = errors.New("invalid client mode for operation")
 	ErrInvalidErrorMode                      = errors.New("invalid error mode")
 	ErrParseFile                             = errors.New("failed to parse file")
+	ErrParseYAML                             = errors.New("failed to parse YAML")
 	ErrParseURL                              = errors.New("failed to parse URL")
 	ErrParseHexColor                         = errors.New("failed to parse hex color")
 	ErrInvalidURL                            = errors.New("invalid URL")
+	ErrUnsupportedURLScheme                  = errors.New("unsupported URL scheme")
 	ErrCreateDownloadClient                  = errors.New("failed to create download client")
 	ErrProcessOCIImage                       = errors.New("failed to process OCI image")
 	ErrCopyPackage                           = errors.New("failed to copy package")
@@ -66,7 +68,9 @@ var (
 	ErrInvalidTemplateSettings               = errors.New("invalid template settings")
 	ErrTemplateEvaluation                    = errors.New("template evaluation failed")
 	ErrTemplateConversion                    = errors.New("template value conversion failed")
+	ErrFreshnessPathTemplate                 = errors.New("failed to render a step freshness path template")
 	ErrCommandEnvDecodeFailed                = schemaPkg.ErrCommandEnvDecodeFailed
+	ErrInvalidDependencyPath                 = schemaPkg.ErrInvalidDependencyPath
 	ErrComponentDependencyMissingComponent   = schemaPkg.ErrComponentDependencyMissingComponent
 	ErrInvalidCastPlayback                   = errors.New("invalid cast playback group")
 	ErrCastStepRequiresSteps                 = errors.New("cast step requires nested steps")
@@ -102,6 +106,7 @@ var (
 	ErrWorkdirSourceKeyInvalid               = errors.New("workdir source map keys must be strings")
 	ErrUnsafeVendorTarget                    = errors.New("unsafe vendor target directory")
 	ErrInvalidConfig                         = errors.New("invalid configuration")
+	ErrUnknownTerraformSection               = errors.New("unknown section under components.terraform")
 	ErrStackBasePathMissing                  = errors.New("stack base path must be provided in 'stacks.base_path' config or ATMOS_STACKS_BASE_PATH' ENV variable")
 	ErrStackIncludedPathsMissing             = errors.New("at least one path must be provided in 'stacks.included_paths' config or ATMOS_STACKS_INCLUDED_PATHS' ENV variable")
 	ErrSpecifiedConfigNotFound               = errors.New("specified config file not found")
@@ -115,6 +120,9 @@ var (
 	ErrMissingStackNameTemplateAndPattern    = errors.New("'stacks.name_template' (or the deprecated 'stacks.name_pattern') needs to be specified in 'atmos.yaml'")
 	ErrStackNamePatternPartMissing           = errors.New("stack name pattern references a context part that is not defined in the stack file")
 	ErrFailedMarshalConfigToYaml             = errors.New("failed to marshal config to YAML")
+	ErrPublicYAMLConversion                  = errors.New("failed to convert stack config YAML for the public API")
+	ErrPublicYAMLUnconvertibleFunction       = errors.New("a YAML function tag was decoded into a field the public decoder cannot convert")
+	ErrSpaceliftInvalidLabels                = errors.New("settings.spacelift.labels must be a list of strings")
 	ErrStacksDirectoryDoesNotExist           = errors.New("directory for Atmos stacks does not exist")
 	ErrMissingAtmosConfig                    = errors.New("atmos configuration not found or invalid")
 	ErrNotInGitRepository                    = errors.New("not inside a git repository")
@@ -228,6 +236,7 @@ var (
 	ErrYamlFuncMaxResolutionDepth       = errors.New("Atmos YAML function resolution exceeded the maximum dependency depth (likely an undetected circular dependency)")
 	ErrYamlAliasExpansionLimit          = errors.New("YAML aliases expand to more values than the configuration loader allows")
 	ErrComponentFuncDuringManifestLoad  = errors.New("atmos.Component cannot be evaluated while stack manifests are being loaded")
+	ErrLiveTemplateFunctionStatic       = errors.New("this template function reads live data and cannot be evaluated in a static, no-network render")
 	ErrDeferredTemplateContextMissing   = errors.New("cannot resolve deferred !template value: template context is unavailable because template processing was disabled for this invocation")
 	ErrAwsGetCallerIdentity             = errors.New("failed to get AWS caller identity")
 	ErrUnsupportedYamlTag               = errors.New("unsupported YAML tag")
@@ -236,13 +245,31 @@ var (
 	ErrReadTerraformState               = errors.New("failed to read Terraform state")
 	ErrEvaluateTerraformBackendVariable = errors.New("failed to evaluate terraform backend variable")
 	ErrEvaluateOutput                   = errors.New("failed to evaluate output expression")
+	ErrYqEvaluation                     = errors.New("yq evaluation failed")
 
 	// Recoverable YAML function errors - use YQ default if available.
 	// These errors indicate the data is not available but do not represent API failures.
 	ErrTerraformStateNotProvisioned = errors.New("terraform state not provisioned")
 	ErrTerraformOutputNotFound      = errors.New("terraform output not found")
-	ErrTerraformOutputFailed        = errors.New("failed to retrieve terraform outputs")
-	ErrParseTerraformOutput         = errors.New("failed to parse terraform output")
+
+	// ErrTerraformStateInaccessible marks a Terraform state read that failed because the
+	// current environment is not allowed to read the backend: access denied (HTTP 403),
+	// credentials that are expired, invalid, or empty, or an AWS profile that is not configured
+	// locally. A credential chain that finds nothing at all is not included. Backends attach
+	// it only to failures on that allow-list, so a misspelled bucket, a wrong region,
+	// throttling, or a network error never carries it. In a multi-account repository it is an expected condition, which
+	// is why warn/silent error mode may degrade it to `(computed)` (edition-gated).
+	ErrTerraformStateInaccessible = errors.New("terraform state backend is not accessible with the current credentials")
+
+	// ErrStaticRemoteStateOutputMissing marks a `!terraform.state` read against a `static`
+	// remote-state backend whose declared outputs do not contain the requested key. The
+	// outputs of a static backend are written in the stack manifest, so a missing key is a
+	// manifest typo, never an environmental condition. It is deliberately distinct from
+	// ErrTerraformOutputNotFound, which means "not provisioned yet" and is recoverable.
+	ErrStaticRemoteStateOutputMissing = errors.New("static remote state output not declared")
+
+	ErrTerraformOutputFailed = errors.New("failed to retrieve terraform outputs")
+	ErrParseTerraformOutput  = errors.New("failed to parse terraform output")
 
 	// Terraform output component configuration errors.
 	ErrMissingExecutable      = errors.New("component does not have 'command' (executable) defined")
@@ -291,6 +318,11 @@ var (
 	ErrReadGCSObjectBody         = errors.New("failed to read GCS object body")
 	ErrGCSBucketRequired         = errors.New("bucket is required for gcs backend")
 	ErrInvalidBackendConfig      = errors.New("invalid backend configuration")
+
+	// S3 backend provisioning (existing bucket settings) and AWS SAML role selection errors.
+	ErrReadBucketEncryption   = errors.New("failed to read bucket default encryption")
+	ErrReadBucketTags         = errors.New("failed to read bucket tags")
+	ErrSAMLRoleNotInAssertion = errors.New("the role to assume is not in the SAML assertion")
 
 	// Azure Blob Storage specific errors.
 	ErrGetBlobFromAzure       = errors.New("failed to get blob from Azure Blob Storage")
@@ -394,6 +426,11 @@ var (
 	ErrInvalidFormat        = errors.New("invalid format")
 	ErrOutputFormat         = errors.New("output format error")
 
+	// ErrHCLInvalidAttributeName is returned when HCL output would need a top-level attribute name that is not an
+	// HCL identifier (for example a --flatten name built from a nested map key with a space). HCL cannot quote
+	// top-level attribute names, so the file would not parse.
+	ErrHCLInvalidAttributeName = errors.New("output name is not a valid HCL attribute name")
+
 	// File operation errors.
 	ErrRefusingToDeleteSymlink = ErrRefuseDeleteSymbolicLink
 
@@ -417,6 +454,9 @@ var (
 
 	ErrReadFile    = errors.New("error reading file")
 	ErrInvalidFlag = errors.New("invalid flag")
+
+	// Output key transformation errors (--flatten, --uppercase).
+	ErrOutputKeyCollision = errors.New("two outputs map to the same name")
 
 	// ErrForbiddenSelectorFunction enforces the selector purity contract:
 	// metadata.tags/metadata.labels drive scoping decisions before evaluation,
@@ -444,4 +484,19 @@ var (
 	ErrInvalidHelmPluginSpec = errors.New("invalid helm plugin specification")
 	ErrHelmPluginInstall     = errors.New("helm plugin installation failed")
 	ErrHelmBinaryNotFound    = errors.New("helm binary not found")
+
+	// ErrListQueryNotFilter reports a `list components --query` expression that does not
+	// select rows (for example a scalar extraction such as `.component`).
+	ErrListQueryNotFilter = errors.New("the query must select components, not extract values")
+
+	// ErrProvenanceFormatUnsupported reports provenance output requested in a format that
+	// cannot carry the provenance annotations.
+	ErrProvenanceFormatUnsupported = errors.New("provenance output is only available in YAML format")
+
+	// ErrAmbiguousComponentType reports a component name defined under more than one
+	// component type in the same stack when no type was selected.
+	ErrAmbiguousComponentType = errors.New("component is defined under more than one component type")
+
+	// AI tool scope errors.
+	ErrAIToolNotInSkill = errors.New("tool is not in the active skill's allowed tools")
 )

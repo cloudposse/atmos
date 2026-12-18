@@ -600,3 +600,19 @@ func TestGetOperationFlagsMapsCapabilityFlags(t *testing.T) {
 	assert.NotContains(t, defaults, cfg.HelmKubeVersionSectionName)
 	assert.NotContains(t, defaults, cfg.HelmAPIVersionsSectionName)
 }
+
+// TestSelectionFlagsDescribeProcessingOrder verifies that delete documents its
+// reverse dependency order while other operations keep dependency order.
+func TestSelectionFlagsDescribeProcessingOrder(t *testing.T) {
+	deleteCmd := newOperationCommand("delete", "Delete")
+	for _, flagName := range []string{"all", "affected"} {
+		flag := deleteCmd.Flags().Lookup(flagName)
+		require.NotNil(t, flag)
+		assert.Contains(t, flag.Usage, "in reverse dependency order")
+	}
+
+	applyCmd := newOperationCommand("apply", "Apply")
+	flag := applyCmd.Flags().Lookup("all")
+	require.NotNil(t, flag)
+	assert.Equal(t, "Process all Helm components in dependency order.", flag.Usage)
+}

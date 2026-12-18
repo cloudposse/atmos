@@ -423,17 +423,32 @@ func resolveProxyBinary(name string, proxy schema.ToolchainProxy) (string, error
 	if err != nil {
 		return "", fmt.Errorf("load tool versions for proxy %q: %w", name, err)
 	}
-	installer := NewInstaller()
-	owner, repo, err := installer.GetResolver().Resolve(proxy.Tool)
+	pin, err := pathManifestVersion(GetAtmosConfig(), versions, proxy.Tool)
 	if err != nil {
-		return "", fmt.Errorf("resolve toolchain proxy %q: %w", name, err)
+		return "", err
 	}
+	if pin == VersionSystem {
+		selected, err := ResolvePathRequest(GetAtmosConfig(), proxy.Tool, pin)
+		if err != nil {
+			return "", err
+		}
+		return selected.PathExecutable()
+	}
+	installer := NewInstaller()
 	version, found := GetDefaultVersion(versions, proxy.Tool)
 	if !found {
+		owner, repo, err := installer.GetResolver().Resolve(proxy.Tool)
+		if err != nil {
+			return "", fmt.Errorf("resolve toolchain proxy %q: %w", name, err)
+		}
 		version, found = GetDefaultVersion(versions, owner+"/"+repo)
 	}
 	if !found {
 		return "", fmt.Errorf("%w: %q requires %q in %s", errProxyRequiresVersion, name, proxy.Tool, versionsPath)
+	}
+	installer, owner, repo, err := installer.BindToolSpec(proxy.Tool, version)
+	if err != nil {
+		return "", fmt.Errorf("resolve toolchain proxy %q: %w", name, err)
 	}
 	binary, err := installer.FindBinaryPath(owner, repo, version)
 	if err == nil {

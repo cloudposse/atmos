@@ -31,7 +31,7 @@ edition: "2026-01"
 <dl>
   <dt>`edition`</dt>
   <dd>
-    A date anchor for defaults, written as `"YYYY"`, `"YYYY-MM"`, or `"YYYY-MM-DD"` (quote it — a bare `2026-01` is a YAML date, not a string). Defaults that changed *after* the anchor keep their pre-change values; everything else follows the latest defaults. When unset, the project follows the latest defaults, which can change behavior when Atmos is upgraded. Can also be set using the `ATMOS_EDITION` environment variable or the `--edition` global flag.
+    A date anchor for defaults, written as `"YYYY"`, `"YYYY-MM"`, or `"YYYY-MM-DD"` (quote it - a bare `2026-01-15` is a YAML date, not a string). Defaults that changed *after* the anchor keep their pre-change values; everything else follows the latest defaults. When unset, the project follows the latest defaults, which can change behavior when Atmos is upgraded. Can also be set using the `ATMOS_EDITION` environment variable or the `--edition` global flag.
   </dd>
 </dl>
 
@@ -86,6 +86,10 @@ reads the variable, while `foo: "!env SOMETHING"` remains literal text. Earlier 
 retain legacy string-prefix evaluation. Unpinned projects use the new behavior;
 pin `edition: "2026-10-19"` while migrating. See [the migration guide](/changelog/explicit-yaml-function-tags).
 
+From `2026-12-07`, an [unknown section under `components.terraform`](/cli/configuration/components/terraform#unknown-sections),
+such as a misspelled setting or a section for a plugin package that is not enabled, is a configuration
+error. Earlier pins keep ignoring such sections and log a warning for each one.
+
 Both `atmos list editions` and `atmos describe edition` include these transitions. Their keys
 identify behaviors, not YAML settings, and their old/new values describe the two behaviors.
 
@@ -117,7 +121,7 @@ atmos list editions --from=2025-09
 
 ## Experimental Status
 
-Editions are an experimental feature. With the default `settings.experimental: warn`, a pinned project prints an experimental notice; `settings.experimental: disable` blocks the feature entirely. See [Experimental Features](/cli/configuration/settings/experimental) for the available modes.
+Editions are an experimental feature. With the default `settings.experimental: warn-daily`, a pinned project prints an experimental notice once per feature every 24 hours (an edition anchored before that default changed restores `warn`, which prints it on every run); `settings.experimental: disable` blocks the feature entirely. See [Experimental Features](/cli/configuration/settings/experimental) for the available modes.
 
 ## Environment Variables
 

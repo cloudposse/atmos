@@ -69,7 +69,8 @@ atmos auth login --profile=legacy --identity=cp-root/admin --webflow
       - **Exactly one default identity**: Use it automatically
       - **No default identities** (interactive): Show selector with all available identities
       - **Multiple default identities** (interactive): Show selector with only the default identities
-      - **No/multiple defaults** (CI/non-interactive): Return an error
+      - **No default identity** (CI/non-interactive): Fall back to provider-level login (a single provider is auto-selected; with multiple providers, pass `--provider`)
+      - **Multiple default identities** (CI/non-interactive): Return an error
 
     **Environment variables:** `ATMOS_IDENTITY` or `IDENTITY` (checked in that order)
   </dd>
@@ -81,7 +82,7 @@ atmos auth login --profile=legacy --identity=cp-root/admin --webflow
     - **First-time login** with `auto_provision_identities: true` when no identities exist yet
     - **Provider-level authentication** without specifying a particular identity
 
-    When no identities are configured and no `--provider` flag is specified, Atmos automatically
+    When no identities are configured (or, without a terminal, no default identity is configured) and no `--provider` flag is specified, Atmos automatically
     falls back to provider authentication: a single provider is auto-selected, multiple providers
     prompt for selection (interactive) or require `--provider` flag (non-interactive).
   </dd>
@@ -189,8 +190,8 @@ Atmos supports multiple authentication methods for different cloud providers:
 
 ### AWS
 - IAM Identity Center (SSO)
-- IAM Roles Anywhere (certificate-based)
-- OIDC (GitHub Actions, GitLab CI)
+- SAML
+- OIDC (GitHub Actions)
 - Static credentials
 - Browser-based OAuth2 PKCE (automatic fallback for `aws/user` identities)
 

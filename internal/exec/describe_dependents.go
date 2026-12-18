@@ -4,17 +4,16 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/tui/templates/term"
 	"github.com/cloudposse/atmos/pkg/auth"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/list/dependencies"
 	"github.com/cloudposse/atmos/pkg/pager"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/tags"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 type DescribeDependentsExecProps struct {
@@ -23,6 +22,7 @@ type DescribeDependentsExecProps struct {
 	Query                string
 	Stack                string
 	Component            string
+	ComponentType        string // Optional component type (e.g. terraform, helmfile) that selects which same-named component is meant.
 	IncludeSettings      bool
 	ProcessTemplates     bool
 	ProcessYamlFunctions bool
@@ -35,6 +35,7 @@ type DescribeDependentsExecProps struct {
 // DescribeDependentsArgs holds arguments for ExecuteDescribeDependents.
 type DescribeDependentsArgs struct {
 	Component            string
+	ComponentType        string // Optional component type (e.g. terraform, helmfile) that selects which same-named component is meant.
 	Stack                string
 	IncludeSettings      bool
 	ProcessTemplates     bool
@@ -58,6 +59,9 @@ type DescribeDependentsArgs struct {
 	ErrOptions    DescribeStacksErrorOptions
 	componentType string
 	leftDelim     string
+	// rejectAmbiguousType makes an unset ComponentType an error when the component name is
+	// defined under more than one type in the stack, instead of picking the first type.
+	rejectAmbiguousType bool
 }
 
 //go:generate go run go.uber.org/mock/mockgen@v0.6.0 -source=$GOFILE -destination=mock_$GOFILE -package=$GOPACKAGE
@@ -89,7 +93,7 @@ func NewDescribeDependentsExec(atmosConfig *schema.AtmosConfiguration) DescribeD
 		newPageCreator:            pager.New(),
 		isTTYSupportForStdout:     term.IsTTYSupportForStdout,
 		atmosConfig:               atmosConfig,
-		evaluateYqExpression:      u.EvaluateYqExpression,
+		evaluateYqExpression:      atmosYaml.EvaluateYqExpressionWithSources,
 	}
 }
 
@@ -102,6 +106,7 @@ func (d *describeDependentsExec) Execute(describeDependentsExecProps *DescribeDe
 		d.atmosConfig,
 		&DescribeDependentsArgs{
 			Component:            describeDependentsExecProps.Component,
+			ComponentType:        describeDependentsExecProps.ComponentType,
 			Stack:                describeDependentsExecProps.Stack,
 			IncludeSettings:      describeDependentsExecProps.IncludeSettings,
 			ProcessTemplates:     describeDependentsExecProps.ProcessTemplates,
@@ -111,6 +116,7 @@ func (d *describeDependentsExec) Execute(describeDependentsExecProps *DescribeDe
 			AuthManager:          describeDependentsExecProps.AuthManager,
 			AuthDisabled:         describeDependentsExecProps.AuthDisabled,
 			ErrOptions:           errOptions,
+			rejectAmbiguousType:  true,
 		},
 	)
 	if err != nil {
@@ -181,7 +187,10 @@ func ExecuteDescribeDependents(
 
 	// Get the provided component section.
 	// When stacks are cached, extract directly from the cache to avoid redundant stack resolution.
-	providedComponentSection, componentType := findComponentSectionInCachedStacksWithType(stacks, args.Stack, args.Component)
+	providedComponentSection, componentType, err := resolveProvidedComponentSection(stacks, args)
+	if err != nil {
+		return nil, err
+	}
 	args.componentType = componentType
 	targetUnavailable := providedComponentSection == nil
 	if targetUnavailable {
@@ -194,9 +203,9 @@ func ExecuteDescribeDependents(
 		}
 	}
 	if providedComponentSection == nil {
-		var err error
 		providedComponentSection, err = ExecuteDescribeComponent(&ExecuteDescribeComponentParams{
 			Component:            args.Component,
+			ComponentType:        args.ComponentType,
 			Stack:                args.Stack,
 			ProcessTemplates:     args.ProcessTemplates,
 			ProcessYamlFunctions: args.ProcessYamlFunctions,
@@ -219,7 +228,7 @@ func ExecuteDescribeDependents(
 
 	// Convert the provided component `vars` section to the `Context` structure.
 	var providedComponentVars schema.Context
-	if err := mapstructure.Decode(providedComponentVarsSection, &providedComponentVars); err != nil {
+	if err := decodeDependencyContext(providedComponentVarsSection, &providedComponentVars); err != nil {
 		return nil, err
 	}
 
@@ -334,7 +343,10 @@ func sortDependentsByStackSlug(deps []schema.Dependent) {
 		if deps[i].Component != deps[j].Component {
 			return deps[i].Component < deps[j].Component
 		}
-		return deps[i].Stack < deps[j].Stack
+		if deps[i].Stack != deps[j].Stack {
+			return deps[i].Stack < deps[j].Stack
+		}
+		return deps[i].ComponentType < deps[j].ComponentType
 	})
 }
 
@@ -404,10 +416,11 @@ func matchLegacyContextFields(dependsOn *schema.ComponentDependency, provided, s
 // matchContextField checks a single context field for dependency matching.
 // If depValue is set, it must match providedValue. If depValue is empty, providedValue must match stackValue.
 func matchContextField(depValue, providedValue, stackValue string) bool {
-	if depValue != "" {
-		return providedValue == depValue
+	if depValue == "" {
+		depValue = stackValue
 	}
-	return providedValue == stackValue
+	// Revision comparisons can rule out a legacy edge only when both values are known.
+	return providedValue == depValue || yamlsource.ContainsComponentOutput(providedValue) || yamlsource.ContainsComponentOutput(depValue)
 }
 
 // hasDependencyEntries reports whether a `dependencies` section declares any

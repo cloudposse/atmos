@@ -536,3 +536,25 @@ func TestFromConfig_PreservesAllFields(t *testing.T) {
 	assert.Equal(t, config.Category, skill.Category)
 	assert.False(t, skill.IsBuiltIn)
 }
+
+func TestSkill_ToolPatterns(t *testing.T) {
+	skill := &Skill{
+		AllowedTools:    []string{"atmos_describe_*", "read_file"},
+		RestrictedTools: []string{"atmos_describe_affected*"},
+	}
+
+	assert.True(t, skill.IsToolAllowed("atmos_describe_component"), "a trailing * matches by prefix")
+	assert.True(t, skill.IsToolAllowed("read_file"))
+	assert.False(t, skill.IsToolAllowed("read_file_extra"), "entries without * match exactly")
+	assert.False(t, skill.IsToolAllowed("execute_bash_command"))
+
+	assert.True(t, skill.IsToolRestricted("atmos_describe_affected"))
+	assert.False(t, skill.IsToolRestricted("atmos_describe_component"))
+}
+
+func TestSkill_NilSkillAllowsEverythingAndRestrictsNothing(t *testing.T) {
+	var skill *Skill
+
+	assert.True(t, skill.IsToolAllowed("execute_bash_command"))
+	assert.False(t, skill.IsToolRestricted("execute_bash_command"))
+}

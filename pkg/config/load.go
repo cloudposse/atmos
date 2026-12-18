@@ -376,7 +376,7 @@ func resolveProfileSelectionSentinel(tempConfig *schema.AtmosConfiguration, prof
 //
 // NOTE: Global flags (like --profile) must be synced to Viper before calling this function.
 // This is done by syncGlobalFlagsToViper() in cmd/root.go PersistentPreRun.
-func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosConfiguration, error) {
+func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (atmosConfig schema.AtmosConfiguration, loadErr error) {
 	v := viper.New()
 
 	// Register a fresh merged-file tracker for this call's v, and publish its
@@ -385,9 +385,21 @@ func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosCo
 	// registry entry -- see mergedFilesRegistry's doc comment in global_viper.go.
 	resetMergedConfigFiles(v)
 	defer func() {
-		lastLoadedFiles.set(mergedFilesReg.finish(v))
+		files := mergedFilesReg.finish(v)
+		lastLoadedFiles.set(files)
+		if loadErr == nil {
+			atmosConfig.CLIConfigSources = schema.CLIConfigSources{
+				Loaded:        slices.Clone(files),
+				SelectedFiles: slices.Clone(configAndStacksInfo.AtmosConfigFilesFromArg),
+				SelectedDirs:  slices.Clone(configAndStacksInfo.AtmosConfigDirsFromArg),
+			}
+		}
 	}()
 
+	return readConfig(v, configAndStacksInfo)
+}
+
+func readConfig(v *viper.Viper, configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosConfiguration, error) {
 	var atmosConfig schema.AtmosConfiguration
 	v.SetConfigType("yaml")
 	v.SetTypeByDefaultValue(true)
@@ -436,6 +448,11 @@ func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosCo
 		return atmosConfig, err
 	}
 
+	// ATMOS_AI_SEND_CONTEXT is applied after profiles, because a profile with imports writes its
+	// settings with v.Set and would otherwise replace the environment override, and after env
+	// promotion, so a value declared in the config's env section applies too.
+	setAISendContextEnv(v)
+
 	// Apply the edition pin (if any) as a rollback overlay on the defaults layer.
 	// This must run after every config source has merged (so the `edition:` key is
 	// visible) and before the final unmarshal; SetDefault never beats user-set values.
@@ -455,6 +472,7 @@ func LoadConfig(configAndStacksInfo *schema.ConfigAndStacksInfo) (schema.AtmosCo
 	if err != nil {
 		return atmosConfig, err
 	}
+	recordUnknownTerraformSections(v, &atmosConfig)
 
 	if atmosConfig.Settings.Functions.Exec.Concurrency() < 1 {
 		return atmosConfig, fmt.Errorf("%w: settings.functions.exec.max_concurrency must be at least 1", errUtils.ErrInvalidConfig)
@@ -544,11 +562,19 @@ func finalizeLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration
 }
 
 func validateLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration) error {
+	if v.IsSet("toolchain.download_idle_timeout") && atmosConfig.Toolchain.DownloadIdleTimeout <= 0 {
+		return fmt.Errorf("%w: toolchain.download_idle_timeout (ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT) must be positive", errUtils.ErrInvalidDuration)
+	}
+
 	if err := applyPluginPolicy(v, atmosConfig); err != nil {
 		return err
 	}
 
 	if err := validateSkillSources(atmosConfig); err != nil {
+		return err
+	}
+
+	if err := validateKubernetesProvider(atmosConfig.Components.Kubernetes.Provider); err != nil {
 		return err
 	}
 
@@ -562,6 +588,11 @@ func validateLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration
 	if err := schema.ValidateTerraformFlagsKeys(v.GetStringMap("components.terraform.flags")); err != nil {
 		return fmt.Errorf("atmos.yaml components.terraform.flags: %w", err)
 	}
+	if err := atmosConfig.CI.Comments.Validate(); err != nil {
+		return errUtils.Build(err).
+			WithHint("Set `ci.comments.behavior` to `create`, `update`, or `upsert`, or remove it to use the default (`upsert`).").
+			Err()
+	}
 	if err := atmosConfig.Components.Terraform.PlanDiff.Validate(); err != nil {
 		return errUtils.Build(err).
 			WithHint("Each entry names one top-level attribute on every resource of a type, such as `aws_db_instance.latest_restorable_time`; resource addresses, module paths, and wildcards are not supported.").
@@ -569,6 +600,21 @@ func validateLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration
 	}
 
 	return nil
+}
+
+// supportedKubernetesProviders lists the values components.kubernetes.provider accepts.
+// An empty value means the runtime default (kubectl).
+var supportedKubernetesProviders = []string{"", "kubectl", "kustomize"}
+
+// validateKubernetesProvider rejects an unsupported components.kubernetes.provider when
+// atmos.yaml is loaded, instead of failing later on the first Kubernetes command.
+func validateKubernetesProvider(provider string) error {
+	if slices.Contains(supportedKubernetesProviders, provider) {
+		return nil
+	}
+	return errUtils.Build(fmt.Errorf("%w: %q", errUtils.ErrInvalidKubernetesProvider, provider)).
+		WithHint("Set `components.kubernetes.provider` in atmos.yaml to `kubectl` or `kustomize`.").
+		Err()
 }
 
 func applyConfigSelectionFallback(configAndStacksInfo *schema.ConfigAndStacksInfo) {
@@ -614,9 +660,11 @@ func loadConventionalConfig(v *viper.Viper, configAndStacksInfo *schema.ConfigAn
 	if err := loadConfigSources(v, configAndStacksInfo); err != nil {
 		return err
 	}
-	if err := loadMissingConfigDefaults(v); err != nil {
+	standaloneLoaded, err := loadMissingConfigDefaults(v)
+	if err != nil {
 		return err
 	}
+	atmosConfig.StandaloneFragmentsLoaded = standaloneLoaded
 	if v.ConfigFileUsed() != "" {
 		// get dir of atmosConfigFilePath
 		atmosConfigDir := filepath.Dir(v.ConfigFileUsed())
@@ -633,10 +681,12 @@ func loadConventionalConfig(v *viper.Viper, configAndStacksInfo *schema.ConfigAn
 	return nil
 }
 
-func loadMissingConfigDefaults(v *viper.Viper) error {
+// loadMissingConfigDefaults falls back to the built-in defaults and standalone fragments when no
+// config file was found. It reports whether the working directory's fragments were merged.
+func loadMissingConfigDefaults(v *viper.Viper) (bool, error) {
 	// If no config file is used, fall back to the default CLI config.
 	if v.ConfigFileUsed() != "" {
-		return nil
+		return false, nil
 	}
 
 	log.Debug("'atmos.yaml' CLI config was not found", "paths", "system dir, home dir, current dir, parent dirs, ENV vars")
@@ -644,24 +694,17 @@ func loadMissingConfigDefaults(v *viper.Viper) error {
 	log.Debug("Using the default CLI config")
 
 	if err := mergeDefaultConfig(v); err != nil {
-		return err
+		return false, err
 	}
 
-	// Also search git root for .atmos.d even with default config.
-	// This enables custom commands defined in .atmos.d at the repo root
-	// to work when running from any subdirectory.
-	if gitRoot := defaultConfigGitRootDir(""); gitRoot != "" {
-		log.Debug("Loading .atmos.d from git root", "path", gitRoot)
-		if err := mergeDefaultImports(gitRoot, v); err != nil {
-			if !errors.Is(err, errUtils.ErrAtmosDirConfigNotFound) {
-				return err
-			}
-			log.Trace("Failed to load .atmos.d from git root", "path", gitRoot, "error", err)
-			// Non-fatal: directory doesn't exist, continue with default config.
-		}
+	// Load standalone fragments: the Git root's first, then the working directory's when the
+	// edition enables it. This keeps custom commands defined in .atmos.d at the repo root
+	// working from any subdirectory.
+	cwd, err := os.Getwd()
+	if err != nil {
+		return false, err
 	}
-
-	return nil
+	return mergeStandaloneImports(cwd, v)
 }
 
 func applyProfileSelectionFallback(v *viper.Viper, configAndStacksInfo *schema.ConfigAndStacksInfo) {
@@ -891,6 +934,7 @@ func setServiceEnv(v *viper.Viper) {
 	bindEnv(v, "toolchain.file_path", "ATMOS_TOOLCHAIN_FILE_PATH")
 	bindEnv(v, "toolchain.versions_file", "ATMOS_TOOLCHAIN_FILE_PATH")
 	bindEnv(v, "toolchain.install_path", "ATMOS_TOOLCHAIN_INSTALL_PATH")
+	bindEnv(v, "toolchain.download_idle_timeout", "ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT")
 
 	// Frozen toolchain installs apply to explicit installs and automatic dependencies.
 	bindEnv(v, "toolchain.frozen_lock_file", "ATMOS_TOOLCHAIN_FROZEN_LOCK_FILE")
@@ -908,6 +952,9 @@ func setServiceEnv(v *viper.Viper) {
 	// Fork safety gate opt-out. The same variable also releases the `atmos git clone` gate (cmd/git/flags.go),
 	// so one setting releases both the clone gate and the reporter's posting gate.
 	bindEnv(v, "ci.allow_unsafe_fork_execution", "ATMOS_ALLOW_UNSAFE_FORK_EXECUTION")
+
+	// AI stack context opt-in (ATMOS_AI_SEND_CONTEXT) is applied in LoadConfig after profiles are
+	// loaded, by setAISendContextEnv, not bound here.
 
 	// Cast recording dimensions (env override for recording pipelines, e.g. docs screengrabs).
 	bindEnv(v, "cast.recording.width", "ATMOS_CAST_RECORDING_WIDTH")
@@ -956,6 +1003,12 @@ func setDefaultConfiguration(v *viper.Viper) {
 	// EKS is opt-in since PR #1903 (journaled in pkg/edition; previously this
 	// SetDefault contradicted defaultCliConfig and kept the old behavior alive).
 	v.SetDefault("components.helmfile.use_eks", false)
+	// Component directories default to components/<type> when atmos.yaml omits base_path
+	// (journaled in pkg/edition). Earlier editions keep an unset base_path, which resolves
+	// component directories at the project root.
+	v.SetDefault("components.helmfile.base_path", "components/helmfile")
+	v.SetDefault("components.helm.base_path", "components/helm")
+	v.SetDefault("components.kubernetes.base_path", "components/kubernetes")
 	v.SetDefault("components.terraform.append_user_agent",
 		fmt.Sprintf("Atmos/%s (Cloud Posse; +https://atmos.tools)", version.Version))
 	// Plugin cache enabled by default for zero-config performance.

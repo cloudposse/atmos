@@ -1,0 +1,36 @@
+---
+slug: stack-deploy-ansible-packer
+title: "Build Packer images and run Ansible playbooks with stack deploy"
+authors: [osterman]
+tags: [feature]
+---
+
+A stack deployment could finish successfully while skipping its image build and host configuration. Now [stack deploy](/cli/commands/stack/stack-deploy#supported-component-kinds) runs Packer builds and Ansible playbooks in dependency order.
+
+<!--truncate-->
+
+## The Problem
+
+Teams had to run separate commands or write custom deployment steps to include Packer and Ansible. A pipeline that ran the playbook after a failed build could pick up an old image.
+
+## The Fix
+
+Atmos runs the existing [Packer build](/cli/commands/packer/build) and [Ansible playbook](/cli/commands/ansible/playbook) commands. When the playbook declares the build as a dependency and both are selected, a failed build blocks the playbook. Existing custom deploy handlers for these kinds still take precedence.
+
+## How to Use It
+
+**Before upgrading automation**, preview every stack that contains these kinds. A deployment that previously skipped them can now create images and change hosts. Stack destroy still has no native operation for either kind.
+
+```shell
+atmos stack deploy -s dev --dry-run
+```
+
+For a playbook named `configure` with a [declared Packer dependency](/cli/commands/stack/stack-deploy#supported-component-kinds), include the build even when selecting just the playbook.
+
+```shell
+atmos stack deploy -s dev --component=configure --include-dependencies
+```
+
+## Get Involved
+
+Share your deployment workflow in [Atmos discussions](https://github.com/cloudposse/atmos/discussions).

@@ -40,8 +40,11 @@ func previewHelmfile(atmosConfig *schema.AtmosConfiguration, info *schema.Config
 	if err := checkHelmfileRestrictions(info); err != nil {
 		return err
 	}
+	if err := checkHelmfilePreviewComponent(atmosConfig, info); err != nil {
+		return err
+	}
 
-	selected, err := selectHelmfilePreviewTarget(info)
+	selected, err := selectHelmfilePreviewTarget(atmosConfig, info)
 	if err != nil {
 		return err
 	}
@@ -55,14 +58,10 @@ func previewHelmfile(atmosConfig *schema.AtmosConfiguration, info *schema.Config
 	return nil
 }
 
-func selectHelmfilePreviewTarget(info *schema.ConfigAndStacksInfo) (*target.SelectedTarget, error) {
+func selectHelmfilePreviewTarget(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (*target.SelectedTarget, error) {
 	flagTarget, nativeArgs := helmfile.ExtractTargetFlag(info.AdditionalArgsAndFlags)
 	info.AdditionalArgsAndFlags = nativeArgs
-	if flagTarget == "" {
-		return nil, nil
-	}
-	section, _ := info.ComponentSection[cfg.ProvisionSectionName].(map[string]any)
-	return target.SelectTarget(section, flagTarget)
+	return selectHelmfileTarget(atmosConfig, info, flagTarget)
 }
 
 func printHelmfileComponentPreview(info *schema.ConfigAndStacksInfo, selected *target.SelectedTarget) {
@@ -80,7 +79,9 @@ func printHelmfileComponentPreview(info *schema.ConfigAndStacksInfo, selected *t
 }
 
 func printHelmfilePreview(command string, args []string) {
-	parts := make([]string, 0, len(args)+1)
+	// Size from a single len(): a summed allocation size could overflow (CodeQL go/allocation-size-overflow).
+	// The slice grows once for the command.
+	parts := make([]string, 0, len(args))
 	parts = append(parts, shellescape.Quote(iolib.MaskString(command)))
 	for _, arg := range args {
 		parts = append(parts, shellescape.Quote(iolib.MaskString(arg)))

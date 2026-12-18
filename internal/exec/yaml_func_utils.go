@@ -579,7 +579,7 @@ func processCustomTagsWithContext(
 		if source.Tag == u.AtmosYamlFuncLiteral {
 			return source.Argument, nil
 		}
-		if source.Tag == u.AtmosYamlFuncCEL || skipFunc(skip, source.Tag) {
+		if source.Tag == u.AtmosYamlFuncCEL || skipFunc(skip, source.Tag) || (source.ComponentOutput && atmosConfig != nil && atmosConfig.CompareComponentOutputs) {
 			return input, nil
 		}
 		defer func() {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/script"
 	"github.com/cloudposse/atmos/pkg/script/starlark/internal/convert"
 )
 
@@ -18,6 +19,8 @@ var inputName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 type declaration struct {
 	argument *flags.PositionalArgSpec
 	flag     flags.Flag
+	// status is a flag's help and lifecycle state: hidden from help, or deprecated.
+	status script.FlagStatus
 }
 
 func (d *declaration) String() string {
@@ -56,12 +59,21 @@ func (d *declaration) Hash() (uint32, error) {
 
 func argument(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	spec := &flags.PositionalArgSpec{Required: true}
+	var choices starlark.Value = starlark.Tuple{}
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
-		"name", &spec.Name, "description?", &spec.Description, "required?", &spec.Required); err != nil {
+		"name", &spec.Name, "description?", &spec.Description, "required?", &spec.Required,
+		"choices?", &choices); err != nil {
 		return nil, err
 	}
 	if !inputName.MatchString(spec.Name) {
 		return nil, convert.InvalidArgument("cli.arg: invalid name %q", spec.Name)
+	}
+	values, err := stringSequence(choices)
+	if err != nil {
+		return nil, convert.ArgumentCause(err, "cli.arg: choices for %q must be a list of strings", spec.Name)
+	}
+	if len(values) > 0 {
+		spec.ValidValues = values
 	}
 	return &declaration{argument: spec}, nil
 }
@@ -69,6 +81,7 @@ func argument(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwar
 type flagOptions struct {
 	name, kind, shorthand, description, env string
 	required                                bool
+	status                                  script.FlagStatus
 	value, choices                          starlark.Value
 }
 
@@ -77,7 +90,8 @@ func flag(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs [
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
 		"name", &o.name, "type?", &o.kind, "default?", &o.value,
 		"shorthand?", &o.shorthand, "description?", &o.description,
-		"required?", &o.required, "choices?", &o.choices, "env?", &o.env); err != nil {
+		"required?", &o.required, "choices?", &o.choices, "env?", &o.env,
+		"internal?", &o.status.Internal, "deprecated?", &o.status.Deprecated); err != nil {
 		return nil, err
 	}
 	if !inputName.MatchString(o.name) || strings.EqualFold(o.name, "help") {
@@ -89,11 +103,17 @@ func flag(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs [
 	if o.required && o.value != starlark.None {
 		return nil, convert.InvalidArgument("cli.flag: required flags cannot have a default")
 	}
+	if o.required && o.status.Deprecated != "" {
+		return nil, convert.InvalidArgument("cli.flag: %q cannot be both required and deprecated; make it optional and read its replacement as a fallback", o.name)
+	}
+	if o.required && o.status.Internal && o.env == "" {
+		return nil, convert.InvalidArgument("cli.flag: %q cannot be both required and internal without an env binding to supply the value", o.name)
+	}
 	native, err := o.native()
 	if err != nil {
 		return nil, err
 	}
-	return &declaration{flag: native}, nil
+	return &declaration{flag: native, status: o.status}, nil
 }
 
 func validShorthand(short string) bool {

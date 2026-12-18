@@ -73,6 +73,31 @@ func TestComponentMetadataValidatesModesAndOptions(t *testing.T) {
 	}
 }
 
+func TestComponentDiscoveryImportFields(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "config.json"), []byte(`{"type":"object"}`), 0o600))
+	validate := func(capability string, fields ...any) error {
+		return ValidateComponent(Binding{Capability: capability, Directory: directory, Metadata: map[string]any{
+			"component_type": "terraform", "schema": "config.json", "import_fields": fields,
+		}})
+	}
+	require.NoError(t, validate(ComponentDiscovery, "inputs", "deployment"))
+	require.ErrorIs(t, validate(ComponentPreparation, "inputs"), errUtils.ErrPluginInvalidConfig)
+	for name, fields := range map[string][]any{
+		"unknown":    {"inputs", "unknown"},
+		"duplicate":  {"deployment", "deployment"},
+		"non-string": {true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, validate(ComponentDiscovery, fields...), errUtils.ErrPluginInvalidConfig)
+		})
+	}
+}
+
 func TestComponentModesDefaultToNative(t *testing.T) {
 	t.Parallel()
 	modes, err := ComponentModes(map[string]any{})

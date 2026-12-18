@@ -1226,3 +1226,12 @@ func TestProcessEnvVars_SchemasNilMap(t *testing.T) {
 		})
 	}
 }
+
+func TestPhysicalStackSuffixStartsAtPathBoundary(t *testing.T) {
+	t.Parallel()
+	for _, ext := range []string{".atmos.hcl", ".yaml", ".yml.tmpl"} {
+		if matchesStackFilePattern("/stacks/xenv/prod"+ext, "env/prod") || !matchesStackFilePattern("/stacks/env/prod"+ext, "env/prod") {
+			t.Errorf("incorrect segment boundary for %s", ext)
+		}
+	}
+}

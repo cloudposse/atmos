@@ -113,20 +113,15 @@ func runList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Get the storage configuration.
-	storeOpts, err := getStoreOptions(&atmosConfig, opts.Store)
+	// Select and create the store.
+	selected, err := selectStore(&atmosConfig, opts.Store, false)
 	if err != nil {
 		return err
 	}
+	store := selected.Store
 
-	// Extract owner/repo from store options if available (e.g., GitHub store).
-	owner, repo := extractOwnerRepo(storeOpts)
-
-	// Create the store.
-	store, err := createStore(&atmosConfig, opts.Store)
-	if err != nil {
-		return err
-	}
+	// Extract owner/repo from the selected store's options if available (e.g., GitHub store).
+	owner, repo := extractOwnerRepo(selected.Options)
 
 	// Resolve SHA context.
 	resolved, err := resolveContext(opts.All)

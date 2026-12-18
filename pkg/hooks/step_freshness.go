@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -105,7 +106,9 @@ func declaresFreshness(step *schema.WorkflowStep) bool {
 
 // shouldRun evaluates the step's effective `when:` (the declared one, or the implicit
 // `checksum.changed` that inputs/artifacts imply) against lifecycle and freshness facts.
-func (p hookStepPolicy) shouldRun(ctx *ExecContext, step *schema.WorkflowStep, index int) (bool, error) {
+// Env is the step's subprocess environment; it locates the registry credentials used to check
+// `artifacts.images`. RunCtx carries the step's deadline, which also bounds the registry check.
+func (p hookStepPolicy) shouldRun(runCtx context.Context, ctx *ExecContext, step *schema.WorkflowStep, index int, env map[string]string) (bool, error) {
 	defer perf.Track(nil, "hooks.hookStepPolicy.shouldRun")()
 
 	// A step with neither a `when:` nor freshness declarations always runs, as it always has.
@@ -116,8 +119,21 @@ func (p hookStepPolicy) shouldRun(ctx *ExecContext, step *schema.WorkflowStep, i
 	effective := freshness.EffectiveWhen(step.When, declared)
 	cc := hookStepConditionContext(ctx, step)
 	if declaresFreshness(step) {
-		id := freshness.StepIdentity{BaseDir: hookStepFreshnessDir(step), StateDir: p.stateDir, Scope: p.scope, StepName: hookStepFreshnessName(step, index)}
-		facts, err := p.checker.Compute(effective, declared, id)
+		// The hook payload, inputs.sources and artifacts.paths included, was already rendered
+		// with the hook template data (see workflowStepFromHookPayload), so only check that no
+		// template text is left to be globbed literally.
+		delims, err := ctx.stepDelimiters()
+		if err != nil {
+			return false, err
+		}
+		if _, err := (freshness.PatternRenderer{StepName: step.Name, Delimiters: delims}).Apply(declared); err != nil {
+			return false, err
+		}
+		if runCtx == nil {
+			runCtx = context.Background()
+		}
+		id := freshness.StepIdentity{BaseDir: hookStepFreshnessDir(step), StateDir: p.stateDir, Scope: p.scope, StepName: hookStepFreshnessName(step, index), Env: env}
+		facts, err := p.checker.ComputeWithContext(runCtx, effective, declared, id)
 		if err != nil {
 			return false, err
 		}
@@ -137,7 +153,7 @@ func (p hookStepPolicy) recordSuccess(step *schema.WorkflowStep, index int) {
 	if step.Inputs == nil && step.Artifacts == nil {
 		return
 	}
-	if err := p.checker.RecordSuccess(step.Inputs, hookStepFreshnessDir(step), p.stateDir, p.scope, hookStepFreshnessName(step, index)); err != nil {
+	if err := p.checker.RecordStepSuccess(freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts}, freshness.StepIdentity{BaseDir: hookStepFreshnessDir(step), StateDir: p.stateDir, Scope: p.scope, StepName: hookStepFreshnessName(step, index)}); err != nil {
 		log.Debug("Failed to record freshness state for hook step", "hook", p.scope, "step", step.Name, "error", err)
 	}
 }

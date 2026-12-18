@@ -18,7 +18,7 @@ def run_terraform(operation, name):
 
 def seed():
     exec.run(["mkdir", "-p", ".atmos/ci/runner", ".atmos/ci/state"])
-    # Seed once: repeated portal up must not overwrite reviewed infrastructure code.
+    # Seed once: repeated backstage up must not overwrite reviewed infrastructure code.
     repo = ".atmos/git/deployments"
     if not fs.exists(repo + "/.git"):
         atmos.git("clone", "deployments")
@@ -37,7 +37,7 @@ def seed():
 def warn_disabled_ci(repo):
     config = yaml.decode(fs.read_file(repo + "/atmos.yaml"))
     if not config.get("ci", {}).get("enabled", False):
-        ui.warning("Native Atmos CI is disabled in the existing deployments repository. portal up preserves previously seeded configuration. Update its atmos.yaml using seed/atmos.yaml as a reference; rebuilding containers does not update that repository.")
+        ui.warning("Native Atmos CI is disabled in the existing deployments repository. backstage up preserves previously seeded configuration. Update its atmos.yaml using seed/atmos.yaml as a reference; rebuilding containers does not update that repository.")
 
 def publish_request(name):
     name = service_name(name)

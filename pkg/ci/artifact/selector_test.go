@@ -150,3 +150,33 @@ func TestSelectStoreNoCheckerMeansAvailable(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "aws/s3", store.Name())
 }
+
+func TestSelectStoreName(t *testing.T) {
+	stores := map[string]StoreOptions{
+		"primary":  {Type: "local/dir"},
+		"fallback": {Type: "local/dir"},
+	}
+	unavailable := map[string]EnvironmentChecker{"primary": &testChecker{available: false}}
+
+	t.Run("explicit override", func(t *testing.T) {
+		name, err := SelectStoreName(context.Background(), []string{"primary"}, stores, unavailable, "fallback")
+		require.NoError(t, err)
+		assert.Equal(t, "fallback", name)
+	})
+
+	t.Run("first available priority entry", func(t *testing.T) {
+		name, err := SelectStoreName(context.Background(), []string{"missing", "primary", "fallback"}, stores, unavailable, "")
+		require.NoError(t, err)
+		assert.Equal(t, "fallback", name)
+	})
+
+	t.Run("unknown override", func(t *testing.T) {
+		_, err := SelectStoreName(context.Background(), nil, stores, nil, "nonexistent")
+		assert.ErrorIs(t, err, errUtils.ErrArtifactStoreNotFound)
+	})
+
+	t.Run("exhausted priority", func(t *testing.T) {
+		_, err := SelectStoreName(context.Background(), []string{"primary"}, stores, unavailable, "")
+		assert.ErrorIs(t, err, errUtils.ErrArtifactStoreNotFound)
+	})
+}

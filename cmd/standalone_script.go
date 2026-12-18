@@ -176,7 +176,7 @@ func runStandaloneScript(cmd *cobra.Command, file *script.File) error {
 		Steps:        runnerstep.NewAutomationLibrary(vars, nil),
 		InstallTools: runnerstep.ScriptToolInstaller(&atmosConfig),
 		CI:           ci.NewReporter(&atmosConfig),
-		ParseCommand: standaloneCommandParser(file, streams.Data()),
+		ParseCommand: standaloneCommandParser(file, streams.Data(), withExperimentalMode(atmosConfig.Settings.Experimental)),
 		// SourcePath anchors imports and tracebacks for files; stdin has no source path.
 		Name: name, SourcePath: sourcePath, ProjectRoot: standaloneProjectRoot(),
 		Source: string(source), File: file,

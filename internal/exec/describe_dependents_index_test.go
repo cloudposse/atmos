@@ -9,6 +9,7 @@ import (
 
 	comp "github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -252,34 +253,6 @@ func TestBuildDependencyIndex_MultipleStacks(t *testing.T) {
 	assert.Contains(t, stackNames, "prod-use1")
 }
 
-func TestFindComponentSectionInCachedStacks(t *testing.T) {
-	t.Parallel()
-
-	stacks := map[string]any{
-		"dev-use1": map[string]any{
-			"components": map[string]any{
-				"terraform": map[string]any{
-					"vpc": map[string]any{
-						"vars": map[string]any{"cidr": "10.0.0.0/16"},
-					},
-				},
-			},
-		},
-	}
-
-	// Found.
-	section := findComponentSectionInCachedStacks(stacks, "dev-use1", "vpc")
-	require.NotNil(t, section)
-	vars := section["vars"].(map[string]any)
-	assert.Equal(t, "10.0.0.0/16", vars["cidr"])
-
-	// Not found — wrong stack.
-	assert.Nil(t, findComponentSectionInCachedStacks(stacks, "prod-use1", "vpc"))
-
-	// Not found — wrong component.
-	assert.Nil(t, findComponentSectionInCachedStacks(stacks, "dev-use1", "rds"))
-}
-
 func TestFindDependentsFromIndex_NoMatches(t *testing.T) {
 	t.Parallel()
 
@@ -289,65 +262,6 @@ func TestFindDependentsFromIndex_NoMatches(t *testing.T) {
 	result, err := findDependentsFromIndex(nil, args, providedVars, false)
 	require.NoError(t, err)
 	assert.Nil(t, result, "no index entries should return nil")
-}
-
-func TestFindComponentSectionInCachedStacks_Helmfile(t *testing.T) {
-	t.Parallel()
-
-	stacks := map[string]any{
-		"dev-use1": map[string]any{
-			"components": map[string]any{
-				"helmfile": map[string]any{
-					"nginx": map[string]any{
-						"vars": map[string]any{"chart": "nginx"},
-					},
-				},
-			},
-		},
-	}
-	// Found via helmfile path.
-	section := findComponentSectionInCachedStacks(stacks, "dev-use1", "nginx")
-	require.NotNil(t, section)
-	assert.Equal(t, "nginx", section["vars"].(map[string]any)["chart"])
-}
-
-func TestFindComponentSectionInCachedStacks_AllTypesWithPrecedence(t *testing.T) {
-	t.Parallel()
-
-	stacks := map[string]any{
-		"dev-use1": map[string]any{
-			"components": map[string]any{
-				"packer": map[string]any{
-					"image": map[string]any{"vars": map[string]any{"source": "packer"}},
-				},
-				"terraform": map[string]any{
-					"image": map[string]any{"vars": map[string]any{"source": "terraform"}},
-				},
-			},
-		},
-	}
-
-	section := findComponentSectionInCachedStacks(stacks, "dev-use1", "image")
-	require.NotNil(t, section)
-	assert.Equal(t, "terraform", section["vars"].(map[string]any)["source"])
-}
-
-func TestFindComponentSectionInCachedStacks_PackerOnly(t *testing.T) {
-	t.Parallel()
-
-	stacks := map[string]any{
-		"dev-use1": map[string]any{
-			"components": map[string]any{
-				"packer": map[string]any{
-					"image": map[string]any{"vars": map[string]any{"source": "packer"}},
-				},
-			},
-		},
-	}
-
-	section := findComponentSectionInCachedStacks(stacks, "dev-use1", "image")
-	require.NotNil(t, section)
-	assert.Equal(t, "packer", section["vars"].(map[string]any)["source"])
 }
 
 // TestFindComponentSectionInCachedStacks_RegisteredProviderTypes guards
@@ -373,7 +287,7 @@ func TestFindComponentSectionInCachedStacks_RegisteredProviderTypes(t *testing.T
 			},
 		}
 
-		section := findComponentSectionInCachedStacks(stacks, "dev-use1", "widget")
+		section, _ := lookupDependentComponent(stacks, "dev-use1", "widget", "")
 		require.NotNil(t, section, "component type %q should resolve", componentType)
 		assert.Equal(t, componentType, section["vars"].(map[string]any)["marker"])
 	}
@@ -391,18 +305,6 @@ func TestComponentSectionSearchOrder_IncludesLegacyAndRegisteredTypes(t *testing
 	for _, componentType := range comp.ListTypes() {
 		assert.Contains(t, order, componentType)
 	}
-}
-
-func TestFindComponentSectionInCachedStacks_InvalidStackSection(t *testing.T) {
-	t.Parallel()
-
-	// Stack section is not a map.
-	stacks := map[string]any{"bad": "not-a-map"}
-	assert.Nil(t, findComponentSectionInCachedStacks(stacks, "bad", "vpc"))
-
-	// Components section is not a map.
-	stacks2 := map[string]any{"dev": map[string]any{"components": "not-a-map"}}
-	assert.Nil(t, findComponentSectionInCachedStacks(stacks2, "dev", "vpc"))
 }
 
 func TestFindDependentsByScan_SkipsAbstractAndSelf(t *testing.T) {
@@ -704,4 +606,113 @@ func TestFindDependentsByScan_ReportsInvalidVarsContext(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorContains(t, err, `component "app"`)
 	require.ErrorContains(t, err, `stack "dev"`)
+}
+
+func TestDependencyIndexOutputBoundAttributes(t *testing.T) {
+	t.Parallel()
+	ref := yamlsource.Source{Tag: "!terraform.state", Argument: "vpc .attrs", ComponentOutput: true}.Encode()
+	vars := map[string]any{"attributes": ref, "stage": "dev"}
+	stacks := map[string]any{"dev": map[string]any{"components": map[string]any{"terraform": map[string]any{
+		"vpc": map[string]any{"vars": map[string]any{"attributes": ref}},
+		"app": map[string]any{
+			"vars":         vars,
+			"dependencies": map[string]any{"components": []any{map[string]any{"component": "vpc"}}},
+		},
+	}}}}
+	index, err := buildDependencyIndexWithError(stacks)
+	require.NoError(t, err)
+	require.Len(t, index["vpc"], 1)
+	entry := index["vpc"][0]
+	require.Equal(t, ref, entry.StackComponentVarsSection["attributes"])
+	require.Equal(t, schema.Context{Stage: "dev"}, entry.StackComponentVars)
+	for _, idx := range []dependencyIndex{index, nil} {
+		dependents, err := ExecuteDescribeDependents(&schema.AtmosConfiguration{}, &DescribeDependentsArgs{
+			Stack: "dev", Component: "vpc", Stacks: stacks, DepIndex: idx,
+		})
+		require.NoError(t, err)
+		require.Len(t, dependents, 1)
+		require.Equal(t, "app", dependents[0].Component)
+	}
+	vars["attributes"] = "invalid"
+	_, err = buildDependencyIndexWithError(stacks)
+	require.ErrorContains(t, err, "attributes")
+}
+
+func TestDependentNamesWithOutputBoundAttributes(t *testing.T) {
+	t.Parallel()
+	config := &schema.AtmosConfiguration{}
+	config.Stacks.NamePattern = "{stage}"
+	const withAttrs = "{component}-{attributes}"
+	const componentOnly = "{component}"
+	unresolved := yamlsource.Source{Tag: "!terraform.state", Argument: "vpc .attrs", ComponentOutput: true}.Encode()
+	for _, tc := range []struct {
+		attributes                        any
+		spaceliftPattern, atlantisPattern string
+		wantSpacelift, wantAtlantis       string
+	}{
+		{unresolved, withAttrs, withAttrs, "", ""},
+		{unresolved, componentOnly, componentOnly, "app", "app"},
+		{unresolved, withAttrs, componentOnly, "", "app"},
+		{unresolved, componentOnly, withAttrs, "app", ""},
+		{[]any{"blue", "green"}, withAttrs, withAttrs, "app-blue-green", "app-blue-green"},
+	} {
+		entry := dependencyIndexEntry{
+			StackName: "dev", StackComponentType: "terraform", StackComponentName: "app",
+			StackComponentVarsSection: map[string]any{"stage": "dev", "attributes": tc.attributes},
+			SettingsSection: map[string]any{
+				"spacelift": map[string]any{"workspace_enabled": true, "stack_name_pattern": tc.spaceliftPattern},
+				"atlantis":  map[string]any{"project_template": map[string]any{"name": tc.atlantisPattern}},
+			},
+		}
+		d := buildDependentEntry(config, &DescribeDependentsArgs{}, &entry)
+		require.Equal(t, tc.wantSpacelift, d.SpaceliftStack)
+		require.Equal(t, tc.wantAtlantis, d.AtlantisProject)
+	}
+}
+
+func TestDependentNamesWithOutputBoundContextTokens(t *testing.T) {
+	t.Parallel()
+	config := &schema.AtmosConfiguration{}
+	config.Stacks.NamePattern = "{tenant}"
+	ref := yamlsource.Source{Tag: "!terraform.state", Argument: "env .identity", ComponentOutput: true}.Encode()
+	for _, field := range []string{"namespace", "tenant", "environment", "stage", "region", "attributes"} {
+		vars := map[string]any{"tenant": "acme", field: ref}
+		for _, tc := range []struct{ pattern, want string }{
+			{"{component}-{" + field + "}", ""},
+			{"{component}", "app"},
+		} {
+			entry := dependencyIndexEntry{
+				StackName: "dev", StackComponentType: "terraform", StackComponentName: "app",
+				StackComponentVarsSection: vars,
+				SettingsSection: map[string]any{
+					"spacelift": map[string]any{"workspace_enabled": true, "stack_name_pattern": tc.pattern},
+					"atlantis":  map[string]any{"project_template": map[string]any{"name": tc.pattern}},
+				},
+			}
+			d := buildDependentEntry(config, &DescribeDependentsArgs{}, &entry)
+			require.Equal(t, tc.want, d.AtlantisProject, field)
+			require.Equal(t, tc.want, d.SpaceliftStack, field)
+		}
+	}
+}
+
+func TestSameNameCrossKindDependents(t *testing.T) {
+	t.Parallel()
+	component := func() map[string]any {
+		return map[string]any{"web": map[string]any{
+			"vars":         map[string]any{},
+			"dependencies": map[string]any{"components": []any{map[string]any{"name": "web", "kind": "terraform"}}},
+		}}
+	}
+	stacks := map[string]any{"prod": map[string]any{"components": map[string]any{"terraform": component(), "helmfile": component()}}}
+	args := &DescribeDependentsArgs{Stack: "prod", Component: "web", componentType: "terraform", DepIndex: buildDependencyIndex(stacks)}
+	scanned, err := findDependentsByScan(nil, args, stacks, &schema.Context{}, false)
+	require.NoError(t, err)
+	indexed, err := findDependentsFromIndexWithStacks(nil, args, &schema.Context{}, false, stacks)
+	require.NoError(t, err)
+	for _, deps := range [][]schema.Dependent{scanned, indexed} {
+		require.Len(t, deps, 1)
+		require.Equal(t, "helmfile", deps[0].ComponentType)
+		require.Equal(t, "web", deps[0].Component)
+	}
 }

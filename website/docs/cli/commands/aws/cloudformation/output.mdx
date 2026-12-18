@@ -58,10 +58,10 @@ atmos aws cloudformation output vpc -s plat-ue2-dev --format=env
 atmos aws cloudformation output vpc -s plat-ue2-dev --format=github
 ```
 
-Flatten nested Outputs into compound keys, or uppercase every key:
+Uppercase every key, for example to use Outputs as environment variable names:
 
 ```shell
-atmos aws cloudformation output vpc -s plat-ue2-dev --format=dotenv --flatten --uppercase
+atmos aws cloudformation output vpc -s plat-ue2-dev --format=dotenv --uppercase
 ```
 
 Show output for all or affected components:
@@ -113,10 +113,10 @@ The table format prints a heading naming the component and stack above each tabl
   <dd>Output format: `json`, `yaml`, `hcl`, `env`, `dotenv`, `bash`, `csv`, `tsv`, `table`, or `github`. An unsupported value is an error that names the value and lists the valid formats.</dd>
 
   <dt>`--flatten` <em>(optional)</em></dt>
-  <dd>Flatten nested Outputs into compound keys.</dd>
+  <dd>Flatten nested values into compound keys. CloudFormation Outputs are always flat string values, so this flag does not change the printed Outputs today; it is accepted for parity with the other output commands. With `--all`, `--affected`, `--tags`, or `--labels`, `json` and `yaml` apply it to each component's Outputs inside the stack and component keys of the combined document. If a compound key matches another Output key of the same stack, the command fails with an error that names both, instead of silently dropping one of the values. For a single component, and for a bulk run with `json` or `yaml` (which print one document after every component succeeds), nothing is printed. In a bulk run, the other formats print the components one at a time, so the outputs of components printed before the failing one are already on stdout.</dd>
 
   <dt>`--uppercase` <em>(optional)</em></dt>
-  <dd>Uppercase Output keys.</dd>
+  <dd>Uppercase Output keys. In a bulk `json` or `yaml` run, the Output keys of each component are uppercased; stack and component names are not. Output keys are case-sensitive, so if two keys of the same stack differ only in case (for example `VpcId` and `VPCId`), the command fails with an error that names both, instead of silently dropping one of the values. What is printed before the error follows the same rules as for `--flatten`.</dd>
 
 <SelectionFlags />
 

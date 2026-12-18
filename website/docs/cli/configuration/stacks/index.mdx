@@ -43,7 +43,6 @@ stacks:
     Path to the folder where all Atmos stack configuration files (stack manifests) are defined.
 
     **Environment variable:** `ATMOS_STACKS_BASE_PATH`
-    **Command-line flags:** `--config-dir`, `--stacks-dir`
 
     Supports both absolute and relative paths. If the global `base_path` is defined, `stacks.base_path` is relative to it.
   </dd>
@@ -191,10 +190,10 @@ Commands: `atmos terraform apply vpc -s <division-account-region>`
 <File title="atmos.yaml">
 ```yaml
 name_template: |-
-  {{- $ns := .vars.namespace -}}
-  {{- $tenant := .vars.tenant -}}
-  {{- $env := .vars.environment -}}
-  {{- $stage := .vars.stage -}}
+  {{- $ns := or (index .vars "namespace") "" -}}
+  {{- $tenant := or (index .vars "tenant") "" -}}
+  {{- $env := or (index .vars "environment") "" -}}
+  {{- $stage := or (index .vars "stage") "" -}}
   {{- $stack_name := "" -}}
 
   {{- if eq $ns "" -}}
@@ -230,6 +229,7 @@ name_template: |-
 </File>
 
 This template:
+- Reads each variable with `or (index .vars "<name>") ""`, so a variable that a stack does not set becomes an empty string. By default, a missing map key is a template error, so a plain `.vars.tenant` fails with `map has no entry for key "tenant"` when the variable is not set
 - Enforces hierarchical dependencies (`stage` requires `environment`, which requires `tenant`, which requires `namespace`)
 - Constructs the stack name progressively from available variables
 - For variables `namespace: acme`, `tenant: plat`, `environment: ue2`, `stage: prod`, outputs `plat-ue2-prod`

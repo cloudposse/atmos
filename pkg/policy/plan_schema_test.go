@@ -27,16 +27,13 @@ func TestPlanManifestSchema(t *testing.T) {
 	rule["match"] = map[string]any{"tag_mode": "invalid"}
 	require.Error(t, schema.Validate(document))
 	delete(rule, "match")
-	rule["on"] = "atmos.affected"
-	require.NoError(t, schema.Validate(document))
-	rule["match"] = map[string]any{}
-	require.Error(t, schema.Validate(document), "affected rules inspect before/after explicitly")
-	delete(rule, "match")
-	rule["on"] = "plugin"
-	require.NoError(t, schema.Validate(document))
-	rule["match"] = map[string]any{}
-	require.Error(t, schema.Validate(document), "plugin rules inspect plugin metadata without an instance selector")
-	delete(rule, "match")
+	for _, event := range []string{"atmos.affected", "plugin", "credentials"} {
+		rule["on"] = event
+		require.NoError(t, schema.Validate(document))
+		rule["match"] = map[string]any{}
+		require.Error(t, schema.Validate(document), "%s has no instance selector", event)
+		delete(rule, "match")
+	}
 	rule["on"] = "terraform.plan"
 	document["metadata"].(map[string]any)["description"] = "Protect resources from accidental deletion."
 	require.NoError(t, schema.Validate(document))
@@ -111,5 +108,39 @@ func TestValidationEngineManifestSchema(t *testing.T) {
 				require.Error(t, schema.Validate(document))
 			}
 		})
+	}
+}
+
+func TestSetOutputsManifest(t *testing.T) {
+	raw, err := os.ReadFile("../datafetcher/schema/policy/policy/1.0.json")
+	require.NoError(t, err)
+	compiler := jsonschema.NewCompiler()
+	require.NoError(t, compiler.AddResource("policy.json", strings.NewReader(string(raw))))
+	schema, err := compiler.Compile("policy.json")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		on, action, outputs string
+		valid               bool
+	}{
+		{"terraform.plan", "set_outputs", "{environment: prod-destroy}", true},
+		{"terraform.plan", "set_outputs", "{environment: prod-destroy, has_changes: route}", false},
+		{"terraform.plan", "set_outputs", "{summary: route}", false},
+		{"terraform.plan", "set_outputs", "{components_total: route}", false},
+		{"terraform.plan", "set_outputs", "{resources_to_replace: route}", false},
+		{"terraform.plan", "set_outputs", "{}", false},
+		{"terraform.plan", "set_outputs", "[prod-destroy]", false},
+		{"terraform.plan", "set_outputs", "{environment: true}", false},
+		{"terraform.plan", "set_outputs", "{'invalid=name': value}", false},
+		{"operation", "set_outputs", "{environment: prod-destroy}", false},
+		{"terraform.plan", "deny", "{environment: prod-destroy}", false},
+	} {
+		manifest := strings.NewReplacer("terraform.plan", tc.on, "action: deny", "action: "+tc.action+"\n      outputs: "+tc.outputs).Replace(testPlanManifest)
+		var doc map[string]any
+		require.NoError(t, yaml.Unmarshal([]byte(manifest), &doc))
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "policy.yaml"), []byte(manifest), 0o600))
+		_, err := LoadDirectory(dir)
+		require.Equal(t, tc.valid, err == nil, manifest)
+		require.Equal(t, tc.valid, schema.Validate(doc) == nil, manifest)
 	}
 }

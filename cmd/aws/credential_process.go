@@ -56,7 +56,7 @@ var credentialProcessCmd = &cobra.Command{
 		"The interactive identity selector is never shown, because the AWS CLI captures this command's output.",
 	Example: credentialProcessUsageMarkdown,
 
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 	// Suppress usage on errors since the AWS CLI and SDKs invoke this automatically.
 	SilenceUsage: true,

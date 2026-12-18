@@ -59,10 +59,10 @@ Each skill in the `skills` map supports the following settings:
   <dd>**Required.** System prompt that defines the AI's behavior, expertise, and response style for this skill. Use YAML multi-line (`|`) for longer prompts.</dd>
 
   <dt>`allowed_tools`</dt>
-  <dd>List of tools available when this skill is active (default: `[]`). An empty list means all tools are available. Use specific tool names to restrict access.</dd>
+  <dd>List of tools available when this skill is active in `atmos ai chat` (default: `[]`). An empty list means all tools are available. When the list is non-empty, only these tools are offered to the AI, and a call to any other tool is refused. This applies to tools that Atmos runs itself; see [Tool Safety Patterns](#tool-safety-patterns) for CLI providers. Entries match exactly, or by prefix when they end in `*` (for example `atmos_describe_*`).</dd>
 
   <dt>`restricted_tools`</dt>
-  <dd>List of tools that require user confirmation before execution, even if they are in `allowed_tools` (default: `[]`).</dd>
+  <dd>List of tools that require user confirmation before execution while this skill is active, even if they are in `allowed_tools` (default: `[]`). They are treated like entries in `ai.tools.restricted`, so a tool in `ai.tools.allowed` still skips the prompt and `mode: allow` never prompts.</dd>
 
   <dt>`category`</dt>
   <dd>Skill category for organization: `general`, `analysis`, `refactor`, `security`, `validation`, or `optimization`.</dd>
@@ -77,7 +77,7 @@ Each skill in the `skills` map supports the following settings:
 
 ## Installing Skills
 
-Atmos AI skills are distributed via the [Agent Skills marketplace](https://agentskills.io). The official Atmos skills package contains 25 specialized skills covering all aspects of infrastructure orchestration.
+Atmos AI skills are distributed via the [Agent Skills marketplace](https://agentskills.io). The official Atmos skills package contains specialized skills covering all aspects of infrastructure orchestration.
 
 <Terminal title="shell">
 ```bash
@@ -155,11 +155,11 @@ configuration, Atmos falls back to the default skill and logs a debug message.
 
 ## Skill Prompt System
 
-Atmos AI uses SKILL.md files that follow the [Agent Skills open standard](https://agentskills.io). Skills are installed from the marketplace and stored in `~/.atmos/skills/`.
+Atmos AI uses SKILL.md files that follow the [Agent Skills open standard](https://agentskills.io). Skills installed with `atmos ai skill install` are stored in `~/.atmos/skills/` and copied into the skill directories of detected AI clients. Skills managed through [declarative sources](#declarative-sources) keep their project copies under `.atmos/skills/` instead (see [Ownership and removal](#ownership-and-removal)).
 
 ### Architecture
 
-The system separates Go code (`pkg/ai/skills/`) for infrastructure and tool execution from SKILL.md files (`~/.atmos/skills/`) for skill metadata and instructions. This means you can update skills without recompiling Atmos by running `atmos ai skill install --force`, and the community can contribute improvements via pull requests.
+The system separates Go code (`pkg/ai/skills/`) for infrastructure and tool execution from SKILL.md files for skill metadata and instructions. This means you can update skills without recompiling Atmos by running `atmos ai skill install --force`, and the community can contribute improvements via pull requests.
 
 Skills are loaded when the TUI initializes, and each skill's instructions are only sent to the model when that skill is active (progressive disclosure for token efficiency).
 
@@ -170,18 +170,16 @@ Each skill follows this format with YAML frontmatter and Markdown body:
 ```markdown
 ---
 name: skill-name
-display_name: "Skill Display Name"
 description: Brief description of the skill
-version: 1.0.0
-category: general|analysis|refactor|security|validation|optimization
-icon: wrench
-
-tools:
-  allowed:
-    - tool_name1
-    - tool_name2
-  restricted:
-    - tool_name3
+metadata:
+  display_name: "Skill Display Name"
+  version: "1.0.0"
+  category: general
+allowed-tools:
+  - tool_name1
+  - tool_name2
+restricted-tools:
+  - tool_name3
 ---
 
 # Skill: [Name]
@@ -210,7 +208,20 @@ How the skill should format and present information
 
 See [Tools Configuration](/cli/configuration/ai/tools) for the full list of available tools.
 
-**Allowed Tools** control which tools a skill can access. An empty list means all tools are available:
+A skill's tool lists apply while the skill is active in `atmos ai chat`. They can only narrow access:
+`ai.tools.blocked` and the rest of the [permission flow](/cli/configuration/ai/tools#permission-flow) still
+apply. In a `SKILL.md` frontmatter the same lists are written as `allowed-tools` and `restricted-tools`; in an
+`atmos.yaml` custom skill they are `allowed_tools` and `restricted_tools`. The skills
+bundled with Atmos do not set either list, so they keep the full tool set.
+
+The lists apply to tool calls that Atmos runs itself, which is how chat uses tools with API providers. Each turn
+keeps the skill that was active when it started, so switching skills or sessions while the AI is working does not
+change which tools that turn may run. CLI providers such as Claude Code and Codex CLI run their own tool loop and
+call MCP tools through their own client. Those calls are checked by the provider's own approval policy and by the
+global `ai.tools` settings of the [Atmos MCP server](/ai/mcp-server), not by the active skill's lists.
+
+**Allowed Tools** control which tools a skill can access. The AI is offered only these tools, and a
+call to any other tool is refused. An empty list means all tools are available:
 
 ```yaml
 allowed_tools: []  # Skill can use any tool
@@ -300,7 +311,7 @@ For custom skills, keep them focused on a single domain. A skill that tries to h
 
 ## Marketplace Skills
 
-Atmos includes 25 marketplace skills covering all aspects of infrastructure orchestration:
+Atmos includes marketplace skills covering all aspects of infrastructure orchestration. Commonly used skills include the following; browse the [Agent Skills Directory](/ai/skills) for the full set:
 
 <dl>
   <dt>`atmos-terraform`</dt>
@@ -354,8 +365,8 @@ Atmos includes 25 marketplace skills covering all aspects of infrastructure orch
   <dt>`atmos-hooks`</dt>
   <dd>Lifecycle hooks for Terraform operations, store publishing, scanners, git, commands, and steps.</dd>
 
-  <dt>`atmos-gitops`</dt>
-  <dd>CI/CD: GitHub Actions, Spacelift, Atlantis, `atmos describe affected` for change detection.</dd>
+  <dt>`atmos-ci`</dt>
+  <dd>CI/CD: native CI with GitHub Actions, affected/all matrix workflows, OIDC profiles, Atlantis integration, and `atmos describe affected` for change detection.</dd>
 
   <dt>`atmos-helmfile`</dt>
   <dd>Helmfile sync/apply/destroy/diff, Kubernetes deployments, and EKS integration.</dd>

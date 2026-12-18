@@ -1,0 +1,71 @@
+---
+title: "fs.mkdir"
+sidebar_label: "fs.mkdir"
+sidebar_class_name: command
+description: Create a directory, optionally with its missing parents.
+---
+
+import Intro from '@site/src/components/Intro'
+
+<Intro>
+    The `fs.mkdir` function creates a directory. With `parents = True` it also creates missing parent
+    directories and succeeds when the directory already exists, the same as `mkdir -p`.
+</Intro>
+
+## Usage
+
+```python
+fs.mkdir(path, parents = False, mode = 0o700)
+```
+
+## Arguments
+
+<dl>
+    <dt>`path`</dt>
+    <dd>
+        Required. The directory to create. Path resolution matches
+        [`fs.read_file`](/functions/automation/fs.read_file): absolute paths are used as given, a leading `~`
+        expands to the home directory, and relative paths resolve against the script's current working directory.
+    </dd>
+    <dt>`parents`</dt>
+    <dd>
+        (Optional) Defaults to `False`: the parent directory must exist, and an existing directory is an error.
+        Pass `True` to create every missing parent and to succeed when the directory already exists.
+    </dd>
+    <dt>`mode`</dt>
+    <dd>
+        (Optional) Permissions for created directories, as an integer from `0o000` through `0o777`. Defaults to
+        `0o700` (owner only). The operating system's umask applies. The mode takes effect on Linux and macOS; on
+        Windows, access follows the ACL inherited from the parent directory.
+    </dd>
+</dl>
+
+## Returns
+
+The value `None` after the directory exists.
+
+## Examples
+
+### Create a state directory before writing into it
+
+```python
+fs.mkdir(path, parents = True)
+fs.write_file(path + "/state.env", "READY=true\n", overwrite = True)
+```
+
+### Share a directory with other users
+
+```python
+fs.mkdir("build/artifacts", parents = True, mode = 0o755)
+```
+
+## Errors
+
+Without `parents = True`, a missing parent or an existing path raises an error. A path that exists as a file,
+a permission failure, an empty path, or a mode outside `0o000` through `0o777` also raises an error.
+
+## Related
+
+- [`fs.mkdtemp`](/functions/automation/fs.mkdtemp) creates a uniquely named temporary directory.
+- [`fs.remove`](/functions/automation/fs.remove) deletes files and directories.
+- [`fs.write_file`](/functions/automation/fs.write_file) writes a file into an existing directory.

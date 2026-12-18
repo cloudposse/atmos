@@ -61,10 +61,32 @@ components:
             default: true
 ```
 
-A component-level default supersedes a stack-level (or component-type-level) default, so exactly one default
-survives. Two defaults at the same level conflict. In a terminal, Atmos asks which to use; without one it fails with
-the list of defaults and a hint to pass `--identity=<name>` or remove one, rather than silently falling back to the
-AWS SDK default credential chain. A bare `--identity` also needs a terminal; otherwise pass `--identity=<name>`.
+### Stack-Level and Component-Type-Level Configuration
+
+A stack manifest can also set `auth` at the top level or in a component-type section. Top-level `auth` is merged
+into every component of the built-in types `terraform`, `helmfile`, `packer`, `ansible`, `kubernetes`, `helm` and
+`aws/cloudformation`; a component-type section (for example `terraform:`) applies to every component of that type.
+`container` and `emulator` components do not receive stack-level `auth`; set `auth` on the component itself or on a
+base component it inherits from with `metadata.inherits`.
+This lets each stack name its own account identity, for example when one `atmos terraform deploy --all` run spans
+stacks in different AWS accounts:
+
+```yaml
+# stacks/orgs/acme/prod.yaml
+terraform:
+  auth:
+    identities:
+      prod-admin:
+        default: true
+```
+
+### Default Identity Precedence
+
+A component-level default supersedes a stack-level (or component-type-level) default, and a component-type-level
+default supersedes a stack-level default, so exactly one default survives. Two defaults at the same level conflict.
+In a terminal, Atmos asks which to use; without one it fails with the list of defaults and a hint to pass
+`--identity=<name>` or remove one, rather than silently falling back to the AWS SDK default credential chain. A bare
+`--identity` also needs a terminal; otherwise pass `--identity=<name>`.
 
 ## Auth Configuration Structure
 
@@ -440,9 +462,17 @@ When using this identity, the specified environment variables are automatically 
 
 ## Credential Realm Isolation
 
-By default, Atmos stores credentials in a shared location that all Atmos projects on the same machine can access.
-If you work with multiple repositories that define identities with the same name but for different AWS accounts,
-you can use **realms** to isolate credentials between projects.
+Atmos stores cached credentials under a **realm**, so repositories on the same machine that define identities
+with the same name (but for different AWS accounts) do not overwrite each other's credentials.
+
+When you do not configure a realm, Atmos derives one from the location of your `atmos.yaml`: a 16-character
+hexadecimal hash of the path of the directory that holds it (when you select configuration files explicitly with
+`--config`, the hash covers the whole joined list of paths, such as `/repo/a;/repo/b;`, so changing that list can change
+the realm even if no directory moves). Each repository (and each worktree) therefore normally gets its own realm
+automatically. Relative `--config` paths are not made absolute before hashing, so `--config atmos.yaml` hashes the same value (`.`) in every repository that runs it from its root, and identities with matching names then share a realm and its credentials. Use absolute paths such as `--config /path/to/repo/atmos.yaml`, or set `auth.realm` or `ATMOS_AUTH_REALM` explicitly for each repository. Paths are lower-cased before hashing, so directories that differ only by letter case on a
+case-sensitive filesystem (such as `/work/Customer` and `/work/customer`) share a derived realm; give those
+repositories distinct explicit realms. Because the derived realm depends on the path, moving or renaming the directory changes it. Set
+an explicit realm when you want a stable name that is the same on every machine and in every checkout.
 
 ### Configuration
 
@@ -467,21 +497,24 @@ Realm is resolved in this order (highest to lowest priority):
 
 1. `ATMOS_AUTH_REALM` environment variable
 2. `auth.realm` in `atmos.yaml` configuration
-3. Empty (no realm isolation)
+3. Derived from the `atmos.yaml` location: a 16-character hexadecimal hash of the path of the directory that holds
+   `atmos.yaml`, or of the full joined list of paths when `--config` selects several files (`default` when no configuration
+   path is available)
+
+Some names depend on whether the realm is explicit. Kubeconfig users and contexts written by the `aws/eks`,
+`azure/aks` and `gcp/gke` integrations include the realm only when it comes from `auth.realm` or `ATMOS_AUTH_REALM`.
+The derived realm is also not shown in the `auth` section of `atmos describe component`.
 
 ### Credential Storage Paths
 
-Without a realm, credentials are stored at:
-
-```
-~/.config/atmos/aws/{provider}/credentials
-```
-
-With a realm configured, credentials are stored at:
+Credentials are stored under the realm, whether it is configured or derived:
 
 ```
 ~/.config/atmos/{realm}/aws/{provider}/credentials
 ```
+
+For example, with `auth.realm: my-project` the path is `~/.config/atmos/my-project/aws/{provider}/credentials`, and
+without a configured realm it is `~/.config/atmos/{hash}/aws/{provider}/credentials`.
 
 ### Realm Naming Rules
 
@@ -494,8 +527,8 @@ Realm values must follow these rules:
 
 :::caution
 
-Changing the realm (adding, removing, or modifying `auth.realm` or `ATMOS_AUTH_REALM`) makes
-previously cached credentials inaccessible. You must run `atmos auth login` to re-authenticate
+Changing the realm (adding, removing, or modifying `auth.realm` or `ATMOS_AUTH_REALM`, or moving the directory
+that holds `atmos.yaml` when the realm is derived) makes previously cached credentials inaccessible. You must run `atmos auth login` to re-authenticate
 under the new realm. Atmos will warn you if it detects credentials stored under a different realm.
 
 :::

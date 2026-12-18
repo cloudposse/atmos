@@ -18,7 +18,7 @@ instructions to the AI assistant.
 
 ## What are Project Instructions?
 
-Project Instructions are stored in a markdown file (`ATMOS.md`) in your project root. You create and maintain this file yourself. When enabled, its contents are automatically included with every AI request, providing consistent context across all conversations.
+Project Instructions are stored in a markdown file (`ATMOS.md`) in your project root. You create and maintain this file yourself. When enabled, its contents are automatically included with every request from `atmos ai chat`, `atmos ai ask`, and `atmos ai exec`, providing consistent context across all conversations. Output analysis with the global [`--ai` flag](/cli/global-flags) does not use `ATMOS.md`.
 
 Common things to include:
 - **Project Context**: Organization name, Atmos version, regions, environments
@@ -43,7 +43,7 @@ ai:
 
 <dl>
   <dt>`instructions.enabled`</dt>
-  <dd>Enable project instructions (default: `false`). When enabled, the contents of the instructions file are automatically included with every AI request.</dd>
+  <dd>Enable project instructions (default: `false`). When enabled, the contents of the instructions file are automatically included with every `atmos ai chat`, `ask`, and `exec` request. The global `--ai` output analysis does not include it.</dd>
 
   <dt>`instructions.file`</dt>
   <dd>Path to the instructions file, relative to project root or absolute (default: `ATMOS.md`). The file uses Markdown format. If the file does not exist, instructions are silently skipped.</dd>
@@ -155,8 +155,8 @@ Project instructions add tokens to every AI request:
 
 ## Privacy
 
-The contents of your `ATMOS.md` file are sent to your AI provider with every request when instructions
-are enabled. Only include information you are comfortable sharing with your configured AI provider.
+The contents of your `ATMOS.md` file are sent to your AI provider with every `atmos ai chat`, `ask`, and
+`exec` request when instructions are enabled. Only include information you are comfortable sharing with your configured AI provider.
 
 ## Troubleshooting
 

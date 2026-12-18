@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"github.com/cloudposse/atmos/pkg/ai/tools/permission"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -59,27 +60,34 @@ func FromConfig(name string, config *schema.AISkillConfig) *Skill {
 	}
 }
 
-// IsToolAllowed checks if a tool is allowed for this skill.
+// IsToolAllowed checks if a tool is allowed for this skill. An empty AllowedTools list
+// (or a nil skill) allows every tool. Entries match exactly or, when they end in "*",
+// by prefix (for example "atmos_describe_*"), like the ai.tools lists. While the skill
+// is active in chat, tools it does not allow are neither offered to the model nor run.
 func (s *Skill) IsToolAllowed(toolName string) bool {
 	// If AllowedTools is empty, all tools are allowed.
-	if len(s.AllowedTools) == 0 {
+	if s == nil || len(s.AllowedTools) == 0 {
 		return true
 	}
 
 	// Check if tool is in allowed list.
-	for _, allowed := range s.AllowedTools {
-		if allowed == toolName {
-			return true
-		}
-	}
-
-	return false
+	return matchesAny(toolName, s.AllowedTools)
 }
 
-// IsToolRestricted checks if a tool requires extra confirmation.
+// IsToolRestricted checks if a tool requires extra confirmation. While the skill is
+// active in chat, a restricted tool prompts before it runs, like an entry in
+// ai.tools.restricted. A nil skill restricts nothing.
 func (s *Skill) IsToolRestricted(toolName string) bool {
-	for _, restricted := range s.RestrictedTools {
-		if restricted == toolName {
+	if s == nil {
+		return false
+	}
+	return matchesAny(toolName, s.RestrictedTools)
+}
+
+// matchesAny reports whether the tool name matches one of the patterns.
+func matchesAny(toolName string, patterns []string) bool {
+	for _, pattern := range patterns {
+		if permission.MatchesPattern(toolName, pattern) {
 			return true
 		}
 	}

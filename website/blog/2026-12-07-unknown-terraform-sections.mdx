@@ -1,0 +1,54 @@
+---
+slug: unknown-terraform-sections
+title: "Unknown Sections Under components.terraform Are Now Errors"
+authors: [aknysh]
+tags: [enhancement, dx]
+---
+
+We started ignoring [unknown keys under `components.terraform`](/cli/configuration/components/terraform#unknown-sections) to keep unrelated settings from breaking stack commands. That compatibility fix also hid misspellings and sections for [disabled plugins](/cli/configuration/plugins#usage). Atmos now names those keys so you can correct them. Unpinned projects and those [pinned to an edition](/cli/configuration/edition) on or after `2026-12-07` get an error. Earlier editions warn and keep running. If Atmos can’t tell which providers an enabled plugin exports, it skips this check in every edition.
+
+<!--truncate-->
+
+## Which keys Atmos recognizes
+
+Each key under `components.terraform` must now be one of these:
+
+- a [built-in Terraform setting](/cli/configuration/components/terraform#configuration-reference),
+- a section for a built-in configuration provider, such as [`terragrunt`](/components/terraform/terragrunt#enable-terragrunt-support), or
+- a section for a provider that an enabled plugin package exports.
+
+Atmos reads the project’s plugin lock file before checking any local build manifests. If it can’t
+determine which providers an enabled package exports, it skips the unknown-section check in every
+edition. For example, an invalid or unreadable lock file prevents this check even when a local
+manifest exists. Atmos issues no warning or error about unknown sections in that case.
+
+Otherwise, Atmos names every unknown key in one error or logs one warning per key, depending on the
+edition. Correct the spelling, enable the plugin package that provides the section, or remove the key.
+
+## How to Use It
+
+Projects without an [edition pin](/cli/configuration/edition), and projects pinned to `2026-12-07` or later,
+get the new error:
+
+```yaml
+components:
+  terraform:
+    base_path: components/terraform
+    base_pth: components/terraform   # misspelled: Atmos now reports this key
+```
+
+To keep the old behavior while you clean up, pin an earlier edition. Atmos then keeps ignoring unknown
+sections and logs a warning for each one:
+
+```yaml
+edition: "2026-12-06"
+```
+
+Fix the keys the warnings name, then move the pin forward or remove it. Run
+[`atmos describe edition`](/cli/commands/describe/edition) to see what moving a pin forward changes.
+
+## Get Involved
+
+If a section you rely on is now reported as unknown, or you have ideas for other configuration mistakes
+Atmos should catch, open an issue or join the conversation on
+[GitHub](https://github.com/cloudposse/atmos/issues/3750).

@@ -14,6 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
 	"github.com/cloudposse/atmos/pkg/toolchain"
+	"github.com/cloudposse/atmos/pkg/toolchain/registry"
 	"github.com/cloudposse/atmos/pkg/xdg"
 )
 
@@ -38,6 +39,7 @@ prompt, or --dry-run to preview what would be deleted without removing anything)
 
 		// Use XDG-compliant cache directory.
 		// Note: GetXDGCacheDir already prepends "atmos/" to the subpath.
+		miseCacheDir := xdg.LookupXDGCacheDir(registry.MiseCacheSubdir)
 		cacheDir, err := xdg.GetXDGCacheDir("toolchain", 0o755)
 		if err != nil {
 			// Fallback to legacy path if XDG fails.
@@ -46,14 +48,20 @@ prompt, or --dry-run to preview what would be deleted without removing anything)
 				return fmt.Errorf("could not determine home directory: %w", homeErr)
 			}
 			cacheDir = filepath.Join(homeDir, ".cache", "tools-cache")
+			// The XDG base itself may be unusable. A missing or unreachable
+			// catalog there must not prevent cleanup of the legacy caches.
+			if _, statErr := os.Lstat(miseCacheDir); statErr != nil {
+				miseCacheDir = ""
+			}
 		}
 
 		tempCacheDir := filepath.Join(os.TempDir(), "atmos-toolchain-cache")
 
 		opts := toolchain.CleanOptions{
-			DryRun:    v.GetBool("dry-run"),
-			CacheOnly: v.GetBool("cache-only"),
-			Force:     v.GetBool("force"),
+			MiseCacheDir: miseCacheDir,
+			DryRun:       v.GetBool("dry-run"),
+			CacheOnly:    v.GetBool("cache-only"),
+			Force:        v.GetBool("force"),
 		}
 
 		return toolchain.RunClean(toolsDir, cacheDir, tempCacheDir, opts)
@@ -64,7 +72,7 @@ func init() {
 	// Create parser with clean-specific flags.
 	cleanParser = flags.NewStandardParser(
 		flags.WithBoolFlag("dry-run", "", false, "Show what would be cleaned without actually removing anything"),
-		flags.WithBoolFlag("cache-only", "", false, "Only clean the download cache, not installed tools"),
+		flags.WithBoolFlag("cache-only", "", false, "Only clean the download cache and registry caches, preserving installed tools"),
 		flags.WithBoolFlag("force", "", false, "Skip the confirmation prompt and immediately clean"),
 		flags.WithEnvVars("dry-run", "ATMOS_TOOLCHAIN_DRY_RUN"),
 		flags.WithEnvVars("cache-only", "ATMOS_TOOLCHAIN_CACHE_ONLY"),

@@ -28,7 +28,8 @@ const (
 	DefaultRight = "}}"
 	// StepBehaviorKey is the edition journal transition key that lets step templates
 	// honor templates.settings.delimiters.
-	StepBehaviorKey = "templates.step_delimiters"
+	StepBehaviorKey      = "templates.step_delimiters"
+	stackNameBehaviorKey = "stacks.name_template_delimiters"
 )
 
 // Delimiters is a left and right Go template delimiter pair. The zero value is
@@ -72,11 +73,22 @@ func Parse(configured []string) (Delimiters, error) {
 func ForSteps(atmosConfig *schema.AtmosConfiguration) (Delimiters, error) {
 	defer perf.Track(atmosConfig, "delimiters.ForSteps")()
 
+	return forEdition(atmosConfig, StepBehaviorKey)
+}
+
+// ForStackName returns the pair for stacks.name_template under the project's edition.
+func ForStackName(atmosConfig *schema.AtmosConfiguration) (Delimiters, error) {
+	defer perf.Track(atmosConfig, "delimiters.ForStackName")()
+
+	return forEdition(atmosConfig, stackNameBehaviorKey)
+}
+
+func forEdition(atmosConfig *schema.AtmosConfiguration, behavior string) (Delimiters, error) {
 	pin := ""
 	if atmosConfig != nil {
 		pin = atmosConfig.Edition
 	}
-	honorConfigured, err := edition.BehaviorChanged(pin, StepBehaviorKey)
+	honorConfigured, err := edition.BehaviorChanged(pin, behavior)
 	if err != nil {
 		return Default(), err
 	}

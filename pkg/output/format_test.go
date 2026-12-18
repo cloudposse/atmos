@@ -1225,7 +1225,7 @@ func TestSortSliceRecursive(t *testing.T) {
 	assert.Equal(t, []any{"nested", "slice"}, thirdElem)
 }
 
-// TestTransformKeys tests the transformKeys function.
+// TestTransformKeys tests the uppercase transformation of TransformOutputKeys.
 func TestTransformKeys(t *testing.T) {
 	outputs := map[string]any{
 		"vpc_id":    "vpc-123",
@@ -1233,11 +1233,13 @@ func TestTransformKeys(t *testing.T) {
 	}
 
 	// Without uppercase option.
-	result := transformKeys(outputs, FormatOptions{})
+	result, err := TransformOutputKeys(outputs, FormatOptions{})
+	require.NoError(t, err)
 	assert.Equal(t, outputs, result)
 
 	// With uppercase option.
-	result = transformKeys(outputs, FormatOptions{Uppercase: true})
+	result, err = TransformOutputKeys(outputs, FormatOptions{Uppercase: true})
+	require.NoError(t, err)
 	assert.Equal(t, "vpc-123", result["VPC_ID"])
 	assert.Equal(t, "subnet-456", result["SUBNET_ID"])
 }
@@ -1285,34 +1287,29 @@ func TestFlattenMap_WithCustomSeparator(t *testing.T) {
 	assert.Equal(t, "value", result["outer.inner"])
 }
 
-// TestFlattenSlice tests the flattenSlice function.
+// TestFlattenSlice tests that FlattenMap flattens arrays with numeric indices.
 func TestFlattenSlice(t *testing.T) {
-	result := make(map[string]any)
 	s := []any{"a", "b", "c"}
 
-	flattenSlice("items", s, "_", result)
+	result := FlattenMap(map[string]any{"items": s}, "", "_")
 
 	assert.Equal(t, "a", result["items_0"])
 	assert.Equal(t, "b", result["items_1"])
 	assert.Equal(t, "c", result["items_2"])
 }
 
-// TestFlattenValue tests the flattenValue function.
+// TestFlattenValue tests that FlattenMap handles scalar, map and slice values.
 func TestFlattenValue(t *testing.T) {
-	result := make(map[string]any)
-
 	// Test scalar value.
-	flattenValue("key", "value", "_", result)
+	result := FlattenMap(map[string]any{"key": "value"}, "", "_")
 	assert.Equal(t, "value", result["key"])
 
 	// Test map value.
-	result = make(map[string]any)
-	flattenValue("config", map[string]any{"port": float64(8080)}, "_", result)
+	result = FlattenMap(map[string]any{"config": map[string]any{"port": float64(8080)}}, "", "_")
 	assert.Equal(t, float64(8080), result["config_port"])
 
 	// Test slice value.
-	result = make(map[string]any)
-	flattenValue("items", []any{"x", "y"}, "_", result)
+	result = FlattenMap(map[string]any{"items": []any{"x", "y"}}, "", "_")
 	assert.Equal(t, "x", result["items_0"])
 	assert.Equal(t, "y", result["items_1"])
 }

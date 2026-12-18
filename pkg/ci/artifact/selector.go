@@ -29,14 +29,35 @@ func SelectStore(
 ) (Store, error) {
 	defer perf.Track(atmosConfig, "artifact.SelectStore")()
 
+	name, err := SelectStoreName(ctx, priority, stores, checkers, storeName)
+	if err != nil {
+		return nil, err
+	}
+
+	opts := stores[name]
+	opts.AtmosConfig = atmosConfig
+	return NewStore(opts)
+}
+
+// SelectStoreName returns the name of the store SelectStore would construct: the
+// explicit storeName override if provided, otherwise the first priority entry that
+// is configured and whose environment checker (if any) reports it available.
+// Callers that need the selected store's options (not only the Store) use this.
+func SelectStoreName(
+	ctx context.Context,
+	priority []string,
+	stores map[string]StoreOptions,
+	checkers map[string]EnvironmentChecker,
+	storeName string,
+) (string, error) {
+	defer perf.Track(nil, "artifact.SelectStoreName")()
+
 	// Explicit override: use the named store directly.
 	if storeName != "" {
-		opts, ok := stores[storeName]
-		if !ok {
-			return nil, fmt.Errorf("%w: store %q not configured", errUtils.ErrArtifactStoreNotFound, storeName)
+		if _, ok := stores[storeName]; !ok {
+			return "", fmt.Errorf("%w: store %q not configured", errUtils.ErrArtifactStoreNotFound, storeName)
 		}
-		opts.AtmosConfig = atmosConfig
-		return NewStore(opts)
+		return storeName, nil
 	}
 
 	// Priority-based selection: try each backend in order.
@@ -48,13 +69,11 @@ func SelectStore(
 			}
 		}
 
-		opts, ok := stores[name]
-		if !ok {
+		if _, ok := stores[name]; !ok {
 			continue
 		}
-		opts.AtmosConfig = atmosConfig
-		return NewStore(opts)
+		return name, nil
 	}
 
-	return nil, fmt.Errorf("%w: no available artifact store found in priority list %v", errUtils.ErrArtifactStoreNotFound, priority)
+	return "", fmt.Errorf("%w: no available artifact store found in priority list %v", errUtils.ErrArtifactStoreNotFound, priority)
 }

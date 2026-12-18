@@ -13,6 +13,8 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
+	"github.com/cloudposse/atmos/pkg/auth"
+	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/ci"
 	_ "github.com/cloudposse/atmos/pkg/ci/plugins/cloudformation" // Register cloudformation CI plugin.
 	_ "github.com/cloudposse/atmos/pkg/ci/plugins/helm"           // Register helm CI plugin.
@@ -281,6 +283,13 @@ func (h *Hooks) runHookIfMatch(name string, hook *Hook, ctx *hookRunContext) err
 		return unknownHookKindError(name, hook.Kind)
 	}
 
+	// A dry run executes nothing with side effects. Step kinds run each step in its own dry-run
+	// mode (see runHookStep); any other kind is only reported.
+	if ctx.info != nil && ctx.info.DryRun && !isStepEngine(kind) {
+		previewHook(name, hook.Kind, ctx.event)
+		return nil
+	}
+
 	executionHook, err := h.resolveHookForExecution(name, hook, ctx.atmosConfig, ctx.info, ctx.outcome)
 	if err != nil {
 		return err
@@ -294,8 +303,16 @@ func (h *Hooks) runResolvedHook(name string, kind *Kind, executionHook *Hook, ct
 	if err != nil {
 		return err
 	}
-	resolved := kind.ResolveDefaults(executionHook)
+	pin := editionPin(ctx.atmosConfig)
+	if ctx.atmosConfig == nil {
+		pin = editionPin(h.config)
+	}
+	resolved, err := kind.ResolveDefaultsFor(executionHook, ctx.event, pin)
+	if err != nil {
+		return err
+	}
 	execCtx := &ExecContext{
+		DryRun:        ctx.info != nil && ctx.info.DryRun,
 		HookDepth:     depth,
 		Hook:          resolved,
 		Kind:          kind,
@@ -1083,7 +1100,16 @@ func RunCIHooks(opts *RunCIHooksOptions) error {
 		CommandError: opts.CommandError,
 		ExitCode:     opts.ExitCode,
 		Aggregate:    opts.Aggregate,
+		// Lets a planfile store's own identity authenticate when the component
+		// run has no auth manager.
+		PlanfileAuthManagerFactory: newPlanfileAuthManager,
 	})
+}
+
+// newPlanfileAuthManager builds the auth manager for planfile store identities.
+// It does not log in: an identity is authenticated when the store first uses it.
+func newPlanfileAuthManager(atmosConfig *schema.AtmosConfiguration) (authtypes.AuthManager, error) {
+	return auth.NewDefaultManager(&atmosConfig.Auth, atmosConfig.CliConfigPath)
 }
 
 // RunPerComponentHooksOptions configures a RunPerComponentHooks invocation for

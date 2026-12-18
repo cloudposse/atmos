@@ -658,15 +658,15 @@ func TestProcessTargets_BackwardCompatible(t *testing.T) {
 	tmplData := struct{ Component, Version string }{"vpc", "1.398.0"}
 
 	pkgs, err := processTargets(&processTargetsParams{
-		AtmosConfig:          atmosConfig,
-		IndexSource:          0,
-		Source:               &source,
-		TemplateData:         tmplData,
-		VendorConfigFilePath: "",
-		URI:                  "github.com/cloudposse/terraform-aws-components.git//modules/vpc?ref=1.398.0",
-		SourceTemplate:       source.Source,
-		PkgType:              install.PkgTypeRemote,
-		SourceIsLocalFile:    false,
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    "",
+		URI:               "github.com/cloudposse/terraform-aws-components.git//modules/vpc?ref=1.398.0",
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeRemote,
+		SourceIsLocalFile: false,
 	})
 
 	require.NoError(t, err)
@@ -700,15 +700,15 @@ func TestProcessTargets_PerTargetVersionOverride(t *testing.T) {
 	tmplData := struct{ Component, Version string }{"vpc", "1.398.0"}
 
 	pkgs, err := processTargets(&processTargetsParams{
-		AtmosConfig:          atmosConfig,
-		IndexSource:          0,
-		Source:               &source,
-		TemplateData:         tmplData,
-		VendorConfigFilePath: "",
-		URI:                  "github.com/cloudposse/terraform-aws-components.git//modules/vpc?ref=1.398.0",
-		SourceTemplate:       source.Source,
-		PkgType:              install.PkgTypeRemote,
-		SourceIsLocalFile:    false,
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    "",
+		URI:               "github.com/cloudposse/terraform-aws-components.git//modules/vpc?ref=1.398.0",
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeRemote,
+		SourceIsLocalFile: false,
 	})
 
 	require.NoError(t, err)
@@ -745,15 +745,15 @@ func TestProcessTargets_MixedTargets(t *testing.T) {
 	resolvedURI := "github.com/cloudposse/terraform-aws-vpc.git//.?ref=2.1.0"
 
 	pkgs, err := processTargets(&processTargetsParams{
-		AtmosConfig:          atmosConfig,
-		IndexSource:          0,
-		Source:               &source,
-		TemplateData:         tmplData,
-		VendorConfigFilePath: "",
-		URI:                  resolvedURI,
-		SourceTemplate:       source.Source,
-		PkgType:              install.PkgTypeRemote,
-		SourceIsLocalFile:    false,
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    "",
+		URI:               resolvedURI,
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeRemote,
+		SourceIsLocalFile: false,
 	})
 
 	require.NoError(t, err)
@@ -790,15 +790,15 @@ func TestProcessTargets_TargetPathTemplating(t *testing.T) {
 	tmplData := struct{ Component, Version string }{"vpc", "1.0.0"}
 
 	pkgs, err := processTargets(&processTargetsParams{
-		AtmosConfig:          atmosConfig,
-		IndexSource:          0,
-		Source:               &source,
-		TemplateData:         tmplData,
-		VendorConfigFilePath: "",
-		URI:                  "github.com/org/repo.git//modules/vpc?ref=1.0.0",
-		SourceTemplate:       source.Source,
-		PkgType:              install.PkgTypeRemote,
-		SourceIsLocalFile:    false,
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    "",
+		URI:               "github.com/org/repo.git//modules/vpc?ref=1.0.0",
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeRemote,
+		SourceIsLocalFile: false,
 	})
 
 	require.NoError(t, err)
@@ -822,15 +822,15 @@ func TestProcessTargets_EmptyComponentFallsBackToURI(t *testing.T) {
 	uri := "github.com/org/repo.git//modules/vpc?ref=v1.0.0"
 
 	pkgs, err := processTargets(&processTargetsParams{
-		AtmosConfig:          atmosConfig,
-		IndexSource:          0,
-		Source:               &source,
-		TemplateData:         tmplData,
-		VendorConfigFilePath: "",
-		URI:                  uri,
-		SourceTemplate:       source.Source,
-		PkgType:              install.PkgTypeRemote,
-		SourceIsLocalFile:    false,
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    "",
+		URI:               uri,
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeRemote,
+		SourceIsLocalFile: false,
 	})
 
 	require.NoError(t, err)
@@ -862,15 +862,15 @@ func TestProcessTargets_LocalFileTarget(t *testing.T) {
 	tmplData := struct{ Component, Version string }{"local-mod", "1.0.0"}
 
 	pkgs, err := processTargets(&processTargetsParams{
-		AtmosConfig:          atmosConfig,
-		IndexSource:          0,
-		Source:               &source,
-		TemplateData:         tmplData,
-		VendorConfigFilePath: "",
-		URI:                  localFile,
-		SourceTemplate:       source.Source,
-		PkgType:              install.PkgTypeLocal,
-		SourceIsLocalFile:    true,
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    "",
+		URI:               localFile,
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeLocal,
+		SourceIsLocalFile: true,
 	})
 
 	require.NoError(t, err)
@@ -900,15 +900,15 @@ func TestProcessTargets_PerTargetVersionRecomputesClassification(t *testing.T) {
 	tmplData := struct{ Component, Version string }{"vpc", "1.0.0"}
 
 	pkgs, err := processTargets(&processTargetsParams{
-		AtmosConfig:          atmosConfig,
-		IndexSource:          0,
-		Source:               &source,
-		TemplateData:         tmplData,
-		VendorConfigFilePath: "",
-		URI:                  "github.com/org/terraform-aws-vpc.git//modules/vpc?ref=1.0.0",
-		SourceTemplate:       source.Source,
-		PkgType:              install.PkgTypeRemote,
-		SourceIsLocalFile:    false,
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    "",
+		URI:               "github.com/org/terraform-aws-vpc.git//modules/vpc?ref=1.0.0",
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeRemote,
+		SourceIsLocalFile: false,
 	})
 
 	require.NoError(t, err)
@@ -1006,16 +1006,16 @@ func TestProcessTargets_PerTargetSemverRangeResolvesAndTemplatesConcreteVersion(
 	tmplData := struct{ Component, Version string }{"vpc", "v1.0.0"}
 
 	pkgs, err := processTargets(&processTargetsParams{
-		AtmosConfig:          atmosConfig,
-		IndexSource:          0,
-		Source:               &source,
-		TemplateData:         tmplData,
-		VendorConfigFilePath: "",
-		URI:                  "github.com/cloudposse/terraform-aws-vpc.git//modules/vpc?ref=v1.0.0",
-		SourceTemplate:       source.Source,
-		PkgType:              install.PkgTypeRemote,
-		SourceIsLocalFile:    false,
-		Lister:               lister,
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    "",
+		URI:               "github.com/cloudposse/terraform-aws-vpc.git//modules/vpc?ref=v1.0.0",
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeRemote,
+		SourceIsLocalFile: false,
+		Lister:            lister,
 	})
 
 	require.NoError(t, err)
@@ -1052,15 +1052,15 @@ func TestProcessTargets_PerTargetSemverRangeOnNonGitSourceReturnsClearError(t *t
 	tmplData := struct{ Component, Version string }{"local-mod", "1.0.0"}
 
 	_, err := processTargets(&processTargetsParams{
-		AtmosConfig:          atmosConfig,
-		IndexSource:          0,
-		Source:               &source,
-		TemplateData:         tmplData,
-		VendorConfigFilePath: "",
-		URI:                  localFile,
-		SourceTemplate:       source.Source,
-		PkgType:              install.PkgTypeLocal,
-		SourceIsLocalFile:    true,
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    "",
+		URI:               localFile,
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeLocal,
+		SourceIsLocalFile: true,
 	})
 
 	require.Error(t, err)
@@ -1131,6 +1131,159 @@ func TestValidateSourceFields_SemverRangeWithExcludedVersionsAndNoPrereleasesIsA
 	}
 
 	require.NoError(t, validateSourceFields(s, "vendor.yaml"))
+}
+
+// TestVendorDeclaringFileAnchors covers the edition gate for the vendor path anchors: unpinned
+// projects and pins on or after the journal date get the current anchors, earlier pins keep the old
+// ones, and a malformed pin is an error rather than a silent choice.
+func TestVendorDeclaringFileAnchors(t *testing.T) {
+	tests := []struct {
+		name     string
+		config   *schema.AtmosConfiguration
+		expected bool
+		wantErr  bool
+	}{
+		{name: "nil config uses the current edition", config: nil, expected: true},
+		{name: "unpinned project uses the current anchors", config: &schema.AtmosConfiguration{}, expected: true},
+		{name: "pin on the change date uses the current anchors", config: &schema.AtmosConfiguration{Edition: "2026-12-04"}, expected: true},
+		{name: "pin the day before keeps the root-manifest anchors", config: &schema.AtmosConfiguration{Edition: "2026-12-03"}, expected: false},
+		{name: "year pin before the change keeps the root-manifest anchors", config: &schema.AtmosConfiguration{Edition: "2025"}, expected: false},
+		{name: "malformed pin is an error", config: &schema.AtmosConfiguration{Edition: "not-a-date"}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := vendorDeclaringFileAnchors(tt.config)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+// TestMergeVendorConfigFiles_RecordsDeclaringManifest verifies that each merged source remembers the
+// manifest file it came from, which is what lets an imported source anchor to its own directory.
+func TestMergeVendorConfigFiles_RecordsDeclaringManifest(t *testing.T) {
+	tempDir := t.TempDir()
+	manifestDir := filepath.Join(tempDir, "vendor")
+	require.NoError(t, os.MkdirAll(manifestDir, 0o755))
+
+	manifest := filepath.Join(manifestDir, "imported.yaml")
+	require.NoError(t, os.WriteFile(manifest, []byte(`apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: imported
+spec:
+  sources:
+    - component: "vpc"
+      source: "./local-src"
+      targets:
+        - "components/terraform/vpc"
+    - component: "eks"
+      source: "./local-src"
+      file: "explicitly-declared.yaml"
+      targets:
+        - "components/terraform/eks"
+`), 0o644))
+
+	vendorConfig, err := mergeVendorConfigFiles([]string{manifest})
+	require.NoError(t, err)
+	require.Len(t, vendorConfig.Spec.Sources, 2)
+
+	assert.Equal(t, manifestDir, vendorConfig.Spec.Sources[0].BasePath)
+	assert.Equal(t, manifest, vendorConfig.Spec.Sources[0].File)
+
+	// A `file` set in the manifest is informational and must not be clobbered, but provenance is
+	// still recorded from the file actually read.
+	assert.Equal(t, manifestDir, vendorConfig.Spec.Sources[1].BasePath)
+	assert.Equal(t, "explicitly-declared.yaml", vendorConfig.Spec.Sources[1].File)
+}
+
+// TestProcessTargets_TargetBasePathOverridesVendorConfigDir verifies that relative targets resolve
+// against TargetBasePath (the Atmos `base_path`), while the vendor config directory keeps serving as
+// the anchor for resolving local sources.
+func TestProcessTargets_TargetBasePathOverridesVendorConfigDir(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	source := schema.AtmosVendorSource{
+		Component: "vpc",
+		Source:    "github.com/org/repo.git//modules/vpc?ref={{.Version}}",
+		Version:   "1.0.0",
+		Targets: schema.AtmosVendorTargets{
+			{Path: "components/terraform/{{.Component}}"},
+			{Path: "components/terraform/{{.Component}}/{{.Version}}", Version: "2.0.0"},
+		},
+	}
+	tmplData := struct{ Component, Version string }{"vpc", "1.0.0"}
+
+	pkgs, err := processTargets(&processTargetsParams{
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    filepath.Join("repo", "root", "config"),
+		TargetBasePath:    filepath.Join("repo", "root"),
+		URI:               "github.com/org/repo.git//modules/vpc?ref=1.0.0",
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeRemote,
+		SourceIsLocalFile: false,
+	})
+
+	require.NoError(t, err)
+	require.Len(t, pkgs, 2)
+
+	// Target paths are resolved against TargetBasePath and made absolute (processTargets calls
+	// filepath.Abs so the vendor lock's containment check compares absolute paths).
+	wantVPC, err := filepath.Abs(filepath.Join("repo", "root", "components", "terraform", "vpc"))
+	require.NoError(t, err)
+	wantVPCVersioned, err := filepath.Abs(filepath.Join("repo", "root", "components", "terraform", "vpc", "2.0.0"))
+	require.NoError(t, err)
+	assert.Equal(t, wantVPC, pkgs[0].Target())
+	assert.Equal(t, wantVPCVersioned, pkgs[1].Target())
+
+	// The vendor config directory must not leak into the target paths.
+	for _, p := range pkgs {
+		assert.NotContains(t, filepath.ToSlash(p.Target()), "config/components")
+	}
+}
+
+// TestProcessTargets_AbsoluteTargetPath verifies that absolute targets, which are documented as
+// supported, are not nested under the target base path.
+func TestProcessTargets_AbsoluteTargetPath(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	// t.TempDir() gives a platform-absolute path; a separator-rooted path like `\opt\vendored\vpc`
+	// fails filepath.IsAbs on Windows, so this test would assert nothing there.
+	absTarget := filepath.Join(t.TempDir(), "vendored", "vpc")
+	require.True(t, filepath.IsAbs(absTarget), "the test needs a platform-absolute target path")
+
+	source := schema.AtmosVendorSource{
+		Component: "vpc",
+		Source:    "github.com/org/repo.git//modules/vpc?ref=1.0.0",
+		Version:   "1.0.0",
+		Targets: schema.AtmosVendorTargets{
+			{Path: absTarget},
+		},
+	}
+	tmplData := struct{ Component, Version string }{"vpc", "1.0.0"}
+
+	pkgs, err := processTargets(&processTargetsParams{
+		AtmosConfig:       atmosConfig,
+		IndexSource:       0,
+		Source:            &source,
+		TemplateData:      tmplData,
+		SourceBasePath:    filepath.Join("repo", "root", "config"),
+		TargetBasePath:    filepath.Join("repo", "root"),
+		URI:               "github.com/org/repo.git//modules/vpc?ref=1.0.0",
+		SourceTemplate:    source.Source,
+		PkgType:           install.PkgTypeRemote,
+		SourceIsLocalFile: false,
+	})
+
+	require.NoError(t, err)
+	require.Len(t, pkgs, 1)
+	assert.Equal(t, absTarget, pkgs[0].Target())
 }
 
 func TestValidateTagsAndComponents(t *testing.T) {
@@ -1436,7 +1589,7 @@ func TestExecuteAtmosVendorInternal_AllMaterialized_NoOp(t *testing.T) {
 // earlier in the same function, which was already fixed with displayPath().
 //
 // ErrEmptySources (fmt.Errorf("%w %s", ErrEmptySources, displayPath(...)), a few lines below the
-// case tested here) is NOT covered by an equivalent case: processVendorImports requires every
+// case tested here) is NOT covered by an equivalent case: ProcessVendorImports requires every
 // import in the chain to have non-empty sources or imports, so any input that would make the
 // final merged sources list empty hits ErrMissingVendorConfigDefinition somewhere in the
 // recursion first (confirmed empirically) -- ErrEmptySources is unreachable via this function's
@@ -1514,7 +1667,7 @@ func TestProcessVendorImports_PathLeak(t *testing.T) {
 		content := "apiVersion: atmos/v1\nkind: AtmosVendorConfig\nspec:\n  imports:\n    - " + importFile + "\n"
 		require.NoError(t, os.WriteFile(importFile, []byte(content), 0o644))
 
-		_, _, err := processVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile}, nil, nil)
+		_, _, err := ProcessVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile}, nil, nil)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrVendorConfigSelfImport)
@@ -1525,7 +1678,7 @@ func TestProcessVendorImports_PathLeak(t *testing.T) {
 		importFile := filepath.Join(resolvedDir, "empty-import.yaml")
 		require.NoError(t, os.WriteFile(importFile, []byte("apiVersion: atmos/v1\nkind: AtmosVendorConfig\nspec: {}\n"), 0o644))
 
-		_, _, err := processVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile}, nil, nil)
+		_, _, err := ProcessVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile}, nil, nil)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrMissingVendorConfigDefinition)
@@ -1541,7 +1694,7 @@ func TestProcessVendorImports_PathLeak(t *testing.T) {
 		// The same file listed twice: the second occurrence is already in allImports by the
 		// time it's processed, so it must be rejected as a duplicate rather than silently
 		// re-processed.
-		_, _, err := processVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile, importFile}, nil, nil)
+		_, _, err := ProcessVendorImports(atmosConfig, filepath.Join(resolvedDir, "vendor.yaml"), []string{importFile, importFile}, nil, nil)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, ErrDuplicateImport)

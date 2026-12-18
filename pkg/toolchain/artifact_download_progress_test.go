@@ -170,6 +170,7 @@ func TestDownloadAndInstallArtifactToDir_ProgressAndSilentMode(t *testing.T) {
 				t.Setenv("NO_COLOR", "1")
 			}
 			tempDir := t.TempDir()
+			t.Chdir(tempDir)
 			cleanup := setupTestInstallPath(t, tempDir)
 			defer cleanup()
 			binaryName := "atmos"
@@ -204,7 +205,7 @@ func TestDownloadAndInstallArtifactToDir_ProgressAndSilentMode(t *testing.T) {
 				assert.Contains(t, text, "Downloading build-artifacts-test")
 				assert.Contains(t, text, "100%")
 				assert.Contains(t, text, "Extracting build-artifacts-test")
-				assert.Contains(t, text, "Installed to")
+				assert.Contains(t, text, "Installed to "+filepath.Join("bin", "cloudposse", "atmos", "pr-test", binaryName))
 				assert.NotContains(t, text, "█", "non-TTY output uses text progress")
 				assert.NotContains(t, text, "░")
 			} else {

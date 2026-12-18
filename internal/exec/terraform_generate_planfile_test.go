@@ -53,7 +53,7 @@ func TestExecuteTerraformGeneratePlanfileOld(t *testing.T) {
 	cmd := newTestCommandWithGlobalFlags("terraform generate planfile")
 	cmd.Short = "Generate a planfile for a Terraform component"
 	cmd.Long = "This command generates a `planfile` for a specified Atmos Terraform component."
-	cmd.FParseErrWhitelist = struct{ UnknownFlags bool }{UnknownFlags: false}
+	cmd.FParseErrWhitelist = cobra.FParseErrWhitelist{UnknownFlags: false}
 	cmd.Run = func(cmd *cobra.Command, args []string) {
 		err := ExecuteTerraformGeneratePlanfileOld(cmd, args)
 		errUtils.CheckErrorPrintAndExit(err, "", "")

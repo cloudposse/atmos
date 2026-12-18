@@ -57,9 +57,19 @@ func TestCancelledInvocationTellsUserPluginLogsMayBeOmitted(t *testing.T) {
 	})
 	t.Run("call timeout", func(t *testing.T) {
 		shown := captureWarnings(t)
-		handle, directory := startFake(t, t.Context(), fakeplugin.ModeHang, WithCallTimeout(500*time.Millisecond))
-		_, result := runHanging(t, handle, directory, t.Context())
+		handle, _ := startFake(t, t.Context(), fakeplugin.ModeHang, WithCallTimeout(500*time.Millisecond))
+		// Do not wait for the plugin to start its command: on a slow runner the 500ms budget can run out
+		// before it does, and the call must then still end with a timeout and the same notice.
+		result := invokeHanging(handle, t.Context())
 		require.ErrorIs(t, awaitResult(t, result), errUtils.ErrPluginTimeout)
+		require.Equal(t, []string{omittedLogsNotice}, shown())
+	})
+	t.Run("call timeout before the command starts", func(t *testing.T) {
+		// The case a slow Windows runner hit: the budget runs out while the plugin is still starting
+		// its command. The call still ends with a timeout and the same notice.
+		shown := captureWarnings(t)
+		handle, _ := startFake(t, t.Context(), fakeplugin.ModeHang, WithCallTimeout(time.Millisecond))
+		require.ErrorIs(t, awaitResult(t, invokeHanging(handle, t.Context())), errUtils.ErrPluginTimeout)
 		require.Equal(t, []string{omittedLogsNotice}, shown())
 	})
 	t.Run("parent context", func(t *testing.T) {

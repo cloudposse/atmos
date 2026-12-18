@@ -1,0 +1,62 @@
+---
+title: atmos stack convert
+sidebar_label: convert
+sidebar_class_name: command
+id: stack-convert
+description: Convert a stack manifest between YAML and native Atmos HCL.
+---
+
+import Intro from '@site/src/components/Intro'
+import CastPlayer from '@site/src/components/CastPlayer'
+
+<Intro>
+Convert one source file between YAML and native Atmos HCL. The command writes to stdout by default. Use `--output` to write the complete manifest to a file.
+</Intro>
+
+<CastPlayer title="atmos stack convert --help" src="/casts/screengrabs/atmos-stack-convert--help.cast" static chrome />
+
+## Usage
+
+```shell
+atmos stack convert <manifest> --to <yaml|hcl> [--output <file>]
+```
+
+## Examples
+
+```shell
+atmos stack convert stacks/deploy/prod.yaml --to hcl --output stacks/deploy/prod.atmos.hcl
+atmos stack convert stacks/deploy/prod.atmos.hcl --to yaml
+```
+
+With `stacks` as the stack base path, migrate the stack in this order.
+
+1. Compare the YAML printed by the second command with the original manifest.
+2. Check `stacks.included_paths`. If it selects only YAML, keep the existing patterns and add `deploy/**/*.atmos.hcl` so discovery picks up the converted stack.
+3. While both files exist, update imports that load the original `prod.yaml` to use `deploy/prod.atmos.hcl`. An extensionless import of `deploy/prod` still prefers YAML, even when `stacks.excluded_paths` excludes it from discovery. An explicit import of `deploy/prod.yaml` selects `prod.yaml.tmpl` if that sibling exists. Keep that import if the template is the intended source.
+4. Check glob imports that matched the original file. For example, if `deploy/*.yaml` matched `base.yaml` and `prod.yaml` in that order, use `import: [deploy/base, deploy/prod.atmos.hcl]`. Here `deploy/base` selects `base.yaml` even if `base.yaml.tmpl` exists. Keep the match order and import options. Add future matching files to the list by hand.
+
+   For a dotted filename such as `base.config.yaml`, keep the full filename. Atmos treats `.config` as an extension, so `deploy/base.config` does not find the YAML file. If `base.config.yaml.tmpl` also exists, use the quoted glob `"deploy/[b]ase.config.yaml"` to select the plain YAML. The character class `[b]` matches only the letter `b`.
+
+   Compare the importing stack before and after migration, especially any `when:` conditions that use tags or labels. Matches within a single glob share the same starting metadata. In an explicit list, later entries can see metadata from earlier entries.
+
+5. Move the original YAML outside the stacks base path or remove it. Resume normal stack operations once discovery selects only the HCL manifest for `prod`.
+
+Conversion preserves import paths and deferred Atmos functions. For example, `!env AWS_REGION` becomes `atmos::env("AWS_REGION")`. Imports stay relative to the configured stack base path. Converting a state lookup requires no backend access.
+
+The HCL input must end in `.atmos.hcl`. Comments and layout can change, and pure HCL expressions become their resulting values. Expand YAML aliases and merge keys before converting. A multi-stack HCL input produces a YAML document stream with one document per stack. A YAML stream with multiple documents requires a distinct stack name in each document to convert to HCL.
+
+## Arguments
+
+<dl>
+  <dt>`<manifest>` (required)</dt>
+  <dd>Path to one source file. Use a `.yaml` or `.yml` file with `--to hcl`, or an `.atmos.hcl` file with `--to yaml`.</dd>
+</dl>
+
+## Flags
+
+<dl>
+  <dt>`--to`, `-t` (required)</dt>
+  <dd>Set the output format to `hcl` for a YAML source or `yaml` for an HCL source.</dd>
+  <dt>`--output`, `-o` (optional)</dt>
+  <dd>Write the converted manifest to this file. Omit the flag to print it to stdout.</dd>
+</dl>

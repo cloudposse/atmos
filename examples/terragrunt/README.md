@@ -20,9 +20,11 @@ OpenTofu, local state, and a built-in `terraform_data` resource. It requires no 
 
 ## Discover and plan
 
-With Atmos and OpenTofu installed, run these commands from the example directory:
+Initialize the example with Atmos. Its `.tool-versions` pins OpenTofu for the discovered unit.
 
 ```shell
+atmos init examples/terragrunt
+cd terragrunt
 atmos list instances
 atmos terraform plan demo -s live
 ```

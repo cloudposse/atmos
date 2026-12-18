@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -143,6 +144,10 @@ func renderOutputsSummary(outputs map[string]any, flags map[string]any) error {
 	}
 
 	rendered, err := sharedoutput.FormatOutputsWithOptions(outputs, format, opts)
+	if errors.Is(err, errUtils.ErrOutputKeyCollision) {
+		// The flags are valid; the Outputs collide under them. Return the error as the JSON path does.
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("%w: failed to format outputs: %w", errUtils.ErrInvalidFlag, err)
 	}
@@ -180,16 +185,10 @@ func renderSingleOutput(outputs map[string]any, stackName, key string, format sh
 // formatOutputsJSON renders the Outputs as an indented JSON object without HTML
 // escaping, applying the flatten and uppercase options like the shared formatter.
 func formatOutputsJSON(outputs map[string]any, opts sharedoutput.FormatOptions) (string, error) {
-	transformed := outputs
-	if opts.Flatten {
-		transformed = sharedoutput.FlattenMap(transformed, "", opts.GetFlattenSeparator())
-	}
-	if opts.Uppercase {
-		upper := make(map[string]any, len(transformed))
-		for k, v := range transformed {
-			upper[strings.ToUpper(k)] = v
-		}
-		transformed = upper
+	// Shared transform: fails instead of silently dropping one of two outputs that map to the same key.
+	transformed, err := sharedoutput.TransformOutputKeys(outputs, opts)
+	if err != nil {
+		return "", err
 	}
 	return encodeJSON(transformed)
 }

@@ -55,6 +55,12 @@ func (i *awsAmbientIdentity) Kind() string {
 	return awsAmbientKind
 }
 
+// IsAmbient reports that credentials come from ambient state.
+func (i *awsAmbientIdentity) IsAmbient() bool {
+	defer perf.Track(nil, "aws.awsAmbientIdentity.IsAmbient")()
+	return true
+}
+
 // SetRealm sets the credential isolation realm for this identity.
 // AWS ambient identities store the realm but don't use it for file operations.
 func (i *awsAmbientIdentity) SetRealm(realm string) {

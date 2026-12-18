@@ -101,7 +101,7 @@ func TestHandleToolsResponse_UsageIncludesEveryRequest(t *testing.T) {
 
 			msg := model.handleToolsResponse(context.Background(),
 				[]types.Message{{Role: types.RoleUser, Content: "Check it"}},
-				[]tools.Tool{mockTool})
+				toolTurn{offered: []tools.Tool{mockTool}})
 
 			resp, ok := msg.(aiResponseMsg)
 			require.True(t, ok, "expected aiResponseMsg, got %T", msg)

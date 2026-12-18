@@ -115,14 +115,26 @@
             "required": ["on", "action"],
             "properties": {
               "description": {"type": "string"},
-              "on": {"oneOf": [{"enum": ["terraform.plan", "operation", "atmos.affected", "function", "command", "component.command", "source", "plugin", "file", "auth"]}, {"$ref": "#/$defs/error_events"}]},
+              "on": {"oneOf": [{"enum": ["terraform.plan", "operation", "atmos.affected", "function", "command", "component.command", "source", "plugin", "file", "auth", "credentials"]}, {"$ref": "#/$defs/error_events"}]},
               "allowed_roots": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
               "engine": {"enum": ["cel", "starlark", "opa", "jsonschema"], "default": "cel"},
               "opa": {"type": "object", "additionalProperties": false, "required": ["query", "modules"], "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 65536}, "modules": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "rego_version": {"enum": [0, 1], "default": 0}}},
               "schema": {"type": "object", "additionalProperties": false, "required": ["path"], "properties": {"path": {"type": "string", "minLength": 1}, "target": {"enum": ["input", "context"], "default": "input"}}},
               "files": {"type": "object", "additionalProperties": false, "required": ["include"], "properties": {"include": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "exclude": {"type": "array", "items": {"type": "string", "minLength": 1}}}},
               "rule": {"type": "string", "minLength": 1, "maxLength": 65536},
-              "action": {"enum": ["deny", "hooks", "require_approval", "retry"]},
+              "action": {"enum": ["deny", "hooks", "require_approval", "retry", "set_outputs"]},
+              "outputs": {
+                "type": "object", "minProperties": 1, "additionalProperties": {"type": "string"},
+                "propertyNames": {
+                  "pattern": "^[a-z_][a-z0-9_]*$",
+                  "not": {"enum": [
+                    "has_changes", "has_errors", "exit_code",
+                    "resources_to_create", "resources_to_change", "resources_to_replace", "resources_to_destroy",
+                    "stack", "component", "command", "summary",
+                    "components_total", "components_succeeded", "components_failed", "components_changed", "components_no_changes", "components_skipped"
+                  ]}
+                }
+              },
               "approvals": {
                 "type": "array", "minItems": 1,
                 "items": {
@@ -200,13 +212,14 @@
               }
             },
             "allOf": [
+              {"if": {"properties": {"action": {"const": "set_outputs"}}}, "then": {"required": ["outputs"], "properties": {"on": {"const": "terraform.plan"}}}, "else": {"not": {"required": ["outputs"]}}},
               {"if": {"properties": {"action": {"const": "retry"}}}, "then": {"required": ["with"], "properties": {"on": {"$ref": "#/$defs/error_events"}, "with": {"$ref": "#/$defs/retry"}}}},
               {"if": {"properties": {"on": {"$ref": "#/$defs/error_events"}}}, "then": {"properties": {"action": {"enum": ["deny", "retry"]}}}},{"if": {"properties": {"on": {"const": "file"}}}, "then": {"required": ["files"]}, "else": {"not": {"required": ["files"]}}},
               {"if": {"required": ["engine"], "properties": {"engine": {"const": "opa"}}}, "then": {"required": ["opa"], "not": {"anyOf": [{"required": ["rule"]}, {"required": ["schema"]}]}}, "else": {"not": {"required": ["opa"]}}},
               {"if": {"required": ["engine"], "properties": {"engine": {"const": "jsonschema"}}}, "then": {"required": ["schema"], "not": {"anyOf": [{"required": ["rule"]}, {"required": ["opa"]}]}}, "else": {"not": {"required": ["schema"]}}},
               {"if": {"required": ["engine"], "properties": {"engine": {"enum": ["opa", "jsonschema"]}}}, "else": {"required": ["rule"]}},
               {"if": {"required": ["allowed_roots"]}, "then": {"properties": {"on": {"const": "source"}}}},{
-              "if": {"properties": {"on": {"enum": ["atmos.affected", "function", "command", "source", "plugin", "file", "auth"]}}},
+              "if": {"properties": {"on": {"enum": ["atmos.affected", "function", "command", "source", "plugin", "file", "auth", "credentials"]}}},
               "then": {"not": {"required": ["match"]}}
             }, {
               "if": {"properties": {"action": {"const": "hooks"}}},

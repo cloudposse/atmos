@@ -25,6 +25,8 @@ import (
 //     CaptureStdout redirect can be verified cross-platform via os.Executable().
 //   - _ATMOS_TEST_ECHO_STDERR: write the value of _ATMOS_TEST_STDERR_BODY to
 //     os.Stderr, then exit 0. Lets tests verify subprocess stderr routing.
+//   - _ATMOS_TEST_WRITE_MARKER: create the file at the path in its value, then exit 0. Lets tests
+//     observe, cross-platform, whether a hook command or shell step really executed.
 //   - _ATMOS_TEST_WRITE_CWD: write the subprocess working directory and
 //     ATMOS_COMPONENT_PATH to ATMOS_OUTPUT_FILE, separated by a newline.
 func TestMain(m *testing.M) {
@@ -39,6 +41,13 @@ func TestMain(m *testing.M) {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}
+		}
+		os.Exit(0)
+	}
+	if marker := os.Getenv("_ATMOS_TEST_WRITE_MARKER"); marker != "" {
+		if err := os.WriteFile(marker, []byte("ran"), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
 		os.Exit(0)
 	}

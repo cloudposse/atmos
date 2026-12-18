@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "timeout": {
-      "type": ["string", "number"],
+      "$ref": "#/definitions/aws_cloudformation_timeout",
       "description": "Default CloudFormation operation timeout using Atmos duration syntax; bare numbers mean seconds."
     },
     "timeout_in_minutes": {
@@ -42,6 +42,9 @@
     "packer": {
       "$ref": "#/definitions/packer"
     },
+    "ansible": {
+      "$ref": "#/definitions/ansible"
+    },
     "vars": {
       "$ref": "#/definitions/vars"
     },
@@ -71,6 +74,9 @@
     },
     "secrets": {
       "$ref": "#/definitions/component_secrets"
+    },
+    "auth": {
+      "$ref": "#/definitions/component_auth"
     },
     "overrides": {
       "$ref": "#/definitions/overrides"
@@ -376,6 +382,8 @@
                   "path": {
                     "type": "string"
                   },
+                  "deployment": {"type": "string", "minLength": 1},
+                  "inputs": {"type": "object"},
                   "skip_templates_processing": {
                     "type": "boolean"
                   },
@@ -416,7 +424,7 @@
     },
     "components": {
       "title": "components",
-      "description": "Components section. Supports built-in types (terraform, helmfile, helm, kubernetes, packer) and custom component types defined in custom commands.",
+      "description": "Components section. Supports built-in types (terraform, helmfile, helm, kubernetes, aws/cloudformation, packer, ansible, container, emulator) and custom component types defined in custom commands.",
       "oneOf": [
         {
           "type": "string",
@@ -444,6 +452,9 @@
             "packer": {
               "$ref": "#/definitions/packer_components"
             },
+            "ansible": {
+              "$ref": "#/definitions/ansible_components"
+            },
             "container": {
               "$ref": "#/definitions/container_components"
             },
@@ -469,6 +480,9 @@
           "properties": {
             "vars": {
               "$ref": "#/definitions/vars"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
             },
             "hooks": {
               "$ref": "#/definitions/hooks"
@@ -684,6 +698,9 @@
             "vars": {
               "$ref": "#/definitions/vars"
             },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "env": {
               "$ref": "#/definitions/env"
             },
@@ -700,7 +717,7 @@
               "$ref": "#/definitions/plugins"
             },
             "overrides": {
-              "$ref": "#/definitions/overrides"
+              "$ref": "#/definitions/helmfile_overrides"
             },
             "dependencies": {
               "$ref": "#/definitions/dependencies"
@@ -710,6 +727,47 @@
             },
             "hooks": {
               "$ref": "#/definitions/hooks"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "helmfile_overrides": {
+      "title": "helmfile_overrides",
+      "description": "Helmfile overrides section. Terraform-only sections such as providers are not accepted.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "secrets": {
+              "$ref": "#/definitions/component_secrets"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
             },
             "retry": {
               "$ref": "#/definitions/retry"
@@ -865,6 +923,9 @@
           "type": "object",
           "additionalProperties": true,
           "properties": {
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "driver": {
               "type": "string",
               "description": "Built-in emulator driver, e.g. `floci/aws`, `k3s`, `openbao`, `registry`, `gitea`."
@@ -952,6 +1013,9 @@
           "type": "object",
           "additionalProperties": true,
           "properties": {
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "composition": {
               "type": "string",
               "description": "Name of the composition this component is a member of (must be declared under the top-level `compositions` section)."
@@ -1199,6 +1263,9 @@
             "vars": {
               "$ref": "#/definitions/vars"
             },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "env": {
               "$ref": "#/definitions/env"
             },
@@ -1225,6 +1292,22 @@
             },
             "generate": {
               "$ref": "#/definitions/generate"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            },
+            "source": {
+              "$ref": "#/definitions/source"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
+            },
+            "validate": {
+              "type": "boolean",
+              "description": "Default for each Kubernetes component's validate setting. Set to false to opt out of structural manifest validation for every Kubernetes component in the stack."
             }
           },
           "required": []
@@ -1316,6 +1399,9 @@
             "dependencies": {
               "$ref": "#/definitions/dependencies"
             },
+            "overrides": {
+              "$ref": "#/definitions/kubernetes_overrides"
+            },
             "validate": {
               "type": "boolean",
               "description": "Enables structural validation of this component's manifests (default true). Set to false to opt out of both the implicit apply/deploy auto-gate and the explicit 'atmos kubernetes validate' command for this component; does not affect '--server' dry-run validation against a live cluster."
@@ -1338,7 +1424,13 @@
           "additionalProperties": false,
           "properties": {
             "values": {
-              "type": "object"
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "create_namespace": {
+              "type": "boolean"
             },
             "vars": {
               "$ref": "#/definitions/vars"
@@ -1478,7 +1570,10 @@
                   "pattern": "^!include"
                 },
                 {
-                  "type": "object"
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 }
               ]
             },
@@ -1559,7 +1654,7 @@
               "x-atmos-replacement": "timeout (use a duration such as 30m)"
             },
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "region": {
@@ -1617,6 +1712,27 @@
         }
       ]
     },
+    "aws_cloudformation_timeout": {
+      "title": "aws_cloudformation_timeout",
+      "description": "Positive CloudFormation operation deadline using Atmos duration syntax: a Go duration such as 30m or 1h30m, days such as 2d, a keyword (minute, hourly, daily, weekly, monthly, yearly), or an ISO-8601 duration such as PT15M. Bare numbers mean seconds. Zero and negative values are rejected. Go templates and YAML functions are checked after they are evaluated.",
+      "anyOf": [
+        {
+          "type": "string",
+          "allOf": [
+            {
+              "pattern": "^\\s*(?:(?i:minute|hourly|daily|weekly|monthly|yearly)|\\+?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)d)?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))*)|(?i:p(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[ymwd])*(?:t(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[hms])+)?))\\s*$|\\{\\{|^\\s*!"
+            },
+            {
+              "pattern": "[1-9]|^\\s*(?i:minute|hourly|daily|weekly|monthly|yearly)\\s*$|\\{\\{|^\\s*!"
+            }
+          ]
+        },
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      ]
+    },
     "aws_cloudformation_component_manifest": {
       "title": "aws_cloudformation_component_manifest",
       "description": "aws/cloudformation component manifest",
@@ -1630,7 +1746,7 @@
           "additionalProperties": false,
           "properties": {
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "overrides": {
@@ -1678,10 +1794,19 @@
               }
             },
             "tags": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
+              "description": "Stack tags: a map of tag names to scalar values (numbers and booleans are sent as strings), or a YAML function such as !labels or !include that produces one.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*!"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": ["string", "number", "boolean"]
+                  }
+                }
+              ]
             },
             "stack_policy": {
               "type": "object",
@@ -1780,6 +1905,9 @@
             "vars": {
               "$ref": "#/definitions/vars"
             },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
             "env": {
               "$ref": "#/definitions/env"
             },
@@ -1831,6 +1959,116 @@
     "packer_component_manifest": {
       "title": "packer_component_manifest",
       "description": "packer component manifest",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "metadata": {
+              "$ref": "#/definitions/metadata"
+            },
+            "component": {
+              "$ref": "#/definitions/component"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "locals": {
+              "$ref": "#/definitions/locals"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "secrets": {
+              "$ref": "#/definitions/component_secrets"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
+            },
+            "source": {
+              "$ref": "#/definitions/source"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "ansible": {
+      "title": "ansible",
+      "description": "Ansible section. Defaults merged into every Ansible component in the stack.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "ansible_components": {
+      "title": "ansible_components",
+      "description": "Ansible components section",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "patternProperties": {
+            "^[/a-zA-Z0-9-_{}. ]+$": {
+              "$ref": "#/definitions/ansible_component_manifest"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ansible_component_manifest": {
+      "title": "ansible_component_manifest",
+      "description": "Ansible component manifest. The playbook and inventory are configured under `settings.ansible`.",
       "oneOf": [
         {
           "type": "string",
@@ -1986,7 +2224,7 @@
     },
     "plugins": {
       "title": "plugins",
-      "description": "Helm CLI plugins (e.g. helm-diff, helm-secrets) to install into the managed HELM_PLUGINS directory. Each entry is a compact spec: a short alias (e.g. \"diff@3.9.x\"), an \"owner/repo@version\", or a full plugin URL.",
+      "description": "Helm CLI plugins (e.g. helm-diff, helm-secrets) to install into the managed HELM_PLUGINS directory. Each entry is a compact spec: a short alias (e.g. \"diff@v3.9.4\"), an \"owner/repo@version\", or a full plugin URL.",
       "oneOf": [
         {
           "type": "string",
@@ -2075,10 +2313,7 @@
               "type": "string",
               "description": "Cache time-to-live as a Go duration string (e.g., '24h'). Overrides the global default; a JIT-vendored source cache older than this is re-fetched."
             }
-          },
-          "required": [
-            "uri"
-          ]
+          }
         }
       ]
     },
@@ -2417,9 +2652,6 @@
                     "description": "Name of the declared aws/s3 target used to package a CloudFormation deployment template"
                   }
                 },
-                "required": [
-                  "kind"
-                ],
                 "additionalProperties": true
               }
             }
@@ -2606,9 +2838,20 @@
       ],
       "additionalProperties": false
     },
+    "dependency_path": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["literal"],
+          "properties": { "literal": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
     "dependencies_files": {
       "title": "dependencies_files",
-      "description": "List of file paths whose changes mark the declaring component as affected by `atmos describe affected`. Each entry is a file path string. Replaces the legacy `kind: file` entries inside `dependencies.components`.",
+      "description": "List of file paths whose changes mark the declaring component as affected by `atmos describe affected`. Use a path pattern or an object with a literal path. Replaces the legacy `kind: file` entries inside `dependencies.components`.",
       "oneOf": [
         {
           "type": "string",
@@ -2616,16 +2859,13 @@
         },
         {
           "type": "array",
-          "items": {
-            "type": "string",
-            "description": "File path (relative to the repository root). Changes to this file mark the declaring component as affected."
-          }
+          "items": { "$ref": "#/definitions/dependency_path" }
         }
       ]
     },
     "dependencies_folders": {
       "title": "dependencies_folders",
-      "description": "List of folder paths whose contents (recursive) mark the declaring component as affected by `atmos describe affected`. Each entry is a folder path string. Replaces the legacy `kind: folder` entries inside `dependencies.components`.",
+      "description": "List of folder paths whose contents (recursive) mark the declaring component as affected by `atmos describe affected`. Use a path pattern or an object with a literal path. Replaces the legacy `kind: folder` entries inside `dependencies.components`.",
       "oneOf": [
         {
           "type": "string",
@@ -2633,10 +2873,7 @@
         },
         {
           "type": "array",
-          "items": {
-            "type": "string",
-            "description": "Folder path (relative to the repository root). Changes to any file under this folder mark the declaring component as affected."
-          }
+          "items": { "$ref": "#/definitions/dependency_path" }
         }
       ]
     },
@@ -3301,7 +3538,7 @@
               "x-atmos-replacement": "timeout (use a duration such as 30m)"
             },
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "region": {
@@ -3383,7 +3620,57 @@
               "$ref": "#/definitions/retry"
             },
             "values": {
-              "type": "object"
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "kubernetes_overrides": {
+      "title": "kubernetes_overrides",
+      "description": "Native Kubernetes overrides section",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "secrets": {
+              "$ref": "#/definitions/component_secrets"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "generate": {
+              "$ref": "#/definitions/generate"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
             }
           },
           "required": []
@@ -3981,6 +4268,13 @@
                 "type": "string"
               },
               "description": "Glob patterns for this step's expected output files."
+            },
+            "images": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Container image references this step is expected to publish. Before the step runs, each reference is checked against its registry; a missing image forces a rerun regardless of checksum.changed/timestamp.changed. With no 'inputs', existence alone decides."
             }
           }
         },
@@ -4242,13 +4536,78 @@
           "description": "Foreground color for the style step type."
         },
         "background": {
-          "description": "Style background color (string) for the style step type, or a boolean async marker (`background: true`) for container step types.",
+          "description": "Style background color (string) for the style step type, or a boolean async marker (`background: true`) for container and shell step types.",
           "oneOf": [
             {
               "type": "string"
             },
             {
               "type": "boolean"
+            }
+          ]
+        },
+        "ready": {
+          "description": "Readiness check of a `background: true` shell step: a regex matched against the combined output (stdout then stderr), or a mapping of stdout, stderr, and output to patterns. The step is ready the first time its output matches; wait, wait-all, and the implicit gate before the next foreground step block until then.",
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "not": {
+                "properties": {
+                  "stdout": {"type": "array", "maxItems": 0},
+                  "stderr": {"type": "array", "maxItems": 0},
+                  "output": {"type": "array", "maxItems": 0}
+                }
+              },
+              "properties": {
+                "stdout": {
+                  "description": "Regex patterns; stdout must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "stderr": {
+                  "description": "Regex patterns; stderr must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "output": {
+                  "description": "Regex patterns; stdout followed by stderr must match at least one.",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -4381,24 +4740,85 @@
           },
           "description": "Form/JSON body parameters for the http step type; mutually exclusive with body."
         },
+        "response_file": {
+          "type": "string",
+          "description": "Path that receives the streamed response body for the http step type (relative to the working directory). The file is written privately and replaced only when the request succeeds."
+        },
+        "checksum": {
+          "type": "string",
+          "description": "Expected digest of the response_file body for the http step type, as <algorithm>:<hex> with md5, sha1, sha256, or sha512."
+        },
+        "check": {
+          "type": "boolean",
+          "description": "Whether an unexpected status or transport error fails the http step (default true). When false, the outcome returns as the result, with status_code 0 and error metadata when no response arrived."
+        },
         "expect": {
           "type": "object",
           "additionalProperties": true,
-          "description": "Success criteria for the http step type; defaults to any 2xx response.",
+          "description": "Success criteria. An http step uses status and response and defaults to any 2xx response; a shell step uses stdout, stderr, and output, which apply after the command exits with code 0. A mismatch is retried only when the step sets retry.",
           "properties": {
             "status": {
               "type": "array",
               "items": {
                 "type": "integer"
               },
-              "description": "Acceptable HTTP status codes."
+              "description": "Acceptable HTTP status codes (http step)."
             },
             "response": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "description": "Regex patterns; the response body must match at least one."
+              "description": "A regex pattern or a list of regex patterns; the response body must match at least one (http step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "stdout": {
+              "description": "A regex pattern or a list of regex patterns; the command's stdout must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "stderr": {
+              "description": "A regex pattern or a list of regex patterns; the command's stderr must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "output": {
+              "description": "A regex pattern or a list of regex patterns; the command's stdout followed by stderr must match at least one (shell step).",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
             }
           }
         },
@@ -5215,7 +5635,7 @@
     },
     "component_auth": {
       "title": "component_auth",
-      "description": "Component-level authentication configuration. Allows overriding or extending global auth providers and identities for specific components.",
+      "description": "Authentication configuration. Overrides or extends the global auth providers and identities from atmos.yaml. In a component it applies to that component. At the stack level it is merged into every component of the built-in types (terraform, helmfile, packer, ansible, kubernetes, helm, aws/cloudformation), and in a component-type section into every component of that type. Container and emulator components do not receive stack-level `auth`; they use their own `auth` and any `auth` inherited from a base component through `metadata.inherits`. The most specific `default: true` identity wins.",
       "oneOf": [
         {
           "type": "string",

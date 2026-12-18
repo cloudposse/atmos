@@ -53,7 +53,7 @@ version:
       <dt>`warn`</dt>
       <dd>Show a warning but continue execution</dd>
       <dt>`silent`</dt>
-      <dd>Skip validation entirely (useful for debugging)</dd>
+      <dd>Skip the version check entirely (useful for debugging). Invalid constraint syntax is still reported as an error.</dd>
     </dl>
   </dd>
 
@@ -225,7 +225,7 @@ This stack configuration is tested with Atmos 1.x.
 
 ### Invalid Constraint Syntax
 
-Invalid constraint syntax is always a fatal error:
+Invalid constraint syntax is always a fatal error, whatever the enforcement level (including `silent` and `ATMOS_VERSION_ENFORCEMENT=silent`):
 
 <Terminal>
 ```

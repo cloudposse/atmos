@@ -25,7 +25,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
 	templatepolicy "github.com/cloudposse/atmos/pkg/template/policy"
 	"github.com/cloudposse/atmos/pkg/template/render"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 const (
@@ -60,6 +60,22 @@ func ProcessTmpl(
 	defer perf.Track(atmosConfig, "exec.ProcessTmpl")()
 
 	return processTmpl(atmosConfig, &tmplInput{name: tmplName, value: tmplValue, data: tmplData, ignoreMissing: ignoreMissingTemplateValues})
+}
+
+// ProcessStackNameTmpl renders a stack name with the project's naming delimiters.
+func ProcessStackNameTmpl(config *schema.AtmosConfiguration, name, source string, data any, ignoreMissing bool) (string, error) {
+	defer perf.Track(config, "exec.ProcessStackNameTmpl")()
+
+	return renderStackNameTemplate(config, &tmplInput{name: name, value: source, data: data, ignoreMissing: ignoreMissing})
+}
+
+func renderStackNameTemplate(config *schema.AtmosConfiguration, input *tmplInput) (string, error) {
+	delims, err := delimiters.ForStackName(config)
+	if err != nil {
+		return "", err
+	}
+	input.delims = delims
+	return processTmpl(config, input)
 }
 
 // ProcessTmplFromFile is ProcessTmpl for a template read from file: the file names the template
@@ -141,16 +157,24 @@ func manifestLoadOnlyContextKeys(tmplData any) []string {
 
 // processTmpl parses and executes Go templates with the Gomplate, Sprig and Atmos function sets.
 // A non-empty in.manifestLoadFile selects the manifest-load behavior.
-func processTmpl(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rendered string, renderErr error) {
+func processTmpl(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (string, error) {
+	rendered, _, err := renderTemplate(atmosConfig, in)
+	return rendered, err
+}
+
+// renderTemplate is processTmpl that also returns the text text/template parsed. Before rendering, the input is
+// protected (auth, YAML literal, Starlark and encoded-literal sections are replaced with placeholders), so line and
+// column positions in a template error refer to that text, not to in.value.
+func renderTemplate(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rendered, parsedText string, renderErr error) {
 	authSource, restoreAuthSource, authErr := protectAuthTemplateSource(in)
 	if authErr != nil {
-		return "", authErr
+		return "", "", authErr
 	}
 	protectedInput := *in
 	protectedInput.value = authSource
 	protectedSource, restoreSource, protectErr := protectTemplateSource(&protectedInput)
 	if protectErr != nil {
-		return "", protectErr
+		return "", "", protectErr
 	}
 	defer func() {
 		if renderErr == nil {
@@ -176,11 +200,12 @@ func processTmpl(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rendere
 
 	effectiveDelims := in.delims.Normalize()
 	protectedSource, restoreLiterals := literalsource.ProtectEncoded(protectedSource, effectiveDelims.Left, effectiveDelims.Right)
+	parsedText = protectedSource
 
 	result, err := render.New().Render(ctx, &render.Request{
 		Name:       in.name,
 		Text:       protectedSource,
-		Data:       literalsource.Restore(in.data),
+		Data:       templateData(in.data, true),
 		Funcs:      templateAtmosFuncs(tmplConfig, ctx, sources, in.manifestLoadFile),
 		LeftDelim:  effectiveDelims.Left,
 		RightDelim: effectiveDelims.Right,
@@ -190,10 +215,10 @@ func processTmpl(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rendere
 		Prepare:    prepareTmpl(in),
 	})
 	if err != nil {
-		return "", err
+		return "", parsedText, err
 	}
 
-	return restoreLiterals(result), nil
+	return restoreLiterals(result), parsedText, nil
 }
 
 // templateAtmosFuncs returns the Atmos template functions, with the manifest-load guard when a
@@ -534,7 +559,7 @@ func ProcessTmplWithDatasources(
 			generatedAuthRestorers = append(generatedAuthRestorers, restoreGeneratedAuth)
 			result = protectedAuthResult
 		}
-		resultMap, err := u.UnmarshalYAML[schema.AtmosSectionMapType](result)
+		resultMap, err := atmosyaml.UnmarshalWithSources[schema.AtmosSectionMapType](result)
 		if err != nil {
 			return "", err
 		}
@@ -639,7 +664,7 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 	rendered, err := engine.Render(scope.ctx, &render.Request{
 		Name:       pass.name,
 		Text:       protectedText,
-		Data:       literalsource.Restore(pass.data),
+		Data:       templateData(pass.data, gomplateEnabled),
 		Funcs:      FuncMap(pass.atmosConfig, pass.configAndStacksInfo, context.TODO(), scope.sources),
 		LeftDelim:  leftDelimiter,
 		RightDelim: rightDelimiter,
@@ -647,13 +672,23 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 		Sources:    scope.sources,
 		// A pass renders component configuration merged from several manifests, so it has no
 		// single source file: its calls have unknown provenance. pass.name is only a label.
-		WrapFuncs: templatepolicy.FuncsWrapper(""),
+		WrapFuncs: passFuncsWrapper(pass.configAndStacksInfo),
 	})
 	if err != nil {
 		return "", err
 	}
 
 	return restoreDelimiterSettings(restoreLiterals(rendered)), nil
+}
+
+// passFuncsWrapper returns the policy wrapper for a pass, restricted to functions that read no
+// live data when the render is static.
+func passFuncsWrapper(info *schema.ConfigAndStacksInfo) render.FuncsWrapper {
+	wrapper := templatepolicy.FuncsWrapper("")
+	if info != nil && info.StaticTemplatesOnly {
+		return templatepolicy.StaticWrapper(wrapper)
+	}
+	return wrapper
 }
 
 // passScope is the render context and the stack's datasources for one evaluation pass.

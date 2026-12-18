@@ -621,7 +621,8 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Send stack configurations with each `atmos ai ask` question (ATMOS_AI_SEND_CONTEXT overrides it). Secrets are masked before sending"
         },
         "prompt_on_send": {
           "anyOf": [
@@ -634,7 +635,8 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Ask for confirmation before stack configurations are sent. Without an interactive terminal nothing is sent"
         },
         "timeout_seconds": {
           "anyOf": [
@@ -1233,6 +1235,17 @@
           ],
           "description": "Google Custom Search Engine ID"
         },
+        "google_base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Custom Search JSON API URL (default: https://www.googleapis.com/customsearch/v1)"
+        },
         "max_results": {
           "anyOf": [
             {
@@ -1299,7 +1312,8 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Unused: accepted for compatibility but not read; use the --source flag to choose finding sources."
         },
         "default_severity": {
           "anyOf": [
@@ -1340,7 +1354,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Maximum findings per analysis run (0 = unlimited; controls AI costs when \u003e 0)."
+          "description": "Maximum findings per analysis run (default 500; 0 or unset uses the default, use --max-findings 0 for unlimited)."
         },
         "tag_mapping": {
           "anyOf": [
@@ -1492,7 +1506,7 @@
         }
       },
       "type": "object",
-      "description": "AWSSecuritySources controls which AWS security services to query."
+      "description": "AWSSecuritySources lists per-service toggles for AWS security sources.\nThe `aws.security.sources` section is accepted for compatibility but is not\ncurrently read by any command; the `--source` flag selects finding sources."
     },
     "AWSSecurityTagMapping": {
       "properties": {
@@ -2013,6 +2027,33 @@
             }
           ],
           "description": "Paths lists glob patterns for this step's expected output files. Named Paths, not Files,\nsince artifacts aren't always known file-by-file (e.g. a directory glob)."
+        },
+        "images": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Images lists container image references (`registry/repository:tag`) this step is expected\nto publish. An image that does not resolve in its registry is a missing artifact, exactly\nlike a Paths pattern that matches nothing. Unlike Paths, an image is remote state: with no\nInputs declared, existence alone decides freshness and no local checksum record is needed,\nso a fresh CI runner skips the step when another run already published the image."
         }
       },
       "type": "object",
@@ -2652,7 +2693,7 @@
               "type": "null"
             }
           ],
-          "description": "Realm provides credential isolation between different repositories or customer environments.\nDifferent repositories with the same identity names will have isolated credentials.\nIf not set, defaults to a SHA256 hash of the CLI config path (first 8 characters).\nCan also be set via ATMOS_AUTH_REALM environment variable (highest precedence)."
+          "description": "Realm provides credential isolation between different repositories or customer environments.\nDifferent repositories with the same identity names will have isolated credentials.\nIf not set, pkg/config fills it with a realm derived from the CLI config path: the first 8 bytes\nof its SHA-256 as 16 lowercase hex characters (\"default\" when there is no config path), and\nrecords that in RealmSource.\nCan also be set via ATMOS_AUTH_REALM environment variable (highest precedence)."
         },
         "logs": {
           "anyOf": [
@@ -3266,10 +3307,19 @@
         "behavior": {
           "anyOf": [
             {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "",
+                "create",
+                "update",
+                "upsert"
+              ]
             },
             {
               "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
             }
           ],
           "description": "create, update, upsert"
@@ -4330,6 +4380,69 @@
             }
           ],
           "description": "Internal excludes the command from `atmos --help` / `atmos \u003cgroup\u003e --help` subcommand\nlistings, shell-completion suggestions, and the AI `atmos_list_commands` tool, while\nleaving it fully runnable: `atmos \u003cname\u003e ...` still executes it directly, and\n`atmos \u003cname\u003e --help` still renders its own help when invoked explicitly. Use for\nhelper commands meant to be called by other commands or run manually for debugging,\nanalogous to Just's `[private]` recipes or Task's `internal: true` tasks (maps to Cobra's\nCommand.Hidden)."
+        },
+        "long_description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "LongDescription is the body of `atmos \u003cname\u003e --help`. Description stays the one-line\nsummary shown in command listings; when LongDescription is empty, help shows Description."
+        },
+        "examples": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Examples lists usage examples shown in the EXAMPLES section of `atmos \u003cname\u003e --help`.\nEach entry is a shell snippet and may include `#` comment lines."
+        },
+        "experimental": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Experimental marks the command experimental, the same way built-in experimental commands\nare marked: help shows an [EXPERIMENTAL] badge, and settings.experimental controls whether\nrunning it (or any of its subcommands) is allowed, warned about, or silent."
+        },
+        "deprecated": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Deprecated marks the command deprecated. The value is the message shown when the command\nruns (for example, \"use `atmos deploy` instead\"). A deprecated command stays runnable but\nis excluded from help listings and completion (maps to Cobra's Command.Deprecated)."
         }
       },
       "type": "object",
@@ -4664,6 +4777,42 @@
             }
           ],
           "description": "Values restricts this flag to a fixed set of allowed strings, validated the same way\npkg/flags' built-in-command `valid_values:` already is (flags.ValidateValue). When\nRequired and missing in an interactive terminal, the user is prompted to pick one instead\nof erroring, reusing pkg/flags/interactive.go's PromptForMissingRequired machinery."
+        },
+        "internal": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Internal excludes the flag from help output and completion while keeping it fully usable\n(maps to pflag's MarkHidden)."
+        },
+        "deprecated": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Deprecated marks the flag deprecated. The value is the message shown when the flag is used\n(for example, \"use --stack instead\"). A deprecated flag still works but is excluded from\nhelp output (maps to pflag's MarkDeprecated)."
+        },
+        "env": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Env names an environment variable that supplies the flag's value when the command line does\nnot set it: the command line wins, then a nonempty Env value, then Default. An Env value\nsatisfies Required and is parsed and validated exactly like a command-line value."
         }
       },
       "type": "object",
@@ -5499,10 +5648,13 @@
               "items": {
                 "anyOf": [
                   {
-                    "type": "string"
+                    "$ref": "#/$defs/DependencyPath"
                   },
                   {
                     "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
                   }
                 ]
               },
@@ -5513,12 +5665,9 @@
             },
             {
               "$ref": "#/$defs/yamlFunction"
-            },
-            {
-              "type": "string"
             }
           ],
-          "description": "Files lists file paths whose changes mark the declaring component as\naffected by `atmos describe affected`. Each entry may be a plain string\n(the file path) or, in the future, an object with additional options."
+          "description": "Files lists file paths whose changes mark the declaring component as\naffected by `atmos describe affected`. Each entry may be a plain string\n(a path pattern) or an object containing a literal path."
         },
         "folders": {
           "anyOf": [
@@ -5526,10 +5675,13 @@
               "items": {
                 "anyOf": [
                   {
-                    "type": "string"
+                    "$ref": "#/$defs/DependencyPath"
                   },
                   {
                     "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
                   }
                 ]
               },
@@ -5540,12 +5692,9 @@
             },
             {
               "$ref": "#/$defs/yamlFunction"
-            },
-            {
-              "type": "string"
             }
           ],
-          "description": "Folders lists folder paths whose changes mark the declaring component as\naffected by `atmos describe affected`. Each entry may be a plain string\n(the folder path) or, in the future, an object with additional options."
+          "description": "Folders lists folder paths whose changes mark the declaring component as\naffected by `atmos describe affected`. Each entry may be a plain string\n(a path pattern) or an object containing a literal path."
         },
         "commands": {
           "anyOf": [
@@ -5578,6 +5727,26 @@
       },
       "type": "object",
       "description": "Dependencies declares required tools and component dependencies.\n\nThe canonical (v2) input surface has four sibling keys: `tools`,\n`components`, `files`, `folders`. The legacy v1 surface (which still\nparses) puts file/folder entries inside `components[]` discriminated by\n`kind: file` / `kind: folder`. After unmarshaling from a stack manifest,\ncallers MUST invoke Normalize so both surfaces are reconciled into a\nsingle internal representation: `Components` ends up holding every\ndependency entry (component, file, and folder kinds), which is what the\ndownstream describe-affected / describe-dependents pipelines consume."
+    },
+    "DependencyPath": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "properties": {
+            "literal": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "literal"
+          ]
+        }
+      ]
     },
     "Describe": {
       "properties": {
@@ -6219,6 +6388,147 @@
       "type": "object",
       "description": "ExecSettings contains configuration for command-execution metadata upload\n(POST /v1/atmos/exec). This only lengthens the default synchronous-upload\nwait timeout; it is not an opt-out/opt-in switch (see FR-008a)."
     },
+    "Expect": {
+      "properties": {
+        "status": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Status lists acceptable HTTP status codes. When set, the response status must be in this list."
+        },
+        "response": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Response lists regular expressions; when set, the response body must match at least one."
+        },
+        "stdout": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Stdout lists regular expressions; when set, the command's stdout must match at least one."
+        },
+        "stderr": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Stderr lists regular expressions; when set, the command's stderr must match at least one."
+        },
+        "output": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Output lists regular expressions; when set, the command's stdout and stderr together must\nmatch at least one. Stdout comes first, then stderr."
+        }
+      },
+      "type": "object",
+      "description": "Expect defines the success criteria of a step or Atmos Automation Language call. `expect`\nsays what success looks like, and `retry` says what happens when an attempt does not succeed.\n\nAn http step uses Status and Response; when both are unset, any 2xx response succeeds. A shell\nstep and exec.run use Stdout, Stderr, and Output, which apply after the command exits with code\n0. Every pattern list that is set must have at least one matching pattern. Patterns may be\nwritten as /.../ literals (surrounding slashes are stripped) or bare regex strings. Command\noutput patterns match in multiline mode, so ^ and $ anchor at line boundaries."
+    },
     "FunctionSettings": {
       "properties": {
         "exec": {
@@ -6769,66 +7079,6 @@
       "type": "object",
       "description": "GithubOIDCSettings contains GitHub OIDC token configuration."
     },
-    "HTTPExpect": {
-      "properties": {
-        "status": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/$defs/yamlFunction"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/yamlFunction"
-            }
-          ],
-          "description": "Status lists acceptable HTTP status codes. When set, the response status must be in this list."
-        },
-        "response": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/yamlFunction"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "Response lists regular expressions; when set, the response body must match at least one.\nPatterns may be written as /.../ literals (surrounding slashes are stripped) or bare regex strings."
-        }
-      },
-      "type": "object",
-      "description": "HTTPExpect defines success criteria for an http step.\nWhen unset, any 2xx response is considered a success."
-    },
     "Helm": {
       "properties": {
         "base_path": {
@@ -6868,33 +7118,6 @@
             }
           ],
           "description": "Source holds global source configuration defaults for JIT-vendored components."
-        },
-        "plugins": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/yamlFunction"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "Plugins lists Helm CLI plugins (e.g. helm-diff, helm-secrets) to install\ninto the managed HELM_PLUGINS directory. Each entry is a compact spec: a\nshort alias (e.g. \"diff@3.9.x\"), an \"owner/repo@version\", or a full plugin\nURL. Native Helm SDK operations do not use plugins; these apply only to\nhelm-binary passthrough. Type-level defaults inherit down to instances via\nnormal stack deep-merge."
         },
         "repositories": {
           "anyOf": [
@@ -7148,33 +7371,6 @@
             }
           ],
           "description": "Source holds global source configuration defaults for JIT-vendored components."
-        },
-        "plugins": {
-          "anyOf": [
-            {
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            },
-            {
-              "$ref": "#/$defs/yamlFunction"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "Plugins lists Helm CLI plugins (e.g. helm-diff, helm-secrets) required by\nhelmfile components. Each entry is a compact spec: a short alias\n(e.g. \"diff@3.9.x\"), an \"owner/repo@version\", or a full plugin URL.\nAtmos installs them into a managed HELM_PLUGINS directory before invoking\nthe helmfile binary. Type-level defaults declared here inherit down to\ncomponent instances via normal stack deep-merge."
         }
       },
       "type": "object"
@@ -7850,10 +8046,18 @@
         "provider": {
           "anyOf": [
             {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "",
+                "kubectl",
+                "kustomize"
+              ]
             },
             {
               "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
             }
           ],
           "description": "Provider selects the SDK-backed renderer/loader. Supported values are kubectl and kustomize."
@@ -9777,7 +9981,7 @@
         }
       },
       "type": "object",
-      "description": "Preconditions declares tools that must already be on PATH for this step's work to be considered\nalready satisfied -- a lighter, inline, single-step-skip variant of the type: require/assert\nstep's hard preconditions gate (see pkg/runner/step/require.go), not a new concept. Deliberately\nnot named Expect: Task/WorkflowStep already has an unrelated Expect *HTTPExpect field (the\ntype: http step's post-hoc success criteria), and even without that collision, expect: is\nestablished elsewhere (HTTP step, CLI test-runner) as a post-hoc outcome assertion, whereas\nthis is a pre-hoc gate checked before the step runs. Plural, matching Inputs/Artifacts/\nDependencies: the block can hold multiple check kinds (currently Tools; more may follow)."
+      "description": "Preconditions declares tools that must already be on PATH for this step's work to be considered\nalready satisfied -- a lighter, inline, single-step-skip variant of the type: require/assert\nstep's hard preconditions gate (see pkg/runner/step/require.go), not a new concept. Deliberately\nnot named Expect: Task/WorkflowStep already has an unrelated Expect *Expect field (the\npost-hoc success criteria of http and shell steps), and even without that collision, expect: is\nestablished elsewhere (HTTP step, CLI test-runner) as a post-hoc outcome assertion, whereas\nthis is a pre-hoc gate checked before the step runs. Plural, matching Inputs/Artifacts/\nDependencies: the block can hold multiple check kinds (currently Tools; more may follow)."
     },
     "ProErrorsSettings": {
       "properties": {
@@ -12549,7 +12753,7 @@
         "expect": {
           "anyOf": [
             {
-              "$ref": "#/$defs/HTTPExpect"
+              "$ref": "#/$defs/Expect"
             },
             {
               "type": "null"
@@ -12558,7 +12762,43 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Success criteria; defaults to any 2xx."
+          "description": "Success criteria: HTTP status/response, or command stdout/stderr/output."
+        },
+        "response_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Path that receives the streamed response body (relative to the working directory); replaced only when the request succeeds."
+        },
+        "checksum": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Expected digest of the response_file body as \u003calgorithm\u003e:\u003chex\u003e (md5, sha1, sha256, or sha512)."
+        },
+        "check": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Whether an unexpected status or transport error fails the step (default true); false returns it as the result."
         },
         "mode": {
           "anyOf": [
@@ -13327,6 +13567,138 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "ready": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "Pattern matched against the combined output (stdout then stderr)."
+            },
+            {
+              "not": {
+                "properties": {
+                  "stdout": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stderr": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "output": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "properties": {
+                "stdout": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stdout must match at least one."
+                },
+                "stderr": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stderr must match at least one."
+                },
+                "output": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stdout followed by stderr must match at least one."
+                }
+              },
+              "additionalProperties": false,
+              "type": "object",
+              "minProperties": 1
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Ready is the readiness check of a `background: true` shell step: a pattern matched against\nthe combined output, or a mapping of stdout/stderr/output to patterns. The step is ready the\nfirst time its output matches; `wait`, `wait-all`, and the implicit gate before the next\nforeground step block until then. Without it, a background step is ready once started."
         }
       },
       "type": "object",
@@ -14859,6 +15231,45 @@
     },
     "Toolchain": {
       "properties": {
+        "prefer": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "host",
+                      "brew",
+                      "apt",
+                      "apk",
+                      "nix",
+                      "atmos"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/yamlFunction"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string",
+              "pattern": "^(?:(?:host|brew|apt|apk|nix|atmos)(?:,(?:host|brew|apt|apk|nix|atmos))*)?$"
+            }
+          ],
+          "description": "Prefer orders eligible installers for system requirements. The default is host, then atmos."
+        },
         "install_path": {
           "anyOf": [
             {
@@ -15049,6 +15460,22 @@
             }
           ]
         },
+        "download_idle_timeout": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Duration such as \"500ms\", \"30s\", \"5m\", \"1h30m\", or \"2d\"; a bare number means seconds."
+            },
+            {
+              "type": "number",
+              "description": "Duration in seconds."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DownloadIdleTimeout overrides the regular release and development artifact idle timeouts.\nWhen omitted, the download path uses its own default."
+        },
         "install": {
           "anyOf": [
             {
@@ -15137,7 +15564,7 @@
               "type": "null"
             }
           ],
-          "description": "aqua, atmos, url"
+          "description": "aqua, atmos, mise"
         },
         "source": {
           "anyOf": [
@@ -18234,7 +18661,7 @@
         "expect": {
           "anyOf": [
             {
-              "$ref": "#/$defs/HTTPExpect"
+              "$ref": "#/$defs/Expect"
             },
             {
               "type": "null"
@@ -18243,7 +18670,43 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Success criteria; defaults to any 2xx."
+          "description": "Success criteria: HTTP status/response, or command stdout/stderr/output."
+        },
+        "response_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Path that receives the streamed response body (relative to the working directory); replaced only when the request succeeds."
+        },
+        "checksum": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Expected digest of the response_file body as \u003calgorithm\u003e:\u003chex\u003e (md5, sha1, sha256, or sha512)."
+        },
+        "check": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Whether an unexpected status or transport error fails the step (default true); false returns it as the result."
         },
         "mode": {
           "anyOf": [
@@ -19062,6 +19525,138 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ]
+        },
+        "ready": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "Pattern matched against the combined output (stdout then stderr)."
+            },
+            {
+              "not": {
+                "properties": {
+                  "stdout": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stderr": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "output": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "properties": {
+                "stdout": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stdout must match at least one."
+                },
+                "stderr": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stderr must match at least one."
+                },
+                "output": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Patterns; stdout followed by stderr must match at least one."
+                }
+              },
+              "additionalProperties": false,
+              "type": "object",
+              "minProperties": 1
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Ready is the readiness check of a `background: true` shell step: a pattern matched against\nthe combined output, or a mapping of stdout/stderr/output to patterns. The step is ready the\nfirst time its output matches; `wait`, `wait-all`, and the implicit gate before the next\nforeground step block until then. Without it, a background step is ready once started."
         }
       },
       "type": "object",

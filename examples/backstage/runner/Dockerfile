@@ -18,12 +18,11 @@ COPY --from=act-runner /usr/local/bin/act_runner /usr/local/bin/act_runner
 COPY runner /opt/runner
 ENV ATMOS_TELEMETRY_ENABLED=false
 # The runner's own Atmos configuration provides the `runner register` custom command.
-ENV ATMOS_CLI_CONFIG_PATH=/opt/runner
 WORKDIR /runner-data
-ENTRYPOINT ["/bin/sh", "-c", "atmos runner register && exec act_runner daemon --config /opt/runner/config.yaml"]
+ENTRYPOINT ["/bin/sh", "-c", "ATMOS_CLI_CONFIG_PATH=/opt/runner atmos runner register && exec act_runner daemon --config /opt/runner/config.yaml"]
 
 # Development option: replace the release binary with one built from this checkout.
-# `portal up --runner-from-source` builds this stage through the backstage-runner-source
+# `backstage up --runner-from-source` builds this stage through the backstage-runner-source
 # component, which sets the target.
 FROM runner-base AS runner-source
 # Built by the native portal launcher for the running container architecture.

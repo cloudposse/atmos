@@ -70,8 +70,9 @@ func TestIsRecoverableTerraformError(t *testing.T) {
 	}
 }
 
-// TestIsRecoverableInWarnMode verifies that warn/silent mode only degrades an unprovisioned
-// state/output. Authentication and backend-read errors must stay fatal in every error mode.
+// TestIsRecoverableInWarnMode verifies that warn/silent mode degrades an unprovisioned
+// state/output, and that backend-read errors a backend did not classify as an access failure
+// stay fatal in every error mode and every edition.
 func TestIsRecoverableInWarnMode(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -117,8 +118,12 @@ func TestIsRecoverableInWarnMode(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := isRecoverableInWarnMode(tt.err)
-			assert.Equal(t, tt.expected, result)
+			// None of these carry ErrTerraformStateInaccessible, so the answer must not depend
+			// on the edition: check the current edition and one pinned before the change.
+			for _, pin := range []string{"", "2026-11-01"} {
+				result := isRecoverableInWarnMode(&schema.AtmosConfiguration{Edition: pin}, tt.err)
+				assert.Equal(t, tt.expected, result, "edition %q", pin)
+			}
 		})
 	}
 }

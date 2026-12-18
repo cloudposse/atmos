@@ -320,8 +320,7 @@ Follow template (what/why/references).
 - Non-draft PRs targeting `main`, labeled `minor`/`major`, MUST include a blog post:
   `website/blog/YYYY-MM-DD-feature-name.mdx` (CI accepts `.md` too, but `.mdx` is this repo's convention)
 - See the `changelog` skill (`.claude/skills/changelog/SKILL.md`) for the MDX template, frontmatter,
-  `tags.yml`/`authors.yml` rules, and style requirements (problem-first framing, no backtick-opening prose,
-  optional cast embeds, no Go-internals leakage)
+  `tags.yml`/`authors.yml` rules, and guidance on motivation, reader benefits, first-use links and flexible headings
 
 **Roadmap Updates (CI Enforced):**
 - PRs labeled `minor`/`major` MUST also update `website/src/data/roadmap.js`

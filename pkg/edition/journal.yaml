@@ -2,6 +2,97 @@
 # Append changes here; keep old/new in the configuration field's type.
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
+- date: "2026-12-16"
+  key: components.helmfile.inherit_hooks
+  kind: behavior
+  old: give Helmfile components only the hooks declared on the component, ignoring root-level hooks and helmfile.hooks
+  new: merge root-level hooks and helmfile.hooks into every Helmfile component, like Terraform, Helm and Kubernetes components
+  description: A root-level or helmfile.hooks hook that subscribes to a Helmfile event now runs for Helmfile components; earlier editions keep only the hooks declared on the component.
+  ref: https://github.com/cloudposse/atmos/pull/3894
+- date: "2026-12-14"
+  key: components.helmfile.base_path
+  kind: value
+  old: ""
+  new: components/helmfile
+  description: Helmfile components resolve under components/helmfile when atmos.yaml omits components.helmfile.base_path; earlier editions leave base_path empty when atmos.yaml exists, and Helmfile commands fail until it is set.
+  ref: https://github.com/cloudposse/atmos/pull/3894
+- date: "2026-12-14"
+  key: components.helm.base_path
+  kind: value
+  old: ""
+  new: components/helm
+  description: Native Helm components resolve under components/helm when atmos.yaml omits components.helm.base_path; earlier editions resolve them at the project root.
+  ref: https://github.com/cloudposse/atmos/pull/3894
+- date: "2026-12-14"
+  key: components.kubernetes.base_path
+  kind: value
+  old: ""
+  new: components/kubernetes
+  description: Kubernetes components resolve under components/kubernetes when atmos.yaml omits components.kubernetes.base_path; earlier editions resolve them at the project root.
+  ref: https://github.com/cloudposse/atmos/pull/3894
+- date: "2026-12-14"
+  key: components.helmfile.provision_default_target
+  kind: behavior
+  old: deliver Helmfile apply, sync, and deploy to a provision target only when --target is set, and otherwise run them against the cluster
+  new: deliver Helmfile apply, sync, and deploy to provision.default when --target is omitted, like native Helm apply
+  description: A Helmfile component whose provision.default names a target such as a Git deployment repository delivers there by default; earlier editions ignore provision.default and apply to the cluster unless --target is set.
+  ref: https://github.com/cloudposse/atmos/pull/3894
+- date: "2026-12-14"
+  key: pro.upload_status.block_enabled
+  kind: behavior
+  old: upload the plan or apply status with --upload-status only when settings.pro.enabled is explicitly true
+  new: upload the plan or apply status with --upload-status when a settings.pro block is present, unless it sets enabled to false
+  description: A component with a settings.pro block uploads its status the same way the instance inventory treats it as Pro-enabled; earlier editions keep requiring an explicit settings.pro.enabled of true.
+  ref: https://github.com/cloudposse/atmos/pull/3890
+- date: "2026-12-13"
+  key: stacks.name_template_delimiters
+  kind: behavior
+  old: parse stack name templates with the standard Go template braces
+  new: parse stack name templates with templates.settings.delimiters, defaulting to the standard Go template braces
+  description: Runtime stack naming and static inspection use the same delimiter pair; earlier editions continue to use braces for stack names.
+  ref: https://github.com/cloudposse/atmos/pull/3881
+- date: "2026-12-08"
+  key: auth.integrations.kubeconfig_order
+  kind: behavior
+  old: append the kubeconfig files of an identity's EKS, AKS and GKE integrations after the paths in an inherited KUBECONFIG, so the inherited file supplies the current context
+  new: put the kubeconfig files of an identity's EKS, AKS and GKE integrations ahead of the paths in an inherited KUBECONFIG, so the identity's cluster supplies the current context unless another identity shares that file
+  description: A command run under an identity targets that identity's cluster even when the shell exports a KUBECONFIG for another cluster, unless another identity that shares its kubeconfig file provisioned a context more recently; the inherited paths stay in the list, and earlier editions keep the inherited file first.
+  ref: https://atmos.tools/changelog/container-build-once
+- date: "2026-12-08"
+  key: hooks.step_before_on_failure
+  kind: behavior
+  old: a failing step or steps hook on a before.* event only logs a warning and the component operation proceeds
+  new: a failing step or steps hook on a before.* event fails the component operation unless the hook sets on_failure
+  description: Step hooks that run before a component operation fail closed by default, so an operation does not run without the step it depends on; after.* events keep warning, and an explicit on_failure always wins.
+  ref: https://atmos.tools/changelog/container-build-once
+- date: "2026-12-07"
+  key: components.terraform.unknown_sections
+  kind: behavior
+  old: ignore unknown sections under components.terraform (keys that are not an Atmos setting and that no built-in or enabled plugin provider claims)
+  new: reject unknown sections under components.terraform with a configuration error that names each key
+  description: A misspelled setting or a provider section for a plugin that is not enabled fails instead of being ignored; earlier editions keep ignoring such sections and warn about each one.
+  ref: https://github.com/cloudposse/atmos/pull/3772
+- date: "2026-12-05"
+  key: config.standalone_fragments
+  kind: behavior
+  old: without a base atmos.yaml, load only the Git root's atmos.d and .atmos.d fragments, and none outside a Git repository
+  new: without a base atmos.yaml, load the Git root's fragments and then the working directory's atmos.d and .atmos.d fragments, including outside a Git repository
+  description: Commands and settings in a standalone .atmos.d (for example ~/.atmos.d in a non-Git home directory) apply without a top-level atmos.yaml; earlier editions keep ignoring the working directory's fragments.
+  ref: https://github.com/cloudposse/atmos/pull/3820
+- date: "2026-12-04"
+  key: vendor.relative_path_anchors
+  kind: behavior
+  old: resolve relative targets and every relative local source against the root vendor manifest's directory
+  new: resolve relative targets against the Atmos base_path when vendor.base_path locates the manifest, and relative local sources in imported manifests against the manifest that declares them
+  description: A vendor manifest kept next to atmos.yaml in a config directory vendors into the project tree, and imported manifests stay self-contained; earlier editions keep anchoring both to the root manifest's directory.
+  ref: https://github.com/cloudposse/atmos/pull/2833
+- date: "2026-12-02"
+  key: yaml_functions.terraform_state.degrade_inaccessible
+  kind: behavior
+  old: fail the command when a !terraform.state backend denies access or credentials are unavailable, in every error mode
+  new: degrade a !terraform.state value to (computed) in warn/silent error mode when an S3 or Azure backend denies access, AWS credentials are expired, invalid, or empty, or the AWS profile is not configured
+  description: Multi-account repositories can describe every stack without credentials for every account; strict mode still fails, and misconfigured backends, network errors, and manifest defects stay fatal in every mode.
+  ref: https://github.com/cloudposse/atmos/pull/2820
 - date: "2026-11-21"
   key: plugins.default_alias
   kind: behavior

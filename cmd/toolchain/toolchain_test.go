@@ -98,7 +98,8 @@ func TestToolchainCommand_PersistentFlags(t *testing.T) {
 	t.Run("has toolchain-path flag", func(t *testing.T) {
 		flag := toolchainCmd.PersistentFlags().Lookup(flagToolchainPath)
 		require.NotNil(t, flag)
-		assert.Equal(t, ".tools", flag.DefValue)
+		// Empty: the configured install path or the XDG cache default applies.
+		assert.Empty(t, flag.DefValue)
 	})
 }
 
@@ -160,10 +161,11 @@ func TestToolchainCommand_FlagDefaults(t *testing.T) {
 		assert.Equal(t, ".tool-versions", flag.DefValue)
 	})
 
-	t.Run("toolchain-path default is .tools", func(t *testing.T) {
+	t.Run("toolchain-path default is empty and help names the real default", func(t *testing.T) {
 		flag := toolchainCmd.PersistentFlags().Lookup(flagToolchainPath)
 		require.NotNil(t, flag)
-		assert.Equal(t, ".tools", flag.DefValue)
+		assert.Empty(t, flag.DefValue)
+		assert.Contains(t, flag.Usage, "XDG cache")
 	})
 }
 

@@ -20,6 +20,7 @@ const (
 	Command          InputKind = "command"
 	ComponentCommand InputKind = "component.command"
 	Auth             InputKind = "auth"
+	Credentials      InputKind = "credentials"
 	Function         InputKind = "function"
 	Source           InputKind = "source"
 	Plugin           InputKind = "plugin"
@@ -83,6 +84,7 @@ type Rule struct {
 
 // Effects are obligations selected by a predicate. They cannot perform side effects.
 type Effects struct {
+	Outputs   map[string]string     `json:"outputs,omitempty"`
 	Retry     *schema.RetryConfig   `json:"retry,omitempty"`
 	Deny      bool                  `json:"deny"`
 	Reason    string                `json:"reason,omitempty"`

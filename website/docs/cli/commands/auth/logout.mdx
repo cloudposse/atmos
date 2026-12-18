@@ -14,7 +14,7 @@ import Intro from '@site/src/components/Intro'
 Use this command to clear local session data (tokens, cached credentials) while preserving your keychain credentials for faster re-authentication. This is useful when switching identities, ending work sessions, or troubleshooting authentication issues.
 </Intro>
 
-By default, `atmos auth logout` preserves your **keychain credentials** (IAM user access keys, service account credentials) to enable instant re-authentication. It only clears **session data** (AWS SSO tokens, temporary credentials).
+By default, `atmos auth logout` preserves your **keychain credentials** (IAM user access keys, service account credentials) to enable instant re-authentication. It only clears **session data** (temporary credentials and, for provider logout, the cached SSO token).
 
 To also delete keychain credentials, use the `--keychain` flag. This requires interactive confirmation for safety (bypass with `--force` in CI/CD).
 
@@ -129,21 +129,18 @@ This removes credentials for every identity and provider tagged with any of the 
 atmos auth logout --provider aws-sso
 ```
 
-This removes all credentials from the system keyring for the provider and all identities that use it, and deletes the entire AWS config directory for the provider (all files). This is the most thorough cleanup and is useful when completely switching providers or AWS organizations.
+This logs out every identity that uses the provider and deletes the provider's Atmos-managed AWS files directory (for example, `~/.config/atmos/aws/aws-sso/`). As with identity logout, keyring credentials for the provider and its identities are preserved unless you add `--keychain`. This is useful when completely switching providers or AWS organizations.
 
 **Example output:**
 
 ```
-Logging out from provider: aws-sso
+✓ Logged out provider aws-sso (3 identities) (realm: acme)
+```
 
-Removing all credentials for provider...
-  ✓ Keyring: aws-sso
-  ✓ Keyring: dev-org-admin (via aws-sso)
-  ✓ Keyring: dev-admin (via aws-sso)
-  ✓ Keyring: prod-admin (via aws-sso)
-  ✓ Files: ~/.config/atmos/aws/aws-sso/ (XDG-compliant)
+Add `--keychain` to also delete the provider's and its identities' keyring entries:
 
-Successfully logged out from 4 identities
+```shell
+atmos auth logout --provider aws-sso --keychain
 ```
 
 ### Interactive Mode
@@ -321,6 +318,13 @@ All logout commands preserve your `atmos.yaml` configuration. Run `atmos auth lo
   <dt>`--all`</dt>
   <dd>Logout from all identities and providers. Clears session data for all identities. Combine with `--keychain` to also remove stored credentials.</dd>
 
+  <dt>`--all-realms`</dt>
+  <dd>
+    Logout from every [realm](/stacks/auth#credential-realm-isolation) on this machine, not only the current repository's realm. Atmos finds each realm directory under the Atmos XDG config directory (for example, `~/.config/atmos/<realm>/`) that holds `aws` or `azure` credentials and deletes it, removing all file-based credentials for that realm. Works with `--dry-run` to list the realms that would be removed.
+
+    With `--keychain`, Atmos also deletes keyring entries in each realm, but only for the identities defined in the current `atmos.yaml`; keyring entries for identities that exist only in other repositories are not removed. Requires confirmation like other `--keychain` logouts (bypass with `--force`).
+  </dd>
+
   <dt>`--provider`</dt>
   <dd>Logout from a specific provider instead of an identity. Clears session data for all identities using this provider. Combine with `--keychain` to also remove stored credentials.</dd>
 
@@ -375,7 +379,6 @@ By default, `atmos auth logout` clears **session data only**:
 1. Clears session data:
    - Removes `dev-admin` profile from `~/.config/atmos/aws/aws-sso/credentials`
    - Removes `dev-admin` profile from `~/.config/atmos/aws/aws-sso/config`
-   - Clears AWS SSO tokens from `~/.aws/sso/cache/`
 
 2. Preserves keychain credentials:
    - Keyring entry for `dev-admin` is **preserved**
@@ -500,7 +503,7 @@ To completely end your session and fully logout:
 
 - ✅ AWS credential files (XDG-compliant: `~/.config/atmos/aws/<provider>/credentials`)
 - ✅ AWS config files (XDG-compliant: `~/.config/atmos/aws/<provider>/config`)
-- ✅ AWS SSO tokens (`~/.aws/sso/cache/`)
+- ✅ Atmos's own cached AWS SSO token, when a provider is logged out (`--provider` or `--all`). Atmos keeps this token in its XDG cache directory; logout does not clear the AWS CLI's `~/.aws/sso/cache/`
 - ✅ Empty provider directories
 
 **With `--keychain` flag:**

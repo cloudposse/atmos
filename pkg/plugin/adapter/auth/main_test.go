@@ -34,6 +34,12 @@ type providerFixture struct {
 }
 
 func (*providerFixture) Authenticate(request *pluginv1.ProviderRequest, stream grpc.ServerStreamingServer[pluginv1.AuthenticateEvent]) error {
+	if request.Kind == policyTargetProviderKind {
+		return sendPolicyTargetFixture(request, stream)
+	}
+	if fixture, ok := browserWaitFixtures[request.Name]; ok {
+		return sendBrowserWait(stream, request.Invocation, fixture)
+	}
 	if request.Name == authDeadlineFixtureName {
 		return hangUntilAuthDeadline(stream.Context(), request.Invocation)
 	}
@@ -74,8 +80,14 @@ type identityFixture struct {
 
 func (*identityFixture) Authenticate(request *pluginv1.IdentityAuthenticateRequest, stream grpc.ServerStreamingServer[pluginv1.AuthenticateEvent]) error {
 	identity := request.Identity
+	if fixture, ok := browserWaitFixtures[identity.Name]; ok {
+		return sendBrowserWait(stream, identity.Invocation, fixture)
+	}
 	if identity.Name == authDeadlineFixtureName {
 		return hangUntilAuthDeadline(stream.Context(), identity.Invocation)
+	}
+	if identity.Name == workloadBrokerFixtureName {
+		return exchangeWorkloadToken(request, stream)
 	}
 	if identity.Name != "broker" || identity.Kind != "plugin/broker" || identity.Realm != "fixture" ||
 		identity.Principal.GetFields()["endpoint"].GetStringValue() != "https://broker.example" ||

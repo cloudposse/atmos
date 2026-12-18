@@ -68,9 +68,12 @@ atmos helm plugin list
 ## Declaring plugins on a component
 
 Helm plugins are declared with a `plugins` list on `helm` and `helmfile`
-components. Atmos installs them into the managed `HELM_PLUGINS` directory and
-points `helmfile` at it before running, so plugins like `helm-diff` are available
-to `helmfile diff` and `helmfile apply`:
+components. For `helmfile` components, Atmos installs them into the managed
+`HELM_PLUGINS` directory and points `helmfile` at it before running, so plugins
+like `helm-diff` are available to `helmfile diff` and `helmfile apply`. Native
+`atmos helm` commands never install plugins automatically; for a `helm` component,
+plugins are installed only when you run
+`atmos helm plugin install --component=<component> --stack=<stack>`:
 
 ```yaml
 components:

@@ -20,10 +20,24 @@ type aiRequestCtx struct {
 	ctx                context.Context
 	messages           []aiTypes.Message
 	availableTools     []tools.Tool
+	scope              tools.Scope
 	systemPrompt       string
 	atmosMemory        string
 	accumulatedContent string
 	resultText         string
+}
+
+// toolTurn is the tool authority of one chat turn: the tools offered to the model and the scope
+// every tool call is checked against. Both come from the skill that was active when the turn
+// started, so a session or skill switch that lands mid-turn cannot change them.
+type toolTurn struct {
+	offered []tools.Tool
+	scope   tools.Scope
+}
+
+// toolTurn returns the tool authority the request carries.
+func (r *aiRequestCtx) toolTurn() toolTurn {
+	return toolTurn{offered: r.availableTools, scope: r.scope}
 }
 
 func (m *ChatModel) sendMessage(content string) tea.Cmd {
@@ -192,7 +206,7 @@ func (m *ChatModel) handleActionIntentRetry(reqCtx *aiRequestCtx, response *aiTy
 
 	// Check if AI now uses tools.
 	if retryResponse.StopReason == aiTypes.StopReasonToolUse && len(retryResponse.ToolCalls) > 0 {
-		return withPriorUsage(m.handleToolExecutionFlow(reqCtx.ctx, retryResponse, reqCtx.messages, reqCtx.availableTools), response.Usage)
+		return withPriorUsage(m.handleToolExecutionFlow(reqCtx.ctx, retryResponse, reqCtx.messages, reqCtx.toolTurn()), response.Usage)
 	}
 
 	// Handle empty retry response.
@@ -212,11 +226,13 @@ func (m *ChatModel) handleActionIntentRetry(reqCtx *aiRequestCtx, response *aiTy
 }
 
 // handleToolsResponse handles the AI response path when tools are available.
-func (m *ChatModel) handleToolsResponse(ctx context.Context, messages []aiTypes.Message, availableTools []tools.Tool) tea.Msg {
+func (m *ChatModel) handleToolsResponse(ctx context.Context, messages []aiTypes.Message, turn toolTurn) tea.Msg {
+	availableTools := turn.offered
 	reqCtx := &aiRequestCtx{
 		ctx:            ctx,
 		messages:       messages,
 		availableTools: availableTools,
+		scope:          turn.scope,
 		systemPrompt:   m.buildSystemPrompt(),
 		atmosMemory:    m.getAtmosMemory(),
 	}
@@ -234,11 +250,12 @@ func (m *ChatModel) handleToolsResponse(ctx context.Context, messages []aiTypes.
 
 	// Check if AI wants to use tools.
 	if response.StopReason == aiTypes.StopReasonToolUse && len(response.ToolCalls) > 0 {
-		return m.handleToolExecutionFlow(ctx, response, messages, availableTools)
+		return m.handleToolExecutionFlow(ctx, response, messages, turn)
 	}
 
 	// No tool use - check if AI expressed intent to take action but did not use tools.
-	if detectActionIntent(response.Content) {
+	// Without any offered tools there is nothing to retry with.
+	if len(availableTools) > 0 && detectActionIntent(response.Content) {
 		return m.handleActionIntentRetry(reqCtx, response)
 	}
 
@@ -246,7 +263,14 @@ func (m *ChatModel) handleToolsResponse(ctx context.Context, messages []aiTypes.
 	return aiResponseMsg{content: response.Content, usage: response.Usage}
 }
 
+// hasRegisteredTools reports whether the executor has any registered tool, before any skill filter.
+func (m *ChatModel) hasRegisteredTools() bool {
+	return m.executor != nil && len(m.executor.ListTools()) > 0
+}
+
 func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Context) tea.Cmd {
+	// Bind the turn to the skill active now, before the command runs in the background.
+	scope := m.toolScope()
 	return func() tea.Msg {
 		// Check if context is already cancelled before starting.
 		if ctx.Err() != nil {
@@ -268,15 +292,14 @@ func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Con
 		// Apply instructions context if available by prepending a system message.
 		messages = m.prependMemoryContext(messages)
 
-		// Check if tools are available.
-		var availableTools []tools.Tool
-		if m.executor != nil {
-			availableTools = m.executor.ListTools()
-		}
+		// Check if tools are available (narrowed to the turn's skill's allowed tools).
+		turn := toolTurn{offered: m.availableTools(scope), scope: scope}
 
-		// Use tool calling if tools are available.
-		if len(availableTools) > 0 {
-			return m.handleToolsResponse(ctx, messages, availableTools)
+		// Use the system-prompt path when tools are available, or when a registry exists but the
+		// active skill filtered every tool out. The skill's instructions must still be sent, without
+		// restoring the tools it does not allow.
+		if len(turn.offered) > 0 || m.hasRegisteredTools() {
+			return m.handleToolsResponse(ctx, messages, turn)
 		}
 
 		// Fallback to message with history but no tools.
@@ -318,8 +341,27 @@ func (m *ChatModel) sendAIRequestNoTools(ctx context.Context, messages []aiTypes
 	return resp, err
 }
 
+// toolScope returns the active skill as a tool scope, or nil when no skill is active. The
+// skill's allowed tools limit what is offered and run, and its restricted tools prompt.
+func (m *ChatModel) toolScope() tools.Scope {
+	if m.currentSkill == nil {
+		return nil
+	}
+	return m.currentSkill
+}
+
+// availableTools returns the tools offered to the model: every registered tool, narrowed
+// to the scope's allowed tools when it lists any.
+func (m *ChatModel) availableTools(scope tools.Scope) []tools.Tool {
+	if m.executor == nil {
+		return nil
+	}
+	return tools.FilterTools(m.executor.ListTools(), scope)
+}
+
 // executeToolCalls executes tool calls and returns the results.
-func (m *ChatModel) executeToolCalls(ctx context.Context, toolCalls []aiTypes.ToolCall) []*tools.Result {
+// The scope is the turn's, not the currently active skill's (see toolTurn).
+func (m *ChatModel) executeToolCalls(ctx context.Context, toolCalls []aiTypes.ToolCall, scope tools.Scope) []*tools.Result {
 	results := make([]*tools.Result, len(toolCalls))
 
 	for i, toolCall := range toolCalls {
@@ -327,7 +369,7 @@ func (m *ChatModel) executeToolCalls(ctx context.Context, toolCalls []aiTypes.To
 		m.sendTurnStepStarted(turnStepKindTool, formatToolStepLabel(toolCall))
 
 		// Execute the tool.
-		result, err := m.executor.Execute(ctx, toolCall.Name, toolCall.Input)
+		result, err := m.executor.Execute(ctx, toolCall.Name, toolCall.Input, tools.WithScope(scope))
 		if err != nil {
 			results[i] = &tools.Result{
 				Success: false,
@@ -345,8 +387,8 @@ func (m *ChatModel) executeToolCalls(ctx context.Context, toolCalls []aiTypes.To
 }
 
 // handleToolExecutionFlow executes tools, sends results back to AI, and returns the combined response.
-func (m *ChatModel) handleToolExecutionFlow(ctx context.Context, response *aiTypes.Response, messages []aiTypes.Message, availableTools []tools.Tool) tea.Msg {
-	return m.handleToolExecutionFlowWithAccumulator(ctx, response, messages, availableTools, "")
+func (m *ChatModel) handleToolExecutionFlow(ctx context.Context, response *aiTypes.Response, messages []aiTypes.Message, turn toolTurn) tea.Msg {
+	return m.handleToolExecutionFlowWithAccumulator(ctx, response, messages, turn, "")
 }
 
 // buildToolDisplayText builds the display output showing tool execution results for the user.
@@ -420,8 +462,8 @@ func handleEmptyFollowUpResponse(accumulated, resultText string, response *aiTyp
 }
 
 // executeToolsAndBuildMessages runs tools, appends results to conversation, and returns display text.
-func (m *ChatModel) executeToolsAndBuildMessages(ctx context.Context, response *aiTypes.Response, messages *[]aiTypes.Message) string {
-	toolResults := m.executeToolCalls(ctx, response.ToolCalls)
+func (m *ChatModel) executeToolsAndBuildMessages(ctx context.Context, response *aiTypes.Response, messages *[]aiTypes.Message, scope tools.Scope) string {
+	toolResults := m.executeToolCalls(ctx, response.ToolCalls, scope)
 	resultText := buildToolDisplayText(response, toolResults)
 	toolResultsContent := buildToolResultsContent(response, toolResults)
 
@@ -448,13 +490,14 @@ func withPriorUsage(msg tea.Msg, usage *aiTypes.Usage) tea.Msg {
 // handleToolExecutionFlowWithAccumulator executes tools, sends results back to AI, and returns the combined response.
 // The accumulatedContent parameter preserves intermediate AI thinking across recursive tool calls.
 // The returned usage includes the request that asked for the tools as well as every request after it.
-func (m *ChatModel) handleToolExecutionFlowWithAccumulator(ctx context.Context, response *aiTypes.Response, messages []aiTypes.Message, availableTools []tools.Tool, accumulatedContent string) tea.Msg {
-	return withPriorUsage(m.runToolRound(ctx, response, messages, availableTools, accumulatedContent), response.Usage)
+func (m *ChatModel) handleToolExecutionFlowWithAccumulator(ctx context.Context, response *aiTypes.Response, messages []aiTypes.Message, turn toolTurn, accumulatedContent string) tea.Msg {
+	return withPriorUsage(m.runToolRound(ctx, response, messages, turn, accumulatedContent), response.Usage)
 }
 
 // runToolRound executes the requested tools and sends the results back to the AI.
-func (m *ChatModel) runToolRound(ctx context.Context, response *aiTypes.Response, messages []aiTypes.Message, availableTools []tools.Tool, accumulatedContent string) tea.Msg {
-	resultText := m.executeToolsAndBuildMessages(ctx, response, &messages)
+func (m *ChatModel) runToolRound(ctx context.Context, response *aiTypes.Response, messages []aiTypes.Message, turn toolTurn, accumulatedContent string) tea.Msg {
+	availableTools := turn.offered
+	resultText := m.executeToolsAndBuildMessages(ctx, response, &messages, turn.scope)
 
 	// Get system prompt and ATMOS.md for caching.
 	systemPrompt := m.buildSystemPrompt()
@@ -474,7 +517,7 @@ func (m *ChatModel) runToolRound(ctx context.Context, response *aiTypes.Response
 	// Check if the final response wants to use more tools.
 	if finalResponse.StopReason == aiTypes.StopReasonToolUse && len(finalResponse.ToolCalls) > 0 {
 		newAccumulated := appendAccumulated(accumulatedContent, resultText)
-		return m.handleToolExecutionFlowWithAccumulator(ctx, finalResponse, messages, availableTools, newAccumulated)
+		return m.handleToolExecutionFlowWithAccumulator(ctx, finalResponse, messages, turn, newAccumulated)
 	}
 
 	// Check if AI expressed intent to take more action in the final response.
@@ -483,6 +526,7 @@ func (m *ChatModel) runToolRound(ctx context.Context, response *aiTypes.Response
 			ctx:                ctx,
 			messages:           messages,
 			availableTools:     availableTools,
+			scope:              turn.scope,
 			systemPrompt:       systemPrompt,
 			atmosMemory:        atmosMemory,
 			accumulatedContent: accumulatedContent,
@@ -525,7 +569,7 @@ func (m *ChatModel) handleFollowUpActionIntent(reqCtx *aiRequestCtx, finalRespon
 	// Check if AI now uses tools.
 	if retryResponse.StopReason == aiTypes.StopReasonToolUse && len(retryResponse.ToolCalls) > 0 {
 		newAccumulated := appendAccumulated(reqCtx.accumulatedContent, reqCtx.resultText)
-		return withPriorUsage(m.handleToolExecutionFlowWithAccumulator(reqCtx.ctx, retryResponse, reqCtx.messages, reqCtx.availableTools, newAccumulated), finalResponse.Usage)
+		return withPriorUsage(m.handleToolExecutionFlowWithAccumulator(reqCtx.ctx, retryResponse, reqCtx.messages, reqCtx.toolTurn(), newAccumulated), finalResponse.Usage)
 	}
 
 	// If still no tool use, combine all responses.

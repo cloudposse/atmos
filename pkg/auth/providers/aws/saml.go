@@ -171,9 +171,10 @@ func (p *samlProvider) Authenticate(ctx context.Context) (types.ICredentials, er
 		return nil, err
 	}
 
-	selectedRole := p.selectRole(roles)
-	if selectedRole == nil {
-		return nil, fmt.Errorf("%w: no role selected", errUtils.ErrAuthenticationFailed)
+	selectedRole, err := p.selectRole(roles)
+	if err != nil {
+		// A single-cause wrap keeps the role hints reachable for the error formatter.
+		return nil, errUtils.WrapAuthenticationFailed(err, "provider %q", p.name)
 	}
 
 	// Assume role.
@@ -294,22 +295,55 @@ func (p *samlProvider) authenticateAndGetAssertion(samlClient saml2aws.SAMLClien
 	return samlAssertion, nil
 }
 
-// selectRole selects the AWS role (first for now, with logging).
-func (p *samlProvider) selectRole(awsRoles []*saml2aws.AWSRole) *saml2aws.AWSRole {
-	// Try preferred hint first, then fall back to the first role.
-	hint := strings.ToLower(p.RoleToAssumeFromAssertion)
+// selectRole selects the AWS role to assume from the roles offered by the SAML assertion.
+//
+// When a role to assume is configured (the `assume_role` ARN of the next identity in the chain),
+// only a role whose ARN equals it is selected. The comparison ignores case and surrounding
+// whitespace, because IAM role names are unique regardless of case. A partial ARN or a bare role
+// name never matches, and a configured role that is not in the assertion is an error, so Atmos
+// never assumes a role other than the one configured. Only when no role is configured is the
+// first role in the assertion selected.
+func (p *samlProvider) selectRole(awsRoles []*saml2aws.AWSRole) (*saml2aws.AWSRole, error) {
+	want := strings.TrimSpace(p.RoleToAssumeFromAssertion)
+	if want == "" {
+		if len(awsRoles) == 0 {
+			return nil, errUtils.Build(errUtils.ErrSAMLRoleNotInAssertion).
+				WithExplanation("The SAML assertion does not offer any AWS role").
+				WithHint("Ask your identity provider administrator to grant you an AWS role").
+				Err()
+		}
+		log.Debug("No role to assume is configured; selecting the first role in the assertion.", logFieldRole, awsRoles[0].RoleARN)
+		return awsRoles[0], nil
+	}
+
 	for _, r := range awsRoles {
-		if strings.Contains(strings.ToLower(r.RoleARN), hint) || strings.Contains(strings.ToLower(r.PrincipalARN), hint) {
-			log.Debug("Selecting role matching preferred hint", logFieldRole, r.RoleARN, "hint", p.RoleToAssumeFromAssertion)
-			return r
+		if strings.EqualFold(strings.TrimSpace(r.RoleARN), want) {
+			log.Debug("Selecting the configured role from the SAML assertion.", logFieldRole, r.RoleARN)
+			return r, nil
 		}
 	}
 
-	if len(awsRoles) > 0 {
-		log.Debug("No role matched hint; falling back to first role.", logFieldRole, awsRoles[0].RoleARN)
-		return awsRoles[0]
+	return nil, roleNotInAssertionError(want, awsRoles)
+}
+
+// roleNotInAssertionError reports a configured role that the SAML assertion does not offer,
+// listing the roles that it does offer.
+func roleNotInAssertionError(want string, awsRoles []*saml2aws.AWSRole) error {
+	available := make([]string, 0, len(awsRoles))
+	for _, r := range awsRoles {
+		available = append(available, r.RoleARN)
 	}
-	return nil
+
+	builder := errUtils.Build(fmt.Errorf("%w: %q", errUtils.ErrSAMLRoleNotInAssertion, want)).
+		WithExplanationf("The identity's `assume_role` is `%s`, but the SAML assertion does not offer that role", want).
+		WithHint("Set the identity's `assume_role` to the full ARN of one of the roles the SAML assertion offers")
+	if len(available) == 0 {
+		builder = builder.WithHint("The SAML assertion does not offer any AWS role")
+	} else {
+		builder = builder.WithHintf("Roles in the SAML assertion: %s", strings.Join(available, ", "))
+	}
+
+	return builder.WithContext(logFieldRole, want).Err()
 }
 
 // assumeRoleWithSAML assumes an AWS role using SAML assertion.

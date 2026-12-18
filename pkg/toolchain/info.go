@@ -2,6 +2,7 @@ package toolchain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -19,6 +20,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/tui/templates"
+	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/github"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/toolchain/registry"
@@ -38,24 +40,57 @@ const (
 func InfoExec(toolName, outputFormat string) error {
 	defer perf.Track(nil, "toolchain.InfoExec")()
 
+	name, pin, parseErr := ParseToolVersionArg(toolName)
+	if parseErr != nil {
+		return parseErr
+	}
+	if s, err := inspectSystem(name, pin); err != nil || s != nil {
+		if err != nil {
+			return err
+		}
+		if err := s.LoadNativeMetadata(GetAtmosConfig()); err != nil {
+			return err
+		}
+		return s.display(outputFormat)
+	}
 	ctx := context.Background()
-	installer := NewInstaller()
-
-	// Parse tool name to get owner/repo.
-	owner, repo, err := installer.ParseToolSpec(toolName)
+	base := NewInstaller()
+	key, configured, err := inspectionManifestEntry(base, name, pin, GetToolVersionsFilePath())
+	if err != nil {
+		return err
+	}
+	if pin == "" {
+		pin = configured
+	}
+	installer, owner, repo, err := base.BindToolSpec(name, pin)
 	if err != nil {
 		return fmt.Errorf("failed to resolve tool '%s': %w", toolName, err)
 	}
 
 	// Get version information.
-	versionInfo, err := resolveToolVersions(toolName, owner, repo, installer)
+	versionInfo, err := resolveToolVersions(key, owner, repo, installer)
 	if err != nil {
 		// Error loading tool-versions file - continue with empty version info.
 		versionInfo = toolVersionInfo{}
 	}
 
 	// Resolve latest version if needed.
-	version := resolveLatestVersion(versionInfo.ResolvedVersion, owner, repo)
+	if pin == "" {
+		pin = versionInfo.ResolvedVersion
+	}
+	version := pin
+	if _, backend := installer.BoundSource(); backend == "" {
+		version = resolveLatestVersion(version, owner, repo)
+	} else if version == "" || version == "latest" {
+		installer, owner, repo, err = base.BindToolSpec(name, "latest")
+		if err != nil {
+			return err
+		}
+		installer, owner, repo, version, err = installer.LatestTool(owner, repo)
+		if err != nil {
+			return fmt.Errorf("resolve latest version for %s: %w", name, err)
+		}
+	}
 
 	// Find the tool configuration.
 	tool, err := installer.FindTool(owner, repo, version)
@@ -68,7 +103,24 @@ func InfoExec(toolName, outputFormat string) error {
 	if registryName == "" {
 		registryName = getRegistryName(ctx)
 	}
-	availableVersions := getAvailableVersions(owner, repo, defaultVersionLimit)
+	if outputFormat == "json" {
+		binary, err := installer.FindBinaryPath(owner, repo, version)
+		if err != nil && !errors.Is(err, ErrToolNotFound) && !os.IsNotExist(err) {
+			return err
+		}
+		result := map[string]any{
+			"name": name, "owner": owner, "repo": repo,
+			"type": tool.Type, "registry": registryName,
+			"backend": tool.Backend, "selected_version": version,
+			"installed_versions":  versionInfo.InstalledVersions,
+			"configured_versions": versionInfo.ConfiguredVersions, "binary": binary,
+		}
+		if config := GetAtmosConfig(); config != nil && config.Toolchain.Aliases[name] != "" {
+			result["alias"] = config.Toolchain.Aliases[name]
+		}
+		return data.WriteJSON(result)
+	}
+	availableVersions := inspectionAvailableVersions(installer, key, owner, repo, version)
 
 	// Build context for display.
 	toolCtx := &toolContext{
@@ -87,6 +139,22 @@ func InfoExec(toolName, outputFormat string) error {
 
 	// Display output based on format.
 	return displayFormattedOutput(outputFormat, tool, version, installer, toolCtx)
+}
+
+func inspectionAvailableVersions(inst *Installer, name, owner, repo, pin string) []versionItem {
+	_, backend := inst.BoundSource()
+	if backend == "" {
+		return getAvailableVersions(owner, repo, defaultVersionLimit)
+	}
+	versions, err := selectedVersions(inst, &versionOptions{Owner: owner, Repo: repo, ToolName: name, Limit: defaultVersionLimit}, pin)
+	if err != nil {
+		return nil
+	}
+	var rows []versionItem
+	for i := len(versions) - 1; i >= 0; i-- {
+		rows = append(rows, versionItem{version: versions[i], title: versions[i]})
+	}
+	return rows
 }
 
 type toolContext struct {
@@ -135,7 +203,12 @@ func displayToolInfo(ctx *toolContext) {
 
 	// Display helpful hints.
 	ui.Writeln("")
-	ui.Hintf("Use `atmos toolchain install %s@<version>` to install", ctx.Name)
+	name, _, _ := strings.Cut(ctx.Name, "@")
+	version := ctx.Version
+	if version == "" {
+		version = "<version>"
+	}
+	ui.Hintf("Use `atmos toolchain install %s@%s` to install", name, version)
 }
 
 // displayToolHeader displays tool metadata in a clean format.
@@ -146,6 +219,9 @@ func displayToolHeader(ctx *toolContext) {
 		toolInfo += fmt.Sprintf(" (registry: %s)", ctx.Registry)
 	}
 	ui.Writeln(toolInfo)
+	if ctx.Tool.Backend != "" {
+		ui.Writef("Backend %s\n", ctx.Tool.Backend)
+	}
 
 	// Tool type.
 	ui.Writef("Type: %s", ctx.Tool.Type)
