@@ -412,19 +412,23 @@ func TestNestedBackendEvidence(t *testing.T) {
 }
 
 func TestNestedLocalEvidence(t *testing.T) {
-	checkNestedLocalEvidence(t, "source_subdir")
+	checkNestedLocalEvidence(t, "source_subdir", "modules/app")
 }
 
 func TestLegacyNestedLocalEvidence(t *testing.T) {
-	checkNestedLocalEvidence(t, "component")
+	checkNestedLocalEvidence(t, "component", "modules/app")
 }
 
-func checkNestedLocalEvidence(t *testing.T, field string) {
+func TestNormalizedLegacyNestedLocalEvidence(t *testing.T) {
+	checkNestedLocalEvidence(t, "component", "./modules/app/")
+}
+
+func checkNestedLocalEvidence(t *testing.T, field, subpath string) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("TF_DATA_DIR", "")
 	target := &Target{Dir: dir, Instance: "demo", Component: "demo", kind: cfg.TerraformComponentType, IsWorkdir: true, EnforceOwner: true, policy: terraformRuntime}
-	section := map[string]any{"atmos_stack": "dev", "metadata": map[string]any{field: "modules/app"}}
+	section := map[string]any{"atmos_stack": "dev", "metadata": map[string]any{field: subpath}}
 	refreshWrite(t, dir, "modules/app/main.tf", "# module")
 	require.NoError(t, setCustomWorkdir(target, &schema.AtmosConfiguration{BasePath: t.TempDir()}, section))
 	require.True(t, target.customWorkdir)

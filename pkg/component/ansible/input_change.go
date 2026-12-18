@@ -59,6 +59,7 @@ type inputChange struct {
 	Digest  string `json:"digest"`
 	Temp    string `json:"temp"`
 	Cleanup bool   `json:"cleanup,omitempty"`
+	Writing bool   `json:"writing,omitempty"`
 }
 
 func restrictInput(path string) error {
@@ -79,13 +80,18 @@ func (g *generatedInputs) install(root, key string, data []byte) error {
 	path := filepath.Join(root, filepath.FromSlash(key))
 	digest := inputDigest(data)
 	temp, err := stageInput(path, data, func(name string) error {
-		g.Pending = &inputChange{Key: key, Digest: digest, Temp: filepath.Base(name)}
+		g.Pending = &inputChange{Key: key, Digest: digest, Temp: filepath.Base(name), Writing: true}
 		return g.save(root)
 	})
 	if err != nil {
 		return err
 	}
 	if err := g.checkDestination(path, key); err != nil {
+		return err
+	}
+	// Only a durable, fully written stage can be promoted by recovery.
+	g.Pending.Writing = false
+	if err := g.save(root); err != nil {
 		return err
 	}
 	if err := os.Rename(temp, path); err != nil {
@@ -139,7 +145,7 @@ func (g *generatedInputs) reconcileInput(root, staged string) error {
 	data, err := os.ReadFile(staged)
 	switch {
 	case err == nil:
-		if len(data) != 0 && !matchesInput(data, c.Digest) {
+		if !c.Writing && !matchesInput(data, c.Digest) {
 			return fmt.Errorf("%w: modified staging file", errUtils.ErrFileOperation)
 		}
 		c.Cleanup = true
@@ -152,7 +158,7 @@ func (g *generatedInputs) reconcileInput(root, staged string) error {
 	case !errors.Is(err, os.ErrNotExist):
 		return err
 	}
-	if c.Cleanup {
+	if c.Cleanup || c.Writing {
 		g.Pending = nil
 		return g.save(root)
 	}

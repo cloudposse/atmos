@@ -139,3 +139,34 @@ func TestCleanupIntentDoesNotAdoptDestination(t *testing.T) {
 	require.Error(t, receipt.checkDestination(path, key))
 	require.FileExists(t, path)
 }
+
+func TestMissingWritingStageDoesNotAdoptDestination(t *testing.T) {
+	root := inputFixture(t)
+	const key = "hosts.ini"
+	data := []byte("authored")
+	require.NoError(t, os.WriteFile(filepath.Join(root, key), data, 0o600))
+	writeWritingStageFixture(t, root, inputDigest(data))
+	receipt, err := readGeneratedInputs(filepath.Join(root, generatedReceipt))
+	require.NoError(t, err)
+	require.NoError(t, receipt.recoverChange(root))
+	require.Error(t, receipt.checkDestination(filepath.Join(root, key), key), "missing writing stage adopted destination")
+}
+
+func TestPartialWritingStageCanBeRetried(t *testing.T) {
+	root := inputFixture(t)
+	staged := writeWritingStageFixture(t, root, inputDigest([]byte("complete")))
+	require.NoError(t, os.WriteFile(staged, []byte("partial"), 0o600))
+	receipt, err := readGeneratedInputs(filepath.Join(root, generatedReceipt))
+	require.NoError(t, err)
+	require.NoError(t, receipt.recoverChange(root), "partial writing stage blocked recovery")
+	require.NoFileExists(t, staged)
+	require.NoError(t, receipt.publish(root, map[string][]byte{"hosts.ini": []byte("complete")}))
+}
+
+func writeWritingStageFixture(t *testing.T, root, digest string) string {
+	t.Helper()
+	temp := inputTempPrefix + "writing-fixture"
+	body := fmt.Sprintf(`{"files":{},"pending":{"key":"hosts.ini","digest":%q,"temp":%q,"writing":true}}`, digest, temp)
+	require.NoError(t, os.WriteFile(filepath.Join(root, generatedReceipt), []byte(body), 0o600))
+	return filepath.Join(root, temp)
+}

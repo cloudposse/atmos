@@ -494,7 +494,7 @@ func extractSourceEntry(stackName, componentType, componentName string, componen
 }
 
 // Only expose unambiguous revision names, never arbitrary query parameters.
-var inventoryRevision = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/-]*$`)
+var inventoryRevision = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/+-]*$`)
 
 // Remove credentials before sorting, filtering or rendering any output format.
 func inventoryURI(raw string) string {

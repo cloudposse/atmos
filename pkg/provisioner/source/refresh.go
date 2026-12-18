@@ -65,20 +65,10 @@ func vendorSourcePreserving(ctx context.Context, config *schema.AtmosConfigurati
 	if err := os.MkdirAll(filepath.Dir(target), TargetDirPermissions); err != nil {
 		return err
 	}
-	// The lock lives outside the mutable source and coordinates publishers for this exact checkout.
-	absolute, err := filepath.Abs(target)
+	lock, err := sourceRefreshLock(target)
 	if err != nil {
 		return err
 	}
-	canonical, err := resolveExistingSymlinks(absolute)
-	if err != nil {
-		return err
-	}
-	// Publication protects caller state and ownership, so it requires a real lock
-	// on every platform; the best-effort cache lock is intentionally a no-op on Windows.
-	// Concurrent publishers of one checkout run one after another: a waiter later finds the target
-	// up to date or republishes the same files. The wait is bounded by the caller's context.
-	lock := filelock.New(provisioner.LockCoordPath(canonical+".source-refresh") + ".lock")
 	// The timer callback runs on its own goroutine, so it uses the hook captured here rather than
 	// reading the package variable when it fires (tests replace that variable).
 	warn := warnSourceRefreshLockWait
@@ -101,6 +91,23 @@ func vendorSourcePreserving(ctx context.Context, config *schema.AtmosConfigurati
 		return errors.Join(errUtils.ErrCacheLocked, err)
 	}
 	return err
+}
+
+func sourceRefreshLock(target string) (*filelock.Lock, error) {
+	// The lock lives outside the mutable source and coordinates publishers for this exact checkout.
+	absolute, err := filepath.Abs(target)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := resolveExistingSymlinks(absolute)
+	if err != nil {
+		return nil, err
+	}
+	// Publication protects caller state and ownership, so it requires a real lock
+	// on every platform; the best-effort cache lock is intentionally a no-op on Windows.
+	// Concurrent publishers of one checkout run one after another: a waiter later finds the target
+	// up to date or republishes the same files. The wait is bounded by the caller's context.
+	return filelock.New(provisioner.LockCoordPath(canonical+".source-refresh") + ".lock"), nil
 }
 
 func stageSourceRefresh(ctx context.Context, config *schema.AtmosConfiguration, spec *schema.VendorComponentSource, target string, opts vendorSourceOptions) error {

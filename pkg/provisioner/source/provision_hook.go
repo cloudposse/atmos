@@ -180,18 +180,33 @@ func needsTargetProvisioning(target *Target, spec *schema.VendorComponentSource)
 }
 
 func reuseProvisionedSource(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) error {
-	if err := validateProvisionTarget(target, params.Stack, sourceSpec); err != nil {
+	if target.IsWorkdir {
+		if err := refreshAccessedWorkdir(ctx, params, target, sourceSpec, writers); err != nil {
+			return err
+		}
+		setProvisionedWorkdir(params.ComponentConfig, target.Dir)
+	} else if err := validateProvisionTarget(target, params.Stack, sourceSpec); err != nil {
 		return err
 	}
 	out := ui.New(writers.Stderr)
 	logProvisionMessage(ctx, writers, out, floatingRefNotice(sourceSpec, params.ComponentType, params.Component, params.Stack))
-	if target.IsWorkdir {
-		if err := workdir.UpdateLastAccessed(target.Dir); err != nil {
-			out.Warningf("Failed to update workdir last accessed time: %s", err)
-		}
-		setProvisionedWorkdir(params.ComponentConfig, target.Dir)
-	}
 	return nil
+}
+
+func refreshAccessedWorkdir(ctx context.Context, params *ProvisionParams, target *Target, spec *schema.VendorComponentSource, writers provisioner.OutputWriters) error {
+	lock, err := sourceRefreshLock(target.Dir)
+	if err != nil {
+		return err
+	}
+	return lock.WithExclusive(ctx, func() error {
+		if err := validateExistingPull(target, params.Stack, spec); err != nil {
+			return err
+		}
+		if err := workdir.UpdateLastAccessed(target.Dir); err != nil {
+			ui.New(writers.Stderr).Warningf("Failed to update workdir last accessed time: %s", err)
+		}
+		return nil
+	})
 }
 
 func publishProvisionedSource(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) error {

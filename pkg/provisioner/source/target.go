@@ -145,16 +145,27 @@ func setCustomWorkdir(target *Target, atmosConfig *schema.AtmosConfiguration, co
 				return errUtils.ErrSourceInvalidSpec
 			}
 			root = filepath.Join(root, subdir)
-		} else if hint, _ := metadata["component"].(string); safeSourceRelative(filepath.ToSlash(hint)) {
-			candidate := filepath.Join(root, hint)
-			if info, err := os.Stat(candidate); err == nil && info.IsDir() {
-				root = candidate
-			}
+		} else {
+			root = legacyRuntimeRoot(root, metadata)
 		}
 		target.runtimeRoot = root
 		target.runtimeDataDir = resolveRuntimeDataDir(root, atmosConfig, componentConfig)
 	}
 	return nil
+}
+
+// Legacy module hints select an existing directory within the checkout.
+func legacyRuntimeRoot(root string, metadata map[string]any) string {
+	hint, _ := metadata["component"].(string)
+	clean := filepath.Clean(hint)
+	if !safeSourceRelative(filepath.ToSlash(clean)) {
+		return root
+	}
+	candidate := filepath.Join(root, clean)
+	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+		return candidate
+	}
+	return root
 }
 
 // validateComponentName rejects component names that cannot safely name a directory under the

@@ -113,3 +113,33 @@ func TestSourceRefreshSerializesAncestorAliasOwners(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "# winning source", string(content))
 }
+
+func TestWorkdirReuseWaitsForSourcePublication(t *testing.T) {
+	dir, err := resolveExistingSymlinks(t.TempDir())
+	require.NoError(t, err)
+	stamp := time.Unix(100, 0).UTC()
+	require.NoError(t, workdir.WriteMetadata(dir, &workdir.WorkdirMetadata{
+		Component: "demo", ComponentType: "terraform", Stack: "dev", LastAccessed: stamp, RefreshPending: true,
+	}))
+	target := &Target{Dir: dir, IsWorkdir: true, kind: "terraform", policy: terraformRuntime}
+	params := &ProvisionParams{Stack: "dev", Component: "demo", ComponentConfig: map[string]any{}}
+	spec := &schema.VendorComponentSource{Uri: "./local"}
+	lock := filelock.New(provisioner.LockCoordPath(dir+".source-refresh") + ".lock")
+	require.NoError(t, lock.WithExclusive(t.Context(), func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		err := reuseProvisionedSource(ctx, params, target, spec, provisioner.OutputWriters{})
+		require.ErrorIs(t, err, context.DeadlineExceeded, "reuse did not wait for source publication")
+		meta, err := workdir.ReadMetadata(dir)
+		require.NoError(t, err)
+		require.True(t, meta.RefreshPending)
+		require.True(t, stamp.Equal(meta.LastAccessed))
+		meta.RefreshPending = false
+		return workdir.WriteMetadata(dir, meta)
+	}))
+	require.NoError(t, reuseProvisionedSource(t.Context(), params, target, spec, provisioner.OutputWriters{}))
+	meta, err := workdir.ReadMetadata(dir)
+	require.NoError(t, err)
+	require.False(t, meta.RefreshPending)
+	require.True(t, meta.LastAccessed.After(stamp))
+}

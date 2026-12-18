@@ -1121,3 +1121,8 @@ func TestSourceInventoryResolvedKinds(t *testing.T) {
 		assert.Equal(t, "pinned", row[keyVersion])
 	}
 }
+
+func TestInventoryRevisionEncodedPlus(t *testing.T) {
+	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=v1.0%2Bbuild")
+	assert.Equal(t, "https://example.invalid/repo.git?ref=v1.0%2Bbuild", got, "encoded plus revision was lost")
+}
