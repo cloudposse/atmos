@@ -319,6 +319,11 @@ var (
 	ErrGCSBucketRequired         = errors.New("bucket is required for gcs backend")
 	ErrInvalidBackendConfig      = errors.New("invalid backend configuration")
 
+	// S3 backend provisioning (existing bucket settings) and AWS SAML role selection errors.
+	ErrReadBucketEncryption   = errors.New("failed to read bucket default encryption")
+	ErrReadBucketTags         = errors.New("failed to read bucket tags")
+	ErrSAMLRoleNotInAssertion = errors.New("the role to assume is not in the SAML assertion")
+
 	// Azure Blob Storage specific errors.
 	ErrGetBlobFromAzure       = errors.New("failed to get blob from Azure Blob Storage")
 	ErrReadAzureBlobBody      = errors.New("failed to read Azure blob body")
@@ -491,4 +496,7 @@ var (
 	// ErrAmbiguousComponentType reports a component name defined under more than one
 	// component type in the same stack when no type was selected.
 	ErrAmbiguousComponentType = errors.New("component is defined under more than one component type")
+
+	// AI tool scope errors.
+	ErrAIToolNotInSkill = errors.New("tool is not in the active skill's allowed tools")
 )

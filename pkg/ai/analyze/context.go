@@ -115,7 +115,8 @@ func (c *Context) RunAnalysis(cmdErr error) bool {
 	stdout, stderrCaptured := c.captureSession.Stop()
 
 	// If the command failed, print the error to stderr first so it appears before the AI analysis.
-	// Also append it to captured stderr so the AI sees the full error context.
+	// Also append it to captured stderr so the AI sees the full error context. The raw text is
+	// appended here; buildAnalysisPrompt masks the whole prompt before it is sent.
 	if cmdErr != nil {
 		formatted := errUtils.Format(cmdErr, errUtils.DefaultFormatterConfig())
 		_, _ = iolib.MaskWriter(os.Stderr).Write([]byte(strings.TrimRight(formatted, "\n") + "\n"))

@@ -113,6 +113,25 @@ func TestAskTurn_Run(t *testing.T) {
 		assert.Equal(t, history, client.sentHistory[1])
 	})
 
+	t.Run("follow-ups ask for consent again and omit declined context", func(t *testing.T) {
+		client := &scriptedAskClient{response: "ok"}
+		turn := newTestAskTurn(t, client)
+		turn.stackContext = "approved-context-marker"
+		asked := 0
+		turn.reconsent = func() (string, error) {
+			asked++
+			return "", nil
+		}
+		_, err := turn.run("first", "first", nil)
+		require.NoError(t, err)
+		_, err = turn.run("second", "second", nil)
+		require.NoError(t, err)
+		assert.Equal(t, 1, asked, "the first turn uses the context approved up front")
+		require.Len(t, client.sentPrompts, 2)
+		assert.Contains(t, client.sentPrompts[0], "approved-context-marker")
+		assert.NotContains(t, client.sentPrompts[1], "approved-context-marker")
+	})
+
 	t.Run("returns the answer text", func(t *testing.T) {
 		client := &scriptedAskClient{response: "You have 289 stacks."}
 
