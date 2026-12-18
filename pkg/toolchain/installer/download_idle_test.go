@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -112,7 +113,15 @@ func TestRegularReleaseDownloadStallsAndRetries(t *testing.T) {
 			filename := installer.EnsureWindowsExeExtension("atmos")
 			content := strings.Repeat(idleTestChunk, 3)
 			var requests atomic.Int32
-			canceled := make(chan time.Duration, 1)
+			// The watchdog starts before the request, not when the server flushes
+			// headers. Capture the first connection attempt even if the handler
+			// is scheduled late, and keep the retry from replacing its timestamp.
+			var idleStart atomic.Pointer[time.Time]
+			trace := &httptrace.ClientTrace{GetConn: func(string) {
+				now := time.Now()
+				idleStart.CompareAndSwap(nil, &now)
+			}}
+			canceled := make(chan time.Time, 1)
 			var cachePath string
 			inst, cacheDir := releaseIdleTestInstaller(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Length", strconv.Itoa(len(content)))
@@ -125,24 +134,31 @@ func TestRegularReleaseDownloadStallsAndRetries(t *testing.T) {
 				if tt.sendHeaders {
 					w.WriteHeader(http.StatusOK)
 					if tt.sendPartial {
+						// Only body bytes renew the watchdog. Timestamp before
+						// writing so a slow return from Flush cannot shorten the window.
+						now := time.Now()
+						idleStart.Store(&now)
 						_, _ = fmt.Fprint(w, idleTestChunk)
 					}
 					w.(http.Flusher).Flush()
 				}
-				started := time.Now()
 				select {
 				case <-r.Context().Done():
-					canceled <- time.Since(started)
+					canceled <- time.Now()
 				case <-time.After(3 * time.Second):
 					t.Error("client did not close the stalled request")
 				}
 			}, filename, tt.yamlTimeout, tt.envTimeout)
 			cachePath = filepath.Join(cacheDir, filename)
 
-			bin, err := inst.Install("cloudposse", "atmos", idleTestVersion)
+			ctx := httptrace.WithClientTrace(t.Context(), trace)
+			bin, err := inst.InstallContext(ctx, "cloudposse", "atmos", idleTestVersion)
 			require.NoError(t, err)
 			select {
-			case elapsed := <-canceled:
+			case stopped := <-canceled:
+				started := idleStart.Load()
+				require.NotNil(t, started)
+				elapsed := stopped.Sub(*started)
 				t.Logf("selected idle timeout %s, observed request cancellation after %s", tt.wantTimeout, elapsed)
 				require.GreaterOrEqual(t, elapsed, tt.wantTimeout-30*time.Millisecond)
 				require.Less(t, elapsed, tt.wantTimeout+700*time.Millisecond)
