@@ -179,8 +179,18 @@ the selected run, approvals, and which resources it may remove.
 | Replace the saved plan without changing the commit | Bind the reviewed digest to the artifact consumed at apply. Reject a mismatch before mutation. A local lock cannot control a remote replanner. |
 
 For a reviewed apply, record the run, target, commit and digest at review.
-Have the executor verify a private, stable copy against that record and pass
-that same copy to `atmos.terraform("apply", component, stack, flags = {"planfile": path})`.
+Resolve the private, stable copy once. A relative path can name different
+files in the script working directory and the Terraform component directory.
+Use the same absolute path for the digest check and apply.
+
+```python
+def apply_reviewed(component, stack, private_copy, reviewed_digest):
+    plan_path = fs.resolve(private_copy)
+    if fs.digest(plan_path) != reviewed_digest:
+        fail("The saved plan differs from the reviewed plan")
+    atmos.terraform("apply", component, stack, flags = {"planfile": plan_path})
+```
+
 If a remote service performs the apply, enforce the check in its workflow.
 Reconcile an interrupted apply before authorizing another attempt.
 
