@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	migration "github.com/cloudposse/atmos/pkg/migration/terraform"
+	"github.com/cloudposse/atmos/pkg/ui/theme"
 )
 
 // Reconstruct an allowlisted review command, never the process arguments,
@@ -84,7 +85,7 @@ func (o *migrationFlags) report(cmd *cobra.Command, p *migration.Plan, r *migrat
 	if err != nil && r != nil && r.Current != "" {
 		failed = append(failed, r.Current)
 	}
-	summary["outcomes"] = migrationOutcomes(p, r, failed)
+	summary["outcomes"] = migrationOutcomes(p, r, err != nil)
 
 	if err != nil {
 		o.failure(summary, failed, p)
@@ -115,13 +116,21 @@ func (o *migrationFlags) printPlan(cmd *cobra.Command, p *migration.Plan) error 
 
 func progressReporter(cmd *cobra.Command, r *migration.Run) {
 	r.Status = map[string]string{}
+	accessible, _ := cmd.Flags().GetBool("accessible")
 	r.Progress = func(id, key, stage string) {
 		r.Status[key] = stage
+		if !accessible {
+			style := theme.GetInfoStyle()
+			if stage == "verified" || stage == "rehearsed" {
+				style = theme.GetSuccessStyle()
+			}
+			stage = style.Render(stage)
+		}
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s %s %s\n", id, key, stage)
 	}
 }
 
-func migrationOutcomes(p *migration.Plan, r *migration.Run, failed []string) []result {
+func migrationOutcomes(p *migration.Plan, r *migration.Run, failed bool) []result {
 	var outcomes []result
 	for i := range p.Targets {
 		t := &p.Targets[i]
@@ -132,7 +141,7 @@ func migrationOutcomes(p *migration.Plan, r *migration.Run, failed []string) []r
 		if status == "" {
 			status = "pending"
 		}
-		if slices.Contains(failed, t.Selection.ID) {
+		if failed && r != nil && r.CurrentKey == t.Key && r.Current == t.Selection.ID {
 			status = "failed"
 		}
 		outcomes = append(outcomes, result{Unit: t.Selection.ID, Key: t.Key, Status: status})

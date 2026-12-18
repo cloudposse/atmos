@@ -22,6 +22,7 @@ const (
 )
 
 var (
+	ErrTooLarge  = errors.New("source payload exceeds the 16 MiB limit, reduce the source state size before retrying")
 	ErrLimited   = errors.New("source rate limited, wait before retrying")
 	ErrExclusive = errors.New("exclusive access unconfirmed, inspect active and queued runs, workspace lock owner and migration reason before retrying")
 	safeSegment  = regexp.MustCompile(`^[a-zA-Z0-9_][-a-zA-Z0-9_.]*$`)
@@ -144,6 +145,9 @@ func (p *Plan) reserve(t *Target, owners map[string]bool) error {
 		return err
 	}
 	for _, k := range []string{t.Key, t.Key + ".tflock", t.Key + ".metadata.json"} {
+		if p.Destination.Backend == s3Backend && len(k) > keyLimit {
+			return ErrTarget
+		}
 		if dLocal := p.Destination.Backend == localBackend; dLocal {
 			k = strings.ToLower(k)
 		}
@@ -190,8 +194,8 @@ func (p *Plan) archives(ctx context.Context, u *adoption.Selection, ev *adoption
 			return ErrChanged
 		}
 		got, err := fetch(ctx, &adoption.Request{Organization: p.Organization, Selection: *u, Archive: old.ID})
-		if errors.Is(sourceProblem(got), ErrLimited) {
-			return ErrLimited
+		if problem := sourceProblem(got); problem != nil {
+			return problem
 		}
 		if err != nil || !validArchive(u, got, &old) {
 			return ErrChanged
@@ -260,6 +264,8 @@ func sourceProblem(ev *adoption.Evidence) error {
 		return ErrChanged
 	}
 	switch ev.Problem {
+	case "payload-too-large":
+		return ErrTooLarge
 	case "rate-limited":
 		return ErrLimited
 	case "":

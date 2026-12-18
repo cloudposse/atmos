@@ -32,7 +32,7 @@ func (s *terminalCase) run(t *testing.T, success bool, answers ...string) string
 	defer cancel()
 	c := exec.CommandContext(ctx, s.binary, "migrate", "--accessible")
 	c.Dir = s.base
-	c.Env = []string{"HOME=" + s.home, "PATH=" + os.Getenv("PATH"), "NO_COLOR=1", "TERM=dumb", "ATMOS_TELEMETRY_ENABLED=false", "CHECKPOINT_DISABLE=1", "ATMOS_CHECK_FOR_UPDATES=false", "AWS_EC2_METADATA_DISABLED=true"}
+	c.Env = []string{"APPDATA=" + s.home, "HOME=" + s.home, "PATH=" + os.Getenv("PATH"), "NO_COLOR=1", "TERM=dumb", "ATMOS_TELEMETRY_ENABLED=false", "CHECKPOINT_DISABLE=1", "ATMOS_CHECK_FOR_UPDATES=false", "AWS_EC2_METADATA_DISABLED=true"}
 	if s.endpoint != "" {
 		require.Regexp(t, `^http://127\.0\.0\.1:[0-9]+$`, s.endpoint)
 		c.Env = append(c.Env, "AWS_ACCESS_KEY_ID=test", "AWS_SECRET_ACCESS_KEY=test", "AWS_ENDPOINT_URL="+s.endpoint, "AWS_ENDPOINT_URL_STS="+s.endpoint, "AWS_ENDPOINT_URL_S3="+s.endpoint, "AWS_REGION=us-east-1")
@@ -70,7 +70,7 @@ func (s *terminalCase) seed(t *testing.T) {
 	writePrivate(t, filepath.Join(s.plugin, "snapshot.meta"), meta)
 	writePrivate(t, filepath.Join(s.source, "cloud.tf"), []byte("terraform {\n cloud {\n organization = \"acme\"\n }\n}\n"))
 	writePrivate(t, filepath.Join(s.source, ".env"), []byte("secret-value"))
-	writePrivate(t, filepath.Join(s.home, ".terraform.d", "credentials.tfrc.json"), []byte(`{"credentials":{"app.terraform.io":{"token":"synthetic-read-token"}}}`))
+	writePrivate(t, fixtureLoginPath(t, s.home), []byte(`{"credentials":{"app.terraform.io":{"token":"synthetic-read-token"}}}`))
 }
 
 func (s *terminalCase) journey(t *testing.T) {

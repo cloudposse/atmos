@@ -71,3 +71,22 @@ func TestGuidedRootOverlap(t *testing.T) {
 		require.False(t, separateRoot(project, Original{Path: path, Directory: "target"}))
 	}
 }
+
+func TestNestedModuleSource(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	dir := filepath.Join(base, "components", "terraform", "root")
+	require.NoError(t, createFile(base, "components/terraform/root/main.tf", []byte(`module "a" { source = "./modules/a" }`)))
+	require.NoError(t, createFile(dir, "modules/b/main.tf", []byte("terraform {}")))
+	file := filepath.Join(dir, "modules", "a", "main.tf")
+	require.NoError(t, createFile(dir, "modules/a/main.tf", []byte(`module "b" { source = "../b" }`)))
+	_, err = stageOriginal(dir)
+	require.NoError(t, err)
+	_, _, err = configuration(base, "root")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(file, []byte(`module "outside" { source = "../../../outside" }`), privateFile))
+	_, err = stageOriginal(dir)
+	require.ErrorIs(t, err, errConfiguration)
+	_, _, err = configuration(base, "root")
+	require.ErrorIs(t, err, errConfiguration)
+}

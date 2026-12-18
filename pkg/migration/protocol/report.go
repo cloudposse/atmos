@@ -5,6 +5,9 @@ const (
 	Capability = "migration.discovery"
 	Version    = 1
 	MaxSize    = 16 << 20
+	// MaxEvidenceSize allows a base64-encoded MaxSize payload plus metadata.
+	// Keep in sync with the standalone SDK migration stream.
+	MaxEvidenceSize = 24 << 20
 )
 
 // Report describes observed metadata only. Complete refers to enumeration within scope.

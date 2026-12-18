@@ -153,11 +153,14 @@ func (s *MigrationSource) Discover(ctx context.Context, atmos *schema.AtmosConfi
 	return i, nil
 }
 
-type inventoryBuffer struct{ bytes.Buffer }
+type inventoryBuffer struct {
+	bytes.Buffer
+	limit int
+}
 
 func (b *inventoryBuffer) Write(p []byte) (int, error) {
 	defer perf.Track(nil, "bootstrap.inventoryBuffer.Write")()
-	if b.Len()+len(p) > protocol.MaxSize {
+	if b.Len()+len(p) > b.limit {
 		return 0, migration.ErrInvalid
 	}
 	return b.Buffer.Write(p)
@@ -260,7 +263,10 @@ func (s *MigrationSource) invoke(ctx context.Context, atmos *schema.AtmosConfigu
 		return nil, ErrDiscovery
 	}
 	defer handle.Close()
-	var out inventoryBuffer
+	out := inventoryBuffer{limit: protocol.MaxSize}
+	if request != nil {
+		out.limit = protocol.MaxEvidenceSize
+	}
 	err = handle.Invoke(ctx, bridge.Invocation{Namespace: s.Package + ":" + protocol.Capability}, func(ctx context.Context, inv *pluginv1.Invocation) error {
 		req := &pluginv1.CommandRequest{
 			Invocation: inv,

@@ -203,6 +203,8 @@ func workspaceFixture(w http.ResponseWriter, r *http.Request) bool {
 		}
 		_, _ = f.WriteString(payload.Reason)
 		_ = f.Close()
+		fmt.Fprint(w, `{"data":{"id":"ws-z","attributes":{"locked":true,"locked-reason":null}}}`)
+		return true
 	case "/api/v2/workspaces/ws-z":
 		if r.Method != "GET" {
 			return false
@@ -237,7 +239,7 @@ func versionFixture(w http.ResponseWriter, r *http.Request) {
 	}
 	attrs["status"] = "finalized"
 	attrs["hosted-state-download-url"] = "http://" + r.Host + "/signed/" + name
-	row, _ := json.Marshal(map[string]any{"id": id, "attributes": attrs})
+	row, _ := json.Marshal(map[string]any{"id": id, "attributes": attrs, "relationships": map[string]any{"workspace": map[string]any{"data": map[string]string{"id": "ws-z", "type": "workspaces"}}}})
 	if list {
 		fmt.Fprintf(w, `{"data":[%s],"meta":{"pagination":{"current-page":%d,"next-page":%s,"total-pages":2}}}`, row, current, next)
 		return

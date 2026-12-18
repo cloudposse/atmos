@@ -12,19 +12,32 @@ import (
 
 const maxParallel = 4
 
+var errRetryScope = errors.New("--retry-unit must name unique units within the selection")
+
 // A retry can narrow an existing selection but never extend it.
 func (s *Selection) narrow(items []adoption.Selection) ([]adoption.Selection, []Mapping, error) {
 	if len(s.Retry) == 0 {
 		return items, s.Inputs, nil
 	}
+	requested := make(map[string]bool, len(s.Retry))
+	for _, id := range s.Retry {
+		if requested[id] {
+			return nil, nil, errors.Join(errRetryScope, ErrSelection)
+		}
+		requested[id] = true
+	}
 	var selected []adoption.Selection
 	for _, u := range items {
-		if slices.Contains(s.Retry, u.ID) {
+		if pending, ok := requested[u.ID]; ok {
+			if !pending {
+				return nil, nil, errors.Join(errRetryScope, ErrSelection)
+			}
+			requested[u.ID] = false
 			selected = append(selected, u)
 		}
 	}
 	if len(selected) != len(s.Retry) {
-		return nil, nil, ErrSelection
+		return nil, nil, errors.Join(errRetryScope, ErrSelection)
 	}
 	var inputs []Mapping
 	for _, m := range s.Inputs {
@@ -68,7 +81,7 @@ func (p *Plan) batch(ctx context.Context, items []adoption.Selection, parallel i
 }
 
 func (r *Run) progress(t *Target, stage string) {
-	r.Current = t.Selection.ID
+	r.Current, r.CurrentKey = t.Selection.ID, t.Key
 	if r.Progress != nil {
 		r.Progress(t.Selection.ID, t.Key, stage)
 	}

@@ -115,7 +115,7 @@ func RunGuide(cmd *cobra.Command, cfg *schema.AtmosConfiguration, adapters ...Ad
 	if !migration.ValidID(scope) {
 		return ErrMigrationScope
 	}
-	if err = source.SelectHost(""); err != nil {
+	if err = source.SelectHost(source.Host()); err != nil {
 		return err
 	}
 	d := migrationDiscovery{cmd: cmd, cfg: cfg, source: source}

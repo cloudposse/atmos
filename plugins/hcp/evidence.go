@@ -68,9 +68,14 @@ func (r *reader) download(ctx context.Context, target string, authorized bool) (
 	return readEvidence(resp.Body)
 }
 
+var errTooLarge = errors.New("source payload too large")
+
 func readEvidence(body io.Reader) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(body, protocol.MaxSize+1))
-	if err != nil || len(b) == 0 || len(b) > protocol.MaxSize {
+	if len(b) > protocol.MaxSize {
+		return nil, errTooLarge
+	}
+	if err != nil || len(b) == 0 {
 		return nil, errScope
 	}
 	return b, nil
@@ -151,6 +156,9 @@ func readSelected(ctx context.Context, endpoint, org, token string, request *ado
 	}
 	r := reader{endpoint: endpoint, token: token, client: &http.Client{Timeout: requestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	result, err := r.fetch(ctx, request)
+	if errors.Is(err, errTooLarge) {
+		return &adoption.Evidence{Revision: s.Revision, Problem: "payload-too-large"}, nil
+	}
 	if errors.Is(err, errPayload) {
 		return &adoption.Evidence{Revision: s.Revision, Problem: "payload-mismatch"}, nil
 	}
@@ -192,7 +200,7 @@ func (r *reader) fetch(ctx context.Context, q *adoption.Request) (*adoption.Evid
 	}
 	data, err := r.get(ctx, r.endpoint+"/api/v2/stack-states/"+s.Revision+"/description", true)
 	if err != nil {
-		return nil, errScope
+		return nil, err
 	}
 	result.Objects, err = objects(data)
 	if err != nil {

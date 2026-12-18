@@ -44,3 +44,16 @@ func TestMigrationSourceCollision(t *testing.T) {
 	_, err = sources[0].Evidence(t.Context(), cfg, "", EvidenceRequest{Adapter: "other", Organization: "org", Selection: struct{}{}})
 	require.ErrorIs(t, err, ErrDiscovery)
 }
+
+func TestMigrationStreamBounds(t *testing.T) {
+	b := inventoryBuffer{limit: protocol.MaxEvidenceSize}
+	chunk := make([]byte, 64<<10)
+	for range protocol.MaxEvidenceSize / len(chunk) {
+		n, err := b.Write(chunk)
+		require.NoError(t, err)
+		require.Equal(t, len(chunk), n)
+	}
+	n, err := b.Write([]byte{1})
+	require.Error(t, err)
+	require.Zero(t, n)
+}

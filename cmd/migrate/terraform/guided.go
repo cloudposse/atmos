@@ -2,6 +2,7 @@ package terraform
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 
@@ -69,9 +70,45 @@ func migrationStep(cfg *schema.AtmosConfiguration, step string) *cobra.Command {
 	return c
 }
 
+var (
+	errParallel        = errors.New("--parallel must be between 1 and 4")
+	errWorkspaceFlags  = errors.New("choose either --workspace or --all-workspaces")
+	errStackFlags      = errors.New("choose either --stack-id or --all-stacks")
+	errDeploymentFlags = errors.New("choose either --deployment or --all-deployments")
+	errStackScope      = errors.New("pair --stack-id or --all-stacks with --deployment or --all-deployments")
+	errMetadataHistory = errors.New("--history requires a source assessment, remove --metadata-only")
+)
+
+func (o *migrationFlags) validateFlags() error {
+	s := &o.filter
+	switch {
+	case s.Parallel < 1 || s.Parallel > 4:
+		return errParallel
+	case o.metadataOnly && o.dest.History:
+		return errMetadataHistory
+	}
+	return validateSelectors(s)
+}
+
+func selected(f migration.Filter) bool { return f.All || len(f.IDs) > 0 }
+
+func validateSelectors(s *migration.Selection) error {
+	switch {
+	case s.Workspaces.All && len(s.Workspaces.IDs) > 0:
+		return errWorkspaceFlags
+	case s.Stacks.All && len(s.Stacks.IDs) > 0:
+		return errStackFlags
+	case s.Deployments.All && len(s.Deployments.IDs) > 0:
+		return errDeploymentFlags
+	case selected(s.Stacks) != selected(s.Deployments):
+		return errStackScope
+	}
+	return nil
+}
+
 func (o *migrationFlags) run(cmd *cobra.Command, cfg *schema.AtmosConfiguration) error {
-	if o.filter.Parallel < 1 || o.filter.Parallel > 4 {
-		return migration.ErrSelection
+	if err := o.validateFlags(); err != nil {
+		return err
 	}
 	base := bootstrap.ProjectDirectory(cfg)
 	report, err := core.Load(base, o.project)
@@ -90,6 +127,7 @@ func (o *migrationFlags) run(cmd *cobra.Command, cfg *schema.AtmosConfiguration)
 		if err != nil {
 			return err
 		}
+		plan.Project = o.project
 		return o.printPlan(cmd, plan)
 	}
 	return o.review(cmd, cfg, inv, base)

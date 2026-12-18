@@ -40,7 +40,11 @@ func TestProjectAndStateCollisions(t *testing.T) {
 	require.Error(t, createFile(filepath.Join(base, "missing"), "file", nil))
 	require.Error(t, createFile(base, "atmos.yaml/sub", nil))
 	require.NoError(t, os.WriteFile(filepath.Join(base, ".pending-"+digest(nil)), nil, privateFile))
+	require.NoError(t, createFile(base, "pending", nil))
 	require.ErrorIs(t, createFile(base, "pending", nil), ErrCollision)
+	require.NoError(t, os.WriteFile(filepath.Join(base, "receipt.pending-"+digest(nil)), nil, privateFile))
+	require.NoError(t, saveReceipt(base, "receipt", nil))
+	require.FileExists(t, filepath.Join(base, "receipt.pending-"+digest(nil)))
 	p := Plan{Files: map[string]string{"../outside": "no"}}
 	require.Error(t, p.publish(base))
 	require.Error(t, p.checkFiles(base, true))
@@ -209,4 +213,197 @@ func TestStorageAndEngineRejections(t *testing.T) {
 	require.NoError(t, createFile(base, "inputs", []byte("invalid")))
 	_, err := ReadInputs(filepath.Join(base, "inputs"))
 	require.Error(t, err)
+}
+
+func TestRecheckExistingState(t *testing.T) {
+	p := Plan{Destination: Destination{Backend: s3Backend}, Targets: []Target{{Key: "first", Selection: adoption.Selection{ID: "unit"}}, {Key: "second"}}}
+	objects := map[string][]byte{"first": []byte("original"), "second": []byte("other")}
+	r := Run{checked: map[string]string{"first": digest(objects["first"]), "second": digest(objects["second"])}, Store: Store{Read: func(_ context.Context, k string) ([]byte, error) { return objects[k], nil }}}
+	require.NoError(t, p.confirmDestinations(t.Context(), &r))
+	objects["first"] = []byte("updated")
+	require.ErrorIs(t, p.confirmDestinations(t.Context(), &r), ErrVerify)
+	require.Equal(t, "first", r.CurrentKey)
+	objects["first.tflock"] = []byte("locked")
+	require.ErrorIs(t, p.confirmDestinations(t.Context(), &r), ErrLocked)
+	delete(objects, "first.tflock")
+	objects["first"] = []byte("original")
+	p.Targets[0].State = &adoption.StateVersion{ID: "sv-1"}
+	require.ErrorIs(t, p.confirmDestinations(t.Context(), &r), ErrCollision)
+	objects["first.metadata.json"] = p.Targets[0].metadata()
+	require.NoError(t, p.confirmDestinations(t.Context(), &r))
+}
+
+func TestScopedEngineEnvironment(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "fixture")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "synthetic")
+	t.Setenv("AWS_SESSION_TOKEN", "session")
+	t.Setenv("TF_TOKEN_app_terraform_io", "excluded")
+	t.Setenv("TF_CLI_ARGS", "excluded")
+	d := Destination{Backend: s3Backend, Region: "region"}
+	require.Equal(t, []string{"AWS_ACCESS_KEY_ID=fixture", "AWS_SECRET_ACCESS_KEY=synthetic", "AWS_REGION=region", "AWS_SESSION_TOKEN=session"}, d.providerEnv())
+	d.Profile = "other"
+	require.Empty(t, d.providerEnv())
+	d.Profile = ""
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+	require.Empty(t, d.providerEnv())
+	d.Backend = localBackend
+	require.Empty(t, d.providerEnv())
+	d.Backend = azureBackend
+	d.Subscription = "sub"
+	t.Setenv("AZURE_CLIENT_ID", "client")
+	t.Setenv("AZURE_CLIENT_SECRET", "synthetic")
+	t.Setenv("AZURE_TENANT_ID", "tenant")
+	require.Equal(t, []string{"ARM_TENANT_ID=tenant", "ARM_CLIENT_ID=client", "ARM_CLIENT_SECRET=synthetic", "ARM_SUBSCRIPTION_ID=sub"}, d.providerEnv())
+}
+
+func TestEngineWorkspaceAndLogin(t *testing.T) {
+	dir := t.TempDir()
+	e := engine{dir: dir}
+	require.NoError(t, e.selectWorkspace("default"))
+	require.Equal(t, "terraform.tfstate", e.state)
+	require.Empty(t, e.env)
+	require.ErrorIs(t, e.selectWorkspace("../escape"), ErrTarget)
+	require.NoError(t, e.selectWorkspace("prod"))
+	require.Equal(t, []string{"TF_WORKSPACE=prod"}, e.env)
+	require.Equal(t, filepath.Join("terraform.tfstate.d", "prod", "terraform.tfstate"), e.state)
+	require.DirExists(t, filepath.Dir(filepath.Join(dir, e.state)))
+	path, err := loginDirectory("windows", dir)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, "terraform.d"), path)
+	_, err = loginDirectory("windows", "")
+	require.Error(t, err)
+}
+
+func TestAzureProtectionApproval(t *testing.T) {
+	d := Destination{Backend: azureBackend, Engine: "tofu", Account: "store", Container: "demo", ResourceGroup: "group", Subscription: "sub"}
+	p, err := workspaceInventory().MetadataPreview(&Selection{Workspaces: Filter{All: true}}, &d)
+	require.NoError(t, err)
+	require.Contains(t, p.AccountChanges, "entire storage account")
+	require.Contains(t, p.AccountChanges, "30 days")
+	p.MetadataOnly = false
+	require.NoError(t, p.authorize(&Run{}))
+	p.AccountChanges = ""
+	require.ErrorIs(t, p.authorize(&Run{}), ErrChanged)
+}
+
+func TestRetainedOwnershipReadback(t *testing.T) {
+	ctx := t.Context()
+	selection := adoption.Selection{ID: "ws", Revision: "sv", Kind: workspaceUnit}
+	p := Plan{Project: "fixture", Destination: Destination{Backend: s3Backend, Final: true}, Targets: []Target{
+		{Selection: selection, Key: "active"}, {Selection: selection, Key: "archive", Method: archiveMethod, State: &adoption.StateVersion{ID: "old"}},
+	}}
+	var locks, checks int
+	owner := "operator"
+	r := Run{Base: t.TempDir(), LockSource: true, Fetch: func(_ context.Context, q *adoption.Request) (*adoption.Evidence, error) {
+		ev := &adoption.Evidence{Revision: "sv"}
+		switch q.Action {
+		case "lock":
+			locks++
+			require.Empty(t, q.Owner)
+			ev.Owner = owner
+		case "check":
+			checks++
+			require.Equal(t, "operator", q.Owner)
+			ev.Owner = owner
+		default:
+			if q.Archive != "" {
+				ev.State = &adoption.StateVersion{ID: q.Archive}
+			}
+		}
+		return ev, nil
+	}}
+	require.NoError(t, p.authorizeFinal(&r))
+	require.NoError(t, p.acquireAll(ctx, &r))
+	r.VerifyOnly = true
+	require.NoError(t, p.acquireAll(ctx, &r))
+	require.Equal(t, 1, locks)
+	require.Equal(t, 1, checks)
+	owner = "other"
+	require.ErrorIs(t, p.acquireAll(ctx, &r), ErrExclusive)
+	r.VerifyOnly = false
+	r.LockSource = false
+	require.ErrorIs(t, p.authorizeFinal(&r), ErrExclusive)
+}
+
+func TestDestinationPreflightFailures(t *testing.T) {
+	ctx := t.Context()
+	r := Run{Base: t.TempDir(), Approve: "reviewed"}
+	p := Plan{Digest: r.Approve, Targets: []Target{{Selection: adoption.Selection{ID: "unit", Kind: workspaceUnit}, Key: "key", Method: snapshotMethod}}}
+	target := &p.Targets[0]
+	require.NoError(t, os.MkdirAll(filepath.Join(r.Base, ".atmos", "migrations"), privateDirectory))
+	r.Store = localStore(r.Base)
+	r.Fetch = func(context.Context, *adoption.Request) (*adoption.Evidence, error) {
+		return &adoption.Evidence{Revision: "changed"}, nil
+	}
+	require.ErrorIs(t, p.Execute(ctx, &r), ErrChanged)
+	require.Equal(t, "key", r.CurrentKey)
+	require.ErrorIs(t, p.commit(ctx, &r, target, nil), ErrChanged)
+	require.ErrorIs(t, p.Rehearse(ctx, &r), ErrChanged)
+	r.Fetch = func(context.Context, *adoption.Request) (*adoption.Evidence, error) { return &adoption.Evidence{}, nil }
+	fail := func(context.Context) error { return ErrLocked }
+	r.Store.Identify = fail
+	require.ErrorIs(t, p.Execute(ctx, &r), ErrLocked)
+	r.Store.Identify = nil
+	r.Store.Provision = fail
+	require.ErrorIs(t, p.Execute(ctx, &r), ErrStorage)
+	r.VerifyOnly = true
+	r.Store.Check = fail
+	require.ErrorIs(t, p.Execute(ctx, &r), ErrLocked)
+	r.Store.Check = nil
+	require.ErrorIs(t, p.Execute(ctx, &r), ErrVerify)
+	r.VerifyOnly = false
+	r.Store.Provision = nil
+	require.ErrorIs(t, p.Execute(ctx, &r), ErrChanged)
+	target.Method = missingMethod
+	require.ErrorIs(t, p.Execute(ctx, &r), ErrInputs)
+	r.Approve = ""
+	require.ErrorIs(t, p.Execute(ctx, &r), ErrChanged)
+}
+
+func TestConditionalWriteFailures(t *testing.T) {
+	ctx := t.Context()
+	p := Plan{Project: "fixture", Destination: Destination{Backend: s3Backend, Profile: "user", Region: "region", KMS: "key"}}
+	require.Equal(t, "key", p.Destination.settings("state")["kms_key_id"])
+	require.Equal(t, "user", p.Destination.settings("state")["profile"])
+	target := Target{Key: "state", Name: "target", Selection: adoption.Selection{Kind: workspaceUnit, ID: "ws"}}
+	r := Run{Base: t.TempDir(), Fetch: func(context.Context, *adoption.Request) (*adoption.Evidence, error) { return &adoption.Evidence{}, nil }}
+	r.Store.Read = func(context.Context, string) ([]byte, error) { return nil, ErrStorage }
+	_, err := p.prepare(ctx, &r, &target)
+	require.ErrorIs(t, err, ErrStorage)
+	require.ErrorIs(t, p.commit(ctx, &r, &target, nil), ErrStorage)
+	target.State = &adoption.StateVersion{ID: "sv"}
+	_, err = p.prepare(ctx, &r, &target)
+	require.ErrorIs(t, err, ErrStorage)
+	r.Store.Read = func(context.Context, string) ([]byte, error) { return nil, nil }
+	r.Store.Create = func(context.Context, string, []byte) error { return ErrCollision }
+	require.ErrorIs(t, target.checkMetadata(ctx, &r, true), ErrCollision)
+	r.VerifyOnly = true
+	require.ErrorIs(t, target.checkMetadata(ctx, &r, false), ErrCollision)
+	target.State = nil
+	require.ErrorIs(t, p.commit(ctx, &r, &target, nil), ErrCollision)
+	p.Destination.Backend = localBackend
+	r.Store.Read = func(context.Context, string) ([]byte, error) { return nil, ErrStorage }
+	_, err = p.prepare(ctx, &r, &target)
+	require.ErrorIs(t, err, ErrStorage)
+	require.Error(t, saveReceipt(filepath.Join(r.Base, "missing"), "receipt", nil))
+	require.ErrorIs(t, saveReceipt(r.Base, "../escape", nil), ErrCollision)
+}
+
+func TestImportGroupValidation(t *testing.T) {
+	s := adoption.Selection{ID: "unit", Kind: "stack-deployments", Revision: "rev"}
+	ev := adoption.Evidence{Revision: "rev", Digest: strings.Repeat("a", 64), Objects: []adoption.Object{{Component: "app", Address: "a.b"}, {Component: "app", Address: "a.b"}}}
+	p := Plan{}
+	require.ErrorIs(t, p.expand(&s, &ev), ErrCollision)
+	ev.Objects[0].Address = ""
+	require.ErrorIs(t, p.expand(&s, &ev), ErrUnsupported)
+	ev.Objects[0].Address = "a.c"
+	require.NoError(t, p.expand(&s, &ev))
+	require.NoError(t, p.bindInputs(nil))
+	require.Equal(t, missingMethod, p.Targets[0].Method)
+	mapping := Mapping{Unit: "unit", Component: "app", Directory: "app", Imports: []Import{{Address: "a.c", ID: "second"}, {Address: "a.b", ID: "first"}}}
+	require.NoError(t, p.bindInputs([]Mapping{mapping}))
+	require.Equal(t, "first", p.Targets[0].imports[0].ID)
+	for _, config := range []string{`module "child" {}`, `module "child" {source=var.path}`, `module "child" {source=null}`, `module "child" {source=42}`, `module "child" {source="../escape"}`} {
+		require.False(t, safeConfiguration("main.tf", []byte(config)))
+	}
 }

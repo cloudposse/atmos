@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/migration"
@@ -14,14 +15,25 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
+func loginDirectory(platform, appData string) (string, error) {
+	if platform == "windows" {
+		if !filepath.IsAbs(appData) {
+			return "", bootstrap.ErrMigrationLogin
+		}
+		return filepath.Join(appData, "terraform.d"), nil
+	}
+	home, err := homedir.Dir()
+	return filepath.Join(home, ".terraform.d"), err
+}
+
 // Login reads only the host authorized by the operator's source pin.
 func Login(host string) (string, error) {
 	defer perf.Track(nil, "terraform.Login")()
-	home, err := homedir.Dir()
+	dir, err := loginDirectory(runtime.GOOS, environmentValue("APPDATA"))
 	if err != nil {
 		return "", bootstrap.ErrMigrationLogin
 	}
-	data, err := os.ReadFile(filepath.Join(home, ".terraform.d", "credentials.tfrc.json"))
+	data, err := os.ReadFile(filepath.Join(dir, "credentials.tfrc.json"))
 	var file struct {
 		Credentials map[string]struct {
 			Token string `json:"token"`
@@ -41,7 +53,7 @@ func Evidence(ctx context.Context, cfg *schema.AtmosConfiguration, source *boots
 		return nil, err
 	}
 	var result protocol.Evidence
-	if migration.Decode(raw, &result) != nil || result.Revision != q.Selection.Revision {
+	if migration.DecodeEvidence(raw, &result) != nil || result.Revision != q.Selection.Revision {
 		return nil, bootstrap.ErrDiscovery
 	}
 	return &result, nil

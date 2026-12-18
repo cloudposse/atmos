@@ -279,7 +279,7 @@ func safeConfiguration(path string, b []byte) bool {
 	}
 	for _, block := range blocks.Blocks {
 		if block.Type == "module" {
-			if !localModule(block.Body) {
+			if !localModule(filepath.Dir(path), block.Body) {
 				return false
 			}
 			continue
@@ -292,7 +292,7 @@ func safeConfiguration(path string, b []byte) bool {
 	return true
 }
 
-func localModule(body hcl.Body) bool {
+func localModule(dir string, body hcl.Body) bool {
 	c, _, d := body.PartialContent(&hcl.BodySchema{Attributes: []hcl.AttributeSchema{{Name: "source", Required: true}}})
 	if d.HasErrors() {
 		return false
@@ -302,5 +302,5 @@ func localModule(body hcl.Body) bool {
 		return false
 	}
 	path := value.AsString()
-	return strings.HasPrefix(path, "./") && filepath.IsLocal(path)
+	return (strings.HasPrefix(path, "./") || strings.HasPrefix(path, "../")) && !strings.ContainsAny(path, `\:`) && filepath.IsLocal(filepath.Join(dir, path))
 }

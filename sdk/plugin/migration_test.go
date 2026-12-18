@@ -49,3 +49,21 @@ func TestMigrationDiscovery(t *testing.T) {
 		t.Fatal("accepted wrong export")
 	}
 }
+
+func TestEvidenceStreamLimit(t *testing.T) {
+	stream := &assessmentStream{ctx: t.Context()}
+	snapshot := make([]byte, 13<<20)
+	if err := sendMigration(stream, snapshot, MaxMessage); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("discovery limit: %v", err)
+	}
+	if err := sendMigration(stream, snapshot, maxEvidenceSize); err != nil {
+		t.Fatal(err)
+	}
+	var size int
+	for _, event := range stream.events {
+		size += len(event.GetStdout())
+	}
+	if size <= MaxMessage || size > maxEvidenceSize {
+		t.Fatalf("unexpected stream size %d", size)
+	}
+}

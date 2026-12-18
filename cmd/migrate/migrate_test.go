@@ -90,3 +90,48 @@ func TestAdapterBoundaries(t *testing.T) {
 	require.Nil(t, adapters.login(""))
 	require.NotNil(t, adapters.login("other"))
 }
+
+func TestDiscoveryHostOverride(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the stateless native plugin")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	fixture := "../../sdk/plugin/testdata/migration"
+	for _, name := range []string{"main.go", "plugin.yaml"} {
+		b, err := os.ReadFile(filepath.Join(fixture, name))
+		require.NoError(t, err)
+		if name == "plugin.yaml" {
+			b = append(b, []byte("\n          credential_host: default.invalid\n")...)
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), b, 0o600))
+	}
+	bin := filepath.Join(root, "bin", runtime.GOOS+"-"+runtime.GOARCH, "plugin")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o700))
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, filepath.Join(root, "main.go"))
+	build.Dir = fixture
+	output, err := build.CombinedOutput()
+	require.NoError(t, err, string(output))
+	data, err := os.ReadFile(bin)
+	require.NoError(t, err)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	homedir.Reset()
+	t.Cleanup(homedir.Reset)
+	cfg := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	cmd := NewCommand(cfg)
+	cmd.SetContext(t.Context())
+	require.NoError(t, cmd.Flags().Set("accessible", "true"))
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetIn(io.MultiReader(strings.NewReader(root+"\n"), strings.NewReader("approved.invalid\n"), strings.NewReader(fmt.Sprintf("%x\n", sha256.Sum256(data))), strings.NewReader("y\n"), strings.NewReader("docs\n")))
+	require.NoError(t, RunGuide(cmd, cfg), out.String())
+	require.Contains(t, out.String(), "approved.invalid")
+	_, err = migration.Load(cfg.BasePath, guidedProject)
+	require.NoError(t, err)
+}

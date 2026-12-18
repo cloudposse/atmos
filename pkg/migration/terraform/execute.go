@@ -3,6 +3,7 @@ package terraform
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -31,6 +32,7 @@ type Store = statestore.Store
 
 type Run struct {
 	Current    string
+	CurrentKey string
 	Status     map[string]string
 	Progress   func(string, string, string)
 	LockSource bool
@@ -40,6 +42,7 @@ type Run struct {
 	Fetch      Fetch
 	Store      Store
 	engineEnv  []string
+	checked    map[string]string
 }
 
 func (p *Plan) checkFiles(base string, require bool) error {
@@ -87,7 +90,7 @@ func createFile(base, name string, data []byte) error {
 	if err := root.MkdirAll(filepath.Dir(name), privateDirectory); err != nil {
 		return err
 	}
-	tmp := filepath.Join(filepath.Dir(name), ".pending-"+digest(data))
+	tmp := filepath.Join(filepath.Dir(name), ".pending-"+rand.Text())
 	file, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, privateFile)
 	if err != nil {
 		return ErrCollision
@@ -153,7 +156,7 @@ func (p *Plan) Execute(ctx context.Context, r *Run) error {
 func (p *Plan) recheck(ctx context.Context, r *Run) error {
 	for j := range p.Targets {
 		if _, err := p.refresh(ctx, r, &p.Targets[j], false); err != nil {
-			r.Current = p.Targets[j].Selection.ID
+			r.Current, r.CurrentKey = p.Targets[j].Selection.ID, p.Targets[j].Key
 			return err
 		}
 	}
@@ -165,6 +168,7 @@ func (p *Plan) transfer(ctx context.Context, r *Run) error {
 	if err = r.preflight(ctx); err != nil {
 		return err
 	}
+	r.checked = make(map[string]string, len(p.Targets))
 	prepared := map[string][]byte{}
 	for n := range p.Targets {
 		t := &p.Targets[n]
@@ -175,20 +179,55 @@ func (p *Plan) transfer(ctx context.Context, r *Run) error {
 		}
 		if candidate != nil {
 			prepared[t.Key] = candidate
+			r.checked[t.Key] = digest(candidate)
 		} else {
 			r.progress(t, "verified")
 		}
 	}
-	if err = p.recheck(ctx, r); err != nil {
+	r.Current, r.CurrentKey = "", ""
+	return p.finishTransfer(ctx, r, prepared)
+}
+
+func (p *Plan) finishTransfer(ctx context.Context, r *Run, prepared map[string][]byte) error {
+	if err := p.recheck(ctx, r); err != nil {
 		return err
 	}
-	if err = p.acquireAll(ctx, r); err != nil {
+	if err := p.acquireAll(ctx, r); err != nil {
 		return err
 	}
-	if r.VerifyOnly {
-		return nil
+	if !r.VerifyOnly {
+		r.Current, r.CurrentKey = "", ""
+		if err := p.install(ctx, r, prepared); err != nil {
+			return err
+		}
 	}
-	return p.install(ctx, r, prepared)
+	return p.confirmDestinations(ctx, r)
+}
+
+// A different writer can change an earlier object during a later engine plan.
+// Compare against the bytes actually checked, even for pre-existing objects.
+func (p *Plan) confirmDestinations(ctx context.Context, r *Run) error {
+	for j := range p.Targets {
+		t := &p.Targets[j]
+		r.Current, r.CurrentKey = t.Selection.ID, t.Key
+		if err := p.unlocked(ctx, r, t); err != nil {
+			return err
+		}
+		got, err := r.Store.Read(ctx, t.Key)
+		if err != nil || got == nil || digest(got) != r.checked[t.Key] {
+			return ErrVerify
+		}
+		if t.State != nil {
+			meta, readErr := r.Store.Read(ctx, t.Key+".metadata.json")
+			if readErr != nil || !bytes.Equal(meta, t.metadata()) {
+				return ErrCollision
+			}
+		}
+		if err = p.unlocked(ctx, r, t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *Plan) install(ctx context.Context, r *Run, prepared map[string][]byte) error {
@@ -218,9 +257,12 @@ func (p *Plan) install(ctx context.Context, r *Run, prepared map[string][]byte) 
 }
 
 func (p *Plan) receipt(t *Target) string {
-	// Adding configuration after a copy must not require replacing state.
-	identity := p.Digest
+	// Bind imports and archives to all reviewed target fields, including
+	// configuration, imports and state version, independently of sibling units.
+	b, _ := json.Marshal([]any{p.Schema, p.baseline, p.Project, p.Source, p.Endpoint, p.Organization, p.Destination, t})
+	identity := digest(b)
 	if t.Method == snapshotMethod {
+		// Adding configuration after a copy must not require replacing state.
 		b, _ := json.Marshal([]any{p.Destination, t.Key, t.Selection, t.Fingerprint})
 		identity = digest(b)
 	}
@@ -239,7 +281,13 @@ func (p *Plan) prepare(ctx context.Context, r *Run, t *Target) ([]byte, error) {
 		return nil, err
 	}
 	if b != nil {
-		return nil, p.verifyExisting(ctx, r, t, b)
+		if err = p.verifyExisting(ctx, r, t, b); err != nil {
+			return nil, err
+		}
+		if r.checked != nil {
+			r.checked[t.Key] = digest(b)
+		}
+		return nil, nil
 	}
 	return p.candidate(ctx, r, t)
 }
@@ -278,7 +326,13 @@ func (p *Plan) candidate(ctx context.Context, r *Run, t *Target) ([]byte, error)
 
 func (p *Plan) refresh(ctx context.Context, r *Run, t *Target, include bool) (*adoption.Evidence, error) {
 	ev, err := r.Fetch(ctx, t.request(p.Organization, include))
-	if err != nil || ev == nil || ev.Digest != t.Fingerprint || ev.Revision != t.Selection.Revision || ev.Identity != t.Identity || !reflect.DeepEqual(ev.State, t.State) {
+	if problem := sourceProblem(ev); problem != nil {
+		return nil, problem
+	}
+	if len(ev.Snapshot) > protocol.MaxSize {
+		return nil, ErrTooLarge
+	}
+	if err != nil || ev.Digest != t.Fingerprint || ev.Revision != t.Selection.Revision || ev.Identity != t.Identity || !reflect.DeepEqual(ev.State, t.State) {
 		return nil, ErrChanged
 	}
 	return ev, nil
@@ -337,7 +391,7 @@ func saveReceipt(base, name string, data []byte) error {
 		return err
 	}
 	defer root.Close()
-	path := name + ".pending-" + digest(data)
+	path := name + ".pending-" + rand.Text()
 	if err = createFile(base, path, data); err != nil {
 		return err
 	}

@@ -13,8 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/muesli/termenv"
+
 	"github.com/cloudposse/atmos/cmd/migrate"
 	core "github.com/cloudposse/atmos/pkg/migration"
+	"github.com/cloudposse/atmos/pkg/ui"
 
 	"github.com/stretchr/testify/require"
 
@@ -53,8 +56,9 @@ func checkWizard(t *testing.T, dir string, executable []byte) {
 	t.Setenv("USERPROFILE", home)
 	homedir.Reset()
 	t.Cleanup(homedir.Reset)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".terraform.d"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".terraform.d", "credentials.tfrc.json"), []byte(`{"credentials":{"app.terraform.io":{"token":"synthetic-read-token"}}}`), 0o600))
+	loginDir := fixtureLoginDir(t, home)
+	require.NoError(t, os.MkdirAll(loginDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(loginDir, "credentials.tfrc.json"), []byte(`{"credentials":{"app.terraform.io":{"token":"synthetic-read-token"}}}`), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(src, "main.tf"), []byte("terraform {}\n"), 0o600))
 	payload := []byte(`{"serial":1,"lineage":"abc"}`)
 	if os.Getenv("ATMOS_MIGRATION_E2E") == "1" {
@@ -185,6 +189,7 @@ func checkAutomation(t *testing.T, w *wizard) {
 	out, err := runAssessment(t, cfg, append(args, "--metadata-only")...)
 	require.NoError(t, err)
 	require.Contains(t, out, "ws-z")
+	require.Contains(t, out, `"project":"chosen"`)
 	for _, extra := range [][]string{{"--inputs", "missing"}, {"--host", "unknown.invalid"}, {"--interactive", "--token-stdin"}, {"--metadata-only", "--history"}, {"--all-workspaces"}, {"--workspace", "missing"}} {
 		_, err = runAssessment(t, cfg, append(args, extra...)...)
 		require.Error(t, err, extra)
@@ -303,4 +308,62 @@ func TestMissingWizardInput(t *testing.T) {
 	require.ErrorIs(t, err, migrate.ErrPaused)
 	require.NoError(t, w.session.Save(w.base))
 	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), core.ErrInvalid)
+}
+
+func TestMigrationFlagDiagnostics(t *testing.T) {
+	cfg := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	for _, tc := range []struct{ args, want string }{
+		{"--parallel 5", "--parallel must be between 1 and 4"},
+		{"--parallel 0", "--parallel must be between 1 and 4"},
+		{"--workspace w --all-workspaces", "--workspace or --all-workspaces"},
+		{"--stack-id s --all-stacks", "--stack-id or --all-stacks"},
+		{"--deployment d --all-deployments", "--deployment or --all-deployments"},
+		{"--all-stacks", "--deployment"},
+		{"--all-deployments", "--stack-id"},
+		{"--metadata-only --history", "--history"},
+	} {
+		_, err := runAssessment(t, cfg, strings.Fields("plan "+tc.args)...)
+		require.ErrorContains(t, err, tc.want)
+	}
+}
+
+func TestKeyProgress(t *testing.T) {
+	w, out := prompts(t, t.TempDir())
+	var stderr bytes.Buffer
+	w.cmd.SetErr(&stderr)
+	r := &migration.Run{Current: "unit", CurrentKey: "second"}
+	progressReporter(w.cmd, r)
+	r.Progress("unit", "first", "verified")
+	r.Progress("unit", "second", "checking")
+	p := &migration.Plan{}
+	for _, key := range []string{"first", "second", "third"} {
+		p.Targets = append(p.Targets, migration.Target{Selection: adoption.Selection{ID: "unit"}, Key: key})
+	}
+	require.ErrorIs(t, w.options.report(w.cmd, p, r, migration.ErrVerify), migration.ErrVerify)
+	require.Equal(t, "unit first verified\nunit second checking\n", stderr.String())
+	var summary struct{ Outcomes []result }
+	require.NoError(t, json.Unmarshal(out.Bytes(), &summary))
+	require.Equal(t, []result{{"unit", "first", "verified"}, {"unit", "second", "failed"}, {"unit", "third", "pending"}}, summary.Outcomes)
+}
+
+func TestThemedProgress(t *testing.T) {
+	old := ui.GetColorProfile()
+	t.Cleanup(func() { ui.SetColorProfile(old) })
+	ui.SetColorProfile(termenv.TrueColor)
+	w, out := prompts(t, t.TempDir())
+	require.NoError(t, w.cmd.Flags().Set("accessible", "false"))
+	var stderr bytes.Buffer
+	w.cmd.SetErr(&stderr)
+	r := &migration.Run{}
+	progressReporter(w.cmd, r)
+	r.Progress("unit", "key", "rehearsing")
+	r.Progress("unit", "key", "rehearsed")
+	lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+	require.Len(t, lines, 2)
+	for _, line := range lines {
+		require.Contains(t, line, "\x1b[")
+	}
+	require.NotEqual(t, strings.Split(lines[0], "rehears")[0], strings.Split(lines[1], "rehears")[0])
+	require.Equal(t, "rehearsed", r.Status["key"])
+	require.Empty(t, out.String())
 }

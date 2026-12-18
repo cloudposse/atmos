@@ -46,6 +46,9 @@ type ownership struct {
 }
 
 func (p *Plan) authorize(r *Run) error {
+	if p.Destination.Backend == azureBackend && !r.VerifyOnly && p.AccountChanges != azureProtection {
+		return ErrChanged
+	}
 	for j := range p.Targets {
 		t := &p.Targets[j]
 		if t.State != nil && t.Identity != "source-sha256" && t.Identity != "serial-and-lineage" {
@@ -140,7 +143,7 @@ func (p *Plan) acquireAll(ctx context.Context, r *Run) error {
 		if t.Method == archiveMethod {
 			continue
 		}
-		r.Current = t.Selection.ID
+		r.Current, r.CurrentKey = t.Selection.ID, t.Key
 		if err := p.exclusive(ctx, r, t, !r.VerifyOnly); err != nil {
 			return err
 		}

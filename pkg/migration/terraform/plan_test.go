@@ -119,3 +119,27 @@ func TestOriginalConfigurationIsolation(t *testing.T) {
 	_, err = ReadInputs(path)
 	require.ErrorIs(t, err, ErrInputs)
 }
+
+func TestReceiptScope(t *testing.T) {
+	for _, method := range []string{importMethod, archiveMethod} {
+		p := Plan{Digest: "mixed", Project: "demo", Organization: "org", Destination: Destination{Backend: "local", Engine: "terraform"}}
+		target := Target{Method: method, Selection: adoption.Selection{ID: "unit", Revision: "rev"}, Name: "target", Key: "key", Fingerprint: "source", ConfigurationDigest: "configuration", ImportDigest: "imports", State: &adoption.StateVersion{ID: "version"}}
+		before := p.receipt(&target)
+		p.Digest = "narrow"
+		require.Equal(t, before, p.receipt(&target))
+		for _, change := range []func(*Target){
+			func(v *Target) { v.ConfigurationDigest = "other" },
+			func(v *Target) { v.ImportDigest = "other" },
+			func(v *Target) { v.Selection.Revision = "other" },
+			func(v *Target) { v.Fingerprint = "other" },
+			func(v *Target) { v.Key = "other" },
+			func(v *Target) { v.State = &adoption.StateVersion{ID: "other"} },
+		} {
+			changed := target
+			change(&changed)
+			require.NotEqual(t, before, p.receipt(&changed))
+		}
+		p.Destination.Engine = "tofu"
+		require.NotEqual(t, before, p.receipt(&target))
+	}
+}

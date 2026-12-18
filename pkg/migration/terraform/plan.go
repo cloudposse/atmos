@@ -59,20 +59,24 @@ type Destination struct {
 
 type Fetch func(context.Context, *adoption.Request) (*adoption.Evidence, error)
 
+const azureProtection = "If the container is missing, provisioning creates it and enables blob versioning and at least 30 days of soft delete across the entire storage account, including an existing account. Pre-create the container to avoid account-wide changes."
+
 type Plan struct {
-	staged       map[string]*stagedRoot
-	Failed       []string          `json:"failed,omitempty"`
-	NoState      []string          `json:"no_state,omitempty"`
-	MetadataOnly bool              `json:"metadata_only,omitempty"`
-	Schema       int               `json:"schema"`
-	Project      string            `json:"project"`
-	Source       core.Source       `json:"source"`
-	Organization string            `json:"organization"`
-	Endpoint     string            `json:"endpoint"`
-	Destination  Destination       `json:"destination"`
-	Targets      []Target          `json:"targets"`
-	Files        map[string]string `json:"files"`
-	Digest       string            `json:"digest"`
+	AccountChanges string `json:"account_changes,omitempty"`
+	baseline       string
+	staged         map[string]*stagedRoot
+	Failed         []string          `json:"failed,omitempty"`
+	NoState        []string          `json:"no_state,omitempty"`
+	MetadataOnly   bool              `json:"metadata_only,omitempty"`
+	Schema         int               `json:"schema"`
+	Project        string            `json:"project"`
+	Source         core.Source       `json:"source"`
+	Organization   string            `json:"organization"`
+	Endpoint       string            `json:"endpoint"`
+	Destination    Destination       `json:"destination"`
+	Targets        []Target          `json:"targets"`
+	Files          map[string]string `json:"files"`
+	Digest         string            `json:"digest"`
 }
 type Target struct {
 	OriginalDigest      string                 `json:"original_digest,omitempty"`
@@ -206,6 +210,9 @@ func (d *Destination) settings(key string) map[string]any {
 }
 
 func (p *Plan) render() error {
+	if p.Destination.Backend == azureBackend {
+		p.AccountChanges = azureProtection
+	}
 	owners := map[string]bool{}
 	for j := range p.Targets {
 		t := &p.Targets[j]
@@ -260,6 +267,7 @@ func (p *Plan) BindProject(base string) error {
 	} else if err != nil {
 		return err
 	}
+	p.baseline = digest(cfg)
 	p.Digest = ""
 	data, err := json.Marshal(p)
 	if err != nil {

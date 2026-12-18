@@ -96,3 +96,47 @@ func TestRetainedLockScope(t *testing.T) {
 	p.Endpoint = "other.invalid"
 	require.NotEqual(t, name, p.lockPath(&target))
 }
+
+func TestOversizeSource(t *testing.T) {
+	fetch := func(context.Context, *adoption.Request) (*adoption.Evidence, error) {
+		return &adoption.Evidence{Problem: "payload-too-large"}, nil
+	}
+	p, err := workspaceInventory().Preview(t.Context(), "demo", &Selection{Workspaces: Filter{IDs: []string{"ws-a"}}}, &Destination{Backend: "local", Engine: "terraform"}, fetch)
+	require.ErrorIs(t, err, ErrTooLarge)
+	require.Empty(t, p.Digest)
+	_, err = p.refresh(t.Context(), &Run{Fetch: fetch}, &Target{}, true)
+	require.ErrorIs(t, err, ErrTooLarge)
+	oversized := func(context.Context, *adoption.Request) (*adoption.Evidence, error) {
+		return &adoption.Evidence{Snapshot: make([]byte, (16<<20)+1)}, nil
+	}
+	_, err = p.refresh(t.Context(), &Run{Fetch: oversized}, &Target{}, true)
+	require.ErrorIs(t, err, ErrTooLarge)
+}
+
+func TestPhysicalKeyLimits(t *testing.T) {
+	for _, workspace := range []string{"", "default", "prod"} {
+		d := Destination{Backend: s3Backend, Engine: "terraform", Bucket: "bucket", Region: "region", Workspace: workspace, KeyTemplate: strings.Repeat("x", 1000)}
+		_, err := workspaceInventory().MetadataPreview(&Selection{Workspaces: Filter{IDs: []string{"ws-a"}}}, &d)
+		require.ErrorIs(t, err, ErrTarget)
+		d.KeyTemplate = strings.Repeat("x", 970)
+		_, err = workspaceInventory().MetadataPreview(&Selection{Workspaces: Filter{IDs: []string{"ws-a"}}}, &d)
+		require.NoError(t, err)
+	}
+	p := Plan{Destination: Destination{Backend: s3Backend, HistoryPrefix: strings.Repeat("x", 990)}}
+	target := Target{Selection: adoption.Selection{Kind: workspaceUnit, ID: "ws-a"}, Method: archiveMethod, State: &adoption.StateVersion{ID: "sv-old"}}
+	require.ErrorIs(t, p.reserve(&target, map[string]bool{}), ErrTarget)
+}
+
+func TestRetryResolvesEachIDOnce(t *testing.T) {
+	units := []adoption.Selection{{Kind: workspaceUnit, ID: "same"}, {Kind: "stack-deployments", ID: "same"}, {ID: "unique"}}
+	for _, ids := range [][]string{{"same", "absent"}, {"same"}, {"unique", "unique"}, {"absent"}} {
+		s := Selection{Retry: ids}
+		_, _, err := s.narrow(units)
+		require.ErrorIs(t, err, ErrSelection)
+		require.ErrorContains(t, err, "--retry-unit")
+	}
+	s := Selection{Retry: []string{"unique"}}
+	got, _, err := s.narrow(units)
+	require.NoError(t, err)
+	require.Equal(t, units[2:], got)
+}

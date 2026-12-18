@@ -381,6 +381,9 @@ func (w *wizard) original(m *migration.Mapping) error {
 func (w *wizard) preview(p *migration.Plan) {
 	d := p.Destination
 	w.note("\nReview %s on %s using %s. Destination %s.", p.Organization, p.Endpoint, d.Engine, d.Backend)
+	if p.AccountChanges != "" {
+		w.note("Storage account %q. %s", d.Account, p.AccountChanges)
+	}
 	if d.Backend == "s3" {
 		w.note("Bucket %q in %q, account %q, profile %q, final copy %t.", d.Bucket, d.Region, d.ExpectedAccount, d.Profile, d.Final)
 	}

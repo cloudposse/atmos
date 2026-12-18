@@ -58,7 +58,7 @@ func fixturePackage(t *testing.T) string {
 	t.Setenv("XDG_CONFIG_HOME", home)
 	policy := fmt.Sprintf(`{"hcp":{"source":"hcp","path":%q,"sha256":"%x","host":"app.terraform.io"}}`, root, sha256.Sum256(binary))
 	writePrivate(t, filepath.Join(home, ".config", "atmos", "migration.json"), []byte(policy))
-	writePrivate(t, filepath.Join(home, ".terraform.d", "credentials.tfrc.json"), []byte(`{"credentials":{"other.invalid":{"token":"decoy"},"app.terraform.io":{"token":"synthetic-read-token"}}}`))
+	writePrivate(t, fixtureLoginPath(t, home), []byte(`{"credentials":{"other.invalid":{"token":"decoy"},"app.terraform.io":{"token":"synthetic-read-token"}}}`))
 	return root
 }
 
@@ -538,4 +538,128 @@ func finalCopy(t *testing.T, root, bin, endpoint string) {
 	freshRead(t, base, endpoint, &dest, &p.Targets[0])
 	writePrivate(t, lock, []byte("changed-owner"))
 	require.ErrorIs(t, p.Execute(ctx, run), migration.ErrExclusive)
+}
+
+// TestLocalRetry uses only the synthetic source and an offline provider mirror.
+func TestLocalRetry(t *testing.T) {
+	if os.Getenv("ATMOS_MIGRATION_LOCAL_E2E") != "1" {
+		t.Skip("requires installed engines and offline provider mirror")
+	}
+	require.NotEmpty(t, os.Getenv("TF_CLI_CONFIG_FILE"))
+	root := fixturePackage(t)
+	for _, bin := range []string{"terraform", "tofu"} {
+		t.Run(bin, func(t *testing.T) {
+			seed(t, root, bin)
+			localRetry(t, root, bin)
+			state := []byte(`{"version":4,"terraform_version":"1.6.0","serial":1,"lineage":"00000000-0000-0000-0000-000000000001","outputs":{"selected":{"value":"prod","type":"string"}},"resources":[]}`)
+			require.NoError(t, migration.CheckWorkspaceFixture(t.Context(), bin, "prod", state))
+			require.ErrorIs(t, migration.CheckWorkspaceFixture(t.Context(), bin, "default", state), migration.ErrVerify)
+		})
+	}
+}
+
+func localRetry(t *testing.T, root, bin string) {
+	t.Helper()
+	ctx := t.Context()
+	base := t.TempDir()
+	cfg := &schema.AtmosConfiguration{BasePath: base}
+	sources, err := bootstrap.MigrationSources(ctx, cfg)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	source := sources[0]
+	token, err := source.ReadGrant(nil, migration.Login)
+	require.NoError(t, err)
+	report, err := source.Discover(ctx, cfg, "acme", token)
+	require.NoError(t, err)
+	require.NoError(t, core.Save(base, "demo", report))
+	fetch := func(ctx context.Context, q *adoption.Request) (*adoption.Evidence, error) {
+		return migration.Evidence(ctx, cfg, &source, token, q)
+	}
+	dest := migration.Destination{Backend: "local", Engine: bin, History: true}
+	selection := migration.Selection{Workspaces: migration.Filter{IDs: []string{"ws-z"}}, Stacks: migration.Filter{IDs: []string{"st-dev"}}, Deployments: migration.Filter{All: true}, Inputs: originals(t, base)}
+	preview := func() *migration.Plan {
+		p, err := (*migration.Inventory)(report).Preview(ctx, "demo", &selection, &dest, fetch)
+		require.NoError(t, err)
+		require.NoError(t, p.BindProject(base))
+		return p
+	}
+	p := preview()
+	require.Len(t, p.Targets, 4)
+	store, err := dest.OpenStore(ctx, base, cfg)
+	require.NoError(t, err)
+	r := &migration.Run{Base: base, Fetch: fetch, Store: store, Approve: p.Digest}
+	migration.UseMirror(r, os.Getenv("TF_CLI_CONFIG_FILE"))
+	// Lose the first import readback after a successful conditional write.
+	var written string
+	r.Store.Create = func(ctx context.Context, key string, data []byte) error {
+		if err := store.Create(ctx, key, data); err != nil {
+			return err
+		}
+		if r.Current == "std-api" {
+			written = key
+		}
+		return nil
+	}
+	r.Store.Read = func(ctx context.Context, key string) ([]byte, error) {
+		if written != "" && key == written {
+			return nil, migration.ErrStorage
+		}
+		return store.Read(ctx, key)
+	}
+	require.ErrorIs(t, p.Execute(ctx, r), migration.ErrVerify)
+	require.NotEmpty(t, written)
+	r.Store = store
+	selection.Retry = []string{"std-api"}
+	retry := preview()
+	require.NotEqual(t, p.Digest, retry.Digest)
+	r.Approve = retry.Digest
+	require.NoError(t, retry.Execute(ctx, r))
+	r.Approve = p.Digest
+	require.NoError(t, p.Execute(ctx, r))
+	r.VerifyOnly = true
+	for _, unit := range []string{"ws-z", "std-api"} {
+		selection.Retry = []string{unit}
+		narrow := preview()
+		require.Len(t, narrow.Targets, 2)
+		r.Approve = narrow.Digest
+		require.NoError(t, narrow.Execute(ctx, r))
+	}
+	largeSnapshot(t, root, report, fetch, bin)
+}
+
+func largeSnapshot(t *testing.T, root string, report *core.Inventory, fetch migration.Fetch, bin string) {
+	t.Helper()
+	path := filepath.Join(root, "snapshot")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	raw = append(raw, bytes.Repeat([]byte(" "), (13<<20)-len(raw))...)
+	writePrivate(t, path, raw)
+	metadata, err := os.ReadFile(path + ".meta")
+	require.NoError(t, err)
+	var attrs map[string]any
+	require.NoError(t, json.Unmarshal(metadata, &attrs))
+	attrs["sha256"] = fmt.Sprintf("%x", sha256.Sum256(raw))
+	metadata, err = json.Marshal(attrs)
+	require.NoError(t, err)
+	writePrivate(t, path+".meta", metadata)
+	selection := migration.Selection{Workspaces: migration.Filter{IDs: []string{"ws-z"}}}
+	dest := migration.Destination{Backend: "local", Engine: bin}
+	inv := (*migration.Inventory)(report)
+	p, err := inv.Preview(t.Context(), "demo", &selection, &dest, fetch)
+	require.NoError(t, err)
+	base := t.TempDir()
+	require.NoError(t, p.BindProject(base))
+	require.NoError(t, p.Rehearse(t.Context(), &migration.Run{Base: base, Fetch: fetch, Approve: p.Digest}))
+	writePrivate(t, path, make([]byte, (16<<20)+1))
+	_, err = inv.Preview(t.Context(), "demo", &selection, &dest, fetch)
+	require.ErrorIs(t, err, migration.ErrTooLarge)
+}
+
+func fixtureLoginPath(t *testing.T, home string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Setenv("APPDATA", home)
+		return filepath.Join(home, "terraform.d", "credentials.tfrc.json")
+	}
+	return filepath.Join(home, ".terraform.d", "credentials.tfrc.json")
 }

@@ -43,7 +43,17 @@ func ValidID(s string) bool {
 // Decode rejects unexpected fields instead of persisting arbitrary plugin output.
 func Decode(raw []byte, target any) error {
 	defer perf.Track(nil, "migration.Decode")()
-	if len(raw) > protocol.MaxSize || !json.Valid(raw) {
+	return decode(raw, target, protocol.MaxSize)
+}
+
+// DecodeEvidence applies the same strict JSON rules to the larger evidence stream.
+func DecodeEvidence(raw []byte, target any) error {
+	defer perf.Track(nil, "migration.DecodeEvidence")()
+	return decode(raw, target, protocol.MaxEvidenceSize)
+}
+
+func decode(raw []byte, target any, limit int) error {
+	if len(raw) > limit || !json.Valid(raw) {
 		return ErrInvalid
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -71,8 +81,12 @@ func (i *Inventory) Normalize() error {
 	return nil
 }
 
+func (s *Source) valid() bool {
+	return (s.Adapter == "" || ValidID(s.Adapter)) && ValidID(s.Name) && s.Version != "" && s.Package != ""
+}
+
 func (i *Inventory) validHeader() bool {
-	return (i.Source.Adapter == "" || ValidID(i.Source.Adapter)) && i.Schema == protocol.Version && ValidID(i.Source.Name) && i.Source.Version != "" && i.Source.Package != "" &&
+	return i.Source.valid() && i.Schema == protocol.Version &&
 		ValidID(i.Organization) && validEndpoint(i.Endpoint) && i.Pages >= 0 && i.Units != nil && i.Complete == (len(i.Gaps) == 0)
 }
 

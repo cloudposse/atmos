@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 
 	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
@@ -90,11 +91,18 @@ func TestInvalidWorkspaceResponses(t *testing.T) {
 	q := workspaceRequest()
 	q.History = true
 	const row = `{"id":"sv-1","attributes":{"serial":1,"status":"finalized"}}`
-	for _, body := range []string{"invalid", `{"data":[]}`, `{"data":[false]}`, `{"data":[{}]}`, `{"data":[` + row + "," + row + `]}`, `{"data":[],"meta":{"pagination":{"current-page":1,"total-pages":2}}}`, `{"data":[],"meta":{"pagination":{"current-page":1}}}`} {
+	const meta = `,"meta":{"pagination":{"current-page":1,"total-pages":1}}}`
+	for _, body := range []string{`{"data":[` + row + `]` + meta, "invalid", `{"data":[]}`, `{"data":[false]}`, `{"data":[{}]}`, `{"data":[` + row + "," + row + `]` + meta, `{"data":[` + row + `],"meta":{"pagination":{"current-page":1,"total-pages":2}}}`, `{"data":[],"meta":{"pagination":{"current-page":1}}}`} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
 		r := reader{endpoint: server.URL, client: server.Client()}
-		_, err := r.fetch(t.Context(), &q)
+		_, err := r.history(t.Context(), &q)
 		server.Close()
+		if body == `{"data":[`+row+`]`+meta {
+			if err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		if err == nil {
 			t.Fatalf("accepted invalid history %s", body)
 		}
@@ -149,6 +157,10 @@ func TestVersionEvidenceChanges(t *testing.T) {
 	after.Attributes.Lineage = "../invalid"
 	if !errors.Is(row.validateDownload(&after, &meta, nil, &adoption.Evidence{}, false), errScope) {
 		t.Fatal("accepted malformed metadata")
+	}
+	after = row
+	if _, err = after.metadata(); err != nil {
+		t.Fatal(err)
 	}
 	after.Attributes.Intermediate = true
 	if _, err = after.metadata(); err == nil {
@@ -220,5 +232,44 @@ func TestFailedSourceReads(t *testing.T) {
 	}
 	if _, err := r.fetch(t.Context(), &adoption.Request{}); err == nil {
 		t.Fatal("accepted unknown kind")
+	}
+}
+
+func TestRunTerminalStates(t *testing.T) {
+	for _, status := range []string{"planned_and_finished", "policy_soft_failed", "policy_override", "unknown"} {
+		raw := fmt.Sprintf(`{"type":"runs","attributes":{"status":%q}}`, status)
+		if (terminalRun([]byte(raw)) == nil) != (status == "planned_and_finished" || status == "policy_soft_failed") {
+			t.Fatal(status)
+		}
+	}
+}
+
+func TestDirectArchiveRead(t *testing.T) {
+	q := workspaceRequest()
+	q.Archive = "sv-old"
+	q.History = true
+	for _, foreignAt := range []int32{0, 1, 2} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v2/state-versions/sv-old":
+				id := "ws-z"
+				if calls.Add(1) == foreignAt {
+					id = "ws-other"
+				}
+				fmt.Fprintf(w, `{"data":{"id":"sv-old","relationships":{"workspace":{"data":{"id":%q}}},"attributes":{"serial":1,"lineage":"abc","status":"finalized","hosted-state-download-url":"http://%s/signed"}}}`, id, r.Host)
+			case "/signed":
+				fmt.Fprint(w, `{"serial":1,"lineage":"abc"}`)
+			default:
+				t.Errorf("unexpected history request %s", r.URL.Path)
+				w.WriteHeader(http.StatusBadRequest)
+			}
+		}))
+		r := reader{endpoint: srv.URL, client: srv.Client()}
+		_, err := r.fetch(t.Context(), &q)
+		srv.Close()
+		if (err == nil) != (foreignAt == 0) || foreignAt == 0 && calls.Load() != 2 {
+			t.Fatalf("foreign read %d: %v", foreignAt, err)
+		}
 	}
 }

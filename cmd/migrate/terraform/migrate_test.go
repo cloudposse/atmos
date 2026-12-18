@@ -133,9 +133,10 @@ func TestMigrationNativeSources(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(config, "migration.json"), []byte(wrong), 0o600))
 				_, err = runAssessment(t, cfg, args...)
 				require.ErrorIs(t, err, bootstrap.ErrMigrationTrust)
-				require.NoError(t, os.MkdirAll(filepath.Join(home, ".terraform.d"), 0o700))
+				loginDir := fixtureLoginDir(t, home)
+				require.NoError(t, os.MkdirAll(loginDir, 0o700))
 				credentials := `{"credentials":{"app.terraform.io":{"token":"wrong-grant"},"other.invalid":{"token":"synthetic-read-token"}}}`
-				require.NoError(t, os.WriteFile(filepath.Join(home, ".terraform.d", "credentials.tfrc.json"), []byte(credentials), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(loginDir, "credentials.tfrc.json"), []byte(credentials), 0o600))
 				visible, err := runAssessment(t, cfg, "discover", "hcp", "--host", "other.invalid", "--no-input")
 				require.NoError(t, err)
 				require.Contains(t, visible, "org-1")
@@ -170,4 +171,13 @@ func checkGuidedCLI(t *testing.T, cfg *schema.AtmosConfiguration) {
 	_, err = runAssessment(t, cfg, append([]string{"adopt", "--approve", "wrong"}, flags...)...)
 	require.ErrorIs(t, err, migration.ErrChanged)
 	require.NoFileExists(t, filepath.Join(cfg.BasePath, "atmos.yaml"))
+}
+
+func fixtureLoginDir(t *testing.T, home string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Setenv("APPDATA", home)
+		return filepath.Join(home, "terraform.d")
+	}
+	return filepath.Join(home, ".terraform.d")
 }

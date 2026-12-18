@@ -7,12 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 
-	"github.com/cloudposse/atmos/pkg/migration/protocol"
 	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 )
 
@@ -24,6 +22,9 @@ const (
 )
 
 type versionRecord struct {
+	Relationships struct {
+		Workspace reference `json:"workspace"`
+	} `json:"relationships"`
 	ID         string `json:"id"`
 	Attributes struct {
 		MD5          string `json:"md5"`
@@ -116,31 +117,37 @@ func (r *reader) history(ctx context.Context, q *adoption.Request) (map[string]a
 
 func (r *reader) workspace(ctx context.Context, q *adoption.Request, result *adoption.Evidence) error {
 	id := q.Selection.Revision
-	if !q.History && q.Archive == "" {
-		return r.snapshot(ctx, id, nil, result, q.IncludeSnapshot)
+	if q.Archive != "" {
+		if !validPath.MatchString(q.Archive) || q.Archive == id || !validPath.MatchString(q.Selection.ID) {
+			return errScope
+		}
+		return r.snapshot(ctx, q.Archive, nil, result, q)
+	}
+	if !q.History {
+		return r.snapshot(ctx, id, nil, result, q)
 	}
 	versions, err := r.history(ctx, q)
 	if err != nil {
 		return err
 	}
-	if q.Archive != "" {
-		id = q.Archive
-	}
 	if versions[id].ID == "" {
 		return errScope
 	}
 	for _, version := range versions {
-		if q.History && version.ID != id {
+		if version.ID != id {
 			result.History = append(result.History, version)
 		}
 	}
-	return r.snapshot(ctx, id, versions, result, q.IncludeSnapshot)
+	return r.snapshot(ctx, id, versions, result, q)
 }
 
-func (r *reader) snapshot(ctx context.Context, id string, versions map[string]adoption.StateVersion, result *adoption.Evidence, include bool) error {
+func (r *reader) snapshot(ctx context.Context, id string, versions map[string]adoption.StateVersion, result *adoption.Evidence, q *adoption.Request) error {
 	row, err := r.version(ctx, id)
 	if err != nil {
 		return err
+	}
+	if q.Archive != "" && row.Relationships.Workspace.Data.ID != q.Selection.ID {
+		return errScope
 	}
 	meta, err := row.metadata()
 	if err != nil || versions != nil && versions[id] != meta {
@@ -154,7 +161,10 @@ func (r *reader) snapshot(ctx context.Context, id string, versions map[string]ad
 	if err != nil {
 		return err
 	}
-	return row.validateDownload(after, &meta, snapshot, result, include)
+	if q.Archive != "" && after.Relationships.Workspace.Data.ID != q.Selection.ID {
+		return errScope
+	}
+	return row.validateDownload(after, &meta, snapshot, result, q.IncludeSnapshot)
 }
 
 func (row *versionRecord) validateDownload(after *versionRecord, meta *adoption.StateVersion, snapshot []byte, result *adoption.Evidence, include bool) error {
@@ -249,7 +259,7 @@ func terminalRun(raw json.RawMessage) error {
 		return errScope
 	}
 	switch run.Attributes.Status {
-	case "applied", "canceled", "discarded", "errored", "planned_and_finished", "force_canceled":
+	case "applied", "canceled", "discarded", "errored", "planned_and_finished", "policy_soft_failed", "force_canceled":
 		return nil
 	default:
 		return errScope
@@ -274,19 +284,9 @@ func (r *reader) acquire(ctx context.Context, path string, q *adoption.Request) 
 	if resp.StatusCode != http.StatusOK {
 		return "", errScope
 	}
-	var doc struct {
-		Data workspaceLock `json:"data"`
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, protocol.MaxSize)).Decode(&doc) != nil || doc.Data.Attributes.Locked == nil || doc.Data.ID != q.Selection.ID {
-		return "", errScope
-	}
-	owner, err := doc.Data.owned(q)
-	if err != nil {
-		return "", errScope
-	}
+	// The POST may omit ownership fields. Only a fresh read can confirm them.
 	check := *q
 	check.Action = checkAction
-	check.Owner = owner
 	return r.exclusive(ctx, &check)
 }
 

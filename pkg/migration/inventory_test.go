@@ -1,6 +1,7 @@
 package migration
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -78,4 +79,16 @@ func TestInvalidStorageRoot(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(base, ".atmos"), nil, privateFile))
 	_, err = storage(base, "demo", true)
 	require.Error(t, err)
+}
+
+func TestEvidenceEnvelope(t *testing.T) {
+	payload := make([]byte, 13<<20)
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	var got []byte
+	require.ErrorIs(t, Decode(raw, &got), ErrInvalid)
+	require.NoError(t, DecodeEvidence(raw, &got))
+	require.Equal(t, payload, got)
+	require.ErrorIs(t, DecodeEvidence([]byte(`{"unknown":true}`), &struct{}{}), ErrInvalid)
+	require.ErrorIs(t, DecodeEvidence(make([]byte, protocol.MaxEvidenceSize+1), &got), ErrInvalid)
 }

@@ -44,12 +44,20 @@ func (s *MigrationDiscovery) Run(req *pluginv1.CommandRequest, stream grpc.Serve
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, "discovery unavailable")
 	}
-	return sendMigration(stream, report)
+	limit := MaxMessage
+	if selection != "" {
+		limit = maxEvidenceSize
+	}
+	return sendMigration(stream, report, limit)
 }
 
-func sendMigration(stream grpc.ServerStreamingServer[pluginv1.CommandEvent], report any) error {
+// Evidence travels in chunks. Allow base64 expansion plus envelope fields
+// without increasing the per-message or discovery report limits.
+const maxEvidenceSize = 24 << 20
+
+func sendMigration(stream grpc.ServerStreamingServer[pluginv1.CommandEvent], report any, limit int) error {
 	data, err := json.Marshal(report)
-	if err != nil || len(data) > MaxMessage {
+	if err != nil || len(data) > limit {
 		return status.Error(codes.ResourceExhausted, "assessment too large")
 	}
 	for len(data) > 0 {

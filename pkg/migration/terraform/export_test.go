@@ -22,3 +22,10 @@ func EmulatorStore(ctx context.Context, d *Destination, ac *schema.AuthContext) 
 	s.Provision = d.provision(&schema.AtmosConfiguration{}, settings, ac)
 	return s
 }
+
+// CheckWorkspaceFixture runs the regular isolated plan against synthetic local state.
+func CheckWorkspaceFixture(ctx context.Context, bin, workspace string, state []byte) error {
+	p := Plan{Destination: Destination{Engine: bin, Backend: localBackend}}
+	target := Target{Directory: "fixture", Workspace: workspace, config: map[string][]byte{"main.tf": []byte(`output "selected" { value = terraform.workspace }`)}}
+	return (&Run{}).check(ctx, &p, &target, state)
+}

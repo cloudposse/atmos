@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/cloudposse/atmos/pkg/migration/protocol"
 
 	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
 )
@@ -78,5 +81,11 @@ func TestStacksNotEnabled(t *testing.T) {
 	data, err := json.Marshal(r)
 	if err != nil || r.Complete || !strings.Contains(string(data), "stacks-disabled-or-hidden") || !strings.Contains(string(data), "ws-z") {
 		t.Fatal("missing partial inventory or disabled Stacks gap")
+	}
+}
+
+func TestOversizeEvidence(t *testing.T) {
+	if _, err := readEvidence(strings.NewReader(strings.Repeat("x", protocol.MaxSize+1))); !errors.Is(err, errTooLarge) {
+		t.Fatalf("expected source size error, got %v", err)
 	}
 }
