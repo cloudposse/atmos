@@ -355,6 +355,19 @@ func (o *Output) Success(text string) {
 	writeStatus(f, o.writer, f.Success(text)+newline, "Output.Success")
 }
 
+// SuccessLiteral writes a success message to the UI channel without interpreting Markdown.
+func SuccessLiteral(text string) {
+	defer perf.Track(nil, "ui.SuccessLiteral")()
+
+	f, err := getFormatter()
+	if err != nil {
+		log.Debug("ui.SuccessLiteral called before InitFormatter")
+		return
+	}
+	message := f.StatusMessage(theme.IconCheckmark, &f.styles.Success, text)
+	writeStatus(f, nil, message+newline, "SuccessLiteral")
+}
+
 // Successf writes a formatted success message with green checkmark to stderr (UI channel).
 func Successf(format string, a ...interface{}) {
 	New(nil).Successf(format, a...)

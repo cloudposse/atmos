@@ -334,6 +334,21 @@ func TestSuccess(t *testing.T) {
 	}
 }
 
+func TestSuccessLiteral(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	stdout, stderr, cleanup := setupTestUI(t)
+	defer cleanup()
+
+	SuccessLiteral("**literal** ((hello)) ==hello==")
+	Success("**formatted**")
+	if got, want := stderr.String(), "✓ **literal** ((hello)) ==hello==\n✓ formatted\n"; got != want {
+		t.Errorf("unexpected success output: got %q, want %q", got, want)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("unexpected stdout: %q", stdout.String())
+	}
+}
+
 func TestSuccessf(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	stdout, stderr, cleanup := setupTestUI(t)
@@ -715,6 +730,7 @@ func TestPackageFunctions_NotInitialized(t *testing.T) {
 		fn   func()
 	}{
 		{"Success", func() { Success("test") }},
+		{"SuccessLiteral", func() { SuccessLiteral("test") }},
 		{"Successf", func() { Successf("test %s", "arg") }},
 		{"Error", func() { Error("test") }},
 		{"Errorf", func() { Errorf("test %s", "arg") }},

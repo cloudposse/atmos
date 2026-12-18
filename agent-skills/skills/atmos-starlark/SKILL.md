@@ -1,9 +1,9 @@
 ---
 name: atmos-starlark
-description: "Write Atmos Automation Language scripts (Python-like, embedded Starlark): standalone executable tools (`atmos ./deploy.star`, `#!/usr/bin/env atmos`, typed flags via `cli.command`, computed stacks via `stack.new`), `type: script` steps in workflows, custom commands, and hooks, parallel tasks, retries, and migration of Bash/Python glue. Reach for it when a task needs Atmos capabilities (deploy components, build and push containers, pin tools with dependencies.tools, use atmos.yaml auth identities, read resolved stack config with components.get) instead of Bash or Python. Use atmos-steps for the YAML step catalog and atmos-custom-commands for YAML command declarations."
+description: "Write or review Atmos Starlark (.star) scripts, custom command modules, local service examples, tests, workflow and hook steps, and standalone CLI tools. Choose native Atmos steps, organize reusable modules, replace shell glue, and verify lifecycle, concurrency, and recording behavior. Covers cli.command, stack.new, components.get, parallel tasks, toolchain dependencies, and retries. Use atmos-steps for the YAML catalog and atmos-custom-commands for command declarations."
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
-  version: "1.1.0"
+  version: "1.2.0"
   category: ci-automation
 ---
 
@@ -24,12 +24,25 @@ Use it for tasks that need Atmos capabilities:
   inherit them like any other Atmos command.
 - Fan out work safely with `steps.parallel`, retries, and per-task timeouts.
 
-Keep simple one-command automation in YAML (`atmos-workflows`, `atmos-custom-commands`,
-`atmos-steps`). Use a script when the logic needs loops, conditionals, data shaping,
-or concurrency. Declarations of project commands and component bindings stay in YAML.
-The script step configuration is `type: script` with `interpreter: starlark`. To run a script file,
-set `source: scripts/check.star` instead of `script:`; Atmos infers `starlark` from the `.star`
-extension, and `load()` resolves relative to that file.
+## Choose the smallest native operation
+
+Read the nearest working example and trace the command from a clean checkout before adding a dependency.
+For a multi-command example, local services, or a recording, start with
+[Design and test an example](references/example-design.md). It includes a runnable test group,
+module layout, recovery checks, and a review checklist.
+
+| Need | Start with |
+|---|---|
+| Run a fixed Atmos command | YAML `type: atmos` with `command: validate stacks`. Omit the leading `atmos`. |
+| Combine Atmos calls with branching or data checks | `atmos.<command>(...)` or `atmos.run(["validate", "stacks"])` inside Starlark. |
+| Check a URL or call an API | `type: http` or `steps.http(...)` with an explicit expectation and timeout. |
+| Write an example test, even a single check | `type: test` with named children, or `steps.test(...)` for a dynamic group. |
+| Start and stop local services | Declare container and emulator components in a stack. Use their Atmos lifecycle commands. |
+| Run an external tool | Check the native step catalog first. If needed, use `exec.run` with an argument list. |
+
+Keep command declarations in YAML. For inline logic use `type: script` with `interpreter: starlark`.
+For a complete entry script use `source: scripts/check.star` on a script step. Atmos infers
+Starlark from the extension. For several commands sharing behavior, call functions in one module.
 
 Documentation: [Language reference](https://atmos.tools/automation/language),
 [Custom CLI apps](https://atmos.tools/automation/standalone-cli-apps),
@@ -75,18 +88,21 @@ cli.command(
 
 Run it with `./deploy.star vpc --stack=dev --stack=prod`.
 
-Workflow step reading its flags, with live subprocess output:
+Smoke test for a service with a known URL
 
 ```yaml
 workflows:
   smoke:
     steps:
-      - name: check
-        type: script
-        interpreter: starlark
-        script: |
-          comp = components.get("api", ctx.flags["stack"], "terraform")
-          exec.run(["./smoke-test", comp.vars["url"]], working_directory=comp.path)
+      - name: api
+        type: test
+        steps:
+          - name: health
+            type: http
+            url: http://127.0.0.1:8080/health
+            timeout: 3s
+            expect:
+              status: [200]
 ```
 
 ## Language rules
@@ -132,21 +148,15 @@ workflows:
 - Top-level `output`: a string is emitted raw, any other value is JSON-encoded, and a value
   that cannot be encoded (such as a function) fails the script. Without `output`, captured
   stdout is the step value.
-- `steps.run(type, **fields)` and the `steps.<type>(...)` library call any registered step
-  handler (see [steps.run](https://atmos.tools/functions/automation/steps.run)); they exist,
-  and `steps.input` and `steps.choose` prompt. Also available: `fs.read_file`, `fs.write_file(path, content, overwrite=False, mode=0o600)`, `fs.glob`,
-  `fs.stat`, `fs.exists`, `fs.mkdir(path, parents=False, mode=0o700)` (`parents=True` is `mkdir -p`), `fs.mkdtemp(prefix=, dir=)`, `fs.remove(path, recursive=False)` (`recursive=True` is `rm -rf`), `fs.readlink`, `fs.resolve` (absolute path; every `fs.*` call accepts a leading `~`), `fs.digest(path, algorithm="sha256")` (streams a file; prefer it over `digest.sha256(fs.read_file(path))` for large files), `fs.lock(paths, function, args=, kwargs=, wait=False, timeout="")` (exclusive advisory lock while `function` runs), `exec.pipeline(stages, ...)` (OS pipes between programs), `exec.which(name, path=None)` (path or `None`; `path=` searches a given PATH list, so never loop over `PATH` with `test -x`), `defer(fn, *args)` (cleanup that runs when the script or task finishes, even after `fail()`; there is no `try`/`finally`),
-  `digest.sha256`/`digest.sha512`/`digest.sha1`/`digest.md5` (hex digest of a string or file contents), `errors.build(...)` (a builder ending in `.fail()`),
-  `json.indent`, `json.encode_indent`, and the `ci` module (`ci.context`, `ci.summary`,
-  `ci.comment`, `ci.annotate`, `ci.output`, `ci.env`, `ci.path`, `ci.mask`, `ci.check`,
-  `ci.group`, `ci.sarif`, `ci.base`; distinct from the `atmos.ci(...)` command wrapper).
-  `yaml.decode` reads one YAML data document; `yaml.validate` checks syntax across
-  all documents without evaluating tags. `git.sandbox` provides isolated Git checkouts
-  and safe unstaged fix reconciliation; see [the API reference](references/api-reference.md).
-  Never invent `components.list`, `commands.run`,
-  direct secret, store, or Terraform state/output builtins. They do
-  not exist. Resolved YAML inputs and component configuration can carry values from those
-  services.
+- `steps.run(type, **fields)` and named handlers such as `steps.http` execute registered
+  steps immediately. Read the [step library](references/api-reference.md#step-library)
+  and [data helpers](references/api-reference.md#data-helpers) before adding a wrapper.
+  Use `fs.digest(path)` for large files, `fs.lock` for cooperating local processes,
+  `defer` for scoped cleanup, and `errors.build(...).fail()` for actionable failures.
+- `yaml.decode` reads one YAML document. `yaml.validate` checks syntax across documents
+  without evaluating tags. Use resolved component configuration for real stack inputs.
+  Do not invent `components.list`, `commands.run`, or direct secret, store, or state builtins.
+  See [Git sandbox](references/api-reference.md#git-sandbox) for isolated Git checkouts.
 - Starlark-specific failures include the traceback; unhandled script errors propagate to
   Atmos's configured error reporting.
 
@@ -185,8 +195,8 @@ for supported inventory reads, selectors, and execution scope.
   `atmos.run(["my-command", "arg"])`.
 - `atmos.terraform(command, component, stack, flags=, args=, working_directory=, env=, output=, check=, stdin=None)`
   and `atmos.helm(...)` take structured component arguments; `atmos.tf` is `atmos.terraform` with the same signature
-  (keyword `component=`, `stack=`, `detailed-exitcode` tolerance). Prefer `deploy` over `apply`
-  in non-interactive scripts.
+  (keyword `component=`, `stack=`, `detailed-exitcode` tolerance). For a reviewed plan, use
+  `apply` with the verified `planfile`. Never silently replan.
 - Wrappers run the current Atmos binary as a subprocess and return a process result
   (`.stdout`, `.stderr`, `.exit_code`, and `.data`, the lazily decoded JSON of stdout).
   The `atmos.list`, `atmos.describe`, `atmos.config("get")`, `atmos.stack("get")`, and
@@ -234,37 +244,14 @@ Spell tools `owner/name`; ambiguous short names fail. There is no
 
 ## Process input and file output
 
-Start a long-running program with `background=True` and wait for its output with `ready=`:
+Use [Processes](references/processes.md) for `exec.run`, `component.exec`, pipelines, file
+redirection, and retry options. Pass sensitive inputs through `stdin=` when supported.
+Check failure output too. A child can echo its input. Use `exec.which` to check for an
+external binary and `exec.pipeline` for pipes without an intermediate shell.
 
-```python
-pf = exec.run(["kubectl", "port-forward", "svc/api", "8080:80"], background=True, ready="^Forwarding from")
-pf.wait_ready(timeout="30s")
-exec.run(["curl", "--fail", "http://localhost:8080/healthz"])
-pf.cancel()  # Optional: Atmos also stops it when the script or task ends.
-```
-
-The call returns a handle with `wait_ready(timeout=)`, `wait()`, `cancel()`, and `name`, `argv`, `running`, `ready`.
-`background=True` rejects `timeout=`, `retry=`, `expect=`, and `output="viewport"`; bound readiness with
-`wait_ready(timeout=)` instead. `component.exec` takes the same arguments.
-
-Pass `stdin=value` to `exec.run`, `component.exec`, or any `atmos.*` wrapper to send exact bytes without
-putting them in command arguments; omit it or pass `None` for EOF. Atmos excludes the input from command
-diagnostics, while subprocess output still follows the configured output policy. Supply CLI flags such as
-`--stdin` separately; the wrapper does not add them.
-
-`exec.run` and `component.exec` also take `stdout_file=` (stdout goes straight to a file, never memory;
-`result.stdout` is empty), `stdin_file=` (stdin from a file; exclusive with `stdin=`), and `mode=` (permissions of the
-`stdout_file`, default `0o600`). An `env` value of `None` removes an inherited variable, such as `PGPASSWORD`.
-Pass `expect={"stdout": [...], "stderr": [...], "output": [...]}` (regex patterns, optionally `/.../`) to require
-output after a zero exit; a mismatch fails, and is retried only when `retry=` is set. `expect.stdout`/`expect.output`
-cannot combine with `stdout_file`. Chain programs without a shell using
-`exec.pipeline([["pg_dumpall"], ["gzip", "-9"]], stdout_file="backup.sql.gz")`; the result has `stdout`, `stderr`,
-`exit_code` (pipefail), `exit_codes`, and `data`, and it takes no `retry` or `expect`. Serialize runs on one host with
-`fs.lock("backup.lock", fn, wait=True, timeout="10m")`.
-
-Use `fs.write_file(path, content)` to create a file with mode `0o600`; existing destinations fail unless
-`overwrite=True`. Retry, permission, and path details are in
-[references/api-reference.md](references/api-reference.md).
+A background process belongs to its script or task. Use `ready=` with a bounded
+`wait_ready(timeout=...)` and expect cleanup on exit. A service that must survive
+the command needs its own lifecycle owner.
 
 ## Files, modules, and testing
 
@@ -288,13 +275,12 @@ deep-merges records with right-hand precedence. Results are frozen. Field rules,
 positions, and `list_merge_strategy` are in the "Typed configuration" section of
 [references/api-reference.md](references/api-reference.md).
 
-Use `script: !include scripts/deploy.star` for external source. Path rules, templating
-of included files, and hook provenance keys are in
-[references/script-steps.md](references/script-steps.md).
+For discovery, relative paths, and templating of included files see
+[script step paths](references/script-steps.md#files-and-paths).
 
-Validate representative success and failure paths with `type: test` script steps (see the
-`atmos-tests` skill for YAML test groups). Test retries below the function boundary so
-they exercise real policy logic, and never run a deployment to test orchestration.
+Use the `atmos-tests` skill for YAML test groups. Check both success and a deliberate
+failure with a local fixture. Test retries below the function boundary so they exercise
+real policy logic. Keep deployments and state-changing tests opt-in.
 
 For Kubernetes absence checks, use a checked `kubectl get --ignore-not-found -o json`
 and assert empty stdout. Do not treat every nonzero exit as absence. For expected
@@ -303,9 +289,10 @@ lifecycle diagnostic.
 
 ## Terminal recordings
 
-Use `cast.recorder(...)` and `rec.terminal` to declare recordings. `rec.generate()`
-executes them; `rec.validate()` checks saved evidence. See `atmos-cast` for the
-API, lifecycle, validation, and presentation conventions.
+Share the scenario and assertions in one cast module. Expose generation and validation
+separately so checking a committed cast cannot replay side effects. Use `cast.recorder(...)`
+and `rec.terminal` for the steps, `rec.generate()` to execute them and `rec.validate()`
+for saved evidence. See `atmos-cast` and [recording checks](references/example-design.md#record-the-tested-flow).
 
 ## Related skills
 

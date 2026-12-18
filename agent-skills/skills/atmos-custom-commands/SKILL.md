@@ -3,7 +3,7 @@ name: atmos-custom-commands
 description: "Custom CLI commands: command definition in atmos.yaml, arguments, flags, shared native step types, when: conditions, output/UI steps, env vars, custom component types"
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
-  version: "1.0.0"
+  version: "1.1.0"
   category: ci-automation
 references:
   - references/command-syntax.md
@@ -155,6 +155,15 @@ commands:
 An embedded Starlark script step in such a command reads the selected component as
 `ctx.component` (resolved on first access). Workflows have no component in scope, so
 `ctx.component` is `None` there; see `atmos-starlark`.
+
+## Test commands
+
+Group related cases under `<feature> test <case>` when the project has a
+command family. Give each test command a `type: test` step with named children
+so failures identify the case. Prefer `type: atmos` for CLI checks and
+`type: http` for readiness. Use a Starlark child for structured assertions
+or concurrency. Keep setup and teardown outside the group and make live
+mutations opt-in. See the `atmos-tests` skill for examples.
 
 ## Starlark Script Steps
 
