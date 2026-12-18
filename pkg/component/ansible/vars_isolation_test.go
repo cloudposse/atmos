@@ -98,6 +98,12 @@ func TestSourcedGenerationPreflight(t *testing.T) {
 	require.NoError(t, maybeAutoGenerateFiles(config, info, root))
 	require.NoError(t, maybeAutoGenerateFiles(config, info, root))
 	require.FileExists(t, filepath.Join(root, "new.txt"))
+	plan["new.txt"] = "updated"
+	require.NoError(t, maybeAutoGenerateFiles(config, info, root))
+	requirePlaybookBytes(t, root, "new.txt", "updated")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "new.txt"), []byte("edited"), 0o600))
+	require.Error(t, maybeAutoGenerateFiles(config, info, root))
+	requirePlaybookBytes(t, root, "new.txt", "edited")
 }
 
 func TestAnsibleIndependentGeneration(t *testing.T) {
@@ -128,4 +134,31 @@ func TestGenerationRenderStopsExecution(t *testing.T) {
 
 func TestGenerationWriteStopsExecution(t *testing.T) {
 	require.Error(t, generationFailure(t, "text", true), "ignored write error")
+}
+
+func TestLocalGenerationCollision(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		base := t.TempDir()
+		config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
+		config.Components.Ansible.AutoGenerateFiles = true
+		config.Components.Terraform.AutoGenerateFiles = enabled
+		root := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
+		require.NoError(t, os.MkdirAll(filepath.Join(root, ".atmos"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".atmos", "source-files.json"), []byte(`{"files":["site.yml"]}`), 0o600))
+		path := filepath.Join(root, "local.txt")
+		require.NoError(t, os.WriteFile(path, []byte("local"), 0o600))
+		before, err := os.Stat(path)
+		require.NoError(t, err)
+		plan := map[string]any{"local.txt": "replacement", "new.txt": "generated"}
+		info := &schema.ConfigAndStacksInfo{FinalComponent: "demo", ComponentSection: map[string]any{"source": "./library", "generate": plan}}
+		err = maybeAutoGenerateFiles(config, info, root)
+		data, readErr := os.ReadFile(path)
+		require.NoError(t, readErr)
+		require.Equal(t, "local", string(data), "local generation overwrote file")
+		require.Error(t, err)
+		after, err := os.Stat(path)
+		require.NoError(t, err)
+		require.Equal(t, before.Mode(), after.Mode())
+		require.NoFileExists(t, filepath.Join(root, "new.txt"))
+	}
 }

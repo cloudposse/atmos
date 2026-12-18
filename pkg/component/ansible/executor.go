@@ -450,9 +450,10 @@ func maybeAutoGenerateFiles(
 		if err != nil {
 			return err
 		}
-		if err := source.ValidateGeneratedPaths(target.Dir, componentPath, e.GetGenerateFilenamesForComponent(info.ComponentSection)); err != nil {
-			return err
+		if err := generateCheckoutInputs(target.Dir, componentPath, info, generateSection); err != nil {
+			return errors.Join(errUtils.ErrFileOperation, err)
 		}
+		return nil
 	}
 	// Ensure component directory exists for file generation.
 	if mkdirErr := os.MkdirAll(componentPath, 0o755); mkdirErr != nil { //nolint:revive

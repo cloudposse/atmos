@@ -379,3 +379,34 @@ func TestStampPublicationOrder(t *testing.T) {
 	require.Equal(t, before, staged.SourceStamp)
 	require.NotEqual(t, localSourceStamp(spec), staged.SourceStamp)
 }
+
+func TestRuntimeDataDirConversion(t *testing.T) {
+	dir := t.TempDir()
+	config := &schema.AtmosConfiguration{Env: map[string]string{"TF_DATA_DIR": "configured"}}
+	t.Setenv("TF_DATA_DIR", "ambient")
+	for _, tc := range []struct {
+		value any
+		want  string
+	}{{123, "123"}, {nil, "configured"}, {"null", "configured"}, {"", ".terraform"}, {"explicit", "explicit"}} {
+		section := map[string]any{"env": map[string]any{"TF_DATA_DIR": tc.value}}
+		require.Equal(t, filepath.Join(dir, tc.want), resolveRuntimeDataDir(dir, config, section), "subprocess data directory mismatch")
+	}
+	require.Equal(t, filepath.Join(dir, "ambient"), resolveRuntimeDataDir(dir, nil, nil))
+}
+
+func TestNestedBackendEvidence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TF_DATA_DIR", "")
+	target := &Target{Dir: dir, Instance: "demo", Component: "demo", kind: cfg.TerraformComponentType, IsWorkdir: true, EnforceOwner: true, policy: terraformRuntime}
+	section := map[string]any{"atmos_stack": "dev", "metadata": map[string]any{"source_subdir": "modules/app"}}
+	require.NoError(t, setCustomWorkdir(target, &schema.AtmosConfiguration{BasePath: t.TempDir()}, section))
+	require.True(t, target.customWorkdir)
+	require.NoError(t, writeWorkdirMetadata(dir, "demo", "dev", &schema.VendorComponentSource{Uri: t.TempDir()}))
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["modules/app/main.tf"]}`)
+	refreshWrite(t, dir, "modules/app/main.tf", "# module")
+	refreshWrite(t, dir, "modules/app/.terraform/terraform.tfstate", `{"version":3,"backend":{"type":"s3","config":{}}}`)
+	require.Error(t, validateTargetOwner(target, "other"))
+	require.NoError(t, validateTargetOwner(target, "dev"), "nested backend ignored")
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["modules/app/main.tf","modules/app/.terraform/terraform.tfstate"]}`)
+	require.Error(t, validateTargetOwner(target, "dev"))
+}

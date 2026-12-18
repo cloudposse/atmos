@@ -123,19 +123,28 @@ func resolveTargetPath(
 }
 
 func setCustomWorkdir(target *Target, atmosConfig *schema.AtmosConfiguration, componentConfig map[string]any) error {
-	if target.EnforceOwner {
-		generated, buildErr := buildWorkdirPath(atmosConfig, target.kind, target.Component, componentConfig)
-		if buildErr != nil {
-			return buildErr
+	if !target.EnforceOwner {
+		return nil
+	}
+	generated, buildErr := buildWorkdirPath(atmosConfig, target.kind, target.Component, componentConfig)
+	if buildErr != nil {
+		return buildErr
+	}
+	canonical, absErr := filepath.Abs(generated)
+	if absErr != nil {
+		return absErr
+	}
+	target.customWorkdir = canonical != target.Dir
+	if target.policy == terraformRuntime {
+		root := target.Dir
+		metadata, _ := componentConfig["metadata"].(map[string]any)
+		if subdir, _ := metadata["source_subdir"].(string); subdir != "" {
+			if !safeSourceRelative(filepath.ToSlash(subdir)) {
+				return errUtils.ErrSourceInvalidSpec
+			}
+			root = filepath.Join(root, subdir)
 		}
-		canonical, absErr := filepath.Abs(generated)
-		if absErr != nil {
-			return absErr
-		}
-		target.customWorkdir = canonical != target.Dir
-		if target.policy == terraformRuntime {
-			target.runtimeDataDir = resolveRuntimeDataDir(target.Dir, atmosConfig, componentConfig)
-		}
+		target.runtimeDataDir = resolveRuntimeDataDir(root, atmosConfig, componentConfig)
 	}
 	return nil
 }
@@ -179,11 +188,13 @@ func resolveRuntimeDataDir(dir string, config *schema.AtmosConfiguration, sectio
 	return autoinit.DataDir(dir, func(key string) (string, bool) {
 		switch values := section["env"].(type) {
 		case map[string]any:
-			if value, ok := values[key].(string); ok {
-				return value, true
+			// As in env.ConvertEnvVars, a null override is omitted, but an
+			// explicit empty string clears an inherited value.
+			if value, ok := values[key]; ok && value != nil && value != "null" {
+				return fmt.Sprint(value), true
 			}
 		case map[string]string:
-			if value, ok := values[key]; ok {
+			if value, ok := values[key]; ok && value != "null" {
 				return value, true
 			}
 		}
