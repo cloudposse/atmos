@@ -178,7 +178,7 @@ stores:
 
 The `url` supports Redis URL format including authentication: `redis://:password@host:port/db`. If `url` is not set, the `ATMOS_REDIS_URL` environment variable is used.
 
-Key format: `<prefix>/<stack-parts>/<component-parts>/<key>` (segments joined by `/`). For `!store.get`, prefix is joined with `:` separator.
+Key format: `<prefix>/<stack-parts>/<component-parts>/<key>` (segments joined by `/`). `!store.get` uses the key exactly as provided and does not add the prefix.
 
 ### Artifactory
 

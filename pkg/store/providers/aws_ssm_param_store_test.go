@@ -1321,7 +1321,7 @@ func TestSSMStore_GetKey(t *testing.T) {
 			secret: true,
 			mockSetup: func(mockSSM *MockSSMClient, mockAssumedSSM *MockSSMClient, mockSTS *MockSTSClient) {
 				mockSSM.EXPECT().GetParameter(gomock.Any(), &ssm.GetParameterInput{
-					Name:           aws.String("/test-prefix/dev/usw2/app/service/secret-key"),
+					Name:           aws.String("/dev/usw2/app/service/secret-key"),
 					WithDecryption: aws.Bool(true),
 				}).Return(&ssm.GetParameterOutput{
 					Parameter: &types.Parameter{
@@ -1336,7 +1336,7 @@ func TestSSMStore_GetKey(t *testing.T) {
 			key:  "dev/usw2/app/service/config-key",
 			mockSetup: func(mockSSM *MockSSMClient, mockAssumedSSM *MockSSMClient, mockSTS *MockSTSClient) {
 				mockSSM.EXPECT().GetParameter(gomock.Any(), &ssm.GetParameterInput{
-					Name:           aws.String("/test-prefix/dev/usw2/app/service/config-key"),
+					Name:           aws.String("/dev/usw2/app/service/config-key"),
 					WithDecryption: aws.Bool(true),
 				}).Return(&ssm.GetParameterOutput{
 					Parameter: &types.Parameter{
@@ -1351,7 +1351,7 @@ func TestSSMStore_GetKey(t *testing.T) {
 			key:  "dev/usw2/app/service/slice-key",
 			mockSetup: func(mockSSM *MockSSMClient, mockAssumedSSM *MockSSMClient, mockSTS *MockSTSClient) {
 				mockSSM.EXPECT().GetParameter(gomock.Any(), &ssm.GetParameterInput{
-					Name:           aws.String("/test-prefix/dev/usw2/app/service/slice-key"),
+					Name:           aws.String("/dev/usw2/app/service/slice-key"),
 					WithDecryption: aws.Bool(true),
 				}).Return(&ssm.GetParameterOutput{
 					Parameter: &types.Parameter{
@@ -1366,7 +1366,7 @@ func TestSSMStore_GetKey(t *testing.T) {
 			key:  "dev/usw2/app/service/map-key",
 			mockSetup: func(mockSSM *MockSSMClient, mockAssumedSSM *MockSSMClient, mockSTS *MockSTSClient) {
 				mockSSM.EXPECT().GetParameter(gomock.Any(), &ssm.GetParameterInput{
-					Name:           aws.String("/test-prefix/dev/usw2/app/service/map-key"),
+					Name:           aws.String("/dev/usw2/app/service/map-key"),
 					WithDecryption: aws.Bool(true),
 				}).Return(&ssm.GetParameterOutput{
 					Parameter: &types.Parameter{
@@ -1403,7 +1403,7 @@ func TestSSMStore_GetKey(t *testing.T) {
 			key:  "dev/usw2/app/service/plain-text-key",
 			mockSetup: func(mockSSM *MockSSMClient, mockAssumedSSM *MockSSMClient, mockSTS *MockSTSClient) {
 				mockSSM.EXPECT().GetParameter(gomock.Any(), &ssm.GetParameterInput{
-					Name:           aws.String("/test-prefix/dev/usw2/app/service/plain-text-key"),
+					Name:           aws.String("/dev/usw2/app/service/plain-text-key"),
 					WithDecryption: aws.Bool(true),
 				}).Return(&ssm.GetParameterOutput{
 					Parameter: &types.Parameter{
@@ -1419,7 +1419,7 @@ func TestSSMStore_GetKey(t *testing.T) {
 			key:  "dev/usw2/app/service/malformed-json-key",
 			mockSetup: func(mockSSM *MockSSMClient, mockAssumedSSM *MockSSMClient, mockSTS *MockSTSClient) {
 				mockSSM.EXPECT().GetParameter(gomock.Any(), &ssm.GetParameterInput{
-					Name:           aws.String("/test-prefix/dev/usw2/app/service/malformed-json-key"),
+					Name:           aws.String("/dev/usw2/app/service/malformed-json-key"),
 					WithDecryption: aws.Bool(true),
 				}).Return(&ssm.GetParameterOutput{
 					Parameter: &types.Parameter{
@@ -1435,7 +1435,7 @@ func TestSSMStore_GetKey(t *testing.T) {
 			key:  "dev/usw2/app/service/integer-key",
 			mockSetup: func(mockSSM *MockSSMClient, mockAssumedSSM *MockSSMClient, mockSTS *MockSTSClient) {
 				mockSSM.EXPECT().GetParameter(gomock.Any(), &ssm.GetParameterInput{
-					Name:           aws.String("/test-prefix/dev/usw2/app/service/integer-key"),
+					Name:           aws.String("/dev/usw2/app/service/integer-key"),
 					WithDecryption: aws.Bool(true),
 				}).Return(&ssm.GetParameterOutput{
 					Parameter: &types.Parameter{
@@ -1450,7 +1450,7 @@ func TestSSMStore_GetKey(t *testing.T) {
 			key:  "dev/usw2/app/service/float-key",
 			mockSetup: func(mockSSM *MockSSMClient, mockAssumedSSM *MockSSMClient, mockSTS *MockSTSClient) {
 				mockSSM.EXPECT().GetParameter(gomock.Any(), &ssm.GetParameterInput{
-					Name:           aws.String("/test-prefix/dev/usw2/app/service/float-key"),
+					Name:           aws.String("/dev/usw2/app/service/float-key"),
 					WithDecryption: aws.Bool(true),
 				}).Return(&ssm.GetParameterOutput{
 					Parameter: &types.Parameter{
@@ -1465,7 +1465,7 @@ func TestSSMStore_GetKey(t *testing.T) {
 			key:  "dev/usw2/app/service/numeric-string-key",
 			mockSetup: func(mockSSM *MockSSMClient, mockAssumedSSM *MockSSMClient, mockSTS *MockSTSClient) {
 				mockSSM.EXPECT().GetParameter(gomock.Any(), &ssm.GetParameterInput{
-					Name:           aws.String("/test-prefix/dev/usw2/app/service/numeric-string-key"),
+					Name:           aws.String("/dev/usw2/app/service/numeric-string-key"),
 					WithDecryption: aws.Bool(true),
 				}).Return(&ssm.GetParameterOutput{
 					Parameter: &types.Parameter{
@@ -1492,7 +1492,7 @@ func TestSSMStore_GetKey(t *testing.T) {
 				}, nil)
 
 				mockAssumedSSM.EXPECT().GetParameter(gomock.Any(), &ssm.GetParameterInput{
-					Name:           aws.String("/test-prefix/dev/usw2/app/service/config-key"),
+					Name:           aws.String("/dev/usw2/app/service/config-key"),
 					WithDecryption: aws.Bool(true),
 				}).Return(&ssm.GetParameterOutput{
 					Parameter: &types.Parameter{
@@ -1602,13 +1602,14 @@ func TestSSMStore_Set_MoreErrors(t *testing.T) {
 	})
 }
 
-func TestSSMStore_GetKey_PrefixAddsLeadingSlash(t *testing.T) {
+func TestSSMStore_GetKey_IgnoresPrefixAndAddsLeadingSlash(t *testing.T) {
 	delimiter := "/"
 	ctrl := gomock.NewController(t)
 	mockSSM := NewMockSSMClient(ctrl)
-	// Prefix without a leading slash exercises the "/"-prepend branch.
+	// A key without a leading slash exercises the "/"-prepend branch.
+	// GetKey uses the key exactly as provided, so the configured prefix is not added.
 	mockSSM.EXPECT().GetParameter(gomock.Any(), gomock.Cond(func(in *ssm.GetParameterInput) bool {
-		return *in.Name == "/myprefix/k"
+		return *in.Name == "/k"
 	})).Return(&ssm.GetParameterOutput{
 		Parameter: &types.Parameter{Value: aws.String(`"val"`)},
 	}, nil)

@@ -238,7 +238,7 @@ func TestVaultStore_HTTPKVv2Integration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "secret-value", got)
 
-	data["atmos/shared/token"] = map[string]any{vaultValueKey: "shared-token"}
+	data["shared/token"] = map[string]any{vaultValueKey: "shared-token"}
 	got, err = s.GetKey("shared/token")
 	require.NoError(t, err)
 	assert.Equal(t, "shared-token", got)
@@ -320,9 +320,9 @@ func TestVaultStore_KeyBuilding(t *testing.T) {
 }
 
 func TestVaultStore_GetKey(t *testing.T) {
-	t.Run("with prefix", func(t *testing.T) {
+	t.Run("prefix is not added to key", func(t *testing.T) {
 		fake := newFakeVaultKV()
-		fake.data["atmos/api/token"] = map[string]any{vaultValueKey: "tok"}
+		fake.data["api/token"] = map[string]any{vaultValueKey: "tok"}
 		s := &VaultStore{client: fake, mount: "secret", prefix: "atmos"}
 
 		got, err := s.GetKey("api/token")
