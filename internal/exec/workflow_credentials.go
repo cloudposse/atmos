@@ -16,7 +16,7 @@ import (
 type workflowCredentialFiles struct {
 	mu         sync.Mutex
 	dir        string
-	remove     func() error
+	removed    bool
 	unregister func()
 }
 
@@ -40,15 +40,9 @@ func (f *workflowCredentialFiles) allocate() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: workflow credential directory: %w", errUtils.ErrCreateTempDir, err)
 	}
-	remove := sync.OnceValue(func() error {
-		if err := os.RemoveAll(dir); err != nil {
-			return fmt.Errorf("%w: workflow credential directory: %w", errUtils.ErrRemoveDirectory, err)
-		}
-		return nil
-	})
-	f.dir, f.remove = dir, remove
+	f.dir = dir
 	f.unregister = signals.RegisterFinalExitCleanup(func() {
-		if err := remove(); err != nil {
+		if err := f.remove(); err != nil {
 			log.Warn("Failed to remove workflow credential files", "error", err)
 		}
 	})
@@ -59,8 +53,25 @@ func (f *workflowCredentialFiles) cleanup(result *error) {
 	if !f.owned() {
 		return
 	}
-	defer f.unregister()
 	if err := f.remove(); err != nil {
+		// Keep the exit cleanup so a signal exit can still retry the removal.
 		*result = errors.Join(*result, err)
+		return
 	}
+	f.unregister()
+}
+
+// remove deletes the workflow's directory. A failed attempt is not cached, so a
+// later call retries it; calls are serialized with allocation.
+func (f *workflowCredentialFiles) remove() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.dir == "" || f.removed {
+		return nil
+	}
+	if err := os.RemoveAll(f.dir); err != nil {
+		return fmt.Errorf("%w: workflow credential directory: %w", errUtils.ErrRemoveDirectory, err)
+	}
+	f.removed = true
+	return nil
 }

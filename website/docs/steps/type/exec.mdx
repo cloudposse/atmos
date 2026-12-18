@@ -37,3 +37,5 @@ An `exec` step must be the final step. On Unix, the command normally replaces At
 When a workflow creates temporary AWS credential files for GitLab OIDC, Atmos stays running to remove them after the command exits. This also applies when an earlier step selected the GitLab identity and the final step uses a different identity.
 
 On Linux and macOS, send `SIGTERM` to the Atmos PID to stop the session. Atmos forwards the signal to the shell that runs the command and preserves its exit status. When the session is attached to a terminal, only that shell receives the signal; otherwise Atmos signals its whole process group. To have your tool receive the signal directly, start the command with the shell's `exec` builtin, for example `command: exec my-tool`. If the child is still running after two seconds, Atmos sends `SIGKILL`.
+
+Atmos waits only for that shell before it removes the credential files. Processes that outlive the shell, such as `python child.py` in `python child.py; other-command` when the shell exits on the signal, and `tty` shell steps still running when Atmos is terminated, can lose access to the files during their own shutdown.
