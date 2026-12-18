@@ -84,6 +84,14 @@ func TestHandleToolsResponse_UsageIncludesEveryRequest(t *testing.T) {
 			want: usageOf(300, 30),
 		},
 		{
+			name: "action intent retry with a nil response",
+			responses: []*types.Response{
+				endTurnResponse("I'll read the file now", usageOf(100, 10)),
+				nil,
+			},
+			want: usageOf(100, 10),
+		},
+		{
 			name: "follow-up action intent retry that uses tools",
 			responses: []*types.Response{
 				toolUseResponse("Let me check.", usageOf(100, 10)),

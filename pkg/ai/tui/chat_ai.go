@@ -204,13 +204,18 @@ func (m *ChatModel) handleActionIntentRetry(reqCtx *aiRequestCtx, response *aiTy
 		return aiErrorMsg(formatAPIError(err))
 	}
 
+	// Keep the first response when the retry returned nothing.
+	if retryResponse == nil {
+		return aiResponseMsg{content: response.Content, usage: response.Usage}
+	}
+
 	// Check if AI now uses tools.
 	if retryResponse.StopReason == aiTypes.StopReasonToolUse && len(retryResponse.ToolCalls) > 0 {
 		return withPriorUsage(m.handleToolExecutionFlow(reqCtx.ctx, retryResponse, reqCtx.messages, reqCtx.toolTurn()), response.Usage)
 	}
 
 	// Handle empty retry response.
-	if retryResponse == nil || retryResponse.Content == "" {
+	if retryResponse.Content == "" {
 		return aiResponseMsg{content: response.Content, usage: combineUsage(response.Usage, retryResponse.Usage)}
 	}
 
