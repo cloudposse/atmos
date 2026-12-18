@@ -111,8 +111,8 @@ func CreateAndAuthenticateManagerWithEnvOverrides(envOverrides map[string]string
 // Environ does not wait for one.
 var (
 	environMu sync.Mutex
-	// overrideBase is the process environment from before the scoped overrides in effect were
-	// applied, or nil when none are.
+	// The process environment from before the scoped overrides in effect were applied, or
+	// nil when none are.
 	overrideBase []string
 )
 
