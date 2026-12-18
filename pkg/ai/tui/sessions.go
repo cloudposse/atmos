@@ -108,6 +108,7 @@ func (m *ChatModel) convertSessionMessages(messages []*session.Message, sessionP
 			Content:  sessionMsg.Content,
 			Time:     sessionMsg.CreatedAt,
 			Provider: provider,
+			storedID: storedMessageID(sessionMsg.ID),
 		})
 	}
 }

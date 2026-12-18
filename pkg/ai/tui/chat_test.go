@@ -3614,8 +3614,8 @@ func TestChatModel_HandleCompactStatus_Starting(t *testing.T) {
 	handled := model.handleCompactStatus(msg)
 	assert.True(t, handled)
 
-	// Should set loading state.
-	assert.True(t, model.isLoading)
+	// Should leave the loading state to the turn that runs the compaction.
+	assert.False(t, model.isLoading)
 
 	// Should add a system message.
 	assert.Equal(t, initialMessageCount+1, len(model.messages))
@@ -3654,8 +3654,8 @@ func TestChatModel_HandleCompactStatus_Completed(t *testing.T) {
 	handled := model.handleCompactStatus(msg)
 	assert.True(t, handled)
 
-	// Should clear loading state.
-	assert.False(t, model.isLoading)
+	// Should keep the loading state: the turn still waits for its response.
+	assert.True(t, model.isLoading)
 
 	// Should add a success message.
 	assert.Equal(t, initialMessageCount+1, len(model.messages))
@@ -3696,8 +3696,8 @@ func TestChatModel_HandleCompactStatus_Failed(t *testing.T) {
 	handled := model.handleCompactStatus(msg)
 	assert.True(t, handled)
 
-	// Should clear loading state.
-	assert.False(t, model.isLoading)
+	// Should keep the loading state: the turn still waits for its response.
+	assert.True(t, model.isLoading)
 
 	// Should add an error message.
 	assert.Equal(t, initialMessageCount+1, len(model.messages))
@@ -3735,8 +3735,8 @@ func TestChatModel_HandleCompactStatus_FailedNoError(t *testing.T) {
 	handled := model.handleCompactStatus(msg)
 	assert.True(t, handled)
 
-	// Should clear loading state.
-	assert.False(t, model.isLoading)
+	// Should keep the loading state: the turn still waits for its response.
+	assert.True(t, model.isLoading)
 
 	// Should add a generic error message.
 	assert.Equal(t, initialMessageCount+1, len(model.messages))

@@ -260,25 +260,25 @@ func (m *ChatModel) handleAIErrorMsg(msg aiErrorMsg) {
 	}
 }
 
-// handleCompactStatus handles conversation compaction status updates.
+// handleCompactStatus handles conversation compaction status updates. Compaction runs inside a
+// turn, before its provider request: it only reports progress and never changes isLoading, which
+// locks input and session switching until the turn's response arrives (handleAIMessage).
+// Releasing it here would let the response be added to a session switched to in between.
 func (m *ChatModel) handleCompactStatus(msg compactStatusMsg) bool {
 	switch msg.stage {
 	case "starting":
 		// Show compacting message with spinner.
-		m.isLoading = true
 		compactMsg := fmt.Sprintf("Compacting conversation (%d messages)...", msg.messageCount)
 		m.addMessage(roleSystem, compactMsg)
 
 	case "completed":
 		// Show completion message.
-		m.isLoading = false
 		successMsg := fmt.Sprintf("Conversation compacted successfully (%d messages summarized, ~%d tokens saved)",
 			msg.messageCount, msg.savings)
 		m.addMessage(roleSystem, successMsg)
 
 	case "failed":
 		// Show error message.
-		m.isLoading = false
 		if msg.err != nil {
 			m.addMessage(roleSystem, fmt.Sprintf("Compaction failed: %v", msg.err))
 		} else {

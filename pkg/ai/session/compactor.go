@@ -116,14 +116,9 @@ func (c *DefaultCompactor) Compact(ctx context.Context, plan *CompactPlan, confi
 	// Build and store summary record.
 	summary := c.buildSummary(plan, messageIDs, summaryContent)
 
-	// Store summary in database.
-	if err := c.storage.StoreSummary(ctx, summary); err != nil {
-		return nil, fmt.Errorf("failed to store summary: %w", err)
-	}
-
-	// Archive original messages.
-	if err := c.storage.ArchiveMessages(ctx, messageIDs); err != nil {
-		return nil, fmt.Errorf("failed to archive messages: %w", err)
+	// Store the summary and archive the original messages.
+	if err := c.commit(ctx, summary); err != nil {
+		return nil, err
 	}
 
 	return &CompactResult{
@@ -134,6 +129,29 @@ func (c *DefaultCompactor) Compact(ctx context.Context, plan *CompactPlan, confi
 		CompactedAt:        summary.CompactedAt,
 		Success:            true,
 	}, nil
+}
+
+// compactionCommitter is implemented by storage that stores a summary and archives the messages
+// it replaces in one transaction, and rejects a summary of messages that another process
+// archived since the compaction was planned.
+type compactionCommitter interface {
+	CommitCompaction(ctx context.Context, summary *Summary) error
+}
+
+// commit stores the summary and archives the messages it replaces, atomically when the storage
+// supports it.
+func (c *DefaultCompactor) commit(ctx context.Context, summary *Summary) error {
+	if committer, ok := c.storage.(compactionCommitter); ok {
+		return committer.CommitCompaction(ctx, summary)
+	}
+
+	if err := c.storage.StoreSummary(ctx, summary); err != nil {
+		return fmt.Errorf("failed to store summary: %w", err)
+	}
+	if err := c.storage.ArchiveMessages(ctx, summary.OriginalMessageIDs); err != nil {
+		return fmt.Errorf("failed to archive messages: %w", err)
+	}
+	return nil
 }
 
 // generateSummaryContent generates a summary using AI or simple concatenation.

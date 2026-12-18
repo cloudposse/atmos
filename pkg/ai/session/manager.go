@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
@@ -123,9 +125,17 @@ func (m *Manager) ListSessions(ctx context.Context) ([]*Session, error) {
 
 // AddMessage adds a message to a session.
 func (m *Manager) AddMessage(ctx context.Context, sessionID, role, content string) error {
+	_, err := m.SaveMessage(ctx, sessionID, role, content)
+	return err
+}
+
+// SaveMessage adds a message to a session and returns its storage ID.
+func (m *Manager) SaveMessage(ctx context.Context, sessionID, role, content string) (int64, error) {
+	defer perf.Track(m.atmosConfig, "session.Manager.SaveMessage")()
+
 	// Verify session exists.
 	if _, err := m.storage.GetSession(ctx, sessionID); err != nil {
-		return errUtils.ErrAISessionNotFound
+		return 0, errUtils.ErrAISessionNotFound
 	}
 
 	message := &Message{
@@ -136,7 +146,7 @@ func (m *Manager) AddMessage(ctx context.Context, sessionID, role, content strin
 	}
 
 	if err := m.storage.AddMessage(ctx, message); err != nil {
-		return fmt.Errorf("failed to add message: %w", err)
+		return 0, fmt.Errorf("failed to add message: %w", err)
 	}
 
 	// Update session timestamp.
@@ -146,7 +156,7 @@ func (m *Manager) AddMessage(ctx context.Context, sessionID, role, content strin
 		_ = m.storage.UpdateSession(ctx, session)
 	}
 
-	return nil
+	return message.ID, nil
 }
 
 // GetMessages retrieves messages for a session.
@@ -210,15 +220,21 @@ func (m *Manager) runCompactionIfNeeded(ctx context.Context, sessionID string, a
 	m.notifyCompactStatus("starting", len(plan.MessagesToCompact), plan.EstimatedSavings, nil)
 
 	result, err := m.compactor.Compact(ctx, plan, config)
-	if err != nil {
+	switch {
+	case errors.Is(err, errUtils.ErrAICompactConflict):
+		// Another process compacted this session first: nothing was written here, and the
+		// reload below picks up its result.
+		m.notifyCompactStatus("failed", len(plan.MessagesToCompact), 0, err)
+	case err != nil:
 		m.notifyCompactStatus("failed", len(plan.MessagesToCompact), 0, err)
 		ui.Warningf("auto-compact failed: %v", err)
 		return activeMessages, summaries, nil
+	default:
+		m.notifyCompactStatus("completed", len(plan.MessagesToCompact), result.TokenCount, nil)
 	}
 
-	m.notifyCompactStatus("completed", len(plan.MessagesToCompact), result.TokenCount, nil)
-
-	// Reload data after successful compaction.
+	// Reload data after compaction. The messages are read before the summaries, so a
+	// compaction committed in between leaves its messages active and its summary unused.
 	reloadedMessages, err := m.storage.GetActiveMessages(ctx, sessionID, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to reload active messages after compaction: %w", err)
@@ -246,13 +262,15 @@ func (m *Manager) notifyCompactStatus(stage string, messageCount, estimatedSavin
 
 // usableSummaries returns the summaries a conversation is built from, in their stored order.
 //
-// Compaction stores a summary and then archives the messages it replaces, in two writes. When
-// the second write fails (a database error, or a cancellation between them), the summary stays
-// stored while its messages are still active, and a later compaction can summarize the same
-// messages again. Using every stored summary would send that part of the conversation twice.
-// A summary is therefore used only when none of its messages is still active (the active
-// messages carry that conversation), and only when no newer usable summary already covers all
-// of its messages. This holds for any partial state, including sessions stored before.
+// Earlier versions stored a summary and then archived the messages it replaces, in two writes.
+// When the second write failed (a database error, or a cancellation between them), the summary
+// stayed stored while its messages were still active, and a later compaction could summarize
+// the same messages again. A compaction committed by another process between reading the
+// messages and reading the summaries looks the same. Using every stored summary would send
+// that part of the conversation twice. A summary is therefore used only when none of its
+// messages is still active (the active messages carry that conversation), and only when no
+// newer usable summary already covers all of its messages. This holds for any partial state,
+// including sessions stored before.
 func usableSummaries(summaries []*Summary, activeMessages []*Message) []*Summary {
 	if len(summaries) == 0 {
 		return summaries

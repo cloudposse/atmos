@@ -105,6 +105,10 @@ exist, the documentation is corrected instead.
   hint to install skills.
 - Auto-compact in chat (`pkg/ai/tui/chat_compact.go`, `chat_ai.go`): with `ai.sessions.auto_compact.enabled`,
   chat sessions compact the stored history before each request. The transcript on screen is unchanged.
+  - Input and session switching stay locked until the response arrives, also after the compaction finished.
+  - Compacted messages are matched by their storage ID, so a message that was never saved is still sent.
+  - A summary and the archive of its messages are stored in one transaction. A compaction that overlaps one
+    from another process is discarded (`pkg/ai/session/sqlite_compaction.go`).
 - Resumed chat history (`pkg/ai/tui/chat.go`, `sessions.go`): a resumed conversation sends the stored user
   messages as well as the assistant messages.
 - Session export and import context (`pkg/ai/session/context_items.go`, `export.go`, `import.go`):
@@ -149,7 +153,7 @@ exist, the documentation is corrected instead.
   - `TestLoadSkills_InlineSkillRequiresDescriptionAndSystemPrompt`;
   - `TestAIToolsModeSchemaIsCaseInsensitive`;
   - `TestExecute_UsesToolTimeout` and `TestBridgedTool_TimeoutFollowsServerConfig`;
-  - the MCP client tests in `pkg/mcp/client/timeout_test.go`, `pkg/mcp/install/all_clients_scope_test.go` and
+  - the MCP client tests in `pkg/mcp/client/session_conn_test.go`, `pkg/mcp/install/all_clients_scope_test.go` and
     `cmd/mcp/client`;
   - the chat and session tests in `pkg/ai/tui` and `pkg/ai/session`.
 - The new tests use generated mocks or local test servers only, and isolate `HOME` and the XDG directories where

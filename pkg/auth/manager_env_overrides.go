@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -80,7 +81,14 @@ var managerEnvOverridesMu sync.Mutex
 // concurrent calls to prevent races between the os.Environ() write and the
 // subsequent cfg.InitCliConfig read. Concurrent callers will block rather
 // than observe each other's overrides.
-func CreateAndAuthenticateManagerWithEnvOverrides(envOverrides map[string]string) (AuthManager, error) {
+//
+// The overrides never outlive ctx. Authentication does not honor a context, so a caller that
+// stops waiting for a stalled one leaves this call running; the environment is then restored
+// as soon as ctx is done, and not when the authentication returns, so nothing the caller does
+// next (such as starting an AI CLI that inherits the environment) sees another server's
+// settings. For the same reason a call whose ctx is done before its turn comes applies
+// nothing, and a result completed after ctx is done is discarded.
+func CreateAndAuthenticateManagerWithEnvOverrides(ctx context.Context, envOverrides map[string]string) (AuthManager, error) {
 	defer perf.Track(nil, "auth.CreateAndAuthenticateManagerWithEnvOverrides")()
 
 	// Serialize: see managerEnvOverridesMu doc for why this is correctness,
@@ -88,22 +96,52 @@ func CreateAndAuthenticateManagerWithEnvOverrides(envOverrides map[string]string
 	managerEnvOverridesMu.Lock()
 	defer managerEnvOverridesMu.Unlock()
 
+	// The caller may have stopped waiting while this call waited for its turn.
+	if err := scopedAuthAbandoned(ctx); err != nil {
+		return nil, err
+	}
+
 	atmosOnly := filterAtmosOverrides(envOverrides)
 
 	restore, err := applyEnvOverrides(atmosOnly)
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to apply ATMOS_* env overrides: %w", errUtils.ErrAuthManager, err)
 	}
-	defer restoreEnvOverrides(restore)
+	restoreOnce := sync.OnceFunc(func() { restoreEnvOverrides(restore) })
+	defer restoreOnce()
+	stop := context.AfterFunc(ctx, restoreOnce)
+	defer stop()
 
 	loadedConfig, err := initCliConfigFn(schema.ConfigAndStacksInfo{}, false)
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to initialize CLI config for scoped auth manager: %w", errUtils.ErrAuthManager, err)
 	}
 
-	return createAuthManager(
+	// The configuration may have been read after the overrides were restored: do not
+	// authenticate with it.
+	if err := scopedAuthAbandoned(ctx); err != nil {
+		return nil, err
+	}
+
+	manager, err := createAuthManager(
 		"", &loadedConfig.Auth, cfg.IdentityFlagSelectValue, &loadedConfig,
 	)
+	if err != nil {
+		return nil, err
+	}
+	if err := scopedAuthAbandoned(ctx); err != nil {
+		return nil, err
+	}
+	return manager, nil
+}
+
+// scopedAuthAbandoned returns an error when the caller of a scoped authentication stopped
+// waiting for it.
+func scopedAuthAbandoned(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: scoped authentication stopped: %w", errUtils.ErrAuthManager, err)
+	}
+	return nil
 }
 
 // environMu guards the process environment while scoped overrides are applied or restored,
@@ -149,10 +187,9 @@ func restoreEnvOverrides(restore func()) {
 // progress: while one runs, it returns the environment from before the overrides were applied.
 // It does not wait for the authentication to finish.
 //
-// Use it to build the environment of a child process. A caller can stop waiting for a stalled
-// scoped authentication (an MCP server start bounded by its timeout) while the call still runs
-// with its overrides applied; a plain os.Environ would then hand those overrides, such as
-// another server's ATMOS_PROFILE, to the next child.
+// Use it to build the environment of a child process that can start while a scoped
+// authentication runs; a plain os.Environ would hand its overrides, such as another server's
+// ATMOS_PROFILE, to that child.
 func Environ() []string {
 	environMu.Lock()
 	defer environMu.Unlock()

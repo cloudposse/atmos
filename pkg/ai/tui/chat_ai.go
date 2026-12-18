@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -72,25 +73,21 @@ when they need information you do not have.`
 // buildFilteredMessages builds message history filtered by the current provider.
 // Only includes messages from the current provider session for complete isolation.
 func (m *ChatModel) buildFilteredMessages() []aiTypes.Message {
-	return m.buildFilteredMessagesAfter(nil)
+	return filterMessages(m.messages, m.getCurrentProvider(), nil)
 }
 
-// buildFilteredMessagesAfter builds the provider-filtered history without the conversation
-// messages that auto-compact archived into summaries. The archived map counts them by
-// archivedKey; each archived message removes one matching chat message, the oldest first.
-func (m *ChatModel) buildFilteredMessagesAfter(archived map[string]int) []aiTypes.Message {
-	currentProvider := m.getCurrentProvider()
-
-	messages := make([]aiTypes.Message, 0, len(m.messages)+1)
-	for _, msg := range m.messages {
+// filterMessages builds the history of conversation for the current provider, without the
+// messages that auto-compact archived into summaries, identified by their storage IDs.
+func filterMessages(conversation []ChatMessage, currentProvider string, archived map[int64]bool) []aiTypes.Message {
+	messages := make([]aiTypes.Message, 0, len(conversation)+1)
+	for _, msg := range conversation {
 		// Skip system messages (UI-only notifications).
 		if msg.Role == roleSystem {
 			continue
 		}
 
 		// Skip the conversation messages that were compacted into a summary.
-		if key := archivedKey(msg.Role, msg.Content); archived[key] > 0 {
-			archived[key]--
+		if msg.storedID != nil && archived[msg.storedID.Load()] {
 			continue
 		}
 
@@ -269,6 +266,10 @@ func (m *ChatModel) hasRegisteredTools() bool {
 func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Context) tea.Cmd {
 	// Bind the turn to the skill active now, before the command runs in the background.
 	scope := m.toolScope()
+	// Snapshot the conversation too: the UI adds messages (such as the compaction progress)
+	// while the command runs.
+	conversation := slices.Clone(m.messages)
+	provider := m.getCurrentProvider()
 	return func() tea.Msg {
 		// Check if context is already cancelled before starting.
 		if ctx.Err() != nil {
@@ -277,10 +278,10 @@ func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Con
 
 		// Run auto-compact for the session when enabled. Compacted messages are replaced
 		// by their summaries.
-		messages, compacted := m.runAutoCompact(ctx)
+		messages, archived := m.runAutoCompact(ctx)
 
 		// Build message history filtered by provider.
-		history := m.buildFilteredMessagesAfter(compacted)
+		history := filterMessages(conversation, provider, archived)
 
 		// Append the limited history after any summaries.
 		messages = append(messages, m.applyHistoryLimits(history)...)

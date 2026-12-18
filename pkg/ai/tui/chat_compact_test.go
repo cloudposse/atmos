@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -151,4 +153,99 @@ func TestChatModel_AutoCompactMatchesArchivedMessagesByIdentity(t *testing.T) {
 	require.Len(t, contents, 7, "summary + unsaved + 4 recent + new message")
 	assert.Contains(t, contents[0], "SUMMARY OF EARLIER CONVERSATION")
 	assert.Equal(t, []string{"unsaved question", "message 5", "message 6", "message 7", "message 8", "hello"}, contents[1:])
+}
+
+// requestContents returns the message texts of the only provider request.
+func requestContents(t *testing.T, calls *[]systemPromptCall) []string {
+	t.Helper()
+	require.Len(t, *calls, 1)
+	contents := make([]string, 0, len((*calls)[0].messages))
+	for _, msg := range (*calls)[0].messages {
+		contents = append(contents, msg.Content)
+	}
+	return contents
+}
+
+// TestChatModel_AutoCompactKeepsUnsavedMessageWithArchivedText verifies a message that was never
+// stored is sent even when an archived message has the same role and text.
+func TestChatModel_AutoCompactKeepsUnsavedMessageWithArchivedText(t *testing.T) {
+	model, calls := newCompactChatModel(t, compactConfig(true))
+	provider := model.getCurrentProvider()
+
+	// Both are only in memory; the first has the text of stored message 1.
+	model.messages = append([]ChatMessage{
+		{Role: roleUser, Content: "message 1", Provider: provider},
+		{Role: roleUser, Content: "unsaved question", Provider: provider},
+	}, model.messages...)
+
+	_ = model.getAIResponseWithContext("hello", context.Background())()
+
+	contents := requestContents(t, calls)
+	require.NotEmpty(t, contents)
+	assert.Contains(t, contents[0], "SUMMARY OF EARLIER CONVERSATION")
+	assert.Equal(t, []string{"message 1", "unsaved question", "message 5", "message 6", "message 7", "message 8", "hello"}, contents[1:],
+		"the unsaved message keeps its place; only the stored one is replaced")
+}
+
+// TestChatModel_AddMessageRecordsStorageID verifies a message added in the chat gets the ID
+// it is stored under, so a later compaction can replace it.
+func TestChatModel_AddMessageRecordsStorageID(t *testing.T) {
+	model, _ := newCompactChatModel(t, compactConfig(true))
+
+	model.addMessage(roleUser, "added in chat")
+	added := model.messages[len(model.messages)-1]
+	require.NotNil(t, added.storedID)
+	require.Eventually(t, func() bool { return added.storedID.Load() != 0 }, 5*time.Second, 5*time.Millisecond)
+
+	stored, err := model.manager.GetMessages(context.Background(), model.sess.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, stored, 9)
+	byID := map[int64]string{}
+	for _, msg := range stored {
+		byID[msg.ID] = msg.Content
+	}
+	assert.Equal(t, "added in chat", byID[added.storedID.Load()])
+
+	// A message that is never stored has no ID.
+	model.addMessage(roleSystem, "status")
+	assert.Nil(t, model.messages[len(model.messages)-1].storedID)
+}
+
+// TestChatModel_TurnSendsConversationFromItsStart verifies a turn sends the conversation as it
+// was when the turn started: the UI keeps adding messages while the request is prepared.
+func TestChatModel_TurnSendsConversationFromItsStart(t *testing.T) {
+	model, calls := newCompactChatModel(t, compactConfig(false))
+
+	turn := model.getAIResponseWithContext("hello", context.Background())
+	model.messages[0].Content = "changed later"
+	model.messages = append(model.messages, ChatMessage{Role: roleUser, Content: "added later", Provider: model.getCurrentProvider()})
+	_ = turn()
+
+	contents := requestContents(t, calls)
+	require.Len(t, contents, 9)
+	assert.Equal(t, "message 1", contents[0])
+	assert.Equal(t, "message 8", contents[7])
+	assert.Equal(t, "hello", contents[8])
+}
+
+// TestChatModel_CompactionKeepsInputLocked verifies a finished or failed compaction does not
+// unlock input while the turn's request is still running: switching sessions then would add the
+// response to the wrong session. The turn's response unlocks it.
+func TestChatModel_CompactionKeepsInputLocked(t *testing.T) {
+	for _, stage := range []string{"completed", "failed"} {
+		t.Run(stage, func(t *testing.T) {
+			model, _ := newCompactChatModel(t, compactConfig(true))
+			model.isLoading = true
+
+			require.True(t, model.handleCompactStatus(compactStatusMsg{stage: "starting", messageCount: 4}))
+			require.True(t, model.handleCompactStatus(compactStatusMsg{stage: stage, messageCount: 4}))
+
+			assert.True(t, model.isLoading)
+			_, _ = model.Update(tea.KeyMsg{Type: tea.KeyCtrlL})
+			assert.Equal(t, viewModeChat, model.currentView, "sessions cannot be switched during a turn")
+
+			_, _ = model.Update(aiResponseMsg{content: "done"})
+			assert.False(t, model.isLoading, "the response ends the turn")
+		})
+	}
 }

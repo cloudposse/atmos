@@ -1253,7 +1253,7 @@ func TestHandleCompactStatus(t *testing.T) {
 		result := model.handleCompactStatus(msg)
 
 		assert.True(t, result)
-		assert.True(t, model.isLoading)
+		assert.False(t, model.isLoading, "only the turn locks input")
 		lastMsg := model.messages[len(model.messages)-1]
 		assert.Contains(t, lastMsg.Content, "Compacting conversation")
 		assert.Contains(t, lastMsg.Content, "42 messages")
@@ -1268,7 +1268,7 @@ func TestHandleCompactStatus(t *testing.T) {
 		result := model.handleCompactStatus(msg)
 
 		assert.True(t, result)
-		assert.False(t, model.isLoading)
+		assert.True(t, model.isLoading, "the turn still waits for its response")
 		lastMsg := model.messages[len(model.messages)-1]
 		assert.Contains(t, lastMsg.Content, "Conversation compacted successfully")
 		assert.Contains(t, lastMsg.Content, "42 messages")
@@ -1284,7 +1284,7 @@ func TestHandleCompactStatus(t *testing.T) {
 		result := model.handleCompactStatus(msg)
 
 		assert.True(t, result)
-		assert.False(t, model.isLoading)
+		assert.True(t, model.isLoading, "the turn still waits for its response")
 		lastMsg := model.messages[len(model.messages)-1]
 		assert.Contains(t, lastMsg.Content, "Compaction failed: compaction error")
 	})
@@ -1298,7 +1298,7 @@ func TestHandleCompactStatus(t *testing.T) {
 		result := model.handleCompactStatus(msg)
 
 		assert.True(t, result)
-		assert.False(t, model.isLoading)
+		assert.True(t, model.isLoading, "the turn still waits for its response")
 		lastMsg := model.messages[len(model.messages)-1]
 		assert.Equal(t, "Compaction failed", lastMsg.Content)
 	})

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -143,6 +144,17 @@ type ChatMessage struct {
 	Content  string
 	Time     time.Time
 	Provider string // The AI provider that generated this message (for assistant messages)
+
+	// The message's ID in session storage, or 0 until it is saved. Saving is asynchronous, so
+	// copies of the message share it. It is nil for a message that is never stored.
+	storedID *atomic.Int64
+}
+
+// storedMessageID returns the storage ID of a message loaded from session storage.
+func storedMessageID(id int64) *atomic.Int64 {
+	stored := &atomic.Int64{}
+	stored.Store(id)
+	return stored
 }
 
 // ChatModelParams holds the parameters for creating a new ChatModel.
@@ -412,6 +424,7 @@ func (m *ChatModel) loadSessionMessages() error {
 			Content:  msg.Content,
 			Time:     msg.CreatedAt,
 			Provider: provider,
+			storedID: storedMessageID(msg.ID),
 		})
 		// Add user messages to history for navigation
 		if msg.Role == roleUser {
@@ -493,21 +506,28 @@ func (m *ChatModel) addMessage(role, content string) {
 		Time:     time.Now(),
 		Provider: provider,
 	}
+	saveMessage := m.manager != nil && m.sess != nil && role != roleSystem
+	if saveMessage {
+		message.storedID = &atomic.Int64{}
+	}
 	m.messages = append(m.messages, message)
 
 	// Save message to session if available.
 	// IMPORTANT: This runs asynchronously to prevent UI freezes during database writes.
 	// Database operations can take 3-5 seconds depending on disk speed and load.
-	if m.manager != nil && m.sess != nil && role != roleSystem {
+	if saveMessage {
 		// Capture values before goroutine to avoid race conditions.
 		manager := m.manager
 		sessionID := m.sess.ID
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if err := manager.AddMessage(ctx, sessionID, role, content); err != nil {
+			id, err := manager.SaveMessage(ctx, sessionID, role, content)
+			if err != nil {
 				log.Debugf("Failed to save message to session: %v", err)
+				return
 			}
+			message.storedID.Store(id)
 		}()
 	}
 }

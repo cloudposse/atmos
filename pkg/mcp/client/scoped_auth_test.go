@@ -51,7 +51,7 @@ func withStubbedBuilder(
 	mgr auth.AuthManager,
 	err error,
 ) {
-	p.buildManagerFn = func(envOverrides map[string]string) (auth.AuthManager, error) {
+	p.buildManagerFn = func(_ context.Context, envOverrides map[string]string) (auth.AuthManager, error) {
 		if capturedEnv != nil {
 			*capturedEnv = envOverrides
 		}
@@ -78,6 +78,22 @@ func TestScopedAuthProvider_ForServer_PlumbsServerEnvToBuilder(t *testing.T) {
 
 	// The adapter's sole contract: it passes ParsedConfig.Env to the builder.
 	assert.Equal(t, cfg.Env, captured)
+}
+
+// TestScopedAuthProvider_ForServer_PassesContext verifies the builder gets the caller's context,
+// which is what ends the scoped overrides of an authentication the caller gave up on.
+func TestScopedAuthProvider_ForServer_PassesContext(t *testing.T) {
+	p := NewScopedAuthProvider()
+	p.buildManagerFn = func(ctx context.Context, _ map[string]string) (auth.AuthManager, error) {
+		return nil, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := p.ForServer(ctx, &ParsedConfig{Name: "atmos", Identity: "core-root/terraform"})
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = p.PrepareShellEnvironment(ctx, "core-root/terraform", nil)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestScopedAuthProvider_ForServer_NilManager_ReturnsSentinel(t *testing.T) {
@@ -128,9 +144,9 @@ func TestScopedAuthProvider_ForServer_NilConfig_ReturnsSentinel(t *testing.T) {
 	builderInvoked := false
 	withStubbedBuilder(p, nil, &fakeMgrImpl{}, nil)
 	origBuilder := p.buildManagerFn
-	p.buildManagerFn = func(envOverrides map[string]string) (auth.AuthManager, error) {
+	p.buildManagerFn = func(ctx context.Context, envOverrides map[string]string) (auth.AuthManager, error) {
 		builderInvoked = true
-		return origBuilder(envOverrides)
+		return origBuilder(ctx, envOverrides)
 	}
 
 	mgr, err := p.ForServer(context.Background(), nil)

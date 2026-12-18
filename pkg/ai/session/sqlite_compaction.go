@@ -2,12 +2,92 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/perf"
 )
+
+// The SQLite storage commits compactions atomically.
+var _ compactionCommitter = (*SQLiteStorage)(nil)
+
+// sqlExecer runs a statement on the database or inside a transaction.
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// CommitCompaction archives the messages a summary replaces and stores the summary in one
+// transaction. Several processes can compact the same session (a chat and an `atmos ai ask`
+// with the same --session), each from its own view of the conversation: the transaction is
+// rolled back with ErrAICompactConflict unless every message is still active, so no message is
+// ever covered by two summaries. The archive comes first because it takes the write lock, which
+// makes the check and the insert one step for other processes too.
+func (s *SQLiteStorage) CommitCompaction(ctx context.Context, summary *Summary) error {
+	defer perf.Track(nil, "session.SQLiteStorage.CommitCompaction")()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin compaction: %w", err)
+	}
+	// A rollback after a successful commit does nothing.
+	defer func() { _ = tx.Rollback() }()
+
+	if err := archiveActiveMessages(ctx, tx, summary.OriginalMessageIDs); err != nil {
+		return err
+	}
+	if err := insertSummary(ctx, tx, summary); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit compaction: %w", err)
+	}
+	return nil
+}
+
+// archiveActiveMessages archives messages and returns ErrAICompactConflict when any of them is
+// no longer active.
+func archiveActiveMessages(ctx context.Context, db sqlExecer, messageIDs []int64) error {
+	if len(messageIDs) == 0 {
+		return nil
+	}
+
+	// Build query with placeholders.
+	var query strings.Builder
+	query.WriteString(`UPDATE messages SET archived = 1 WHERE COALESCE(archived, 0) = 0 AND id IN (`)
+	params := make([]any, len(messageIDs))
+	for i, id := range messageIDs {
+		if i > 0 {
+			query.WriteString(", ")
+		}
+		query.WriteString("?")
+		params[i] = id
+	}
+	query.WriteString(")")
+
+	result, err := db.ExecContext(ctx, query.String(), params...)
+	if err != nil {
+		return fmt.Errorf("failed to archive messages: %w", err)
+	}
+	archived, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to count archived messages: %w", err)
+	}
+	if archived != int64(len(messageIDs)) {
+		return errUtils.ErrAICompactConflict
+	}
+	return nil
+}
 
 // StoreSummary stores a message summary.
 func (s *SQLiteStorage) StoreSummary(ctx context.Context, summary *Summary) error {
+	return insertSummary(ctx, s.db, summary)
+}
+
+// insertSummary inserts a message summary.
+func insertSummary(ctx context.Context, db sqlExecer, summary *Summary) error {
 	// Convert message IDs to JSON.
 	messageIDsJSON, err := json.Marshal(summary.OriginalMessageIDs)
 	if err != nil {
@@ -17,7 +97,7 @@ func (s *SQLiteStorage) StoreSummary(ctx context.Context, summary *Summary) erro
 	query := `INSERT INTO message_summaries (id, session_id, provider, original_message_ids, message_range, summary_content, token_count, compacted_at)
 	          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 
-	_, err = s.db.ExecContext(ctx, query,
+	_, err = db.ExecContext(ctx, query,
 		summary.ID,
 		summary.SessionID,
 		summary.Provider,
