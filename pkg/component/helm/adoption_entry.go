@@ -43,12 +43,14 @@ func helmEntry(r *stackadoption.Registration, dir, base string) (map[string]any,
 		return nil, err
 	}
 
+	metadata := map[string]any{"component": source}
 	entry := map[string]any{
 		"chart": ".", "name": release, "namespace": namespace,
-		"metadata": map[string]any{"component": source},
+		"metadata": metadata,
 	}
 	if len(files) > 0 {
 		entry["values_files"] = files
+		metadata["custom"] = map[string]any{nativeValuesKey: true}
 	}
 	return entry, nil
 }

@@ -298,3 +298,36 @@ func TestTerraformVariableFileRegistration(t *testing.T) {
 	r.VarFiles = []string{"common.tfvars", "dev.tfvars.json"}
 	require.ErrorContains(t, r.Save(t.Context()), "different variable sources")
 }
+
+func TestAddVarFilesToSavedInstance(t *testing.T) {
+	r := registration(t)
+	r.Explicit = tofu
+	r.Name = "network"
+	require.NoError(t, r.Save(t.Context()))
+	path := filepath.Join(r.Project, "stacks", "dev.yaml")
+	original, err := os.ReadFile(path)
+	require.NoError(t, err)
+	r.Config = &schema.AtmosConfiguration{}
+	r.Config.Stacks.IncludedPaths = []string{"*.yaml"}
+	r.Config.StacksBaseAbsolutePath = filepath.Dir(path)
+	r.Config.TerraformDirAbsolutePath = r.Project
+	r.VarFiles = []string{"vars/common.tfvars", "vars/dev.tfvars"}
+	for _, name := range r.VarFiles {
+		write(t, filepath.Join(r.Dir, name), "message=\"private-value\"")
+	}
+	require.ErrorContains(t, r.Save(t.Context()), "--replace-var-files")
+	unchanged, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, original, unchanged)
+
+	r.ReplaceVarFiles = true
+	require.NoError(t, r.Save(t.Context()))
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	text := string(saved)
+	for _, name := range r.VarFiles {
+		require.Contains(t, text, name)
+	}
+	require.Less(t, strings.Index(text, r.VarFiles[0]), strings.Index(text, r.VarFiles[1]))
+	require.NotContains(t, text, "private-value")
+}

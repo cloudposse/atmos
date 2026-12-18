@@ -104,3 +104,29 @@ func TestResolveFromProject(t *testing.T) {
 	require.NoError(t, os.Remove(f))
 	require.NoError(t, Resolve(cmd, &info))
 }
+
+func TestHelmAbstractSelection(t *testing.T) {
+	components := map[string]any{
+		"blueprint": map[string]any{"metadata": map[string]any{"type": "abstract"}},
+		"disabled":  map[string]any{"metadata": map[string]any{"type": "abstract", "enabled": false}},
+	}
+	inventory := map[string]any{"dev": map[string]any{"components": map[string]any{"helm": components}}}
+	for _, op := range []string{"template", "render", "diff", "plan", "values", "apply", "deploy", "delete"} {
+		t.Run(op, func(t *testing.T) {
+			info := schema.ConfigAndStacksInfo{ComponentType: "helm", SubCommand: op, Stack: "dev"}
+			err := selectPair(&info, inventory, func(_, _ string, choices []string) (string, error) {
+				t.Fatalf("unexpected choices: %v", choices)
+				return "", nil
+			})
+			switch op {
+			case "apply", "deploy", "delete":
+				require.ErrorIs(t, err, errUtils.ErrNoOptionsAvailable)
+				require.Empty(t, info.ComponentFromArg)
+			default:
+				require.NoError(t, err)
+				require.Equal(t, "blueprint", info.ComponentFromArg)
+				require.True(t, info.ComponentPrompted)
+			}
+		})
+	}
+}

@@ -8,9 +8,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"helm.sh/helm/v4/pkg/chart/v2/loader"
+	sigsyaml "sigs.k8s.io/yaml"
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
+	stackadoption "github.com/cloudposse/atmos/pkg/stack/adoption"
 )
 
 func TestRenderSavedValuesDocuments(t *testing.T) {
@@ -54,7 +57,7 @@ func TestRenderSavedValuesDocuments(t *testing.T) {
 		})
 	}
 	malformed := writeValues("malformed.yaml", "image: nginx\n---\nimage: [")
-	_, err := loadValuesFile(malformed)
+	_, err := loadValuesFile(malformed, false)
 	require.ErrorContains(t, err, "failed to parse Helm values file "+strconv.Quote(malformed))
 }
 
@@ -83,7 +86,58 @@ func TestLoadValuesUnterminatedBufferBoundary(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "values.yaml")
 	value := strings.Repeat("a", 4093)
 	require.NoError(t, os.WriteFile(path, []byte("x: "+value), 0o600))
-	values, err := loadValuesFile(path)
+	values, err := loadValuesFile(path, true)
 	require.NoError(t, err)
 	require.Equal(t, value, values["x"])
+}
+
+func TestSavedBlockScalarValues(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	writeAdoptionFile(t, filepath.Join(dir, "Chart.yaml"), "apiVersion: v2\nname: web\nversion: 1.0.0\n")
+	t.Setenv("KUBECONFIG", filepath.Join(dir, "unused-kubeconfig"))
+	path := filepath.Join(dir, "overlay.yaml")
+	existing := map[string]any{cfg.ValuesFilesSectionName: []string{path}}
+	for _, tc := range []struct{ name, content string }{
+		{"clip_eof", "x: |\n  hello"},
+		{"clip_lf", "x: |\n  hello\n"},
+		{"strip_eof", "x: |-\n  hello"},
+		{"strip_lf", "x: |-\n  hello\n"},
+		{"keep_eof", "x: |+\n  hello"},
+		{"keep_lf", "x: |+\n  hello\n\n"},
+		{"folded_eof", "x: >\n  hello\n  world"},
+		{"folded_lf", "x: >\n  hello\n  world\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeAdoptionFile(t, path, tc.content)
+			t.Run("existing", func(t *testing.T) {
+				var want map[string]any
+				require.NoError(t, sigsyaml.Unmarshal([]byte(tc.content), &want))
+				got, err := buildValues(&schema.AtmosConfiguration{}, existing, dir)
+				require.NoError(t, err)
+				require.Equal(t, want["x"], got["x"])
+			})
+			t.Run("adopted", func(t *testing.T) {
+				want, err := loader.LoadValues(strings.NewReader(tc.content))
+				require.NoError(t, err)
+				r := stackadoption.Registration{Project: dir, Dir: dir, Name: "web", Values: []string{path}}
+				entry, err := helmEntry(&r, dir, dir)
+				require.NoError(t, err)
+				got, err := buildValues(&schema.AtmosConfiguration{}, entry, dir)
+				require.NoError(t, err)
+				require.Equal(t, want["x"], got["x"])
+			})
+		})
+	}
+}
+
+func TestSavedValuesMultiDocumentEOF(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "values.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("first: retained\n--- # overlay\nx: |+\n  last"), 0o600))
+	existing, err := loadValuesFile(path, false)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"first": "retained", "x": "last"}, existing)
+	adopted, err := loadValuesFile(path, true)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"first": "retained", "x": "last\n"}, adopted)
 }

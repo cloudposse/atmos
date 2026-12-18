@@ -30,7 +30,7 @@ func ValidateAdoptionInputs(chartDir string, valuesFiles []string) error {
 		return fmt.Errorf("%w: %s supplies %s, which Atmos renders and helm template omits by default", errUtils.ErrInvalidComponent, chartDir, crds[0].Filename)
 	}
 	for _, value := range valuesFiles {
-		if _, err := loadValuesFile(filepath.Join(chartDir, filepath.FromSlash(value))); err != nil {
+		if _, err := loadValuesFile(filepath.Join(chartDir, filepath.FromSlash(value)), true); err != nil {
 			return err
 		}
 	}

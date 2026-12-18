@@ -74,6 +74,7 @@ func selectPair(info *schema.ConfigAndStacksInfo, inventory map[string]any, prom
 
 func deploymentsByComponent(info *schema.ConfigAndStacksInfo, inventory map[string]any) map[string][]string {
 	options := map[string][]string{}
+	allowAbstract := info.ComponentType == cfg.HelmComponentType && slices.Contains([]string{"template", "render", "diff", "plan", "values"}, info.SubCommand)
 	// Describe has already filtered by physical or logical stack identifier.
 	// Its result keys are the logical names, even for a physical selector.
 	for stack, raw := range inventory {
@@ -81,7 +82,7 @@ func deploymentsByComponent(info *schema.ConfigAndStacksInfo, inventory map[stri
 		kinds, _ := doc["components"].(map[string]any)
 		components, _ := kinds[info.ComponentType].(map[string]any)
 		for name, raw := range components {
-			if (info.ComponentFromArg == "" || info.ComponentFromArg == name) && deployable(raw) {
+			if (info.ComponentFromArg == "" || info.ComponentFromArg == name) && selectable(raw, allowAbstract) {
 				options[name] = append(options[name], stack)
 			}
 		}
@@ -89,11 +90,11 @@ func deploymentsByComponent(info *schema.ConfigAndStacksInfo, inventory map[stri
 	return options
 }
 
-func deployable(raw any) bool {
+func selectable(raw any, allowAbstract bool) bool {
 	component, ok := raw.(map[string]any)
 	metadata, _ := component["metadata"].(map[string]any)
 	enabled, specified := metadata["enabled"].(bool)
-	return ok && !e.IsComponentAbstract(metadata) && (!specified || enabled)
+	return ok && (!specified || enabled) && (allowAbstract || !e.IsComponentAbstract(metadata))
 }
 
 func choose(field, title string, options []string, prompt func(string, string, []string) (string, error)) (string, error) {

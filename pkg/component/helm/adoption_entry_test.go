@@ -40,6 +40,7 @@ func TestHelmEntry(t *testing.T) {
 	entry, err = helmEntry(&r, dir, base)
 	require.NoError(t, err)
 	want["name"], want["namespace"] = "web-preview", "preview"
+	want["metadata"] = map[string]any{"component": "web", "custom": map[string]any{"helm_native_values": true}}
 	want["values_files"] = []string{"../../config/values/base.yaml", "../../config/values/dev.yaml"}
 	require.Equal(t, want, entry)
 }
