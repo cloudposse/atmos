@@ -20,6 +20,42 @@ Atlantis runs the pull request workflow. Its shared workflow calls `atmos terraf
 
 Put Atmos on the Atlantis runner's `PATH`. For the demo as written, put Terraform on `PATH` too. A project that pins Terraform in the Atmos toolchain can have Atmos install it on the runner. Configure the Atlantis server to permit the repository's custom workflow and approval requirement. [Atlantis server configuration](https://www.runatlantis.io/docs/server-side-repo-config.html)
 
+### How one workflow targets multiple components
+
+In a repository with `atmos.yaml` at the root, every generated project can use `dir: .`. That tells Atlantis where to start Atmos. Atmos then locates the Terraform component using the selected stack. If your Atmos project lives in a subdirectory, the generated directory points there instead.
+
+Suppose both `demo` and `qa` deploy `hello`, and `demo` also deploys `vpc`. All three projects can share the same directory, Atlantis workspace, and workflow.
+
+| Atlantis project | Directory | Workspace | Equivalent local plan |
+| --- | --- | --- | --- |
+| `demo-hello` | `.` | `default` | `atmos terraform plan hello -s demo` |
+| `qa-hello` | `.` | `default` | `atmos terraform plan hello -s qa` |
+| `demo-vpc` | `.` | `default` | `atmos terraform plan vpc -s demo` |
+
+Atlantis uses each project's `autoplan.when_modified` patterns to decide which projects to plan. With the default watches, editing a file under `components/terraform/hello/` triggers both `hello` deployments. To request just one, comment `atlantis plan -p qa-hello` on the pull request.
+
+### How native CI resolves the target
+
+The generated workflow needs no component argument or `--stack` flag.
+
+```yaml title="atlantis.yaml (workflow excerpt)"
+workflows:
+  atmos:
+    plan:
+      steps:
+        - run: atmos terraform plan
+    apply:
+      steps:
+        - run: atmos terraform apply
+```
+
+1. **Detect the runner.** The [Atlantis CI provider](/cli/configuration/ci#atlantis) recognizes the environment of an Atlantis run step.
+2. **Resolve the deployment.** Atmos matches `PROJECT_NAME`, `REPO_REL_DIR`, and `WORKSPACE` against projects derived from the current stack configuration. It requires exactly one match. For `qa-hello`, that yields component `hello` and stack `qa`. Atmos uses the same naming rules as the generator, so it never has to split the project name at a hyphen.
+3. **Run Terraform.** Atmos selects the component's variables, backend, and Terraform workspace. The Atlantis workspace in the table is part of the project lookup. Each deployment still needs its own Terraform state.
+4. **Reuse the saved plan.** Atlantis supplies a project-specific `PLANFILE` path. The built-in plan step writes there. After approval, `atlantis apply -p qa-hello` runs the shared apply step with that project's saved plan.
+
+If Atmos reports no matching deployment, compare the project's name, directory, and workspace in the committed `atlantis.yaml` with freshly generated output from the same revision.
+
 ## Configuration
 
 ### Generate a project for each deployment

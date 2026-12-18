@@ -173,7 +173,7 @@ func wrapCachedRuntime(runtime ctr.Runtime, invalidate func()) ctr.Runtime {
 		return struct {
 			invalidatingRuntime
 			ctr.ManagedBridgeRuntime
-		}{base, bridge}
+		}{base, ctr.ObserveBridgeErrors(bridge, invalidate)}
 	}
 	return base
 }

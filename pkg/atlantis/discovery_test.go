@@ -170,3 +170,60 @@ func TestAtlantisNativeDependencies(t *testing.T) {
 	_, err = atlantis.Generate(config, "", &atlantis.Options{Stacks: []string{"demo"}}, stacks, naming.Resolver{})
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 }
+
+func TestResolveSelectedParallelProject(t *testing.T) {
+	config := atlantisTestConfig(t)
+	config.Integrations.Atlantis.ConfigTemplates = map[string]schema.AtlantisRepoConfig{"parallel": {ParallelPlan: true}}
+	stacks := map[string]any{
+		"dev": atlantisStack("dev", map[string]any{"app": map[string]any{}}),
+		"qa":  atlantisStack("qa", map[string]any{"app": map[string]any{}}),
+	}
+	_, err := atlantis.Generate(config, "", nil, stacks, naming.Resolver{})
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+	out, err := atlantis.Generate(config, "", &atlantis.Options{Stacks: []string{"dev"}}, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	require.Len(t, out.Projects, 1)
+	p := out.Projects[0]
+	name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, atlantis.Project{
+		Name: p.Name, Dir: p.Dir, Workspace: p.Workspace,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "app", name)
+	assert.Equal(t, "dev", stack)
+}
+
+func TestResolveCustomProjectIdentity(t *testing.T) {
+	config := atlantisTestConfig(t)
+	config.Integrations.Atlantis.ProjectTemplates = map[string]schema.AtlantisProjectConfig{
+		"custom": {Name: "infra-{stack}", Dir: "infra", Workspace: "custom"},
+	}
+	stacks := map[string]any{"dev": atlantisStack("dev", map[string]any{"app": map[string]any{}})}
+	selected := atlantis.Project{Name: "infra-dev", Dir: "infra", Workspace: "custom"}
+	name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+	require.NoError(t, err)
+	assert.Equal(t, "app", name)
+	assert.Equal(t, "dev", stack)
+	selected.Dir = "elsewhere"
+	_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+}
+
+func TestAtlantisDependencyStackTemplate(t *testing.T) {
+	config := atlantisTestConfig(t)
+	dep := map[string]any{"component": "vpc", "stack": "{{ .vars.target }}"}
+	app := map[string]any{
+		"vars":         map[string]any{"target": "shared"},
+		"dependencies": map[string]any{"components": []any{dep}},
+	}
+	stacks := map[string]any{
+		"demo":   atlantisStack("demo", map[string]any{"app": app}),
+		"shared": atlantisStack("shared", map[string]any{"vpc": map[string]any{}}),
+	}
+	out, err := atlantis.Generate(config, "", nil, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	require.Len(t, out.Projects, 2)
+	assert.Equal(t, []string{"shared-vpc"}, out.Projects[0].DependsOn)
+	dep["stack"] = "{{ .vars.missing }}"
+	_, err = atlantis.Generate(config, "", nil, stacks, naming.Resolver{})
+	require.ErrorIs(t, err, errUtils.ErrDependencyResolution)
+}

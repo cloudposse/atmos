@@ -2,6 +2,8 @@ package starlark
 
 import (
 	"bytes"
+	"io"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -60,4 +62,37 @@ print("unreachable")
 	require.ErrorAs(t, err, &exitErr)
 	require.Equal(t, 130, exitErr.Code)
 	require.Equal(t, "cleanup\n", out.String())
+}
+
+func TestUISpinYieldsToConcurrentOutput(t *testing.T) {
+	t.Parallel()
+
+	var out, status bytes.Buffer
+	s := &session{spec: script.Spec{Stdout: &out, Stderr: &status}}
+	thread := &starlark.Thread{}
+	stop := sync.OnceFunc(func() {
+		out.WriteString("stopped:")
+		status.WriteString("stopped:")
+	})
+	thread.SetLocal(activeSpinnerKey, stop)
+	stdout, stderr := s.writer(thread, stdoutStream), s.writer(thread, stderrStream)
+	_, err := stdout.Write(nil)
+	require.NoError(t, err)
+	require.Empty(t, out.String())
+	require.Empty(t, status.String())
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for text, writer := range map[string]io.Writer{"stdout": stdout, "stderr": stderr} {
+		wg.Go(func() {
+			<-start
+			if _, err := writer.Write([]byte(text)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	stop()
+	require.Equal(t, "stopped:stdout", out.String())
+	require.Equal(t, "stopped:stderr", status.String())
 }

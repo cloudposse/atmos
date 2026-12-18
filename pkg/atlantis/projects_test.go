@@ -89,6 +89,12 @@ func TestAtlantisSelectedWorkflowTemplates(t *testing.T) {
 	out, err := generateProjects(config, paths, TemplateOptions{}, dev, qa)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"dev-workflow": "dev", "qa-workflow": "global"}, out.Workflows)
+	references := make(map[string]string, len(out.Projects))
+	for _, project := range out.Projects {
+		references[project.Name] = project.Workflow
+	}
+	require.Len(t, out.Projects, 2)
+	assert.Equal(t, map[string]string{"dev-app": "dev-workflow", "qa-app": "qa-workflow"}, references)
 	assert.True(t, out.ParallelPlan)
 	assert.Equal(t, "components/terraform/app", out.Projects[0].Dir)
 	assert.Equal(t, []string{"components/terraform/app/*.tf"}, out.Projects[0].Autoplan.WhenModified)

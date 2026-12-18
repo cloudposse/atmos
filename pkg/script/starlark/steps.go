@@ -70,7 +70,8 @@ func (s *session) callStep(t *starlark.Thread, name string, kwargs []starlark.Tu
 		return nil, err
 	}
 	result, err := library.Run(threadContext(t), &api.StepCall{
-		Type: name, Configuration: parameters, WorkingDirectory: s.executionScope(t).dir,
+		SpinnerActive: t.Local(activeSpinnerKey) != nil,
+		Type:          name, Configuration: parameters, WorkingDirectory: s.executionScope(t).dir,
 		ProcessEnv: s.tools.Environment(s.osEnvironment(t, s.executionScope(t).env)),
 		Stdout:     s.writer(t, stdoutStream), Stderr: s.stepStderr(t, name), Parallel: s.spec.Parallel || t.Local(outputKey) != nil,
 	})

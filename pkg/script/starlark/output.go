@@ -21,13 +21,17 @@ const (
 
 // sessionWriter serializes writes to one destination across every thread of a session.
 type sessionWriter struct {
-	s      *session
-	writer io.Writer
+	s           *session
+	writer      io.Writer
+	stopSpinner func()
 }
 
 func (w sessionWriter) Write(p []byte) (int, error) {
 	defer perf.Track(nil, "starlark.sessionWriter.Write")()
 
+	if len(p) > 0 && w.stopSpinner != nil {
+		w.stopSpinner()
+	}
 	w.s.mu.Lock()
 	defer w.s.mu.Unlock()
 	return w.writer.Write(p)
@@ -117,10 +121,15 @@ func (s *session) writer(t *starlark.Thread, stream outputStream) io.Writer {
 		}
 		return out.stdout
 	}
+	dst := s.spec.Stdout
 	if stream == stderrStream {
-		return sessionWriter{s: s, writer: s.spec.Stderr}
+		dst = s.spec.Stderr
 	}
-	return sessionWriter{s: s, writer: s.spec.Stdout}
+	var stop func()
+	if t != nil {
+		stop, _ = t.Local(activeSpinnerKey).(func())
+	}
+	return sessionWriter{s: s, writer: dst, stopSpinner: stop}
 }
 
 // threadPrefix returns the line prefix of the task running on a thread, if any.

@@ -56,6 +56,7 @@ func (s *session) lockFiles(t *starlark.Thread, b *starlark.Builtin, args starla
 	}
 	callback, stop := s.thread(ctx, "fs.lock", threadOutput(t))
 	defer stop()
+	callback.SetLocal(activeSpinnerKey, t.Local(activeSpinnerKey))
 	callback.SetLocal(stepLibraryKey, forkSteps(threadSteps(t)))
 	value, callErr := starlark.Call(callback, opts.function, opts.args, opts.kwargs)
 	// Cleanup deferred inside the function runs while the locks are still held.

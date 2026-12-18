@@ -77,3 +77,35 @@ func TestPlanPartialCleanup(t *testing.T) {
 		free()
 	}
 }
+
+func TestPlanRejectsReplacedLock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	plan, err := Prepare(dir, []string{filepath.Join(dir, "a"), filepath.Join(dir, "b")})
+	require.NoError(t, err)
+	path := plan.paths[1]
+	require.NoError(t, os.Rename(path, path+".original"))
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	for _, wait := range []bool{false, true} {
+		release, acquireErr := plan.Acquire(t.Context(), wait, time.Second)
+		if release != nil {
+			release()
+		}
+		require.ErrorContains(t, acquireErr, "changed after lock preparation")
+		free, ok, lockErr := New(plan.paths[0]).TryExclusive()
+		require.NoError(t, lockErr)
+		require.True(t, ok)
+		free()
+	}
+}
+
+func TestLockFailureRetainsPathError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "private.lock")
+	cause := &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+	err := lockFailure(dir, path, cause)
+	require.ErrorIs(t, err, cause)
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.NotContains(t, err.Error(), dir)
+}

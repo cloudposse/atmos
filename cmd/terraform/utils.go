@@ -1951,7 +1951,7 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 		return routeErr
 	}
 	if snapshot != "" {
-		defer os.Remove(snapshot)
+		defer os.RemoveAll(filepath.Dir(snapshot))
 	}
 
 	// Verify the stored planfile matches current state before deploying.

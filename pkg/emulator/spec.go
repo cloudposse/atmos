@@ -237,6 +237,14 @@ func (s *Spec) ContainerPorts() ([]schema.ContainerPort, error) {
 	if s.Container != nil && s.Container.Ports != nil {
 		return s.Container.Ports, nil
 	}
+	return s.servicePorts()
+}
+
+// Empty publication bindings leave the driver's internal listeners intact.
+func (s *Spec) servicePorts() ([]schema.ContainerPort, error) {
+	if s.Container != nil && len(s.Container.Ports) > 0 {
+		return s.Container.Ports, nil
+	}
 	driver, err := ResolveDriver(s.Driver)
 	if err != nil {
 		return nil, err

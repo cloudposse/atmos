@@ -105,7 +105,7 @@ def _reset(directory, expected, destroy):
     destroy(expected)
     for path in [
         "ready", "seed", "server.env", "author", "reviewer", "atlantis", "robot",
-        "revision", "digest", "approval", "dev", "project",
+        "revision", "digest", "approval", "dev", "pending-bridge", "project",
     ]:
         if fs.exists(directory + path):
             fs.remove(directory + path, recursive = True)
@@ -416,31 +416,54 @@ Run `atmos atlantis down` to stop the demo. Use `atmos atlantis reset` to delete
 
 checkout = "/home/atlantis/.atlantis/repos/author/hello/1/default"
 
-def plan_digest():
+def _saved_plan():
     # Fingerprint the one saved demo plan so approval can detect a replacement.
     plan = docker.server(["find", checkout, "-name", "*.tfplan"])
     if not plan or "\n" in plan or "demo-hello" not in plan:
         fail("Expected exactly one saved demo plan")
-    return docker.server(["sha256sum", plan]).split()[0]
+    return plan
+
+def plan_digest():
+    return docker.server(["sha256sum", _saved_plan()]).split()[0]
+
+def _inspect_plan():
+    # A same-head replan can replace PLANFILE after a bot comment. Render and
+    # hash one private copy, then require the live plan to still match it.
+    snapshot = docker.server(["mktemp", "/tmp/atmos-review.XXXXXXXX"])
+    defer(docker.server, ["rm", "-f", snapshot])
+    docker.server(["cp", _saved_plan(), snapshot])
+    digest = docker.server(["sha256sum", snapshot]).split()[0]
+    output = docker.server([
+        "terraform", "-chdir=" + checkout + "/components/terraform/hello",
+        "show", "-no-color", snapshot,
+    ])
+    if digest != plan_digest():
+        fail("The saved plan changed during review. Validate the new plan.")
+    return output, digest
+
+def save_review(directory, revision, digest):
+    # Check both markers before filling in either half of an interrupted review.
+    missing = []
+    for name, value in [("digest", digest), ("revision", revision)]:
+        path = directory + name
+        if not fs.exists(path):
+            missing.append((path, value))
+        elif fs.read_file(path) != value:
+            (errors.build("The previously reviewed revision or saved plan changed.")
+                .with_hint("Run `atmos atlantis up --reset` to discard this demo and start a new review.")
+                .fail())
+    for path, value in missing:
+        fs.write_file(path, value)
 
 def review_plan(pr):
     # Save the revision and plan digest together only after verifying the demo change.
     revision = pr["head"]["sha"]
     body = gitea.feedback("Ran Plan")
-    if "Reviewed locally (demo)" not in body:
-        fail("Unexpected planned output")
-
     verify_revision(revision)
-    if "aws_s3_bucket.hello" not in body:
-        fail("Expected the demo bucket in the plan")
-
-    digest = plan_digest()
-    for name, value in [("revision", revision), ("digest", digest)]:
-        path = common.root + name
-        if fs.exists(path) and fs.read_file(path) != value:
-            (errors.build("The previously reviewed revision or saved plan changed.")
-                .with_hint("Run `atmos atlantis up --reset` to discard this demo and start a new review.")
-                .fail())
+    output, digest = _inspect_plan()
+    if "Reviewed locally (demo)" not in output or "aws_s3_bucket.hello" not in output:
+        fail("Expected the reviewed demo message and bucket in the saved plan")
+    verify_revision(revision)
 
     # Keep Gitea text literal inside the review block.
     summary = "\n".join([
@@ -448,14 +471,13 @@ def review_plan(pr):
         "Revision: " + revision,
         common.stack + ": Hello from Atlantis -> Reviewed locally",
         body.splitlines()[0],
-        next_line(body, "message ="),
+        next_line(output, "message ="),
         "Saved plan SHA256: " + digest,
     ])
     if "{{" in summary or "```" in summary:
         fail("Unexpected formatting in the plan summary")
 
-    fs.write_file(common.root + "digest", digest)
-    fs.write_file(common.root + "revision", revision)
+    save_review(common.root, revision, digest)
 
     ui.success("Atlantis saved the demo-hello plan")
     steps.style(markdown = True, content = """## Review the saved plan

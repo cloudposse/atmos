@@ -24,6 +24,7 @@ type Options struct {
 }
 
 type discovery struct {
+	selection *Project
 	naming    naming.Resolver
 	config    *schema.AtmosConfiguration
 	options   *Options
@@ -42,7 +43,7 @@ type source struct {
 func Generate(config *schema.AtmosConfiguration, outputPath string, opts *Options, stacks map[string]any, resolver naming.Resolver) (*schema.AtlantisConfigOutput, error) {
 	defer perf.Track(config, "atlantis.Generate")()
 
-	d, err := discover(config, outputPath, opts, stacks, resolver)
+	d, err := discover(config, outputPath, stacks, resolver, discoveryFilter{options: opts})
 	if err != nil {
 		return nil, err
 	}
@@ -58,23 +59,26 @@ type Project struct{ Name, Dir, Workspace string }
 // ResolveProject uses the original deployment keys because normalized names are not reversible.
 func ResolveProject(config *schema.AtmosConfiguration, stacks map[string]any, resolver naming.Resolver, selected Project) (componentName, stack string, err error) {
 	defer perf.Track(config, "atlantis.ResolveProject")()
-	d, err := discover(config, config.Integrations.Atlantis.Path, nil, stacks, resolver)
+	d, err := discover(config, config.Integrations.Atlantis.Path, stacks, resolver, discoveryFilter{project: &selected})
 	if err != nil {
 		return "", "", err
 	}
-	for key, src := range d.sources {
-		if src.project.generator == nil {
-			continue
-		}
-		p := d.generator.output.Projects[src.project.index]
-		if p.Name == selected.Name && path.Clean(p.Dir) == path.Clean(selected.Dir) && p.Workspace == selected.Workspace {
-			return key[1], key[0], nil
-		}
+	if len(d.sources) > 1 {
+		return "", "", fmt.Errorf("%w: ambiguous Atlantis project %q", errUtils.ErrAtlantisProjectConflict, selected.Name)
+	}
+	for key := range d.sources {
+		return key[1], key[0], nil
 	}
 	return "", "", fmt.Errorf("%w: no deployment matches Atlantis project %q in %q with workspace %q", errUtils.ErrAtlantisRepositoryConfig, selected.Name, selected.Dir, selected.Workspace)
 }
 
-func discover(config *schema.AtmosConfiguration, outputPath string, opts *Options, stacks map[string]any, resolver naming.Resolver) (*discovery, error) {
+type discoveryFilter struct {
+	options *Options
+	project *Project
+}
+
+func discover(config *schema.AtmosConfiguration, outputPath string, stacks map[string]any, resolver naming.Resolver, filter discoveryFilter) (*discovery, error) {
+	opts, selection := filter.options, filter.project
 	if opts == nil {
 		opts = &Options{}
 	}
@@ -83,6 +87,7 @@ func discover(config *schema.AtmosConfiguration, outputPath string, opts *Option
 		return nil, err
 	}
 	d := discovery{
+		selection: selection,
 		naming:    resolver,
 		config:    config,
 		options:   opts,
@@ -139,17 +144,55 @@ func (d *discovery) addComponent(file, name string, stack, section map[string]an
 		if !component.ConfigsEqual([]map[string]any{prev.section, section}) {
 			return fmt.Errorf("%w: component %q belongs to logical stack %q in both %s and %s with different settings", errUtils.ErrAtlantisProjectConflict, name, info.ContextPrefix, prev.file, file)
 		}
+		if d.selection != nil {
+			return nil
+		}
 		return prev.project.AddManifest(file, imports)
 	}
 	info.TerraformWorkspace, err = d.naming.BuildTerraformWorkspace(d.config, &info)
 	if err != nil {
 		return err
 	}
+	if d.selection != nil {
+		return d.matchProject(&info, target)
+	}
 	project, err := d.generator.AddProject(&info, imports)
 	if err != nil {
 		return err
 	}
 	d.sources[target] = source{file: file, section: section, project: project}
+	return nil
+}
+
+// Match only routing fields. Repository-wide workflow and workdir constraints
+// apply to the set selected during generation, which can be a subset of stacks.
+func (d *discovery) matchProject(info *schema.ConfigAndStacksInfo, target [2]string) error {
+	g := d.generator
+	ctx, err := g.projectContext(info)
+	if err != nil {
+		return err
+	}
+	settings, _ := info.ComponentSettingsSection["atlantis"].(map[string]any)
+	template, err := g.projects.resolve(settings)
+	if err != nil {
+		return err
+	}
+	var p schema.AtlantisProjectConfig
+	if template != nil {
+		p = renderProjectTemplate(template, ctx)
+	} else {
+		p, err = g.defaultIdentity(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if p.Workspace == "" {
+		p.Workspace = cfg.TerraformDefaultWorkspace
+	}
+	selected := d.selection
+	if p.Name == selected.Name && path.Clean(p.Dir) == path.Clean(selected.Dir) && p.Workspace == selected.Workspace {
+		d.sources[target] = source{file: info.Stack, section: info.ComponentSection}
+	}
 	return nil
 }
 

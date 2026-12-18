@@ -170,3 +170,12 @@ if (
     atlantis.approval_refused(1, "Applied plan", "Approval already attempted")
 ):
     fail("Unexpected approval results must not count as refusals")
+
+# A retry must finish a partial review and reuse a completed one.
+review_dir = fs.mkdtemp() + "/"
+defer(fs.remove, review_dir, recursive = True)
+fs.write_file(review_dir + "digest", "saved")
+atlantis.save_review(review_dir, "head", "saved")
+atlantis.save_review(review_dir, "head", "saved")
+if fs.read_file(review_dir + "revision") != "head" or fs.read_file(review_dir + "digest") != "saved":
+    fail("Validation did not preserve the saved review")

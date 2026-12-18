@@ -137,4 +137,9 @@ func TestManagedNetworkPrivatePorts(t *testing.T) {
 	cfg, err := newManagerWithRuntime(nil).namedConfig(&spec, "local", "db", nil, false)
 	require.NoError(t, err)
 	require.Empty(t, cfg.Ports)
+	ports, ok := containerPorts(&spec)
+	require.True(t, ok)
+	require.Equal(t, map[int]int{testDriverPort: testDriverPort}, ports)
+	require.Equal(t, "db", endpointAlias(&spec, "demo", "local", "db"))
+	require.Equal(t, "local-db", endpointAlias(&spec, "other", "local", "db"))
 }

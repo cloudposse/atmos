@@ -202,9 +202,7 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 	}
 	source := fmt.Sprintf("%s in %s (%s)", name, context.Stack, file)
 	if template != nil {
-		project := renderAtlantisTemplate(template, func(s string) string {
-			return cfg.ReplaceContextTokens(context, strings.ReplaceAll(s, "{stack}", context.Stack))
-		})
+		project := renderProjectTemplate(template, context)
 		local, _ := settings["workflow_templates"].(map[string]any)
 		workflow, ok := local[project.Workflow]
 		if !ok {
@@ -259,9 +257,23 @@ func (g *Generator) addWorkflow(name string, workflow any, source string) error 
 
 var atlantisNameSeparator = regexp.MustCompile(`[^a-z0-9_.-]+`)
 
-func (g *Generator) defaultProject(context *schema.Context, file string, imports []string) (schema.AtlantisProjectConfig, error) {
+func renderProjectTemplate(template *schema.AtlantisProjectConfig, context *schema.Context) schema.AtlantisProjectConfig {
+	return renderAtlantisTemplate(template, func(s string) string {
+		return cfg.ReplaceContextTokens(context, strings.ReplaceAll(s, "{stack}", context.Stack))
+	})
+}
+
+func (g *Generator) defaultIdentity(context *schema.Context) (schema.AtlantisProjectConfig, error) {
 	name := atlantisNameSeparator.ReplaceAllString(strings.ToLower(context.Stack+"-"+context.Component), "-")
 	dir, err := g.paths.relativeToRepository(g.paths.commandDir)
+	if err != nil {
+		return schema.AtlantisProjectConfig{}, err
+	}
+	return schema.AtlantisProjectConfig{Name: name, Workspace: context.Workspace, Workflow: "atmos", Dir: dir}, nil
+}
+
+func (g *Generator) defaultProject(context *schema.Context, file string, imports []string) (schema.AtlantisProjectConfig, error) {
+	project, err := g.defaultIdentity(context)
 	if err != nil {
 		return schema.AtlantisProjectConfig{}, err
 	}
@@ -269,10 +281,9 @@ func (g *Generator) defaultProject(context *schema.Context, file string, imports
 	if err != nil {
 		return schema.AtlantisProjectConfig{}, err
 	}
-	return schema.AtlantisProjectConfig{
-		Name: name, Workspace: context.Workspace, Workflow: "atmos", Dir: dir,
-		Autoplan: schema.AtlantisProjectAutoplanConfig{Enabled: true, WhenModified: patterns}, ApplyRequirements: []string{"approved"},
-	}, nil
+	project.Autoplan = schema.AtlantisProjectAutoplanConfig{Enabled: true, WhenModified: patterns}
+	project.ApplyRequirements = []string{"approved"}
+	return project, nil
 }
 
 // Built-in workflow commands run in project.dir in a different checkout. Replay

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -124,4 +125,60 @@ func TestManagedBridgeThroughDecorators(t *testing.T) {
 	f.EXPECT().Start(ctx, "server").Return(nil)
 	_, err := UpWithRuntime(ctx, wrapped, cfg)
 	require.NoError(t, err)
+}
+
+type failingBridge struct{ calls int }
+
+func (b *failingBridge) bridgeCommand(context.Context, ...string) ([]byte, error) {
+	b.calls++
+	return nil, context.Canceled
+}
+
+func TestBridgeInvalidatesWithoutRetry(t *testing.T) {
+	driver := &failingBridge{}
+	invalidations := 0
+	wrapped := ObserveBridgeErrors(driver, func() { invalidations++ })
+	_, err := wrapped.bridgeCommand(t.Context(), "network", "create")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, driver.calls)
+	require.Equal(t, 1, invalidations)
+}
+
+func TestManagedBridgeRetryByIdentity(t *testing.T) {
+	ctx := t.Context()
+	f := newBridgeFixture(t)
+	f.exists = true
+	id := f.bridge.ID
+	stack := "local"
+	component := "retry-db"
+	finish, err := bridgeOwner{stack: stack, kind: "emulator", component: component}.prepareBridgeRelease(ctx, f, id)
+	require.NoError(t, err)
+	filter := map[string]string{"label": managedNetworkLabel + "=" + id}
+	f.EXPECT().List(ctx, filter).Return(nil, context.DeadlineExceeded)
+	require.ErrorIs(t, finish(), context.DeadlineExceeded)
+	f.EXPECT().List(ctx, DiscoveryFilter(stack, "emulator", component)).Return(nil, nil).Times(3)
+	f.bridge.ID = strings.Repeat("b", 64)
+	require.NoError(t, Down(ctx, f, stack, "emulator", component))
+	require.False(t, f.removed)
+	f.bridge.ID = id
+	f.EXPECT().List(ctx, filter).Return(nil, nil)
+	require.NoError(t, Down(ctx, f, stack, "emulator", component))
+	require.True(t, f.removed)
+	f.removed = false
+	require.NoError(t, Down(ctx, f, stack, "emulator", component))
+	require.False(t, f.removed)
+}
+
+func TestManagedBridgeLockContention(t *testing.T) {
+	f := newBridgeFixture(t)
+	lock, err := bridgeLock("demo")
+	require.NoError(t, err)
+	release, err := lock.Exclusive(t.Context())
+	require.NoError(t, err)
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err = ensureBridge(ctx, f, "local", &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.False(t, f.exists)
 }

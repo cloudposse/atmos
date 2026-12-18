@@ -142,16 +142,13 @@ def build_dev():
     common.run(["cp", "image/Dockerfile.dev", context + "/Dockerfile"])
     common.run(["cp", "image/repos.yaml", context + "/repos.yaml"])
 
-    steps.spin(
-        title = "Building Atmos from this checkout for linux/" + arch,
-        command = 'atmos build binary --target=linux --output="$ATMOS_RUNNER_BINARY"',
-        working_directory = fs.resolve("../.."),
-        env = {
-            "GOARCH": arch,
-            "ATMOS_CLI_CONFIG_PATH": fs.resolve("../.."),
-            "ATMOS_RUNNER_BINARY": context + "/atmos",
-        },
-    )
+    checkout = fs.resolve("../..")
+    ui.spin("Building Atmos from this checkout for linux/" + arch, lambda: atmos.run(
+        ["build", "binary", "--target=linux", "--output=" + context + "/atmos"],
+        working_directory = checkout,
+        output = "capture",
+        env = {"GOARCH": arch, "ATMOS_CLI_CONFIG_PATH": checkout},
+    ))
 
     atmos.container(
         "build", "atlantis-dev",
@@ -196,7 +193,12 @@ def native(service, verb, args = []):
 
 def docker_step(title, args):
     # Display a friendly progress label instead of raw Docker arguments.
-    return common.run(["docker"] + args, title = title)
+    endpoint = {}
+    for key in ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION"]:
+        value = os.getenv(key, "")
+        if value:
+            endpoint[key] = value
+    return common.run(["docker"] + args, title = title, env = endpoint)
 
 def discover(title = "Finding local services", filters = []):
     # Map Atmos service names to full container IDs, including stopped services.
@@ -271,6 +273,8 @@ def inspect_stack(project, require_browser = False, require_gitea = False, remov
             if info["Labels"].get("tools.atmos.managed-network") != network["Id"]:
                 fail("The service belongs to another bridge")
 
+            if require_browser and not info["Running"]:
+                fail("Service " + service + " is stopped. Resume the demo before continuing.")
             verify_service(info, service, network, removing)
             if persistent:
                 check_persistence(info, service, project)
@@ -469,9 +473,30 @@ def _stop_service(project, service):
         return None
 
     # Recheck ownership immediately before each destructive operation.
-    if service not in inspect_stack(project, removing = True)[1]:
+    network, owned = inspect_stack(project, removing = True)
+    marker = common.root + "pending-bridge"
+    final = None
+    if fs.exists(marker):
+        receipt = fs.read_file(marker).split(":")
+        if len(receipt) != 2 or receipt[0] != network["Id"] or receipt[1] not in services:
+            fail("The bridge or final service changed during cleanup")
+        final = receipt[1]
+        if owned and (len(owned) != 1 or final not in owned):
+            fail("The remaining service changed during cleanup")
+    if service not in owned:
+        if not owned and final:
+            members = docker_step(None, [
+                "container", "ls", "-aq", "--filter", "label=tools.atmos.managed-network=" + network["Id"],
+            ])
+            if members or network["Containers"] or discover(None):
+                fail("The bridge still has members")
+            # Native down retries the final service's pending bridge receipt.
+            native(final, "down")
+            return None
         return False
 
+    if len(owned) == 1 and not final:
+        fs.write_file(marker, network["Id"] + ":" + service)
     native(service, "down")
     return True
 

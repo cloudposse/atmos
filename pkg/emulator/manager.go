@@ -496,7 +496,7 @@ func (m *Manager) endpoint(ctx context.Context, runtime container.Runtime, spec 
 		if ok {
 			return Endpoint{
 				Target:     target,
-				Host:       container.StackNetworkAlias(stack, name),
+				Host:       endpointAlias(spec, network, stack, name),
 				Ports:      ports,
 				NetworkIPs: info.NetworkIPs,
 				Region:     spec.Region,
@@ -531,6 +531,13 @@ func (m *Manager) endpoint(ctx context.Context, runtime container.Runtime, spec 
 		Project:    spec.Project,
 		Services:   spec.Services,
 	}, nil
+}
+
+func endpointAlias(spec *Spec, network, stack, name string) string {
+	if spec.Container != nil && spec.Container.ManagedNetwork != nil && spec.Container.ManagedNetwork.Name == network {
+		return name
+	}
+	return container.StackNetworkAlias(stack, name)
 }
 
 // Explicit networks bypass AttachSharedNetwork, so even a matching network
@@ -598,7 +605,7 @@ func mergeContainerInfoCollections(merged, overlay *container.Info) {
 func containerPorts(spec *Spec) (map[int]int, bool) {
 	defer perf.Track(nil, "emulator.containerPorts")()
 
-	specPorts, err := spec.ContainerPorts()
+	specPorts, err := spec.servicePorts()
 	if err != nil || len(specPorts) == 0 {
 		return nil, false
 	}

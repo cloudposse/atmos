@@ -17,6 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/atlantis"
 	"github.com/cloudposse/atmos/pkg/ci"
 	runner "github.com/cloudposse/atmos/pkg/ci/providers/atlantis"
+	tfcomponent "github.com/cloudposse/atmos/pkg/component/terraform"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/git"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -109,7 +110,7 @@ func routeAtlantisApply(info *schema.ConfigAndStacksInfo, plan string, env *vipe
 	if revision != env.GetString("HEAD_COMMIT") {
 		return "", fmt.Errorf("%w: Atlantis checkout changed", errUtils.ErrAtlantisRepositoryConfig)
 	}
-	snapshot, err := reviewedSnapshot(guard, revision, plan)
+	snapshot, err := reviewedSnapshot(guard, revision, plan, info)
 	if err != nil {
 		return "", err
 	}
@@ -119,39 +120,56 @@ func routeAtlantisApply(info *schema.ConfigAndStacksInfo, plan string, env *vipe
 
 // Hash the exact bytes Terraform will read, then consume the approval atomically.
 // Replanning can replace the original path even without a new Git revision.
-func reviewedSnapshot(dir, revision, plan string) (string, error) {
+func reviewedSnapshot(dir, revision, plan string, info *schema.ConfigAndStacksInfo) (string, error) {
 	if err := validateReviewPaths(dir, revision, plan); err != nil {
 		return "", err
 	}
-	src, err := os.OpenInRoot(filepath.Dir(plan), filepath.Base(plan))
+	private, err := os.MkdirTemp("", "atmos-reviewed-")
 	if err != nil {
 		return "", err
 	}
-	defer src.Close()
-	dst, err := os.CreateTemp("", "atmos-reviewed-*.tfplan")
-	if err != nil {
-		return "", err
-	}
+	snapshot := filepath.Join(private, "reviewed.tfplan")
 	keep := false
 	defer func() {
 		if !keep {
-			_ = os.Remove(dst.Name())
+			_ = os.RemoveAll(private)
 		}
 	}()
+	digest, err := copyReviewedPlan(plan, snapshot)
+	if err != nil {
+		return "", err
+	}
+	if err := tfcomponent.SnapshotPlanRecord(plan, snapshot, info); err != nil {
+		return "", err
+	}
+	if err := consumePlanApproval(dir, revision, digest); err != nil {
+		return "", err
+	}
+	keep = true
+	return snapshot, nil
+}
+
+func copyReviewedPlan(plan, snapshot string) ([]byte, error) {
+	src, err := os.OpenInRoot(filepath.Dir(plan), filepath.Base(plan))
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	const snapshotMode = 0o600
+	dst, err := os.OpenFile(snapshot, os.O_WRONLY|os.O_CREATE|os.O_EXCL, snapshotMode)
+	if err != nil {
+		return nil, err
+	}
 	hash := sha256.New()
 	_, copyErr := io.Copy(io.MultiWriter(dst, hash), src)
 	closeErr := dst.Close()
 	if copyErr != nil {
-		return "", copyErr
+		return nil, copyErr
 	}
 	if closeErr != nil {
-		return "", closeErr
+		return nil, closeErr
 	}
-	if err := consumePlanApproval(dir, revision, hash.Sum(nil)); err != nil {
-		return "", err
-	}
-	keep = true
-	return dst.Name(), nil
+	return hash.Sum(nil), nil
 }
 
 func validateReviewPaths(dir, revision, plan string) error {

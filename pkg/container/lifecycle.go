@@ -282,7 +282,7 @@ func FindInstance(ctx context.Context, runtime Runtime, stack, componentType, co
 }
 
 // Down stops and removes the long-lived container for a component instance,
-// discovered by label. It is a no-op (nil error) when no instance is found.
+// discovered by label. An absent instance may still have a pending bridge release.
 func Down(ctx context.Context, runtime Runtime, stack, componentType, component string) error {
 	defer perf.Track(nil, "container.Down")()
 
@@ -291,7 +291,7 @@ func Down(ctx context.Context, runtime Runtime, stack, componentType, component 
 		return err
 	}
 	if !found {
-		return nil
+		return retryBridgeRelease(ctx, runtime, stack, componentType, component)
 	}
 
 	id := containerRef(info)
@@ -300,10 +300,14 @@ func Down(ctx context.Context, runtime Runtime, stack, componentType, component 
 			return fmt.Errorf("%w: stop container %q: %w", errUtils.ErrContainerRuntimeOperation, id, stopErr)
 		}
 	}
+	finish, err := bridgeOwner{stack: stack, kind: componentType, component: component}.prepareBridgeRelease(ctx, runtime, info.Labels[managedNetworkLabel])
+	if err != nil {
+		return err
+	}
 	if rmErr := runtime.Remove(ctx, id, true); rmErr != nil {
 		return fmt.Errorf("%w: remove container %q: %w", errUtils.ErrContainerRuntimeOperation, id, rmErr)
 	}
-	return releaseBridge(ctx, runtime, stack, info.Labels[managedNetworkLabel])
+	return finish()
 }
 
 // ID returns the runtime container ID. In dry run it returns the generated name.

@@ -11,6 +11,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/tags"
 )
 
 // Resolve edges after discovery so manifest order cannot affect project names.
@@ -27,7 +28,7 @@ func (d *discovery) linkProjects() error {
 		if section == nil {
 			continue
 		}
-		if err := d.addDependencies(p, key[0], section); err != nil {
+		if err := d.addDependencies(p, key[0], section, src.section); err != nil {
 			return fmt.Errorf("%w: project %q: %w", errUtils.ErrAtlantisRepositoryConfig, p.Name, err)
 		}
 	}
@@ -62,7 +63,23 @@ func orderProject(p *schema.AtlantisProjectConfig, projects map[string]*schema.A
 	return nil
 }
 
-func (d *discovery) addDependencies(p *schema.AtlantisProjectConfig, stack string, section map[string]any) error {
+func (d *discovery) dependencyStack(raw, fallback string, data map[string]any) (string, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	left, right := tags.TemplateDelims(d.config.Templates.Settings.Delimiters)
+	if !tags.SelectorUnresolved(raw, left) {
+		return raw, nil
+	}
+	resolved, ok := tags.ResolveSelectorValue(raw, data, left, right)
+	stack, _ := resolved.(string)
+	if !ok || stack == "" || tags.SelectorUnresolved(stack, left) {
+		return "", fmt.Errorf("%w: cannot resolve dependency stack %q", errUtils.ErrDependencyResolution, raw)
+	}
+	return stack, nil
+}
+
+func (d *discovery) addDependencies(p *schema.AtlantisProjectConfig, stack string, section, data map[string]any) error {
 	deps, err := schema.ParseComponentDependencies(section, cfg.TerraformComponentType, stack)
 	if err != nil {
 		return err
@@ -72,9 +89,9 @@ func (d *discovery) addDependencies(p *schema.AtlantisProjectConfig, stack strin
 		if dep.Kind != "" && dep.Kind != cfg.TerraformComponentType {
 			continue
 		}
-		target := dep.Stack
-		if target == "" {
-			target = stack
+		target, err := d.dependencyStack(dep.Stack, stack, data)
+		if err != nil {
+			return err
 		}
 		ref := d.sources[[2]string{target, dep.Component}].project
 		if ref.generator == nil {

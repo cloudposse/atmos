@@ -127,24 +127,56 @@ func (p *Plan) Acquire(ctx context.Context, wait bool, timeout time.Duration) (f
 		waitCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	for _, path := range p.paths {
-		release, err := p.acquireLock(ctx, waitCtx, path, wait, timeout)
+	for i, path := range p.paths {
+		if err := p.verifyIdentity(i); err != nil {
+			releaseAll()
+			return nil, err
+		}
+		release, err := p.acquireLock(ctx, waitCtx, i, wait, timeout)
 		if err != nil {
 			releaseAll()
+			var held *HeldError
+			if errors.As(err, &held) {
+				held.Detail = lockProcess(ctx, path)
+			}
 			return nil, err
 		}
 		releases = append(releases, release)
 	}
-	if err := verifyLockAliases(p.dir, p.aliases); err != nil {
+	if err := p.verifyLockedFiles(); err != nil {
 		releaseAll()
 		return nil, err
 	}
 	return releaseAll, nil
 }
 
-func (p *Plan) acquireLock(ctx, waitCtx context.Context, path string, wait bool, timeout time.Duration) (func(), error) {
+// A replacement can invalidate the acquisition order even without hard links.
+func (p *Plan) verifyIdentity(i int) error {
+	path := p.paths[i]
+	id, err := lockFileIdentity(path)
+	if err != nil {
+		return lockFailure(p.dir, path, err)
+	}
+	if id != p.ids[i] {
+		return fmt.Errorf("%w: %s changed after lock preparation; prepare the lock plan again", errUtils.ErrFileLockFailed, lockDisplayPath(p.dir, path))
+	}
+	return nil
+}
+
+func (p *Plan) verifyLockedFiles() error {
+	for i := range p.paths {
+		if err := p.verifyIdentity(i); err != nil {
+			return err
+		}
+	}
+	return verifyLockAliases(p.dir, p.aliases)
+}
+
+func (p *Plan) acquireLock(ctx, waitCtx context.Context, i int, wait bool, timeout time.Duration) (func(), error) {
 	dir := p.dir
+	path := p.paths[i]
 	lock := New(path)
+	lock.planned = p.files[i]
 	if !wait {
 		release, acquired, err := lock.TryExclusive()
 		if err != nil {
@@ -152,7 +184,7 @@ func (p *Plan) acquireLock(ctx, waitCtx context.Context, path string, wait bool,
 		}
 		if !acquired {
 			message := fmt.Sprintf("Another operation holds the lock on %s.", lockDisplayPath(dir, path))
-			return nil, &HeldError{Message: message, Detail: lockProcess(ctx, path)}
+			return nil, &HeldError{Message: message}
 		}
 		return release, nil
 	}
@@ -165,7 +197,7 @@ func (p *Plan) acquireLock(ctx, waitCtx context.Context, path string, wait bool,
 	}
 	if errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
 		message := fmt.Sprintf("Timed out after %s waiting for the lock on %s.", timeout, lockDisplayPath(dir, path))
-		return nil, &HeldError{Message: message, Detail: lockProcess(ctx, path)}
+		return nil, &HeldError{Message: message}
 	}
 	return nil, lockFailure(dir, path, err)
 }
@@ -199,11 +231,12 @@ func (e *pathFailure) Unwrap() error {
 
 func lockFailure(dir, path string, err error) error {
 	name := lockDisplayPath(dir, path)
+	cause := err
 	var pathErr *os.PathError
 	if errors.As(err, &pathErr) {
 		err = pathErr.Err
 	}
-	return &pathFailure{message: fmt.Sprintf("Cannot lock %s: %s", name, strings.ReplaceAll(err.Error(), path, name)), cause: err}
+	return &pathFailure{message: fmt.Sprintf("Cannot lock %s: %s", name, strings.ReplaceAll(err.Error(), path, name)), cause: cause}
 }
 
 // lockFileMode is the permission of a lock file the caller creates: owner read and write only.
@@ -216,6 +249,11 @@ type lockFileID struct {
 	volume uint64
 	index  uint64
 	path   string
+}
+
+func lockFileIdentity(path string) (lockFileID, error) {
+	id, _, err := plannedIdentity(path)
+	return id, err
 }
 
 func compareLockFileIDs(a, b lockFileID) int {
@@ -235,6 +273,8 @@ type lockAlias struct {
 type Plan struct {
 	dir     string
 	paths   []string
+	ids     []lockFileID
+	files   []os.FileInfo
 	aliases []lockAlias
 }
 
@@ -247,17 +287,18 @@ func planLockFiles(dir string, canonical []string) (Plan, error) {
 	type entry struct {
 		path string
 		id   lockFileID
+		file os.FileInfo
 	}
 	entries := make([]entry, 0, len(canonical))
 	for _, path := range canonical {
 		if err := ensureLockFile(path); err != nil {
 			return Plan{}, lockFailure(dir, path, err)
 		}
-		id, err := lockFileIdentity(path)
+		id, file, err := plannedIdentity(path)
 		if err != nil {
 			return Plan{}, lockFailure(dir, path, err)
 		}
-		entries = append(entries, entry{path: path, id: id})
+		entries = append(entries, entry{path: path, id: id, file: file})
 	}
 	slices.SortFunc(entries, func(a, b entry) int {
 		return cmp.Or(compareLockFileIDs(a.id, b.id), cmp.Compare(a.path, b.path))
@@ -270,6 +311,8 @@ func planLockFiles(dir string, canonical []string) (Plan, error) {
 			continue
 		}
 		plan.paths = append(plan.paths, e.path)
+		plan.ids = append(plan.ids, e.id)
+		plan.files = append(plan.files, e.file)
 	}
 	return plan, nil
 }

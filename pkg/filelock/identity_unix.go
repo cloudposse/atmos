@@ -8,17 +8,17 @@ import (
 	"syscall"
 )
 
-// lockFileIdentity returns the device and inode of the file path names, following symlinks.
-func lockFileIdentity(path string) (lockFileID, error) {
+// plannedIdentity returns the device and inode of the file path names, following symlinks.
+func plannedIdentity(path string) (lockFileID, os.FileInfo, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return lockFileID{}, err
+		return lockFileID{}, nil, err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return lockFileID{}, fmt.Errorf("%w: no device and inode for %s", os.ErrInvalid, path)
+		return lockFileID{}, nil, fmt.Errorf("%w: no device and inode for %s", os.ErrInvalid, path)
 	}
-	return lockFileID{volume: statFieldUint64(stat.Dev), index: statFieldUint64(stat.Ino)}, nil
+	return lockFileID{volume: statFieldUint64(stat.Dev), index: statFieldUint64(stat.Ino)}, info, nil
 }
 
 // statFieldUint64 widens a Stat_t field whose integer type varies by platform (Dev is int32 on

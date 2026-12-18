@@ -52,14 +52,14 @@ func TestAtlantisReviewedSnapshot(t *testing.T) {
 	marker := filepath.Join(dir, fmt.Sprintf("approved-abc-%x", sha256.Sum256(reviewed)))
 	require.NoError(t, os.Mkdir(marker, 0o700))
 	require.NoError(t, os.WriteFile(plan, []byte("replacement"), 0o600))
-	_, err := reviewedSnapshot(dir, "abc", plan)
+	_, err := reviewedSnapshot(dir, "abc", plan, &schema.ConfigAndStacksInfo{})
 	require.Error(t, err)
 	require.DirExists(t, marker)
 	require.NoError(t, os.WriteFile(plan, reviewed, 0o600))
-	snapshot, err := reviewedSnapshot(dir, "abc", plan)
+	snapshot, err := reviewedSnapshot(dir, "abc", plan, &schema.ConfigAndStacksInfo{})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.Remove(snapshot) })
-	_, err = reviewedSnapshot(dir, "abc", plan)
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(snapshot)) })
+	_, err = reviewedSnapshot(dir, "abc", plan, &schema.ConfigAndStacksInfo{})
 	require.Error(t, err)
 	require.NoError(t, os.WriteFile(plan, []byte("later"), 0o600))
 	data, err := os.ReadFile(snapshot)
@@ -83,9 +83,28 @@ func TestAtlantisRejectsUnsafeReviewPaths(t *testing.T) {
 		{".", "abc", plan},
 		{dir, "../abc", plan},
 	} {
-		snapshot, err := reviewedSnapshot(tc.dir, tc.revision, tc.plan)
+		snapshot, err := reviewedSnapshot(tc.dir, tc.revision, tc.plan, &schema.ConfigAndStacksInfo{})
 		require.Error(t, err)
 		require.Empty(t, snapshot)
 		require.DirExists(t, marker)
 	}
+}
+
+func TestAtlantisInvalidRecordPreservesApproval(t *testing.T) {
+	dir := t.TempDir()
+	plan := filepath.Join(dir, "saved.tfplan")
+	data := []byte("reviewed")
+	require.NoError(t, os.WriteFile(plan, data, 0o600))
+	marker := filepath.Join(dir, fmt.Sprintf("approved-abc-%x", sha256.Sum256(data)))
+	require.NoError(t, os.Mkdir(marker, 0o700))
+	info := &schema.ConfigAndStacksInfo{ComponentSettingsSection: map[string]any{
+		"configuration": map[string]any{schema.ConfigurationOwnedKey: true},
+	}}
+	_, err := reviewedSnapshot(dir, "abc", plan, info)
+	require.Error(t, err)
+	require.DirExists(t, marker)
+	require.NoError(t, os.WriteFile(plan+".atmos.json", []byte("invalid"), 0o600))
+	_, err = reviewedSnapshot(dir, "abc", plan, info)
+	require.Error(t, err)
+	require.DirExists(t, marker)
 }

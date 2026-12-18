@@ -1,7 +1,8 @@
 # Generate the walkthrough from the safe summaries of a reviewed demo.
 
-# Collect safe summaries including UI output for up, validate, approve, down and reset under
+# Collect safe summaries including UI output for up, validate, approve and down under
 # .context/atlantis-native-recording. Preserve the reviewed SHA and plan digest.
+# Save the actual startup command (up or up --dev) in up-command.
 # Generation and offline validation never start services or repeat the apply.
 
 checks = module.load("../../cast_checks.star")
@@ -53,7 +54,10 @@ def generate():
     summary = checks.strip_ansi(fs.read_file(recording + "validate"))
     revision = review_revision(summary.splitlines())
 
-    replay(rec, "up", ["emulator.gitea", "emulator.atlantis-aws (Floci)", "container.atlantis"])
+    startup = fs.read_file(recording + "up-command").strip()
+    if startup not in ["up", "up --dev"]:
+        fail("Expected the recorded Atlantis startup command")
+    replay(rec, "up", ["emulator.gitea", "emulator.atlantis-aws (Floci)", "container.atlantis"], startup[2:])
     replay(rec, "validate", [revision, "Saved plan SHA256", "Ran Plan for project: `demo-hello`"])
 
     rec.comment("Approve this revision and apply its saved plan")
@@ -65,7 +69,6 @@ def generate():
     )
 
     replay(rec, "down", "Demo stopped")
-    replay(rec, "reset", "0 containers, 0 networks, 0 volumes")
     rec.generate()
     validate()
 
@@ -120,8 +123,13 @@ def validate_stack(lines, text):
     if len(hashes) != 1 or not regex.search(r"^[0-9a-f]{64}$", hashes[0]):
         fail("Expected one saved plan digest")
 
+    starts = [line for line in lines if line.startswith("> atmos atlantis up")]
+    if len(starts) != 1 or starts[0] not in ["> atmos atlantis up", "> atmos atlantis up --dev"]:
+        fail("Expected one Atlantis startup command")
+    resume = "Demo stopped. Run " + starts[0][2:] + " to resume."
+
     ordered = [
-        "> atmos atlantis up",
+        starts[0],
         "Stack local: emulator.gitea, emulator.atlantis-aws (Floci), container.atlantis",
 
         "> atmos atlantis validate",
@@ -141,14 +149,12 @@ def validate_stack(lines, text):
         "qa-hello: no plan, no apply",
 
         "> atmos atlantis down",
-        "Demo stopped. Run atmos atlantis up to resume.",
-        "> atmos atlantis reset",
-        "Stack removed: 0 containers, 0 networks, 0 volumes",
+        resume,
     ]
 
     last = lines.index("> grep 'name:' atlantis.yaml")
     for line in ordered:
-        if line.startswith("Demo stopped.") or line.startswith("Stack removed:"):
+        if line.startswith("Demo stopped."):
             if "✓ " + line in lines:
                 line = "✓ " + line
         if line not in lines or lines.index(line) <= last:

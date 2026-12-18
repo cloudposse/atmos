@@ -2,6 +2,7 @@ package starlark
 
 import (
 	"strings"
+	"sync"
 
 	"go.starlark.net/starlark"
 
@@ -34,10 +35,13 @@ func (s *session) uiSpin(t *starlark.Thread, b *starlark.Builtin, args starlark.
 		if term.IsTTY(terminal.Stdout) && term.IsTTY(terminal.Stderr) {
 			activity := spinner.New(title)
 			activity.SetInterruptHandler(s.interrupt.request)
-			t.SetLocal(activeSpinnerKey, true)
+			// Either output stream can write first. Wait for the renderer to
+			// restore the terminal before forwarding any bytes.
+			stop := sync.OnceFunc(activity.Stop)
+			t.SetLocal(activeSpinnerKey, stop)
 			defer t.SetLocal(activeSpinnerKey, nil)
 			activity.Start()
-			defer activity.Stop()
+			defer stop()
 		}
 	}
 	return starlark.Call(t, callback, nil, nil)
