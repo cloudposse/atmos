@@ -59,10 +59,10 @@ Each skill in the `skills` map supports the following settings:
   <dd>**Required.** System prompt that defines the AI's behavior, expertise, and response style for this skill. Use YAML multi-line (`|`) for longer prompts.</dd>
 
   <dt>`allowed_tools`</dt>
-  <dd>List of tools available when this skill is active (default: `[]`). An empty list means all tools are available. Use specific tool names to restrict access.</dd>
+  <dd>List of tools available when this skill is active in `atmos ai chat` (default: `[]`). An empty list means all tools are available. When the list is non-empty, only these tools are offered to the AI, and a call to any other tool is refused. This applies to tools that Atmos runs itself; see [Tool Safety Patterns](#tool-safety-patterns) for CLI providers. Entries match exactly, or by prefix when they end in `*` (for example `atmos_describe_*`).</dd>
 
   <dt>`restricted_tools`</dt>
-  <dd>List of tools that require user confirmation before execution, even if they are in `allowed_tools` (default: `[]`).</dd>
+  <dd>List of tools that require user confirmation before execution while this skill is active, even if they are in `allowed_tools` (default: `[]`). They are treated like entries in `ai.tools.restricted`, so a tool in `ai.tools.allowed` still skips the prompt and `mode: allow` never prompts.</dd>
 
   <dt>`category`</dt>
   <dd>Skill category for organization: `general`, `analysis`, `refactor`, `security`, `validation`, or `optimization`.</dd>
@@ -208,9 +208,20 @@ How the skill should format and present information
 
 See [Tools Configuration](/cli/configuration/ai/tools) for the full list of available tools.
 
-In a SKILL.md frontmatter these lists are named `allowed-tools` and `restricted-tools`; in an `atmos.yaml` custom skill they are `allowed_tools` and `restricted_tools`.
+A skill's tool lists apply while the skill is active in `atmos ai chat`. They can only narrow access:
+`ai.tools.blocked` and the rest of the [permission flow](/cli/configuration/ai/tools#permission-flow) still
+apply. In a `SKILL.md` frontmatter the same lists are written as `allowed-tools` and `restricted-tools`; in an
+`atmos.yaml` custom skill they are `allowed_tools` and `restricted_tools`. The skills
+bundled with Atmos do not set either list, so they keep the full tool set.
 
-**Allowed Tools** control which tools a skill can access. An empty list means all tools are available:
+The lists apply to tool calls that Atmos runs itself, which is how chat uses tools with API providers. Each turn
+keeps the skill that was active when it started, so switching skills or sessions while the AI is working does not
+change which tools that turn may run. CLI providers such as Claude Code and Codex CLI run their own tool loop and
+call MCP tools through their own client. Those calls are checked by the provider's own approval policy and by the
+global `ai.tools` settings of the [Atmos MCP server](/ai/mcp-server), not by the active skill's lists.
+
+**Allowed Tools** control which tools a skill can access. The AI is offered only these tools, and a
+call to any other tool is refused. An empty list means all tools are available:
 
 ```yaml
 allowed_tools: []  # Skill can use any tool

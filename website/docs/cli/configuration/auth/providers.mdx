@@ -144,6 +144,10 @@ auth:
 
 :::note
 The `aws/saml` provider requires the next identity to be of kind `aws/assume-role`, as the SAML authentication flow requires selecting a role to assume. [`atmos auth validate`](/cli/commands/auth/validate) reports an identity of any other kind that uses an `aws/saml` provider directly; chain such identities to an `aws/assume-role` identity with `via.identity` instead.
+Set that identity's `principal.assume_role` to the full ARN of one of the roles your identity provider offers in the SAML assertion
+(for example `arn:aws:iam::123456789012:role/AdminRole`). Atmos assumes only the role whose ARN matches it (case is ignored).
+A partial ARN or a bare role name does not match, and if the assertion does not offer the configured role, login fails and
+the error lists the roles the assertion does offer.
 :::
 
 ## GitHub Actions OIDC

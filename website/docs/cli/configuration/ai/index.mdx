@@ -137,10 +137,10 @@ ai:
   <dd>Default skill to activate (default: `general`)</dd>
 
   <dt>`send_context`</dt>
-  <dd>Automatically send stack configurations to AI for context-aware answers (default: `false`)</dd>
+  <dd>Send stack configurations with each `atmos ai ask` question for context-aware answers (default: `false`). The `ATMOS_AI_SEND_CONTEXT` environment variable (`true` or `false`) overrides this setting. Before anything is sent, Atmos masks secrets in the files: values registered for masking (for example, `AWS_SECRET_ACCESS_KEY` and other common credential variables), the built-in token patterns, your [`settings.terminal.mask`](/cli/configuration/settings/mask) patterns and literals, and secret-looking keys such as `password`, `secret`, `token`, `api_key`, and `access_key`. The same masking applies to `atmos ai exec --context`.</dd>
 
   <dt>`prompt_on_send`</dt>
-  <dd>Prompt user before sending context, even when `send_context` is `true` (default: `true`)</dd>
+  <dd>Ask for confirmation each time before stack configurations are sent, when `send_context` (or `ATMOS_AI_SEND_CONTEXT`) is `true` (default: `false`). The confirmation needs an interactive terminal. Without one, for example in CI, nothing is sent and Atmos prints a warning. This setting has no effect when `send_context` is `false`. `atmos ai exec --context` is an explicit request and does not ask.</dd>
 
   <dt>`max_history_messages`</dt>
   <dd>Maximum conversation messages to keep. Simple message-based limit (default: `0` = unlimited)</dd>
@@ -266,7 +266,7 @@ export ATMOS_OPENAI_API_KEY="your-key"
 export ATMOS_GEMINI_API_KEY="your-key"
 export ATMOS_XAI_API_KEY="your-key"
 
-# Context Control
+# Context Control (overrides ai.send_context; prompt_on_send still applies)
 export ATMOS_AI_SEND_CONTEXT=true
 ```
 </Terminal>

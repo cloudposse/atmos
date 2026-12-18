@@ -456,7 +456,7 @@ For the Terraform-side approach, use the `remote-state` module:
 # In components/terraform/eks/cluster/remote-state.tf
 module "vpc" {
   source  = "cloudposse/stack-config/yaml//modules/remote-state"
-  version = "1.5.0"
+  version = "1.8.1"
 
   component = "vpc"
 }

@@ -2,6 +2,7 @@ package permission
 
 import (
 	"context"
+	"strings"
 
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -12,10 +13,31 @@ import (
 type Option func(*options)
 
 type options struct {
-	prompter Prompter
-	wrap     func(Prompter) Prompter
-	before   func()
-	after    func()
+	prompter          Prompter
+	wrap              func(Prompter) Prompter
+	before            func()
+	after             func()
+	defaultMode       Mode
+	confirmRestricted bool
+}
+
+// WithNonInteractive builds a checker for callers that can never prompt (the MCP server,
+// unattended analysis). Requests that need confirmation are refused with a hint, and
+// restricted tools need confirmation even in allow mode, so they are refused unless
+// they are also in ai.tools.allowed. The blocked list is enforced as usual.
+func WithNonInteractive() Option {
+	return func(o *options) {
+		o.prompter = NewNonInteractivePrompter()
+		o.confirmRestricted = true
+	}
+}
+
+// WithDefaultMode sets the mode used when the configuration does not choose one (no
+// ai.tools.mode and none of the deprecated yolo_mode/require_confirmation settings).
+func WithDefaultMode(mode Mode) Option {
+	return func(o *options) {
+		o.defaultMode = mode
+	}
 }
 
 // WithPromptWrapper decorates the configured prompter while retaining its decision cache.
@@ -63,6 +85,9 @@ func NewFromConfig(atmosConfig *schema.AtmosConfiguration, opts ...Option) (*Che
 	if err != nil {
 		return nil, err
 	}
+	if o.defaultMode != "" && !modeConfigured(settings) {
+		mode = o.defaultMode
+	}
 
 	prompter := o.prompter
 	if prompter == nil {
@@ -76,14 +101,23 @@ func NewFromConfig(atmosConfig *schema.AtmosConfiguration, opts ...Option) (*Che
 	}
 
 	config := &Config{
-		Mode:       mode,
-		Allowed:    settings.Allowed,
-		Restricted: settings.Restricted,
-		Blocked:    settings.Blocked,
-		YOLOMode:   yolo,
+		Mode:              mode,
+		Allowed:           settings.Allowed,
+		Restricted:        settings.Restricted,
+		Blocked:           settings.Blocked,
+		YOLOMode:          yolo,
+		ConfirmRestricted: o.confirmRestricted,
 	}
 
 	return NewChecker(config, prompter), nil
+}
+
+// modeConfigured reports whether the settings choose a mode, directly or through a
+// deprecated alias.
+func modeConfigured(settings *schema.AIToolSettings) bool {
+	return strings.TrimSpace(settings.Mode) != "" ||
+		settings.YOLOMode || //nolint:staticcheck // Deprecated aliases are still honored for backwards compatibility.
+		settings.RequireConfirmation != nil //nolint:staticcheck // Deprecated aliases are still honored for backwards compatibility.
 }
 
 // newDefaultPrompter returns a CLI prompter backed by the persistent cache when available.

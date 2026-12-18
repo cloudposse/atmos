@@ -7,8 +7,8 @@ type AISettings struct {
 	DefaultSkill       string                       `yaml:"default_skill,omitempty" json:"default_skill,omitempty" mapstructure:"default_skill"`          // Default skill (defaults to "general")
 	Providers          map[string]*AIProviderConfig `yaml:"providers,omitempty" json:"providers,omitempty" mapstructure:"providers"`                      // Per-provider configurations
 	Skills             map[string]*AISkillConfig    `yaml:"skills,omitempty" json:"skills,omitempty" mapstructure:"skills"`                               // Custom skill configurations
-	SendContext        bool                         `yaml:"send_context,omitempty" json:"send_context,omitempty" mapstructure:"send_context"`
-	PromptOnSend       bool                         `yaml:"prompt_on_send,omitempty" json:"prompt_on_send,omitempty" mapstructure:"prompt_on_send"`
+	SendContext        bool                         `yaml:"send_context,omitempty" json:"send_context,omitempty" mapstructure:"send_context"`             // Send stack configurations with each `atmos ai ask` question (ATMOS_AI_SEND_CONTEXT overrides it). Secrets are masked before sending
+	PromptOnSend       bool                         `yaml:"prompt_on_send,omitempty" json:"prompt_on_send,omitempty" mapstructure:"prompt_on_send"`       // Ask for confirmation before stack configurations are sent. Without an interactive terminal nothing is sent
 	TimeoutSeconds     int                          `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty" mapstructure:"timeout_seconds"`
 	MaxToolIterations  int                          `yaml:"max_tool_iterations,omitempty" json:"max_tool_iterations,omitempty" mapstructure:"max_tool_iterations"`
 	MaxContextFiles    int                          `yaml:"max_context_files,omitempty" json:"max_context_files,omitempty" mapstructure:"max_context_files"`

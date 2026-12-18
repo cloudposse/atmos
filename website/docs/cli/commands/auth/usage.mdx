@@ -206,6 +206,8 @@ auth:
 
 :::note
 The `aws/saml` provider requires the next identity to be of kind `aws/assume-role`. This is because the `assume_role` is the chosen role to sign into after the SAML authentication.
+`assume_role` must be the full ARN of a role offered in the SAML assertion. Atmos assumes only the role whose ARN matches it (case is ignored);
+a partial ARN or a bare role name does not match. If the assertion does not offer the configured role, login fails and the error lists the roles it does offer.
 :::
 
 ```yaml

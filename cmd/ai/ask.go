@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/cloudposse/atmos/cmd/internal"
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai"
 	"github.com/cloudposse/atmos/pkg/ai/executor"
 	"github.com/cloudposse/atmos/pkg/ai/interactive"
@@ -20,6 +22,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/flags"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/ui"
 )
 
 //go:embed markdown/atmos_ai_ask.md
@@ -91,13 +94,11 @@ var askCmd = &cobra.Command{
 			return fmt.Errorf("failed to create AI client: %w", err)
 		}
 
-		// Gather context if explicitly configured (skip interactive prompt since tools handle introspection).
-		var stackContext string
-		if atmosConfig.AI.SendContext {
-			stackContext, err = ai.GatherStackContext(&atmosConfig)
-			if err != nil {
-				log.Debug("Could not gather stack context", "error", err)
-			}
+		// Gather stack context only when send_context (or ATMOS_AI_SEND_CONTEXT) allows it,
+		// and ask first when prompt_on_send is set.
+		stackContext, err := resolveStackContext(&atmosConfig)
+		if err != nil {
+			return err
 		}
 
 		// Create tool executor (if tools are enabled).
@@ -152,6 +153,9 @@ var askCmd = &cobra.Command{
 			timeout:      timeout,
 			toolsEnabled: !noTools && toolExecutor != nil,
 			stackContext: stackContext,
+		}
+		if atmosConfig.AI.SendContext && atmosConfig.AI.PromptOnSend {
+			turn.reconsent = func() (string, error) { return resolveStackContext(&atmosConfig) }
 		}
 
 		history := append([]types.Message(nil), sess.History()...)
@@ -210,4 +214,28 @@ func appendTurn(history []types.Message, prompt, answer string) []types.Message 
 		types.Message{Role: types.RoleUser, Content: prompt},
 		types.Message{Role: types.RoleAssistant, Content: answer},
 	)
+}
+
+// resolveStackContext returns the redacted stack context to send with the question, or an empty
+// string when the configuration does not allow sending it. With ai.prompt_on_send, the user is asked
+// first. Without a terminal to ask in, nothing is sent and a warning explains why.
+func resolveStackContext(atmosConfig *schema.AtmosConfiguration) (string, error) {
+	send, err := ai.ShouldSendContext(atmosConfig)
+	switch {
+	case errors.Is(err, errUtils.ErrInteractiveNotAvailable):
+		ui.Warning("Stack context was not sent: `ai.prompt_on_send` needs an interactive terminal to ask for confirmation. " +
+			"Set `ai.prompt_on_send: false` to send it without asking.")
+		return "", nil
+	case err != nil:
+		return "", err
+	case !send:
+		return "", nil
+	}
+
+	stackContext, err := ai.GatherStackContext(atmosConfig)
+	if err != nil {
+		log.Debug("Could not gather stack context", "error", err)
+		return "", nil
+	}
+	return stackContext, nil
 }

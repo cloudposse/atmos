@@ -448,6 +448,11 @@ func readConfig(v *viper.Viper, configAndStacksInfo *schema.ConfigAndStacksInfo)
 		return atmosConfig, err
 	}
 
+	// ATMOS_AI_SEND_CONTEXT is applied after profiles, because a profile with imports writes its
+	// settings with v.Set and would otherwise replace the environment override, and after env
+	// promotion, so a value declared in the config's env section applies too.
+	setAISendContextEnv(v)
+
 	// Apply the edition pin (if any) as a rollback overlay on the defaults layer.
 	// This must run after every config source has merged (so the `edition:` key is
 	// visible) and before the final unmarshal; SetDefault never beats user-set values.
@@ -947,6 +952,9 @@ func setServiceEnv(v *viper.Viper) {
 	// Fork safety gate opt-out. The same variable also releases the `atmos git clone` gate (cmd/git/flags.go),
 	// so one setting releases both the clone gate and the reporter's posting gate.
 	bindEnv(v, "ci.allow_unsafe_fork_execution", "ATMOS_ALLOW_UNSAFE_FORK_EXECUTION")
+
+	// AI stack context opt-in (ATMOS_AI_SEND_CONTEXT) is applied in LoadConfig after profiles are
+	// loaded, by setAISendContextEnv, not bound here.
 
 	// Cast recording dimensions (env override for recording pipelines, e.g. docs screengrabs).
 	bindEnv(v, "cast.recording.width", "ATMOS_CAST_RECORDING_WIDTH")

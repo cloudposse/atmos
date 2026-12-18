@@ -145,6 +145,10 @@ func (t *requestTool) Description() string {
 // IsRestricted is false: restrictions come from ai.tools.restricted.
 func (t *requestTool) IsRestricted() bool { return false }
 
+// RequiresPermission is true: a provider asks Atmos only about requests that need
+// approval, so an unlisted request still prompts as before.
+func (t *requestTool) RequiresPermission() bool { return true }
+
 // CacheKey scopes remembered decisions to the specific command or target, such as
 // "Bash(atmos list stacks)" or "Read(/repo/go.mod)". When the request has no stable
 // specifier the key is the bare tool name, so a remembered decision then applies
