@@ -218,6 +218,7 @@ func bridgeReleaseDir(stack, kind, component string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// codeql[go/weak-sensitive-data-hashing] -- hashes the stack, type and component names for a receipt directory, not a password.
 	key := sha256.Sum256([]byte(strings.Join([]string{stack, kind, component}, "\x00")))
 	return filepath.Join(cache, "atmos", "pending-bridges", fmt.Sprintf("%x", key)), nil
 }

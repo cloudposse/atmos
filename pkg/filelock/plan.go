@@ -162,7 +162,13 @@ func (p *Plan) verifyIdentity(i int) error {
 		return lockFailure(p.dir, path, err)
 	}
 	if id != p.ids[i] {
-		return fmt.Errorf("%w: %s changed after lock preparation; prepare the lock plan again", errUtils.ErrFileLockFailed, lockDisplayPath(p.dir, path))
+		name := lockDisplayPath(p.dir, path)
+		for _, alias := range p.aliases {
+			if alias.representative == path {
+				return fmt.Errorf("%w: %s changed after lock preparation and no longer covers its alias %s; prepare the lock plan again", errUtils.ErrFileLockFailed, name, lockDisplayPath(p.dir, alias.path))
+			}
+		}
+		return fmt.Errorf("%w: %s changed after lock preparation; prepare the lock plan again", errUtils.ErrFileLockFailed, name)
 	}
 	return nil
 }
@@ -208,6 +214,11 @@ func (p *Plan) acquireLock(ctx, waitCtx context.Context, i int, wait bool, timeo
 
 // Only shorten paths for display. Locking and alias checks need the canonical path.
 func lockDisplayPath(dir, path string) string {
+	// Errors before canonicalization can still use the caller’s spelling of
+	// a symlinked directory (for example, /var on macOS). Match it first.
+	if relative, err := filepath.Rel(dir, path); err == nil && filepath.IsLocal(relative) {
+		return filepath.ToSlash(relative)
+	}
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
 	}

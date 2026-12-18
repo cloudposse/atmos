@@ -109,3 +109,21 @@ func TestLockFailureRetainsPathError(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrPermission)
 	assert.NotContains(t, err.Error(), dir)
 }
+
+func TestLockFailureThroughSymlinkedDirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+	for _, parent := range []string{link, resolved} {
+		path := filepath.Join(parent, "private.lock")
+		cause := &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+		err := lockFailure(link, path, cause)
+		require.ErrorIs(t, err, cause)
+		assert.EqualError(t, err, "Cannot lock private.lock: "+os.ErrPermission.Error())
+	}
+}
