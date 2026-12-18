@@ -48,8 +48,9 @@ var signatures = []signature{
 }
 
 // Classify inspects raw terraform/tofu output for known init-related diagnostics and returns the
-// combined Diagnosis; output is ANSI-stripped first, since captured subprocess output may still
-// carry color codes. Every matching signature is scanned (not just the first) and their flags are
+// combined Diagnosis; output is normalized first (see normalize), since captured subprocess output
+// may still carry color codes and terraform/tofu wrap diagnostic text across gutter-prefixed lines.
+// Every matching signature is scanned (not just the first) and their flags are
 // OR'd together, since a single failure can legitimately surface more than one diagnostic (e.g.
 // both "Backend configuration changed" and a "-upgrade" notice) and recovery needs to know about
 // all of them to run a single init with every required flag. Matched joins every matching
@@ -58,7 +59,7 @@ var signatures = []signature{
 func Classify(output string) Diagnosis {
 	defer perf.Track(nil, "autoinit.Classify")()
 
-	plain := atmosansi.Strip(output)
+	plain := normalize(output)
 	var d Diagnosis
 	var matched []string
 	for _, sig := range signatures {
@@ -74,6 +75,20 @@ func Classify(output string) Diagnosis {
 		d.Matched = strings.Join(matched, ", ")
 	}
 	return d
+}
+
+// diagnosticGutter is the box-drawing character terraform/tofu prefix to each line of a diagnostic.
+const diagnosticGutter = "│"
+
+// normalize prepares raw terraform/tofu output for signature matching: it strips ANSI codes,
+// drops the diagnostic gutter, and collapses every whitespace run (including newlines) to a single
+// space. Terraform/tofu word-wrap diagnostic text, so a multi-word signature such as
+// "must use terraform init -upgrade" is often split as "must use\n│ terraform init -upgrade" and
+// would never match the raw output.
+func normalize(output string) string {
+	plain := atmosansi.Strip(output)
+	plain = strings.ReplaceAll(plain, diagnosticGutter, " ")
+	return strings.Join(strings.Fields(plain), " ")
 }
 
 // Recovery describes the init recovery Atmos should perform after Classify reports a Diagnosis.

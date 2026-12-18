@@ -114,6 +114,47 @@ func TestClassify_ANSIWrapped(t *testing.T) {
 	assert.Equal(t, "Backend configuration changed", got.Matched)
 }
 
+// TestClassify_LineWrappedDiagnostics verifies that signatures still match when terraform/tofu
+// word-wrap a diagnostic across gutter-prefixed lines, which is how they render real errors.
+func TestClassify_LineWrappedDiagnostics(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		want   Diagnosis
+	}{
+		{
+			name: "upgrade required split across lines",
+			// Captured from terraform v1.15.5 with a lock file pinned below the configured constraint.
+			output: "│ Error: Failed to query available provider packages\n" +
+				"│ \n" +
+				"│ Could not retrieve the list of available versions for provider\n" +
+				"│ hashicorp/local: locked provider registry.terraform.io/hashicorp/local\n" +
+				"│ 2.1.0 does not match configured version constraint >= 2.5.0; must use\n" +
+				"│ terraform init -upgrade to allow selection of new versions\n" +
+				"╵\n",
+			want: Diagnosis{InitRequired: true, UpgradeRequired: true, Matched: "must use terraform init -upgrade"},
+		},
+		{
+			name: "backend init required split across lines",
+			output: "│ Error: Backend initialization required, please run\n" +
+				"│ \"terraform init\"\n",
+			want: Diagnosis{InitRequired: true, Matched: `Backend initialization required, please run "terraform init"`},
+		},
+		{
+			name: "ANSI colored and CRLF wrapped",
+			output: "\x1b[31m│\x1b[0m 2.1.0 does not match; must use\r\n" +
+				"\x1b[31m│\x1b[0m tofu init -upgrade to allow selection\r\n",
+			want: Diagnosis{InitRequired: true, UpgradeRequired: true, Matched: "must use tofu init -upgrade"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, Classify(tt.output))
+		})
+	}
+}
+
 func TestShouldRecover_NoDiagnosisIsNoOp(t *testing.T) {
 	rec, err := ShouldRecover(Diagnosis{}, schema.TerraformInitModeAuto, schema.TerraformInitReconfigureAuto, schema.TerraformInitUpgradeAuto, false)
 
