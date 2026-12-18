@@ -578,7 +578,7 @@ func TestChatModel_SessionSwitching(t *testing.T) {
 			err:      nil,
 		}
 
-		model.handleSessionSwitched(msg)
+		model.handleSessionSwitched(&msg)
 
 		assert.Equal(t, viewModeChat, model.currentView)
 		assert.Equal(t, mockSession, model.sess)
@@ -595,7 +595,7 @@ func TestChatModel_SessionSwitching(t *testing.T) {
 			err:      assert.AnError,
 		}
 
-		model.handleSessionSwitched(msg)
+		model.handleSessionSwitched(&msg)
 
 		assert.NotEqual(t, "", model.sessionListError)
 	})

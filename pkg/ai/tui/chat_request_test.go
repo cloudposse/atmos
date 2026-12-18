@@ -545,7 +545,7 @@ func TestSwitchSession_UsesSessionProvider(t *testing.T) {
 			msg, ok := model.switchSession(other)().(sessionSwitchedMsg)
 			require.True(t, ok)
 			require.NoError(t, msg.err)
-			model.handleSessionSwitched(msg)
+			model.handleSessionSwitched(&msg)
 
 			assert.Equal(t, other.ID, model.sess.ID)
 			assert.Equal(t, tt.want, model.getCurrentProvider())

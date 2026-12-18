@@ -127,7 +127,7 @@ func (m *ChatModel) handleTransition(msg tea.Msg) tea.Cmd {
 
 	switch msg := msg.(type) {
 	case sessionSwitchedMsg:
-		return m.handleSessionSwitched(msg)
+		return m.handleSessionSwitched(&msg)
 	case sessionCreatedMsg:
 		return m.handleSessionCreated(msg)
 	case sessionDeletedMsg:
@@ -165,7 +165,7 @@ func (m *ChatModel) needsSessionClient(sess *session.Session, client ai.Client, 
 }
 
 // handleSessionSwitched processes the session switched message.
-func (m *ChatModel) handleSessionSwitched(msg sessionSwitchedMsg) tea.Cmd {
+func (m *ChatModel) handleSessionSwitched(msg *sessionSwitchedMsg) tea.Cmd {
 	if msg.err != nil {
 		m.sessionListError = msg.err.Error()
 		return nil
