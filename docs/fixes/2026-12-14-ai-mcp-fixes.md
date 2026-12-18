@@ -115,10 +115,18 @@ exist, the documentation is corrected instead.
     (`pkg/ai/session/manager.go`).
   - Overlapping summaries stored by earlier versions no longer repeat part of the conversation. Archived
     messages that then have no summary are sent as they are.
+  - Summaries and archived messages keep the order of the stored conversation.
 - Provider of a resumed chat session (`cmd/ai/chat.go`, `pkg/ai/tui/keys.go`, `sessions.go`): a session resumed
   with `--session` or selected in the session picker continues with its own provider. Before, its history was
   sent to the provider that was active. When the session's provider is not available, the chat keeps the
-  active provider, which does not get the earlier messages.
+  active provider, which does not get the earlier messages. Auto-compact does not run then, so that provider
+  does not get or write a summary of them either.
+- Provider and session changes during a chat request (`pkg/ai/tui/sessions.go`): a change that finishes while a
+  request is running is applied when the response has arrived. Before, the rest of the request could go to the
+  new provider, and the response could be added to the new session.
+- Providers without settings (`cmd/ai/chat.go`, `pkg/ai/tui/chat_providers.go`): a session continues with a
+  provider that works without an `ai.providers` entry, such as an auto-detected CLI provider. `Ctrl+P` can
+  switch to the providers it offers when `ai.providers` is empty; before, every switch failed.
 - Chat requests (`pkg/ai/tui/chat_handlers.go`): the message being sent reaches the provider once instead of
   twice.
 - Resumed chat history (`pkg/ai/tui/chat.go`, `sessions.go`): a resumed conversation sends the stored user

@@ -85,7 +85,8 @@ func (m *ChatModel) handleMessage(msg tea.Msg, cmds *[]tea.Cmd) (bool, tea.Cmd) 
 		return m.handleSendMessage(msg)
 
 	case aiResponseMsg, aiErrorMsg:
-		return m.handleAIMessage(msg), nil
+		handled := m.handleAIMessage(msg)
+		return handled, m.applyPendingTransitions()
 
 	case compactStatusMsg:
 		return m.handleCompactStatus(msg), nil
@@ -97,23 +98,11 @@ func (m *ChatModel) handleMessage(msg tea.Msg, cmds *[]tea.Cmd) (bool, tea.Cmd) 
 		m.handleSessionListLoaded(msg)
 		return true, nil
 
-	case sessionSwitchedMsg:
-		m.handleSessionSwitched(msg)
-		return true, nil
-
-	case sessionCreatedMsg:
-		m.handleSessionCreated(msg)
-		return true, nil
-
-	case sessionDeletedMsg:
-		return true, m.handleSessionDeleted(msg)
+	case sessionSwitchedMsg, sessionCreatedMsg, sessionDeletedMsg, providerSwitchedMsg:
+		return true, m.handleTransition(msg)
 
 	case sessionRenamedMsg:
 		return true, m.handleSessionRenamed(msg)
-
-	case providerSwitchedMsg:
-		m.handleProviderSwitched(msg)
-		return true, nil
 
 	case statusMsg:
 		m.loadingText = string(msg)

@@ -204,7 +204,8 @@ func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID strin
 	// kept as they are.
 	summaries = usableSummaries(summaries, activeMessages)
 	uncovered := uncoveredMessages(storedMessages, activeMessages, summaries)
-	combinedMessages := m.combineMessagesAndSummaries(summaries, uncovered, activeMessages, compactConfig)
+	archived := m.archivedConversation(storedMessages, summaries, uncovered, compactConfig)
+	combinedMessages := slices.Concat(archived, activeMessages)
 
 	// Apply limit if specified.
 	if limit > 0 && len(combinedMessages) > limit {
@@ -372,17 +373,24 @@ func anyMessageIn(ids []int64, set map[int64]bool) bool {
 	return false
 }
 
-// combineMessagesAndSummaries combines summaries, archived messages without a summary, and active
-// messages in conversation order. A compaction always replaces the oldest active messages, so
-// everything archived comes before every active message, ordered by the first message it
-// carries. Summaries cannot be ordered by time: a summary is written after the recent messages
-// that the compaction kept.
+// archivedConversation returns the archived part of a conversation: the summaries and the archived
+// messages without a summary. It comes before every active message, because a compaction always
+// replaces the oldest active messages.
+//
+// It is ordered by the place of the first message that each part carries in stored, the stored
+// messages in conversation order. Summaries cannot be ordered by time, because a summary is
+// written after the recent messages that the compaction kept, nor by message ID, because
+// messages saved at the same time can get their IDs in another order.
 //
 // A summary is a user message: Anthropic models reject a conversation that starts with an
 // assistant message.
-func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, uncovered, messages []*Message, config *CompactConfig) []*Message {
-	combined := make([]*Message, 0, len(summaries)+len(uncovered)+len(messages))
-	position := make(map[*Message]int64, len(summaries)+len(uncovered))
+func (m *Manager) archivedConversation(stored []*Message, summaries []*Summary, uncovered []*Message, config *CompactConfig) []*Message {
+	storedAt := make(map[int64]int, len(stored))
+	for i, msg := range stored {
+		storedAt[msg.ID] = i
+	}
+	combined := make([]*Message, 0, len(summaries)+len(uncovered))
+	position := make(map[*Message]int, len(summaries)+len(uncovered))
 
 	// Add summaries as labeled user messages.
 	for _, summary := range summaries {
@@ -405,23 +413,30 @@ func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, uncovered, m
 			Archived:  false,
 			IsSummary: true,
 		}
-		if len(summary.OriginalMessageIDs) > 0 {
-			position[message] = slices.Min(summary.OriginalMessageIDs)
-		}
+		position[message] = firstPosition(summary.OriginalMessageIDs, storedAt)
 		combined = append(combined, message)
 	}
 
 	// Add archived messages without a summary between them.
 	for _, msg := range uncovered {
-		position[msg] = msg.ID
+		position[msg] = storedAt[msg.ID]
 		combined = append(combined, msg)
 	}
 	sort.SliceStable(combined, func(i, j int) bool {
 		return position[combined[i]] < position[combined[j]]
 	})
+	return combined
+}
 
-	// Add active messages.
-	return append(combined, messages...)
+// firstPosition returns the first place of any of ids in storedAt, or 0 when none is stored.
+func firstPosition(ids []int64, storedAt map[int64]int) int {
+	first := -1
+	for _, id := range ids {
+		if at, ok := storedAt[id]; ok && (first < 0 || at < first) {
+			first = at
+		}
+	}
+	return max(first, 0)
 }
 
 // getCompactConfig returns the auto-compact configuration.

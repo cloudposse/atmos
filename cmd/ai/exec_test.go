@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ai/agent/ollama"
 	"github.com/cloudposse/atmos/pkg/ai/formatter"
 	"github.com/cloudposse/atmos/pkg/ai/session"
 	"github.com/cloudposse/atmos/pkg/ansi"
@@ -3170,6 +3171,7 @@ func TestNewChatClient_UsesSessionProvider(t *testing.T) {
 		{"not configured", &session.Session{Name: "s", Provider: "grok"}, "ollama"},
 		{"unknown", &session.Session{Name: "s", Provider: "no-such-provider"}, "ollama"},
 	}
+	t.Setenv("XAI_API_KEY", "")
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			atmosConfig := &schema.AtmosConfiguration{AI: schema.AISettings{
@@ -3187,6 +3189,21 @@ func TestNewChatClient_UsesSessionProvider(t *testing.T) {
 			assert.Equal(t, tt.want+"-model", client.GetModel())
 			assert.Equal(t, tt.want, atmosConfig.AI.DefaultProvider, "tools are set up for the same provider")
 		})
+	}
+}
+
+// TestNewChatClient_SessionProviderWithoutSettings verifies a session continues with a provider that
+// works without settings, such as an auto-detected one, also when atmos.yaml does not list it.
+func TestNewChatClient_SessionProviderWithoutSettings(t *testing.T) {
+	for _, providers := range []map[string]*schema.AIProviderConfig{nil, {"openai": {ApiKey: "test"}}} {
+		atmosConfig := &schema.AtmosConfiguration{AI: schema.AISettings{
+			Enabled: true, DefaultProvider: "openai", Providers: providers,
+		}}
+
+		client, err := newChatClient(atmosConfig, &session.Session{Name: "s", Provider: "ollama"}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "ollama", atmosConfig.AI.DefaultProvider)
+		assert.IsType(t, (*ollama.Client)(nil), client)
 	}
 }
 

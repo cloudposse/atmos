@@ -126,6 +126,7 @@ type ChatModel struct {
 	renderedMessages     []string              // Cache of rendered messages to avoid re-rendering
 	cancelFunc           context.CancelFunc    // Function to cancel ongoing AI request
 	isCancelling         bool                  // Whether we're in the process of cancelling
+	transitions          []tea.Msg             // Session and provider changes that arrived during a turn, applied when it ends
 	cumulativeUsage      aiTypes.Usage         // Cumulative token usage for the session
 	lastUsage            *aiTypes.Usage        // Usage from the last AI response
 	maxHistoryMessages   int                   // Maximum conversation messages to keep in history (0 = unlimited)
@@ -483,72 +484,6 @@ func (m *ChatModel) loadSessionMessages() error {
 	}
 
 	return nil
-}
-
-// switchProviderAsync initiates an asynchronous provider switch to avoid blocking the UI.
-// PERFORMANCE: Creating AI clients can take 1-3 seconds, so we do it async.
-func (m *ChatModel) switchProviderAsync(provider string) tea.Cmd {
-	return func() tea.Msg {
-		providerConfig, newClient, err := m.newProviderClient(provider)
-		return providerSwitchedMsg{
-			provider:       provider,
-			providerConfig: providerConfig,
-			newClient:      newClient,
-			err:            err,
-		}
-	}
-}
-
-// newProviderClient creates a client for provider. The client is built from a copy of the
-// configuration with provider as the default, so concurrent switches never share or modify
-// the chat's configuration from a background command; the caller makes provider the default
-// on the UI goroutine once the switch succeeds. The provider's settings are returned too;
-// they are nil when atmos.yaml lists the provider without settings.
-// PERFORMANCE: creating a client can take 1-3 seconds, so callers run this asynchronously.
-func (m *ChatModel) newProviderClient(provider string) (*schema.AIProviderConfig, ai.Client, error) {
-	if m.atmosConfig == nil {
-		return nil, nil, errUtils.ErrAIConfigNil
-	}
-
-	// Get provider-specific configuration to validate it exists.
-	providerConfig, err := ai.GetProviderConfig(m.atmosConfig, provider)
-	if err != nil {
-		return nil, nil, fmt.Errorf("cannot switch to provider %s: %w", provider, err)
-	}
-
-	// Create new client with the provider as the default.
-	switchConfig := *m.atmosConfig
-	switchConfig.AI.DefaultProvider = provider
-	factory := m.clientFactory
-	if factory == nil {
-		factory = ai.NewClient
-	}
-	newClient, err := factory(&switchConfig)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create new client for provider %s: %w", provider, err)
-	}
-	return providerConfig, newClient, nil
-}
-
-// useClient makes client, which sends to provider, the chat's client, and makes the provider the
-// default for later client creation.
-func (m *ChatModel) useClient(client ai.Client, provider string) {
-	m.client = client
-	m.clientProvider = provider
-	if m.atmosConfig != nil {
-		m.atmosConfig.AI.DefaultProvider = provider
-	}
-}
-
-// notifyProviderMismatch tells the user when the chat continues a session with another provider
-// than the session's, because that one is not available. The messages of the session stay
-// visible, but are not sent to the other provider.
-func (m *ChatModel) notifyProviderMismatch() {
-	if m.sess == nil || m.sess.Provider == "" || m.sess.Provider == m.getCurrentProvider() {
-		return
-	}
-	m.addMessage(roleSystem, fmt.Sprintf("This session was using %s, which is not available. You are now using %s. The earlier messages are not sent to it.",
-		m.sess.Provider, m.getCurrentProvider()))
 }
 
 // providerModel returns the model a provider switch uses: the model set in the provider's

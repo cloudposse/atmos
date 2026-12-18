@@ -49,7 +49,7 @@ atmos ai chat [flags]
 
 <dl>
   <dt>`--session <name>`</dt>
-  <dd>Start or resume a named session. If the session doesn't exist, it will be created. If it exists, the conversation history and the session's skill will be loaded, and the chat continues with the session's AI provider, even if `ai.default_provider` has changed. If that provider is not available, the chat uses the configured provider, which does not receive the earlier messages.</dd>
+  <dd>Start or resume a named session. If the session doesn't exist, it will be created. If it exists, the conversation history and the session's skill will be loaded, and the chat continues with the session's AI provider, even if `ai.default_provider` has changed. If that provider is not available, the chat uses the configured provider, which does not receive the earlier messages or a summary of them.</dd>
 
   <dt>`--mcp <servers>`</dt>
   <dd>MCP servers to use (comma-separated). Starts only the specified servers instead of all configured servers. Can be repeated: `--mcp aws-iam --mcp aws-billing`. Use [`atmos mcp list`](/cli/commands/mcp/list) to see available server names. Environment variable: `ATMOS_AI_MCP`</dd>

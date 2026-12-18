@@ -7,11 +7,13 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai"
 	"github.com/cloudposse/atmos/pkg/ai/instructions"
 	"github.com/cloudposse/atmos/pkg/ai/session"
 	"github.com/cloudposse/atmos/pkg/ai/skills"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
 )
@@ -151,6 +153,100 @@ func (m *ChatModel) getCurrentProvider() string {
 	default:
 		return providerAnthropic
 	}
+}
+
+// switchProviderAsync initiates an asynchronous provider switch to avoid blocking the UI.
+// PERFORMANCE: Creating AI clients can take 1-3 seconds, so we do it async.
+func (m *ChatModel) switchProviderAsync(provider string) tea.Cmd {
+	atmosConfig := m.configSnapshot()
+	return func() tea.Msg {
+		providerConfig, newClient, err := m.newProviderClient(atmosConfig, provider)
+		return providerSwitchedMsg{
+			provider:       provider,
+			providerConfig: providerConfig,
+			newClient:      newClient,
+			err:            err,
+		}
+	}
+}
+
+// configSnapshot returns a copy of the chat's configuration for a background command. It must be
+// taken on the UI goroutine, which changes the default provider of the configuration.
+func (m *ChatModel) configSnapshot() *schema.AtmosConfiguration {
+	if m.atmosConfig == nil {
+		return nil
+	}
+	snapshot := *m.atmosConfig
+	return &snapshot
+}
+
+// newProviderClient creates a client for provider. The client is built from a copy of
+// atmosConfig (see configSnapshot) with provider as the default, so concurrent switches never
+// share or modify the chat's configuration from a background command; the caller makes provider
+// the default on the UI goroutine once the switch succeeds. The provider's settings are returned
+// too; they are nil when atmos.yaml does not list the provider, or lists it without settings.
+// The provider itself decides whether it is available without them.
+// PERFORMANCE: creating a client can take 1-3 seconds, so callers run this asynchronously.
+func (m *ChatModel) newProviderClient(atmosConfig *schema.AtmosConfiguration, provider string) (*schema.AIProviderConfig, ai.Client, error) {
+	if atmosConfig == nil {
+		return nil, nil, errUtils.ErrAIConfigNil
+	}
+
+	// Create new client with the provider as the default.
+	switchConfig := *atmosConfig
+	switchConfig.AI.DefaultProvider = provider
+	factory := m.clientFactory
+	if factory == nil {
+		factory = ai.NewClient
+	}
+	newClient, err := factory(&switchConfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create new client for provider %s: %w", provider, err)
+	}
+	return atmosConfig.AI.Providers[provider], newClient, nil
+}
+
+// useClient makes client, which sends to provider, the chat's client, and makes the provider the
+// default for later client creation.
+func (m *ChatModel) useClient(client ai.Client, provider string) {
+	m.client = client
+	m.clientProvider = provider
+	if m.atmosConfig != nil {
+		m.atmosConfig.AI.DefaultProvider = provider
+	}
+}
+
+// usesFallbackProvider reports whether the chat continues a session with another provider than the
+// session's, because that one is not available.
+func (m *ChatModel) usesFallbackProvider() bool {
+	return m.sess != nil && m.sess.Provider != "" && m.sess.Provider != m.getCurrentProvider()
+}
+
+// notifyProviderMismatch tells the user when the chat uses a fallback provider. The messages of
+// the session stay visible, but neither they nor a summary of them are sent to that provider.
+func (m *ChatModel) notifyProviderMismatch() {
+	if !m.usesFallbackProvider() {
+		return
+	}
+	m.addMessage(roleSystem, fmt.Sprintf("This session was using %s, which is not available. You are now using %s. The earlier messages are not sent to it.",
+		m.sess.Provider, m.getCurrentProvider()))
+}
+
+// sessionClient returns a client for the session's provider, or nil to keep the current client:
+// when it already sends to that provider, or when that provider is not available.
+func (m *ChatModel) sessionClient(atmosConfig *schema.AtmosConfiguration, sess *session.Session, currentProvider string) ai.Client {
+	if sess.Provider == "" || sess.Provider == currentProvider {
+		return nil
+	}
+	_, client, err := m.newProviderClient(atmosConfig, sess.Provider)
+	if err == nil {
+		err = m.configureProviderApproval(client)
+	}
+	if err != nil {
+		log.Debugf("Keeping provider %s for session %s: %v", currentProvider, sess.Name, err)
+		return nil
+	}
+	return client
 }
 
 // renderProviderLine renders a single provider entry in the selection list.

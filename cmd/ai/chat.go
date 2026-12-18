@@ -227,11 +227,10 @@ func newChatClient(atmosConfig *schema.AtmosConfiguration, sess *session.Session
 	return ai.NewClient(&clientConfig)
 }
 
-// newProviderChatClient creates a chat client for a provider configured in atmos.yaml.
+// newProviderChatClient creates a chat client for a provider. The provider does not have to be
+// listed in atmos.yaml: an auto-detected CLI provider works without settings, so the provider
+// itself decides whether it is available.
 func newProviderChatClient(atmosConfig *schema.AtmosConfiguration, provider string, mcpServers []string) (ai.Client, error) {
-	if _, err := ai.GetProviderConfig(atmosConfig, provider); err != nil {
-		return nil, err
-	}
 	providerConfig := *atmosConfig
 	providerConfig.AI.DefaultProvider = provider
 	// When --mcp was given, filter MCP.Servers for CLI providers, whose clients otherwise read

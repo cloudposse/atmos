@@ -3913,7 +3913,7 @@ func TestNewProviderClient_ConcurrentSwitchesDoNotShareConfig(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, client, err := model.newProviderClient(provider)
+			_, client, err := model.newProviderClient(model.atmosConfig, provider)
 			assert.NoError(t, err)
 			assert.Equal(t, provider, client.GetModel(), "each client is built for its own provider")
 		}()
@@ -4018,7 +4018,7 @@ func TestCreateSession_ClientFailureKeepsCurrentSession(t *testing.T) {
 
 // TestSwitchProviderAsync_FailuresKeepCurrentProvider verifies a failed switch reports the
 // error and keeps the configured default provider: without configuration, for a provider
-// not in atmos.yaml, and when the client cannot be created.
+// that does not exist, and when the client cannot be created.
 func TestSwitchProviderAsync_FailuresKeepCurrentProvider(t *testing.T) {
 	noConfig := &ChatModel{}
 	msg, ok := noConfig.switchProviderAsync(testSwitchProvider)().(providerSwitchedMsg)
@@ -4026,7 +4026,11 @@ func TestSwitchProviderAsync_FailuresKeepCurrentProvider(t *testing.T) {
 	require.ErrorIs(t, msg.err, errUtils.ErrAIConfigNil)
 
 	model, current := newCreateSessionTestModel(t)
-	for _, provider := range []string{"not-configured", testFailingProvider} {
+	for _, provider := range []string{"no-such-provider", testFailingProvider} {
+		model.clientFactory = fakeClientFactory
+		if provider == "no-such-provider" {
+			model.clientFactory = nil // Only the real factory knows which providers exist.
+		}
 		msg, ok := model.switchProviderAsync(provider)().(providerSwitchedMsg)
 		require.True(t, ok)
 		require.Error(t, msg.err, provider)
@@ -4037,4 +4041,19 @@ func TestSwitchProviderAsync_FailuresKeepCurrentProvider(t *testing.T) {
 		assert.Equal(t, current, model.client, "the current client is kept")
 		assert.Contains(t, model.messages[len(model.messages)-1].Content, "Error switching provider")
 	}
+}
+
+// TestSwitchProviderAsync_ProviderNotInConfig verifies a provider offered by the switcher because
+// atmos.yaml configures none can be switched to, and that the client decides its model.
+func TestSwitchProviderAsync_ProviderNotInConfig(t *testing.T) {
+	model, _ := newCreateSessionTestModel(t)
+	model.atmosConfig.AI.Providers = nil
+
+	msg, ok := model.switchProviderAsync(testSwitchProvider)().(providerSwitchedMsg)
+	require.True(t, ok)
+	require.NoError(t, msg.err)
+	model.handleProviderSwitched(msg)
+
+	assert.Equal(t, testSwitchProvider, model.getCurrentProvider())
+	assert.Equal(t, testSwitchProviderModel, model.client.GetModel())
 }

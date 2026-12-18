@@ -32,6 +32,7 @@ type sessionSwitchedMsg struct {
 	session  *session.Session
 	messages []*session.Message
 	client   ai.Client // The client for the session's provider, or nil to keep the current one.
+	current  string    // The chat's provider when the switch started.
 	err      error
 }
 
@@ -115,11 +116,62 @@ func (m *ChatModel) convertSessionMessages(messages []*session.Message, sessionP
 	}
 }
 
+// handleTransition applies the result of a background command that changes the chat's session or
+// client. A result that arrives during a turn is applied when the turn ends: the turn's requests,
+// its compaction and its response belong to the session and the provider it started with.
+func (m *ChatModel) handleTransition(msg tea.Msg) tea.Cmd {
+	if m.isLoading {
+		m.transitions = append(m.transitions, msg)
+		return nil
+	}
+
+	switch msg := msg.(type) {
+	case sessionSwitchedMsg:
+		return m.handleSessionSwitched(msg)
+	case sessionCreatedMsg:
+		return m.handleSessionCreated(msg)
+	case sessionDeletedMsg:
+		return m.handleSessionDeleted(msg)
+	case providerSwitchedMsg:
+		m.handleProviderSwitched(msg)
+	}
+	return nil
+}
+
+// applyPendingTransitions applies the session and provider changes that arrived during the turn
+// that just ended, in the order they arrived.
+func (m *ChatModel) applyPendingTransitions() tea.Cmd {
+	pending := m.transitions
+	m.transitions = nil
+
+	var cmds []tea.Cmd
+	for _, msg := range pending {
+		if cmd := m.handleTransition(msg); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(cmds...)
+}
+
+// needsSessionClient reports whether a change to sess has to be repeated to get a client for its
+// provider: the change kept the chat's client, because the chat used the session's provider when
+// the change started, but another change that was applied since replaced that client.
+func (m *ChatModel) needsSessionClient(sess *session.Session, client ai.Client, current string) bool {
+	return client == nil && sess != nil && sess.Provider != "" &&
+		sess.Provider == current && sess.Provider != m.getCurrentProvider()
+}
+
 // handleSessionSwitched processes the session switched message.
-func (m *ChatModel) handleSessionSwitched(msg sessionSwitchedMsg) {
+func (m *ChatModel) handleSessionSwitched(msg sessionSwitchedMsg) tea.Cmd {
 	if msg.err != nil {
 		m.sessionListError = msg.err.Error()
-		return
+		return nil
+	}
+	if m.needsSessionClient(msg.session, msg.client, msg.current) {
+		return m.switchSession(msg.session)
 	}
 
 	if msg.client != nil {
@@ -141,6 +193,7 @@ func (m *ChatModel) handleSessionSwitched(msg sessionSwitchedMsg) {
 	m.currentView = viewModeChat
 	m.textarea.Focus()
 	m.sessionListError = ""
+	return nil
 }
 
 // sessionListView renders the session list interface.

@@ -73,13 +73,14 @@ when they need information you do not have.`
 // buildFilteredMessages builds message history filtered by the current provider.
 // Only includes messages from the current provider session for complete isolation.
 func (m *ChatModel) buildFilteredMessages() []aiTypes.Message {
-	return filterMessages(m.messages, m.getCurrentProvider(), nil)
+	return historyMessages(filterMessages(m.messages, m.getCurrentProvider(), nil))
 }
 
-// filterMessages builds the history of conversation for the current provider, without the
-// messages that auto-compact archived into summaries, identified by their storage IDs.
-func filterMessages(conversation []ChatMessage, currentProvider string, archived map[int64]bool) []aiTypes.Message {
-	messages := make([]aiTypes.Message, 0, len(conversation)+1)
+// filterMessages returns the messages of conversation that belong to the history for the current
+// provider, without the messages that auto-compact archived into summaries, identified by their
+// storage IDs.
+func filterMessages(conversation []ChatMessage, currentProvider string, archived map[int64]bool) []ChatMessage {
+	messages := make([]ChatMessage, 0, len(conversation))
 	for _, msg := range conversation {
 		// Skip system messages (UI-only notifications).
 		if msg.Role == roleSystem {
@@ -94,13 +95,19 @@ func filterMessages(conversation []ChatMessage, currentProvider string, archived
 		// Include only messages from the current provider session.
 		// This provides complete conversation isolation when switching providers.
 		if msg.Provider == currentProvider {
-			messages = append(messages, aiTypes.Message{
-				Role:    msg.Role,
-				Content: msg.Content,
-			})
+			messages = append(messages, msg)
 		}
 	}
 
+	return messages
+}
+
+// historyMessages converts chat messages to the messages of a provider request.
+func historyMessages(conversation []ChatMessage) []aiTypes.Message {
+	messages := make([]aiTypes.Message, 0, len(conversation))
+	for _, msg := range conversation {
+		messages = append(messages, aiTypes.Message{Role: msg.Role, Content: msg.Content})
+	}
 	return messages
 }
 
@@ -264,7 +271,8 @@ func (m *ChatModel) hasRegisteredTools() bool {
 }
 
 // getAIResponseWithContext returns the command that runs a turn: it sends the conversation as it
-// is now, followed by userMessage, which must not be in the conversation yet.
+// is now, followed by userMessage, which must not be in the conversation yet. The session and the
+// client stay the same until the turn ends (see handleTransition).
 func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Context) tea.Cmd {
 	// Bind the turn to the skill active now, before the command runs in the background.
 	scope := m.toolScope()
@@ -280,13 +288,13 @@ func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Con
 
 		// Run auto-compact for the session when enabled. Compacted messages are replaced
 		// by their summaries.
-		messages, archived := m.runAutoCompact(ctx, conversation)
+		compacted := m.runAutoCompact(ctx, conversation)
 
 		// Build message history filtered by provider.
-		history := filterMessages(conversation, provider, archived)
+		retained := filterMessages(conversation, provider, compacted.archived)
 
-		// Append the limited history after any summaries.
-		messages = append(messages, m.applyHistoryLimits(history)...)
+		// Add any summaries to the limited history, at their places in the conversation.
+		messages := compacted.merge(retained, m.applyHistoryLimits(historyMessages(retained)))
 
 		// Add current user message.
 		messages = append(messages, aiTypes.Message{

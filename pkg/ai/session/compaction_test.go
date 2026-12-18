@@ -302,10 +302,10 @@ func TestGetMessagesWithCompaction_SummariesComeFirst(t *testing.T) {
 	assert.Equal(t, []string{"message 6", "message 7"}, messageContents(got))
 }
 
-// TestCombineMessagesAndSummaries_LabelsSummaries verifies a summary is a user message, because
+// TestArchivedConversation_LabelsSummaries verifies a summary is a user message, because
 // Anthropic rejects a conversation that starts with an assistant message, and that its text
 // always says once that it is a summary, so it is not taken for a request of the user.
-func TestCombineMessagesAndSummaries_LabelsSummaries(t *testing.T) {
+func TestArchivedConversation_LabelsSummaries(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
@@ -317,17 +317,16 @@ func TestCombineMessagesAndSummaries_LabelsSummaries(t *testing.T) {
 		{summaryHeader + "[user]: hi", false, summaryHeader + "[user]: hi"},
 		{"Uses a VPC.", true, "[SUMMARY: Messages 1-4]\n\nUses a VPC.\n\n[END SUMMARY]"},
 	} {
-		got := (&Manager{}).combineMessagesAndSummaries(
+		got := (&Manager{}).archivedConversation(
+			nil,
 			[]*Summary{{MessageRange: "Messages 1-4", SummaryContent: tt.content}},
 			nil,
-			[]*Message{{ID: 5, Role: RoleAssistant, Content: "recent"}},
 			&CompactConfig{ShowSummaryMarkers: tt.markers},
 		)
-		require.Len(t, got, 2)
+		require.Len(t, got, 1)
 		assert.Equal(t, RoleUser, got[0].Role)
 		assert.Equal(t, tt.want, got[0].Content)
 		assert.True(t, got[0].IsSummary)
-		assert.Equal(t, "recent", got[1].Content)
 	}
 }
 
@@ -407,4 +406,36 @@ func TestImportSession_CompactedSessionKeepsWholeConversation(t *testing.T) {
 	got, err := manager.GetMessagesWithCompaction(ctx, imported.ID, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"message 1", "message 2", "message 3", "message 4", "message 5", "message 6"}, messageContents(got))
+}
+
+// TestGetMessagesWithCompaction_OrdersByConversation verifies summaries are ordered by the stored
+// conversation, not by message IDs: messages saved at the same time can get their IDs in another
+// order than their times.
+func TestGetMessagesWithCompaction_OrdersByConversation(t *testing.T) {
+	t.Parallel()
+
+	storage, err := NewSQLiteStorage(filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = storage.Close() })
+	manager := NewManager(storage, t.TempDir(), 10, nil)
+	ctx := context.Background()
+	sess, err := manager.CreateSession(ctx, CreateSessionParams{Name: "order", Model: "m", Provider: "anthropic"})
+	require.NoError(t, err)
+
+	start := time.Now()
+	ids := map[int]int64{}
+	for _, n := range []int{3, 2, 1, 4} {
+		msg := &Message{SessionID: sess.ID, Role: RoleUser, Content: fmt.Sprintf("message %d", n), CreatedAt: start.Add(time.Duration(n) * time.Second)}
+		require.NoError(t, storage.AddMessage(ctx, msg))
+		ids[n] = msg.ID
+	}
+	require.Greater(t, ids[1], ids[3], "the IDs are not in conversation order")
+	for _, n := range []int{1, 3} {
+		require.NoError(t, storage.StoreSummary(ctx, testSummary(sess.ID, fmt.Sprintf("summary %d", n), []*Message{{ID: ids[n]}})))
+	}
+	require.NoError(t, storage.ArchiveMessages(ctx, []int64{ids[1], ids[2], ids[3]}))
+
+	got, err := manager.GetMessagesWithCompaction(ctx, sess.ID, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"summary 1", "message 2", "summary 3", "message 4"}, messageContents(got))
 }

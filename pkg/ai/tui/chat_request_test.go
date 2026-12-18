@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,6 +204,13 @@ func compactConfig(enabled bool) *schema.AtmosConfiguration {
 // newCompactChatModel builds a chat model with a persisted session of eight messages.
 func newCompactChatModel(t *testing.T, atmosConfig *schema.AtmosConfiguration) (*ChatModel, *[]systemPromptCall) {
 	t.Helper()
+	model, calls, _ := newStoredChatModel(t, atmosConfig)
+	return model, calls
+}
+
+// newStoredChatModel is newCompactChatModel that also returns the storage of the session.
+func newStoredChatModel(t *testing.T, atmosConfig *schema.AtmosConfiguration) (*ChatModel, *[]systemPromptCall, *session.SQLiteStorage) {
+	t.Helper()
 	isolateChatHome(t)
 	storage, err := session.NewSQLiteStorage(filepath.Join(t.TempDir(), "sessions.db"))
 	require.NoError(t, err)
@@ -231,7 +239,7 @@ func newCompactChatModel(t *testing.T, atmosConfig *schema.AtmosConfiguration) (
 
 	calls := &[]systemPromptCall{}
 	model.client = newRecordingClient(t, calls)
-	return model, calls
+	return model, calls, storage
 }
 
 func TestChatModel_AutoCompactRunsInChat(t *testing.T) {
@@ -278,10 +286,8 @@ func TestChatModel_AutoCompactNeedsSession(t *testing.T) {
 	t.Parallel()
 
 	model := &ChatModel{atmosConfig: compactConfig(true)}
-	summaries, archived := model.runAutoCompact(context.Background(), nil)
 
-	assert.Nil(t, summaries)
-	assert.Empty(t, archived)
+	assert.Empty(t, model.runAutoCompact(context.Background(), nil))
 }
 
 // TestChatModel_AutoCompactStorageFailureSkipsCompaction verifies a session storage failure
@@ -291,9 +297,7 @@ func TestChatModel_AutoCompactStorageFailureSkipsCompaction(t *testing.T) {
 	model, _ := newCompactChatModel(t, compactConfig(true))
 	require.NoError(t, model.manager.Close())
 
-	summaries, archived := model.runAutoCompact(context.Background(), nil)
-	assert.Nil(t, summaries)
-	assert.Empty(t, archived)
+	assert.Empty(t, model.runAutoCompact(context.Background(), nil))
 }
 
 // TestChatModel_AutoCompactMatchesArchivedMessagesByIdentity verifies compacted messages are
@@ -551,4 +555,176 @@ func TestSwitchSession_UsesSessionProvider(t *testing.T) {
 			assert.Len(t, model.messages, tt.shown)
 		})
 	}
+}
+
+// TestChatModel_AutoCompactKeepsConversationOrder verifies a summary is sent at its place in the
+// conversation, also when archived messages without a summary come before it, and that the
+// history limit drops the oldest messages but no summary.
+func TestChatModel_AutoCompactKeepsConversationOrder(t *testing.T) {
+	recent := []string{"message 6", "message 7", "message 8", "hello"}
+	tests := []struct {
+		limit int
+		want  []string
+	}{
+		{0, []string{"message 1", "message 2", "summary 3-5"}},
+		{4, []string{"message 2", "summary 3-5"}},
+		{3, []string{"summary 3-5"}},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("limit %d", tt.limit), func(t *testing.T) {
+			model, calls, storage := newStoredChatModel(t, compactConfig(true))
+			model.maxHistoryMessages = tt.limit
+			ctx := context.Background()
+			ids := make([]int64, 0, 5)
+			for _, msg := range model.messages[:5] {
+				ids = append(ids, msg.save.storageID())
+			}
+			// An earlier version summarized messages 1-4, and later 3-5 again.
+			start := time.Now()
+			require.NoError(t, storage.StoreSummary(ctx, &session.Summary{
+				ID: "old", SessionID: model.sess.ID, OriginalMessageIDs: ids[:4], SummaryContent: "summary 1-4", CompactedAt: start,
+			}))
+			require.NoError(t, storage.StoreSummary(ctx, &session.Summary{
+				ID: "new", SessionID: model.sess.ID, OriginalMessageIDs: ids[2:], SummaryContent: "summary 3-5", CompactedAt: start.Add(time.Minute),
+			}))
+			require.NoError(t, storage.ArchiveMessages(ctx, ids))
+
+			_ = model.getAIResponseWithContext("hello", ctx)()
+
+			contents := requestContents(t, calls)
+			for i := range contents {
+				contents[i] = strings.TrimPrefix(contents[i], "SUMMARY OF EARLIER CONVERSATION:\n\n")
+			}
+			assert.Equal(t, append(tt.want, recent...), contents)
+		})
+	}
+}
+
+// TestChatModel_FallbackProviderGetsNoSummary verifies auto-compact does not run while the chat
+// uses another provider than the session's: the messages are neither summarized by that provider
+// nor sent to it as a summary.
+func TestChatModel_FallbackProviderGetsNoSummary(t *testing.T) {
+	atmosConfig := newProviderTestConfig(testSwitchProvider)
+	atmosConfig.AI.Sessions.AutoCompact.Enabled = true
+	model, calls, storage := newStoredChatModel(t, atmosConfig)
+	require.True(t, model.usesFallbackProvider())
+
+	_ = model.getAIResponseWithContext("hello", context.Background())()
+
+	assert.Equal(t, []string{"hello"}, requestContents(t, calls))
+	summaries, err := storage.GetSummaries(context.Background(), model.sess.ID)
+	require.NoError(t, err)
+	assert.Empty(t, summaries, "the session is not compacted")
+}
+
+// TestChatModel_TurnKeepsSessionAndClient verifies session and provider changes that arrive during
+// a turn are applied when it ends: its requests go to the client it started with, and its
+// response is added to the session it started in.
+func TestChatModel_TurnKeepsSessionAndClient(t *testing.T) {
+	newClient := &mockAIClient{model: testSwitchProviderModel, maxTokens: 4096}
+	other := &session.Session{ID: "other", Name: "other", Provider: testSwitchProvider}
+	tests := []struct {
+		name string
+		msg  func(sess *session.Session) tea.Msg
+		want string // The session after the turn; empty when there is none.
+	}{
+		{"provider switched", func(*session.Session) tea.Msg {
+			return providerSwitchedMsg{provider: testSwitchProvider, newClient: newClient}
+		}, "long"},
+		{"session switched", func(*session.Session) tea.Msg {
+			return sessionSwitchedMsg{session: other, client: newClient}
+		}, "other"},
+		{"session created", func(*session.Session) tea.Msg {
+			return sessionCreatedMsg{session: other, client: newClient}
+		}, "other"},
+		{"session deleted", func(sess *session.Session) tea.Msg {
+			return sessionDeletedMsg{sessionID: sess.ID}
+		}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			model, calls := newCompactChatModel(t, newProviderTestConfig("anthropic"))
+			sess, client := model.sess, model.client
+			_, request := model.handleSendMessage("hello")
+			require.NotNil(t, request)
+
+			_, _ = model.Update(tt.msg(sess))
+			assert.Same(t, sess, model.sess)
+			assert.Equal(t, client, model.client)
+			assert.Equal(t, "anthropic", model.atmosConfig.AI.DefaultProvider)
+
+			batch, ok := request().(tea.BatchMsg)
+			require.True(t, ok)
+			for _, command := range batch {
+				if response, ok := command().(aiResponseMsg); ok {
+					_, _ = model.Update(response)
+				}
+			}
+
+			require.Len(t, *calls, 1, "the turn used its own client")
+			if tt.want == "" {
+				assert.Nil(t, model.sess)
+				return
+			}
+			assert.Equal(t, tt.want, model.sess.Name)
+			assert.Equal(t, newClient, model.client)
+			assert.Empty(t, model.transitions)
+			require.Eventually(t, func() bool {
+				stored, err := model.manager.GetMessages(context.Background(), sess.ID, 0)
+				return err == nil && len(stored) == 10
+			}, 5*time.Second, 10*time.Millisecond, "the question and the response are stored in the turn's session")
+		})
+	}
+}
+
+// TestSessionChange_RepeatedWhenProviderChanged verifies a session that was going to keep the
+// chat's client gets a client for its own provider when another change replaced that client
+// before the session was applied.
+func TestSessionChange_RepeatedWhenProviderChanged(t *testing.T) {
+	for _, change := range []string{"switched", "created"} {
+		t.Run(change, func(t *testing.T) {
+			model, _ := newCreateSessionTestModel(t)
+			ctx := context.Background()
+			other, err := model.manager.CreateSession(ctx, session.CreateSessionParams{Name: "other", Model: "m", Provider: testSwitchProvider})
+			require.NoError(t, err)
+
+			var pending tea.Cmd
+			if change == "created" {
+				selectCreateProvider(t, model, "mine", "anthropic")
+				pending = model.submitCreateSession()
+			} else {
+				mine, err := model.manager.CreateSession(ctx, session.CreateSessionParams{Name: "mine", Model: "m", Provider: "anthropic"})
+				require.NoError(t, err)
+				pending = model.switchSession(mine)
+			}
+			result := pending()
+			_, _ = model.Update(model.switchSession(other)())
+			require.Equal(t, testSwitchProvider, model.getCurrentProvider())
+
+			cmd := model.handleTransition(result)
+			require.NotNil(t, cmd, "the change is repeated")
+			assert.Equal(t, "other", model.sess.Name, "the session is not used with another provider's client")
+			assert.Nil(t, model.handleTransition(cmd()))
+
+			assert.Equal(t, "mine", model.sess.Name)
+			assert.Equal(t, "anthropic", model.getCurrentProvider())
+			assert.Equal(t, "anthropic", model.atmosConfig.AI.DefaultProvider)
+			assert.False(t, model.usesFallbackProvider())
+			assert.Equal(t, viewModeChat, model.currentView)
+		})
+	}
+}
+
+// TestApplyPendingTransitions_ReturnsCommands verifies a change applied after the turn can start a
+// command, such as reloading the session list after a deletion.
+func TestApplyPendingTransitions_ReturnsCommands(t *testing.T) {
+	model, _ := newCreateSessionTestModel(t)
+	assert.Nil(t, model.applyPendingTransitions(), "nothing arrived during the turn")
+
+	model.isLoading = true
+	assert.Nil(t, model.handleTransition(sessionDeletedMsg{sessionID: "gone"}))
+	model.isLoading = false
+
+	assert.NotNil(t, model.applyPendingTransitions())
+	assert.Empty(t, model.transitions)
 }

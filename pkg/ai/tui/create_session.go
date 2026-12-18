@@ -51,8 +51,9 @@ func newCreateSessionForm() createSessionForm {
 type sessionCreatedMsg struct {
 	session *session.Session
 	// client is the new session's provider client when it differs from the current provider.
-	client ai.Client
-	err    error
+	client  ai.Client
+	current string // The chat's provider when the form was submitted.
+	err     error
 }
 
 // handleCreateSessionKeys processes keyboard input for the create session form.
@@ -132,36 +133,40 @@ func (m *ChatModel) navigateCreateFormProvider(direction int) {
 
 // submitCreateSession validates and submits the create session form.
 func (m *ChatModel) submitCreateSession() tea.Cmd {
+	// Read the form and the chat's state now, before the command runs in the background.
+	name := strings.TrimSpace(m.createForm.nameInput.Value())
+	selected := m.createForm.selectedProvider
+	configuredProviders := m.getConfiguredProvidersForCreate()
+	currentProvider := m.getCurrentProvider()
+	atmosConfig := m.configSnapshot()
+	// Get current skill name (default to empty string if not set).
+	skillName := ""
+	if m.currentSkill != nil {
+		skillName = m.currentSkill.Name
+	}
+
 	return func() tea.Msg {
 		if m.manager == nil {
 			return sessionCreatedMsg{err: errUtils.ErrAISessionManagerNotAvailable}
 		}
 
 		// Validate name.
-		name := strings.TrimSpace(m.createForm.nameInput.Value())
 		if name == "" {
 			return sessionCreatedMsg{err: errUtils.ErrAISessionNameEmpty}
 		}
 
 		// Get selected provider from atmos.yaml configuration.
-		configuredProviders := m.getConfiguredProvidersForCreate()
-		if m.createForm.selectedProvider >= len(configuredProviders) {
+		if selected >= len(configuredProviders) {
 			return sessionCreatedMsg{err: errUtils.ErrAIInvalidProviderSelection}
 		}
-		provider := configuredProviders[m.createForm.selectedProvider]
-
-		// Get current skill name (default to empty string if not set).
-		skillName := ""
-		if m.currentSkill != nil {
-			skillName = m.currentSkill.Name
-		}
+		provider := configuredProviders[selected]
 
 		// A session for another provider needs that provider's client. Create it first, so a
 		// failure leaves the current session and client in place.
 		var client ai.Client
-		if provider.Name != m.getCurrentProvider() {
+		if provider.Name != currentProvider {
 			var err error
-			if _, client, err = m.newProviderClient(provider.Name); err != nil {
+			if _, client, err = m.newProviderClient(atmosConfig, provider.Name); err != nil {
 				return sessionCreatedMsg{err: err}
 			}
 			if err := m.configureProviderApproval(client); err != nil {
@@ -186,15 +191,21 @@ func (m *ChatModel) submitCreateSession() tea.Cmd {
 			return sessionCreatedMsg{err: fmt.Errorf("failed to create session: %w", err)}
 		}
 
-		return sessionCreatedMsg{session: sess, client: client}
+		return sessionCreatedMsg{session: sess, client: client, current: currentProvider}
 	}
 }
 
 // handleSessionCreated processes the session created message.
-func (m *ChatModel) handleSessionCreated(msg sessionCreatedMsg) {
+func (m *ChatModel) handleSessionCreated(msg sessionCreatedMsg) tea.Cmd {
 	if msg.err != nil {
 		m.createForm.error = msg.err.Error()
-		return
+		return nil
+	}
+	if m.needsSessionClient(msg.session, msg.client, msg.current) {
+		// The session exists: close the form, and switch to it with its provider's client.
+		m.createForm = newCreateSessionForm()
+		m.currentView = viewModeChat
+		return m.switchSession(msg.session)
 	}
 
 	// Switch to the newly created session, and to its provider's client.
@@ -211,6 +222,7 @@ func (m *ChatModel) handleSessionCreated(msg sessionCreatedMsg) {
 	// Add welcome message.
 	m.addWelcomeMessage()
 	m.updateViewportContent()
+	return nil
 }
 
 // createSessionView renders the create session form.

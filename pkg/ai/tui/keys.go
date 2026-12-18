@@ -11,7 +11,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/ai"
 	"github.com/cloudposse/atmos/pkg/ai/session"
 	"github.com/cloudposse/atmos/pkg/ai/skills"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -413,6 +412,7 @@ func (m *ChatModel) loadSessionList() tea.Cmd {
 // switchSession switches to a different session.
 func (m *ChatModel) switchSession(sess *session.Session) tea.Cmd {
 	currentProvider := m.getCurrentProvider()
+	atmosConfig := m.configSnapshot()
 	return func() tea.Msg {
 		if m.manager == nil {
 			return sessionSwitchedMsg{err: errUtils.ErrAISessionManagerNotAvailable}
@@ -430,26 +430,10 @@ func (m *ChatModel) switchSession(sess *session.Session) tea.Cmd {
 		return sessionSwitchedMsg{
 			session:  sess,
 			messages: messages,
-			client:   m.sessionClient(sess, currentProvider),
+			client:   m.sessionClient(atmosConfig, sess, currentProvider),
+			current:  currentProvider,
 		}
 	}
-}
-
-// sessionClient returns a client for the session's provider, or nil to keep the current client:
-// when it already sends to that provider, or when that provider is not available.
-func (m *ChatModel) sessionClient(sess *session.Session, currentProvider string) ai.Client {
-	if sess.Provider == "" || sess.Provider == currentProvider {
-		return nil
-	}
-	_, client, err := m.newProviderClient(sess.Provider)
-	if err == nil {
-		err = m.configureProviderApproval(client)
-	}
-	if err != nil {
-		log.Debugf("Keeping provider %s for session %s: %v", currentProvider, sess.Name, err)
-		return nil
-	}
-	return client
 }
 
 // navigateHistoryUp navigates to the previous message in history.
