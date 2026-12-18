@@ -47,13 +47,17 @@ If you use `command: tofu`, update each `remote-state` module pinned to `1.5.0` 
 Even with a static backend, the module reads a placeholder state file unless you set
 `bypass = true`. Version `1.8.1` uses a format that OpenTofu 1.13 can read.
 
-For S3, check whether the target component sets `remote_state_backend.s3.privileged: true`.
-In `1.5.0`, that setting suppressed the configured role and profile. In `1.8.1`, only the
-module input controls this behavior. For each lookup that relied on direct access, confirm
-that the caller can already read the state directly, then set `privileged = true` in that
-`remote-state` module block. This grants no permissions. For lookups that require a role or
-profile, leave `privileged` at its default of `false`. Remove the obsolete nested key once
-all callers have migrated.
+If the target component sets `remote_state_backend.s3.privileged`, update all its
+`remote-state` callers and remove that key from the stack configuration **in the same
+change, before planning any caller**. Version `1.8.1` passes the nested key to OpenTofu,
+which rejects it whether its value is `true` or `false`.
+
+- If the nested key was `true` in `1.5.0`, it suppressed the configured role and profile.
+  To preserve direct access, verify that the caller can already read the state directly,
+  then set `privileged = true` in that caller's `remote-state` module block.
+  This setting grants no permissions.
+- For callers that need to assume a role or use a profile, leave the module input
+  `privileged` at its default of `false`.
 
 Before planning, run `atmos terraform init <component> -s <stack>` from the repository root
 containing `atmos.yaml` for each component and stack that uses the updated module.
