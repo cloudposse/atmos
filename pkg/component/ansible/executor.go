@@ -21,6 +21,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/provisioner"
 	"github.com/cloudposse/atmos/pkg/provisioner/source"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/terraform/generate"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -444,7 +445,7 @@ func maybeAutoGenerateFiles(
 		return nil
 	}
 
-	if atmosConfig.Components.Terraform.AutoGenerateFiles && source.HasSource(info.ComponentSection) {
+	if source.HasSource(info.ComponentSection) {
 		target, err := source.ResolveTarget(atmosConfig, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
 		if err != nil {
 			return err
@@ -459,7 +460,7 @@ func maybeAutoGenerateFiles(
 	}
 
 	// Generate files before path validation.
-	if genErr := e.GenerateFilesForComponent(atmosConfig, info, componentPath); genErr != nil {
+	if _, genErr := generate.GenerateFiles(generateSection, componentPath, generate.BuildTemplateContext(info), generate.GenerateConfig{}); genErr != nil {
 		return errors.Join(errUtils.ErrFileOperation, genErr)
 	}
 

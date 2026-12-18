@@ -41,7 +41,7 @@ func withTargetLock(ctx context.Context, target *Target, uri string, run func(co
 	}
 	// A receipt with no verifiable identity could never authorize reuse.
 	// Reject it before either automatic provisioning or an explicit forced pull.
-	if !target.IsWorkdir && SourceFingerprint(uri) == "" {
+	if !target.IsWorkdir && !sharedSourceIdentifiable(uri) {
 		return errUtils.Build(errUtils.ErrSourceInvalidSpec).
 			WithExplanation("Shared checkout sources require recognized, well-formed query parameters").
 			WithHint("Check the source selectors or enable provision.workdir.enabled for a fresh isolated workdir").Err()

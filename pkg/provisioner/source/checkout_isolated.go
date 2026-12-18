@@ -49,6 +49,9 @@ func checkCheckoutInventory(dir string, owner *workdir.WorkdirMetadata, spec *sc
 }
 
 func checkoutWorkdirOwner(target *Target, stack string) (*workdir.WorkdirMetadata, error) {
+	if err := checkInterruptedSwap(target.Dir); err != nil {
+		return nil, err
+	}
 	info, err := os.Lstat(target.Dir)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -127,7 +130,61 @@ func (p *sourcePublication) replaceLegacyWorkdir(ctx context.Context) error {
 		return errors.Join(migrationError(p.target), err)
 	}
 	saved := filepath.Join(backup, "checkout")
-	return p.swapWorkdir(ctx, backup, saved)
+	// Persist the association before either rename. A crash must not turn
+	// a missing checkout into apparent first use.
+	marker := migrationMarker(p.target)
+	if err = writeMigrationMarker(marker, saved); err != nil {
+		_ = os.Remove(backup)
+		return errors.Join(migrationError(p.target), err)
+	}
+	err = p.swapWorkdir(ctx, backup, saved)
+	if err != nil {
+		if _, statErr := os.Lstat(saved); !os.IsNotExist(statErr) {
+			return err
+		}
+	}
+	return errors.Join(err, os.Remove(marker))
+}
+
+const (
+	migrationMarkerMode     = 0o600
+	maxMigrationMarkerBytes = 64 << 10
+)
+
+func migrationMarker(dir string) string {
+	return filepath.Clean(dir) + ".atmos-source-migration"
+}
+
+func writeMigrationMarker(marker, saved string) error {
+	file, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, migrationMarkerMode)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(saved)
+	err = errors.Join(err, file.Sync(), file.Close())
+	if err != nil {
+		_ = os.Remove(marker)
+	}
+	return err
+}
+
+func checkInterruptedSwap(dir string) error {
+	marker := migrationMarker(dir)
+	info, err := os.Lstat(marker)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return errors.Join(migrationError(dir), err)
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxMigrationMarkerBytes {
+		return migrationError(dir)
+	}
+	saved, err := os.ReadFile(marker)
+	if err != nil {
+		return errors.Join(migrationError(dir), err)
+	}
+	return fmt.Errorf("%w: interrupted migration, inspect backup %q and reconcile %q before removing %q", migrationError(dir), saved, dir, marker)
 }
 
 func (p *sourcePublication) swapWorkdir(ctx context.Context, backup, saved string) error {

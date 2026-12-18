@@ -151,7 +151,7 @@ func publishStagedSource(ctx context.Context, stage, target string, spec *schema
 			return err
 		}
 	}
-	publication := sourcePublication{stage: stage, target: target, policy: opts.policy, rename: os.Rename}
+	publication := sourcePublication{stage: stage, target: target, policy: opts.policy, rename: os.Rename, repairGeneratedReceipt: opts.repairGeneratedReceipt}
 	if migrate {
 		return publication.replaceLegacyWorkdir(ctx)
 	}

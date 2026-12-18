@@ -85,25 +85,30 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 
 func validatePullTarget(params *ProvisionParams, target *Target, spec *schema.VendorComponentSource) error {
 	if !params.Force {
-		if err := validateProvisionTarget(target, params.Stack, spec); err != nil {
-			return err
-		}
-		if target.policy == terraformRuntime && target.IsWorkdir {
-			owner, err := workdir.ReadMetadata(target.Dir)
-			if err != nil {
-				return err
-			}
-			if owner != nil && owner.RefreshPending {
-				return fmt.Errorf("%w: interrupted publication, inspect the workdir and run source pull --force to recover", errUtils.ErrSourceProvision)
-			}
-		}
-		return validateIsolatedPull(target, params.Stack, spec)
+		return validateExistingPull(target, params.Stack, spec)
 	}
 	if target.policy == verifiedCheckout && target.IsWorkdir {
 		_, err := checkCheckoutWorkdir(target, params.Stack, spec, params.Force)
 		return err
 	}
 	return validateTargetOwner(target, params.Stack)
+}
+
+func validateExistingPull(target *Target, stack string, spec *schema.VendorComponentSource) error {
+	if err := validateProvisionTarget(target, stack, spec); err != nil {
+		return err
+	}
+	if target.policy != terraformRuntime || !target.IsWorkdir {
+		return validateIsolatedPull(target, stack, spec)
+	}
+	owner, err := workdir.ReadMetadata(target.Dir)
+	if err != nil {
+		return err
+	}
+	if owner != nil && owner.RefreshPending {
+		return fmt.Errorf("%w: interrupted publication, inspect the workdir and run source pull --force to recover", errUtils.ErrSourceProvision)
+	}
+	return nil
 }
 
 // A successful non-force pull must agree with the runner on source identity.
@@ -139,6 +144,11 @@ func provisionTarget(ctx context.Context, params *ProvisionParams, target *Targe
 		return nil
 	}
 
+	return vendorPullTarget(ctx, params, target, sourceSpec)
+}
+
+func vendorPullTarget(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource) error {
+	targetDir := target.Dir
 	// Build component identifier with optional version.
 	componentID := params.Component
 	if sourceSpec.Version != "" {
@@ -188,7 +198,9 @@ func publicationOptions(params *ProvisionParams, target *Target, sourceSpec *sch
 	options := []VendorSourceOption{WithArtifactReceipt(receipt)}
 	switch target.policy {
 	case terraformRuntime:
-		options = append(options, WithRuntimePreservation(params.ComponentConfig), withProvenance(target, params.Stack, sourceSpec, receipt))
+		options = append(options, WithRuntimePreservation(params.ComponentConfig), withProvenance(target, params.Stack, sourceSpec, receipt), func(opts *vendorSourceOptions) {
+			opts.repairGeneratedReceipt = params.Force && target.IsWorkdir && !target.EnforceOwner
+		})
 	case verifiedCheckout:
 		options = append(options, func(opts *vendorSourceOptions) {
 			opts.policy, opts.checkout, opts.stack, opts.force = verifiedCheckout, target, params.Stack, params.Force

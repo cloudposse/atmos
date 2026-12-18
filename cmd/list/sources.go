@@ -11,6 +11,7 @@ import (
 	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
+	"github.com/cloudposse/atmos/pkg/artifact"
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
@@ -482,11 +483,20 @@ func extractSourceEntry(stackName, componentType, componentName string, componen
 		keyType:      componentType,
 		keyComponent: componentName,
 		keyFolder:    folder,
-		keyURI:       sourceSpec.Uri,
+		keyURI:       inventoryURI(sourceSpec.Uri),
 		keyVersion:   sourceSpec.Version,
 		keyTags:      sourceTags,
 		keyLabels:    sourceLabels,
 	}
+}
+
+// Remove credentials before sorting, filtering or rendering any output format.
+func inventoryURI(raw string) string {
+	address := artifact.RedactURL(raw)
+	if end := strings.IndexAny(address, "?#"); end >= 0 {
+		return address[:end]
+	}
+	return address
 }
 
 // extractSourceMetadataTagsLabels extracts metadata.tags/metadata.labels the

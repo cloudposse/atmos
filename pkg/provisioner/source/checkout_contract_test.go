@@ -3,6 +3,7 @@ package source
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -140,4 +141,104 @@ func TestRuntimeReceiptSwapRollback(t *testing.T) {
 	require.ErrorIs(t, p.publish(t.Context(), []string{"main.tf", workdirReceipt}, map[string]bool{"main.tf": true, workdirReceipt: true}), os.ErrPermission)
 	requireCheckoutBytes(t, dir, "main.tf", "before")
 	requireCheckoutBytes(t, dir, workdirReceipt, string(original))
+}
+
+func TestLiteralCheckoutDelimiter(t *testing.T) {
+	first := filepath.Join(t.TempDir(), "playbooks?local")
+	require.NotEmpty(t, SourceFingerprint(first), "literal checkout parsed as remote query")
+	require.NotEqual(t, SourceFingerprint(first), SourceFingerprint(first+"%"))
+	require.Empty(t, SourceFingerprint("https://example.org/repo?local"))
+	if runtime.GOOS == "windows" {
+		return // Windows disallows question marks in directory names.
+	}
+	refreshWrite(t, first, "site.yml", "literal")
+	params, _, _ := isolatedFixture(t)
+	delete(params.ComponentConfig, "provision")
+	params.ComponentConfig["source"] = first
+	require.NoError(t, Provision(t.Context(), params))
+	require.FileExists(t, filepath.Join(params.AtmosConfig.AnsibleDirAbsolutePath, "demo", "site.yml"))
+}
+
+func TestGeneratedReceiptRepair(t *testing.T) {
+	base, src := t.TempDir(), t.TempDir()
+	refreshWrite(t, src, "main.tf", "# first")
+	section := map[string]any{"atmos_component": "demo", "atmos_stack": "dev", "source": src, "provision": map[string]any{"workdir": map[string]any{"enabled": true}}}
+	params := &ProvisionParams{AtmosConfig: &schema.AtmosConfiguration{BasePath: base}, ComponentType: cfg.TerraformComponentType, Component: "demo", ComponentConfig: section, Stack: "dev"}
+	target, err := ResolveProvisionPath(params.AtmosConfig, params.ComponentType, "demo", section)
+	require.NoError(t, err)
+	require.True(t, target.IsWorkdir)
+	require.False(t, target.EnforceOwner)
+	require.NoError(t, Provision(t.Context(), params))
+	refreshWrite(t, target.Dir, workdirReceipt, "{")
+	refreshWrite(t, target.Dir, "terraform.tfstate", "retained")
+	refreshWrite(t, src, "main.tf", "# new")
+	params.Force = true
+	require.NoError(t, Provision(t.Context(), params), "generated receipt prevented forced recovery")
+	requireCheckoutBytes(t, target.Dir, "main.tf", "# new")
+	requireCheckoutBytes(t, target.Dir, "terraform.tfstate", "retained")
+	owner, err := workdir.ReadMetadata(target.Dir)
+	require.NoError(t, err)
+	require.NotNil(t, owner)
+	require.Equal(t, cfg.TerraformComponentType, owner.ComponentType)
+}
+
+func TestLegacyRuntimeEvidence(t *testing.T) {
+	dir := t.TempDir()
+	target := &Target{Dir: dir, Instance: "demo", kind: cfg.TerraformComponentType, IsWorkdir: true, EnforceOwner: true, customWorkdir: true, policy: terraformRuntime}
+	require.NoError(t, writeWorkdirMetadata(dir, "demo", "dev", &schema.VendorComponentSource{Uri: t.TempDir()}))
+	require.Error(t, validateTargetOwner(target, "dev"))
+	refreshWrite(t, dir, "terraform.tfstate", `{"version":4,"lineage":"test","serial":1}`)
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["main.tf"]}`)
+	require.Error(t, validateTargetOwner(target, "other"))
+	require.NoError(t, validateTargetOwner(target, "dev"), "legacy runtime evidence rejected")
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["main.tf","terraform.tfstate"]}`)
+	require.Error(t, validateTargetOwner(target, "dev"))
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["main.tf"]}`)
+	refreshWrite(t, dir, "terraform.tfstate", "not state")
+	require.Error(t, validateTargetOwner(target, "dev"))
+}
+
+func TestInterruptedLegacySwap(t *testing.T) {
+	params, dir, _ := isolatedFixture(t)
+	require.NoError(t, Provision(t.Context(), params))
+	refreshWrite(t, dir, "private.txt", "retained")
+	p := sourcePublication{target: dir, stage: t.TempDir(), rename: func(from, to string) error {
+		if from == dir {
+			return os.Rename(from, to)
+		}
+		return os.ErrPermission
+	}}
+	require.ErrorIs(t, p.replaceLegacyWorkdir(t.Context()), os.ErrPermission)
+	require.NoDirExists(t, dir)
+	backups, err := filepath.Glob(filepath.Join(filepath.Dir(dir), ".atmos-ansible-backup-*", "checkout"))
+	require.NoError(t, err)
+	require.Len(t, backups, 1)
+	requireCheckoutBytes(t, backups[0], "private.txt", "retained")
+	params.Force = true
+	err = Provision(t.Context(), params)
+	require.Error(t, err, "missing checkout hid interrupted migration")
+	require.ErrorContains(t, err, ".atmos-ansible-backup-")
+	require.NoDirExists(t, dir)
+	requireCheckoutBytes(t, backups[0], "private.txt", "retained")
+}
+
+func TestCorruptReceiptRollback(t *testing.T) {
+	dir, stage := t.TempDir(), t.TempDir()
+	refreshWrite(t, dir, workdirReceipt, "{")
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["main.tf"]}`)
+	refreshWrite(t, dir, "main.tf", "original")
+	refreshWrite(t, stage, "main.tf", "replacement")
+	require.NoError(t, workdir.WriteMetadata(stage, &workdir.WorkdirMetadata{Component: "demo", Stack: "dev", ComponentType: cfg.TerraformComponentType}))
+	p := sourcePublication{policy: terraformRuntime, target: dir, stage: stage, backup: t.TempDir(), rename: func(from, to string) error {
+		if to == workdir.MetadataPath(dir) {
+			return os.ErrPermission
+		}
+		return os.Rename(from, to)
+	}}
+	require.Error(t, p.invalidateReceipt(map[string]bool{workdirReceipt: true}))
+	requireCheckoutBytes(t, dir, workdirReceipt, "{")
+	p.repairGeneratedReceipt = true
+	require.ErrorIs(t, p.publish(t.Context(), []string{"main.tf", workdirReceipt}, map[string]bool{"main.tf": true, workdirReceipt: true}), os.ErrPermission)
+	requireCheckoutBytes(t, dir, workdirReceipt, "{")
+	requireCheckoutBytes(t, dir, "main.tf", "original")
 }

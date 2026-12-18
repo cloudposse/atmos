@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -163,8 +164,7 @@ func withProvenance(target *Target, stack string, spec *schema.VendorComponentSo
 }
 
 // Only the verified checkout writer historically recorded SourceSelection.
-// A kind-less receipt elsewhere needs a kind-scoped generated path, not just
-// a matching component name and stack in a caller-selected directory.
+// Explicit untyped workdirs need separate legacy evidence before runtime use.
 func matchesOwnerKind(target *Target, owner *workdir.WorkdirMetadata) bool {
 	if owner.ComponentType != "" {
 		return owner.ComponentType == target.kind || (target.kind == "" && policyFor(owner.ComponentType) == target.policy && target.policy != directCopy)
@@ -172,7 +172,44 @@ func matchesOwnerKind(target *Target, owner *workdir.WorkdirMetadata) bool {
 	if owner.SourceSelection != "" {
 		return target.policy == verifiedCheckout
 	}
-	return !target.customWorkdir
+	if !target.customWorkdir {
+		return true
+	}
+	return target.policy == terraformRuntime && legacyRuntimeOwner(target, owner)
+}
+
+// Older Terraform state and output callers wrote only the instance and stack.
+// For source-bearing receipts, require runtime state outside the source inventory.
+func legacyRuntimeOwner(target *Target, owner *workdir.WorkdirMetadata) bool {
+	if !target.EnforceOwner || owner.Component == "" || owner.Stack == "" {
+		return false
+	}
+	if owner.Source == "" && owner.SourceURI == "" && owner.SourceType == "" {
+		return !owner.RefreshPending
+	}
+	return hasRuntimeState(target.Dir)
+}
+
+func hasRuntimeState(dir string) bool {
+	inventory, err := readSourceInventory(dir)
+	if err != nil || len(inventory.Files) == 0 || slices.Contains(inventory.Files, "terraform.tfstate") {
+		return false
+	}
+	path := filepath.Join(dir, "terraform.tfstate")
+	state, err := os.Lstat(path)
+	if err != nil || !state.Mode().IsRegular() {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	var header struct {
+		Version int    `json:"version"`
+		Lineage string `json:"lineage"`
+	}
+	return json.NewDecoder(file).Decode(&header) == nil && header.Version > 0 && header.Lineage != ""
 }
 
 // validateTargetOwner also runs under the publication lock before a new receipt is
@@ -205,10 +242,24 @@ func SourceFingerprint(uri string) string {
 	return sourceSelection(&schema.VendorComponentSource{Uri: uri})
 }
 
+func sharedSourceIdentifiable(uri string) bool {
+	// Only the directory copier preserves literal delimiters. Falling back to
+	// the downloader could silently interpret part of the name as a selector.
+	if vendor.IsLocalPath(uri) && strings.ContainsAny(uri, "?#") {
+		_, ok, err := localDirectorySource(uri)
+		return err == nil && ok
+	}
+	return SourceFingerprint(uri) != ""
+}
+
 // A versioned selection distinguishes receipts that predate file filtering.
 // Preserve rule order because the vendor is responsible for pattern semantics.
 func sourceSelection(spec *schema.VendorComponentSource) string {
 	_, query, _ := strings.Cut(spec.Uri, "?")
+	local := vendor.IsLocalPath(spec.Uri)
+	if local {
+		query = ""
+	}
 	query, _, _ = strings.Cut(query, "#")
 	values, err := url.ParseQuery(query)
 	if err != nil {
@@ -229,7 +280,7 @@ func sourceSelection(spec *schema.VendorComponentSource) string {
 	}
 	// Local copying treats query and fragment delimiters literally. Bind their
 	// exact bytes without adding the raw suffix to the on-disk receipt.
-	if vendor.IsLocalPath(spec.Uri) && strings.ContainsAny(spec.Uri, "?#") {
+	if local && strings.ContainsAny(spec.Uri, "?#") {
 		pins.Set("local_path", spec.Uri)
 	}
 	pins["included_paths"] = spec.IncludedPaths

@@ -27,15 +27,16 @@ const (
 type VendorSourceOption func(*vendorSourceOptions)
 
 type vendorSourceOptions struct {
-	replaceTarget   bool
-	baseDir         string
-	policy          publicationPolicy
-	componentConfig map[string]any
-	artifact        *downloader.ResolvedArtifact
-	metadata        func(string) error
-	checkout        *Target
-	stack           string
-	force           bool
+	replaceTarget          bool
+	baseDir                string
+	policy                 publicationPolicy
+	componentConfig        map[string]any
+	artifact               *downloader.ResolvedArtifact
+	metadata               func(string) error
+	checkout               *Target
+	stack                  string
+	force                  bool
+	repairGeneratedReceipt bool
 }
 
 // WithReplaceTarget controls whether VendorSource may replace an existing target directory.

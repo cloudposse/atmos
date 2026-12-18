@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -21,13 +22,14 @@ type sourceJournalEntry struct {
 }
 
 type sourcePublication struct {
-	stage, target, backup string
-	rename                sourceRename
-	journal               []sourceJournalEntry
-	created               []string
-	migrate               bool
-	pendingOwner          *workdir.WorkdirMetadata
-	policy                publicationPolicy
+	stage, target, backup  string
+	rename                 sourceRename
+	journal                []sourceJournalEntry
+	created                []string
+	migrate                bool
+	pendingOwner           *workdir.WorkdirMetadata
+	repairGeneratedReceipt bool
+	policy                 publicationPolicy
 }
 
 func (p *sourcePublication) publish(ctx context.Context, changes []string, incoming map[string]bool) (retErr error) {
@@ -117,22 +119,63 @@ func (p *sourcePublication) preserveRuntimeOwner() error {
 		return err
 	}
 	var previous workdir.WorkdirMetadata
-	if err = json.Unmarshal(data, &previous); err != nil {
-		return fmt.Errorf("%w: invalid workdir owner: %w", errUtils.ErrWorkdirProvision, err)
-	}
-	saved := workdir.MetadataPath(p.backup)
-	if err = os.MkdirAll(filepath.Dir(saved), TargetDirPermissions); err != nil {
+	if err = p.readRuntimeOwner(data, &previous); err != nil {
 		return err
 	}
-	if err = os.Link(path, saved); err != nil {
+	if previous.ComponentType == "" {
+		previous.ComponentType = cfg.TerraformComponentType
+	}
+	return p.stagePendingOwner(path, &previous)
+}
+
+func (p *sourcePublication) readRuntimeOwner(data []byte, previous *workdir.WorkdirMetadata) error {
+	if err := json.Unmarshal(data, previous); err != nil {
+		if !p.repairGeneratedReceipt {
+			return fmt.Errorf("%w: invalid workdir owner: %w", errUtils.ErrWorkdirProvision, err)
+		}
+		// Only forced generated workdirs may recover from a corrupt receipt.
+		// The original bytes still go into the rollback journal below.
+		return p.replacementOwner(previous)
+	}
+	return nil
+}
+
+func (p *sourcePublication) stagePendingOwner(path string, previous *workdir.WorkdirMetadata) error {
+	saved := workdir.MetadataPath(p.backup)
+	if err := os.MkdirAll(filepath.Dir(saved), TargetDirPermissions); err != nil {
+		return err
+	}
+	if err := os.Link(path, saved); err != nil {
 		return fmt.Errorf("%w: preserve workdir receipt: %w", errUtils.ErrSourceCopyFailed, err)
 	}
 	owner := &workdir.WorkdirMetadata{Component: previous.Component, ComponentType: previous.ComponentType, Stack: previous.Stack, CreatedAt: previous.CreatedAt, RefreshPending: true}
-	if err = p.writePendingOwner(owner); err != nil {
+	if err := p.writePendingOwner(owner); err != nil {
 		return err
 	}
 	p.pendingOwner = owner
 	p.journal = append(p.journal, sourceJournalEntry{name: workdirReceipt, existed: true})
+	return nil
+}
+
+func (p *sourcePublication) replacementOwner(owner *workdir.WorkdirMetadata) error {
+	manifest, err := os.Lstat(filepath.Join(p.target, sourceFilesManifest))
+	if err != nil {
+		return err
+	}
+	if !manifest.Mode().IsRegular() {
+		return errUtils.ErrWorkdirProvision
+	}
+	if _, err = readSourceInventory(p.target); err != nil {
+		return err
+	}
+	staged, err := workdir.ReadMetadata(p.stage)
+	if err != nil {
+		return err
+	}
+	if staged == nil || staged.Component == "" || staged.Stack == "" || staged.ComponentType != cfg.TerraformComponentType {
+		return errUtils.ErrWorkdirProvision
+	}
+	*owner = *staged
 	return nil
 }
 

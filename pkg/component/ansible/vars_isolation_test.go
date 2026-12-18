@@ -79,7 +79,7 @@ func TestSourcedGenerationPreflight(t *testing.T) {
 	base := t.TempDir()
 	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
 	config.Components.Ansible.AutoGenerateFiles = true
-	config.Components.Terraform.AutoGenerateFiles = true
+	config.Components.Terraform.AutoGenerateFiles = false
 	root := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".atmos"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".atmos", "source-files.json"), []byte(`{"files":["site.yml"]}`), 0o600))
@@ -87,6 +87,8 @@ func TestSourcedGenerationPreflight(t *testing.T) {
 	require.NoError(t, os.WriteFile(entry, []byte("original"), 0o600))
 	plan := map[string]any{"site.yml": "replacement", "new.txt": "supported"}
 	info := &schema.ConfigAndStacksInfo{FinalComponent: "demo", ComponentSection: map[string]any{"source": "./library", "generate": plan}}
+	require.Error(t, maybeAutoGenerateFiles(config, info, root))
+	config.Components.Terraform.AutoGenerateFiles = true
 	require.Error(t, maybeAutoGenerateFiles(config, info, root))
 	require.NoFileExists(t, filepath.Join(root, "new.txt"))
 	data, err := os.ReadFile(entry)
@@ -96,4 +98,14 @@ func TestSourcedGenerationPreflight(t *testing.T) {
 	require.NoError(t, maybeAutoGenerateFiles(config, info, root))
 	require.NoError(t, maybeAutoGenerateFiles(config, info, root))
 	require.FileExists(t, filepath.Join(root, "new.txt"))
+}
+
+func TestAnsibleIndependentGeneration(t *testing.T) {
+	root := t.TempDir()
+	config := &schema.AtmosConfiguration{}
+	config.Components.Ansible.AutoGenerateFiles = true
+	config.Components.Terraform.AutoGenerateFiles = false
+	info := &schema.ConfigAndStacksInfo{FinalComponent: "demo", ComponentSection: map[string]any{"generate": map[string]any{"input.txt": "supported"}}}
+	require.NoError(t, maybeAutoGenerateFiles(config, info, root))
+	require.FileExists(t, filepath.Join(root, "input.txt"), "Ansible generation inherited Terraform switch")
 }

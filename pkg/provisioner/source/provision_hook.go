@@ -135,7 +135,7 @@ func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *T
 	}
 	// An explicit pull can replace a cached selection within the same invocation.
 	// The checkout lock still spans this check and the subsequent refresh.
-	if reused && target.policy == verifiedCheckout && isWorkdir && !markerTargetMatches(target, stack, sourceSpec) {
+	if staleCheckout(reused, target, stack, sourceSpec) {
 		return publishProvisionedSource(ctx, params, target, sourceSpec, writers)
 	}
 	if reused {
@@ -163,6 +163,10 @@ func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *T
 	}
 	logProvisionMessage(ctx, writers, ui.New(writers.Stderr), reason)
 	return publishProvisionedSource(ctx, params, target, sourceSpec, writers)
+}
+
+func staleCheckout(reused bool, target *Target, stack string, spec *schema.VendorComponentSource) bool {
+	return reused && target.policy == verifiedCheckout && target.IsWorkdir && !markerTargetMatches(target, stack, spec)
 }
 
 func needsTargetProvisioning(target *Target, spec *schema.VendorComponentSource) (bool, string) {

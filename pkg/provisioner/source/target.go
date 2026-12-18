@@ -114,18 +114,25 @@ func resolveTargetPath(
 		return nil, err
 	}
 	target := &Target{kind: componentType, policy: policyFor(componentType), Dir: dir, IsWorkdir: isWorkdir, Component: component, Instance: instance, EnforceOwner: enforceOwner}
-	if enforceOwner {
-		generated, buildErr := buildWorkdirPath(atmosConfig, componentType, component, componentConfig)
+	if err := setCustomWorkdir(target, atmosConfig, componentConfig); err != nil {
+		return nil, err
+	}
+	return target, nil
+}
+
+func setCustomWorkdir(target *Target, atmosConfig *schema.AtmosConfiguration, componentConfig map[string]any) error {
+	if target.EnforceOwner {
+		generated, buildErr := buildWorkdirPath(atmosConfig, target.kind, target.Component, componentConfig)
 		if buildErr != nil {
-			return nil, buildErr
+			return buildErr
 		}
 		canonical, absErr := filepath.Abs(generated)
 		if absErr != nil {
-			return nil, absErr
+			return absErr
 		}
-		target.customWorkdir = canonical != dir
+		target.customWorkdir = canonical != target.Dir
 	}
-	return target, nil
+	return nil
 }
 
 // validateComponentName rejects component names that cannot safely name a directory under the
