@@ -249,6 +249,14 @@ func TestFilterSourcesByComponent(t *testing.T) {
 	assert.Len(t, filtered, 4, "empty filter should return all sources")
 }
 
+func TestSourceFolderPrefersResolvedComponentAlias(t *testing.T) {
+	config := map[string]any{
+		"component": "shared",
+		"metadata":  map[string]any{"component": "metadata-fallback"},
+	}
+	assert.Equal(t, "shared", extractSourceComponentFolder(config, "app"))
+}
+
 // TestExtractSourceComponentFolder tests folder extraction helper.
 func TestExtractSourceComponentFolder(t *testing.T) {
 	// With metadata.component.

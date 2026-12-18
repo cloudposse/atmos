@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -144,6 +145,11 @@ func setCustomWorkdir(target *Target, atmosConfig *schema.AtmosConfiguration, co
 				return errUtils.ErrSourceInvalidSpec
 			}
 			root = filepath.Join(root, subdir)
+		} else if hint, _ := metadata["component"].(string); safeSourceRelative(filepath.ToSlash(hint)) {
+			candidate := filepath.Join(root, hint)
+			if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+				root = candidate
+			}
 		}
 		target.runtimeRoot = root
 		target.runtimeDataDir = resolveRuntimeDataDir(root, atmosConfig, componentConfig)

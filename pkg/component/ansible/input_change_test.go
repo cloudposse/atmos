@@ -2,6 +2,7 @@ package ansible
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,11 +42,12 @@ func checkInterruptedInput(t *testing.T, replace, installed, edit bool) {
 		require.NoError(t, g.publish(root, map[string][]byte{key: []byte("old")}))
 	}
 	data := []byte("staged")
-	temp, err := stageInput(path, data)
+	temp, err := stageInput(path, data, func(name string) error {
+		g.Pending = &inputChange{Key: key, Digest: inputDigest(data), Temp: filepath.Base(name)}
+		return g.save(root)
+	})
 	require.NoError(t, err)
 	checkPrivateInput(t, temp)
-	g.Pending = &inputChange{Key: key, Digest: inputDigest(data), Temp: filepath.Base(temp)}
-	require.NoError(t, g.save(root))
 	if installed {
 		require.NoError(t, os.Rename(temp, path))
 	}
@@ -104,4 +106,36 @@ func TestSecretInputReceipt(t *testing.T) {
 		require.NotEqual(t, last, string(raw))
 		last = string(raw)
 	}
+}
+
+func TestStageInputReservesBeforeWriting(t *testing.T) {
+	root := inputFixture(t)
+	stop := errors.New("stop before journal save")
+	var staged string
+	_, err := stageInput(filepath.Join(root, "hosts.ini"), []byte("synthetic"), func(name string) error {
+		staged = name
+		data, readErr := os.ReadFile(name)
+		require.NoError(t, readErr)
+		require.Empty(t, data)
+		return stop
+	})
+	require.ErrorIs(t, err, stop)
+	require.NotEmpty(t, staged)
+	require.NoFileExists(t, staged)
+}
+
+func TestCleanupIntentDoesNotAdoptDestination(t *testing.T) {
+	root := inputFixture(t)
+	const key = "hosts.ini"
+	data := []byte("authored")
+	path := filepath.Join(root, key)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	receipt := generatedInputs{
+		Files:   map[string]string{},
+		Pending: &inputChange{Key: key, Digest: inputDigest(data), Temp: inputTempPrefix + "removed", Cleanup: true},
+	}
+	require.NoError(t, receipt.save(root))
+	require.NoError(t, receipt.recoverChange(root))
+	require.Error(t, receipt.checkDestination(path, key))
+	require.FileExists(t, path)
 }

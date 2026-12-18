@@ -546,9 +546,12 @@ func sortSourcesByStackTypeComponent(sources []map[string]any) {
 	})
 }
 
-// extractSourceComponentFolder extracts the component folder from metadata.component.
+// extractSourceComponentFolder follows the source target precedence for component folders.
 // Falls back to the component name if not set.
 func extractSourceComponentFolder(componentMap map[string]any, componentName string) string {
+	if folder, ok := componentMap[keyComponent].(string); ok && folder != "" {
+		return folder
+	}
 	folder := componentName // Default to component name.
 	if metadata, ok := componentMap["metadata"].(map[string]any); ok {
 		if componentVal, ok := metadata[keyComponent].(string); ok && componentVal != "" {

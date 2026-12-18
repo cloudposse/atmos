@@ -55,9 +55,10 @@ func matchesInput(data []byte, encoded string) bool {
 }
 
 type inputChange struct {
-	Key    string `json:"key"`
-	Digest string `json:"digest"`
-	Temp   string `json:"temp"`
+	Key     string `json:"key"`
+	Digest  string `json:"digest"`
+	Temp    string `json:"temp"`
+	Cleanup bool   `json:"cleanup,omitempty"`
 }
 
 func restrictInput(path string) error {
@@ -76,13 +77,13 @@ func restrictInput(path string) error {
 // the staging name, distinguishing an interrupted write from an installed file.
 func (g *generatedInputs) install(root, key string, data []byte) error {
 	path := filepath.Join(root, filepath.FromSlash(key))
-	temp, err := stageInput(path, data)
+	digest := inputDigest(data)
+	temp, err := stageInput(path, data, func(name string) error {
+		g.Pending = &inputChange{Key: key, Digest: digest, Temp: filepath.Base(name)}
+		return g.save(root)
+	})
 	if err != nil {
 		return err
-	}
-	g.Pending = &inputChange{Key: key, Digest: inputDigest(data), Temp: filepath.Base(temp)}
-	if err := g.save(root); err != nil {
-		return errors.Join(err, os.Remove(temp))
 	}
 	if err := g.checkDestination(path, key); err != nil {
 		return err
@@ -95,7 +96,7 @@ func (g *generatedInputs) install(root, key string, data []byte) error {
 	return g.save(root)
 }
 
-func stageInput(path string, data []byte) (string, error) {
+func stageInput(path string, data []byte, reserve func(string) error) (string, error) {
 	mode := os.FileMode(generatedInputMode)
 	if st, err := os.Lstat(path); err == nil {
 		mode &= st.Mode().Perm()
@@ -105,6 +106,9 @@ func stageInput(path string, data []byte) (string, error) {
 	f, err := os.CreateTemp(filepath.Dir(path), inputTempPrefix)
 	if err != nil {
 		return "", err
+	}
+	if err := reserve(f.Name()); err != nil {
+		return "", errors.Join(err, f.Close(), os.Remove(f.Name()))
 	}
 	_, writeErr := f.Write(data)
 	if err := errors.Join(writeErr, f.Chmod(mode), f.Sync(), f.Close()); err != nil {
@@ -135,17 +139,22 @@ func (g *generatedInputs) reconcileInput(root, staged string) error {
 	data, err := os.ReadFile(staged)
 	switch {
 	case err == nil:
-		if !matchesInput(data, c.Digest) {
+		if len(data) != 0 && !matchesInput(data, c.Digest) {
 			return fmt.Errorf("%w: modified staging file", errUtils.ErrFileOperation)
 		}
-		// Clear the intent first. Never interpret an aborted write as installed.
-		g.Pending = nil
+		c.Cleanup = true
 		if err := g.save(root); err != nil {
 			return err
 		}
-		return os.Remove(staged)
+		if err := os.Remove(staged); err != nil {
+			return err
+		}
 	case !errors.Is(err, os.ErrNotExist):
 		return err
+	}
+	if c.Cleanup {
+		g.Pending = nil
+		return g.save(root)
 	}
 	data, err = os.ReadFile(filepath.Join(root, filepath.FromSlash(c.Key)))
 	if err == nil && matchesInput(data, c.Digest) {

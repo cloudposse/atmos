@@ -412,15 +412,24 @@ func TestNestedBackendEvidence(t *testing.T) {
 }
 
 func TestNestedLocalEvidence(t *testing.T) {
+	checkNestedLocalEvidence(t, "source_subdir")
+}
+
+func TestLegacyNestedLocalEvidence(t *testing.T) {
+	checkNestedLocalEvidence(t, "component")
+}
+
+func checkNestedLocalEvidence(t *testing.T, field string) {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("TF_DATA_DIR", "")
 	target := &Target{Dir: dir, Instance: "demo", Component: "demo", kind: cfg.TerraformComponentType, IsWorkdir: true, EnforceOwner: true, policy: terraformRuntime}
-	section := map[string]any{"atmos_stack": "dev", "metadata": map[string]any{"source_subdir": "modules/app"}}
+	section := map[string]any{"atmos_stack": "dev", "metadata": map[string]any{field: "modules/app"}}
+	refreshWrite(t, dir, "modules/app/main.tf", "# module")
 	require.NoError(t, setCustomWorkdir(target, &schema.AtmosConfiguration{BasePath: t.TempDir()}, section))
 	require.True(t, target.customWorkdir)
 	require.NoError(t, writeWorkdirMetadata(dir, "demo", "dev", &schema.VendorComponentSource{Uri: t.TempDir()}))
 	refreshWrite(t, dir, sourceFilesManifest, `{"files":["modules/app/main.tf"]}`)
-	refreshWrite(t, dir, "modules/app/main.tf", "# module")
 	forced := func(stack string) error {
 		return validatePullTarget(&ProvisionParams{Force: true, Stack: stack}, target, &schema.VendorComponentSource{})
 	}
