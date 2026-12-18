@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -323,4 +324,82 @@ func TestGetMessagesWithCompaction_ReloadFailureAfterCompaction(t *testing.T) {
 			assert.Nil(t, messages)
 		})
 	}
+}
+
+// TestGetMessagesWithCompaction_FailedArchiveNeverDuplicatesConversation verifies a compaction
+// that stored its summary but failed to archive the messages it replaces never sends that
+// conversation twice: the summary is ignored while its messages are still active, and once a
+// later compaction succeeds, only the newest summary of those messages is used. Disjoint
+// summaries are all kept.
+func TestGetMessagesWithCompaction_FailedArchiveNeverDuplicatesConversation(t *testing.T) {
+	t.Parallel()
+
+	atmosConfig := &schema.AtmosConfiguration{AI: schema.AISettings{
+		MaxHistoryMessages: 10,
+		Sessions: schema.AISessionSettings{
+			Enabled: true,
+			AutoCompact: schema.AIAutoCompactConfig{
+				Enabled:          true,
+				TriggerThreshold: 0.5,
+				CompactRatio:     0.5,
+				PreserveRecent:   2,
+				UseAISummary:     false, // Never call a provider to summarize.
+			},
+		},
+	}}
+	manager := newContextTestManager(t, t.TempDir(), atmosConfig)
+	ctx := context.Background()
+	sess, err := manager.CreateSession(ctx, CreateSessionParams{Name: "archive", Model: "m", Provider: "anthropic"})
+	require.NoError(t, err)
+	addMessages := func(from, to int) {
+		for i := from; i <= to; i++ {
+			require.NoError(t, manager.AddMessage(ctx, sess.ID, RoleUser, fmt.Sprintf("message %d", i)))
+		}
+	}
+	split := func(messages []*Message) (summaries, contents []string) {
+		for _, msg := range messages {
+			if msg.IsSummary {
+				summaries = append(summaries, msg.Content)
+			} else {
+				contents = append(contents, msg.Content)
+			}
+		}
+		return summaries, contents
+	}
+	addMessages(1, 8)
+
+	// The archive write fails after each compaction stored its summary.
+	db := sqliteDB(t, manager)
+	_, err = db.Exec(`CREATE TRIGGER fail_archive BEFORE UPDATE OF archived ON messages
+		BEGIN SELECT RAISE(FAIL, 'archive failed'); END`)
+	require.NoError(t, err)
+	for range 2 {
+		messages, err := manager.GetMessagesWithCompaction(ctx, sess.ID, 0)
+		require.NoError(t, err)
+		summaries, contents := split(messages)
+		assert.Empty(t, summaries, "a summary whose messages are still active is not used")
+		require.Len(t, contents, 8)
+		assert.Equal(t, "message 1", contents[0])
+		assert.Equal(t, "message 8", contents[7])
+	}
+	stored, err := manager.storage.GetSummaries(ctx, sess.ID)
+	require.NoError(t, err)
+	require.Len(t, stored, 2, "precondition: both failed compactions left a summary behind")
+
+	// A later compaction of the same messages succeeds: only its summary is used.
+	_, err = db.Exec("DROP TRIGGER fail_archive")
+	require.NoError(t, err)
+	messages, err := manager.GetMessagesWithCompaction(ctx, sess.ID, 0)
+	require.NoError(t, err)
+	summaries, contents := split(messages)
+	require.Len(t, summaries, 1, "older summaries of the same messages are not used")
+	assert.Equal(t, []string{"message 5", "message 6", "message 7", "message 8"}, contents)
+
+	// A compaction of other messages adds a second summary that is used too.
+	addMessages(9, 12)
+	messages, err = manager.GetMessagesWithCompaction(ctx, sess.ID, 0)
+	require.NoError(t, err)
+	summaries, contents = split(messages)
+	assert.Len(t, summaries, 2, "summaries of different messages are all used")
+	assert.Equal(t, []string{"message 9", "message 10", "message 11", "message 12"}, contents)
 }

@@ -182,7 +182,7 @@ func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID strin
 	}
 
 	// Combine summaries and active messages.
-	combinedMessages := m.combineMessagesAndSummaries(summaries, activeMessages, compactConfig)
+	combinedMessages := m.combineMessagesAndSummaries(usableSummaries(summaries, activeMessages), activeMessages, compactConfig)
 
 	// Apply limit if specified.
 	if limit > 0 && len(combinedMessages) > limit {
@@ -242,6 +242,80 @@ func (m *Manager) notifyCompactStatus(stage string, messageCount, estimatedSavin
 		EstimatedSavings: estimatedSavings,
 		Error:            err,
 	})
+}
+
+// usableSummaries returns the summaries a conversation is built from, in their stored order.
+//
+// Compaction stores a summary and then archives the messages it replaces, in two writes. When
+// the second write fails (a database error, or a cancellation between them), the summary stays
+// stored while its messages are still active, and a later compaction can summarize the same
+// messages again. Using every stored summary would send that part of the conversation twice.
+// A summary is therefore used only when none of its messages is still active (the active
+// messages carry that conversation), and only when no newer usable summary already covers all
+// of its messages. This holds for any partial state, including sessions stored before.
+func usableSummaries(summaries []*Summary, activeMessages []*Message) []*Summary {
+	if len(summaries) == 0 {
+		return summaries
+	}
+	active := make(map[int64]bool, len(activeMessages))
+	for _, msg := range activeMessages {
+		active[msg.ID] = true
+	}
+
+	// Newest first, so a summary written again for the same messages wins over the older one.
+	// Summaries are stored oldest first, so of two with the same time the later one is newer.
+	order := make([]int, len(summaries))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool {
+		ta, tb := summaries[order[a]].CompactedAt, summaries[order[b]].CompactedAt
+		if ta.Equal(tb) {
+			return order[a] > order[b]
+		}
+		return ta.After(tb)
+	})
+
+	keep := make([]bool, len(summaries))
+	covered := make(map[int64]bool)
+	for _, i := range order {
+		ids := summaries[i].OriginalMessageIDs
+		if anyMessageIn(ids, active) || (len(ids) > 0 && allMessagesIn(ids, covered)) {
+			continue
+		}
+		keep[i] = true
+		for _, id := range ids {
+			covered[id] = true
+		}
+	}
+
+	usable := make([]*Summary, 0, len(summaries))
+	for i, summary := range summaries {
+		if keep[i] {
+			usable = append(usable, summary)
+		}
+	}
+	return usable
+}
+
+// anyMessageIn reports whether any of ids is in set.
+func anyMessageIn(ids []int64, set map[int64]bool) bool {
+	for _, id := range ids {
+		if set[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// allMessagesIn reports whether every one of ids is in set.
+func allMessagesIn(ids []int64, set map[int64]bool) bool {
+	for _, id := range ids {
+		if !set[id] {
+			return false
+		}
+	}
+	return true
 }
 
 // combineMessagesAndSummaries combines summaries and active messages in chronological order.
