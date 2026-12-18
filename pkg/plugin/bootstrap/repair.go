@@ -28,7 +28,7 @@ type repairActions struct {
 	source, version string
 	interactive     func() bool
 	confirm         func(context.Context, string) (bool, error)
-	add             func(context.Context, *schema.AtmosConfiguration, *manage.AddOptions) error
+	add             func(context.Context, *schema.AtmosConfiguration, string, *manage.AddOptions) error
 }
 
 func interactiveRepair() bool {
@@ -44,7 +44,7 @@ func confirmRepair(ctx context.Context, filename string) (bool, error) {
 	return yes, err
 }
 
-func addProvider(ctx context.Context, a *schema.AtmosConfiguration, options *manage.AddOptions) error {
+func addProvider(ctx context.Context, a *schema.AtmosConfiguration, filename string, options *manage.AddOptions) error {
 	descriptors, err := Descriptors()
 	if err != nil {
 		return err
@@ -53,7 +53,7 @@ func addProvider(ctx context.Context, a *schema.AtmosConfiguration, options *man
 	if err != nil {
 		return err
 	}
-	manager := manage.Manager{Project: ProjectDirectory(a), ConfigFile: "atmos.yaml", Config: a, Installer: service}
+	manager := manage.Manager{Project: ProjectDirectory(a), ConfigFile: filename, Config: a, Installer: service}
 	return manager.Add(ctx, *options)
 }
 
@@ -83,7 +83,7 @@ func repairProvider(ctx context.Context, a *schema.AtmosConfiguration, refs []Co
 		return err
 	}
 	options := manage.AddOptions{Alias: terragruntAlias, Source: actions.source, Constraint: actions.version}
-	if err := actions.add(ctx, a, &options); err != nil {
+	if err := actions.add(ctx, a, filepath.Base(path), &options); err != nil {
 		return err
 	}
 	packages := map[string]schema.PluginPackage{terragruntAlias: {Source: actions.source, Version: actions.version}}
@@ -123,27 +123,47 @@ func checkRepairConflicts(a *schema.AtmosConfiguration, refs []ComponentReferenc
 }
 
 func repairConfigPath(a *schema.AtmosConfiguration) string {
-	// Conventional discovery sets CliConfigPath. Only explicit --config sources
-	// set BasePathConfigDir. The editable file and release lock must share a project.
-	dir := a.BasePathConfigDir
-	if dir == "" {
-		dir = a.CliConfigPath
+	sources := a.CLIConfigSources
+	if len(sources.SelectedDirs) != 0 || len(sources.SelectedFiles) > 1 {
+		return ""
 	}
-	if dir == "" {
+	path := conventionalRepairPath(a)
+	if len(sources.SelectedFiles) == 1 {
+		path = sources.SelectedFiles[0]
+	}
+	if path == "" {
 		return ""
 	}
 	project, err := os.Stat(ProjectDirectory(a))
 	if err != nil {
 		return ""
 	}
-	configDir, err := os.Stat(dir)
+	configDir, err := os.Stat(filepath.Dir(path))
 	if err != nil || !os.SameFile(project, configDir) {
 		return ""
 	}
-	path := filepath.Join(dir, "atmos.yaml")
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return ""
 	}
 	return path
+}
+
+func conventionalRepairPath(a *schema.AtmosConfiguration) string {
+	dir := a.CliConfigPath
+	if dir == "" {
+		dir = a.BasePathConfigDir
+	}
+	if dir == "" {
+		return ""
+	}
+	for _, file := range a.CLIConfigSources.Loaded {
+		if filepath.Dir(file) == dir && (filepath.Base(file) == "atmos.yaml" || filepath.Base(file) == ".atmos.yaml") {
+			return file
+		}
+	}
+	if len(a.CLIConfigSources.Loaded) != 0 {
+		return ""
+	}
+	return filepath.Join(dir, "atmos.yaml")
 }

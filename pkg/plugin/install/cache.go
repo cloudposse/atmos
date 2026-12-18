@@ -84,6 +84,9 @@ func (c *Cache) Installed(entry *pluginlock.Entry, platform string) (string, err
 	if _, err := os.Stat(directory); err != nil {
 		return "", errors.Join(errUtils.ErrPluginNotInstalled, err)
 	}
+	if evicted(directory) {
+		return "", errUtils.ErrPluginNotInstalled
+	}
 	index, err := atmosoci.LoadIndex(filepath.Join(directory, ociDirectory), entry.IndexDigest)
 	if err != nil {
 		return "", errors.Join(errUtils.ErrPluginCacheCorrupt, errUtils.ErrOCIIntegrity, err)
@@ -118,6 +121,9 @@ func (c *Cache) DiscoveryDirectory(entry *pluginlock.Entry, platform string) (st
 	if err != nil {
 		return "", err
 	}
+	if evicted(directory) {
+		return "", errUtils.ErrPluginNotInstalled
+	}
 	payload := filepath.Join(directory, payloadDirectory)
 	if _, err := os.Stat(payload); err != nil {
 		return "", errors.Join(errUtils.ErrPluginNotInstalled, err)
@@ -150,7 +156,7 @@ func (c *Cache) store(ctx context.Context, release *pluginoci.Release, platform 
 		return "", err
 	}
 	err = filelock.New(directory+".lock").WithExclusive(ctx, func() error {
-		if _, err := os.Stat(directory); err == nil {
+		if _, err := os.Stat(directory); err == nil && !evicted(directory) {
 			err := c.verifyExisting(release, platform, directory)
 			if !errors.Is(err, errUtils.ErrPluginCacheCorrupt) {
 				return err
@@ -217,7 +223,7 @@ func stageRelease(ctx context.Context, release *pluginoci.Release, target *cache
 		return err
 	}
 	target.report.phase("Installing")
-	return os.Rename(stage, target.directory)
+	return promoteRelease(stage, target.directory)
 }
 
 type cacheStage struct {

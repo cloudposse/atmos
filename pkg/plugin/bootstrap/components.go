@@ -50,21 +50,43 @@ func loadComponents(ctx context.Context, atmos *schema.AtmosConfiguration, refer
 	if err := validComponentReferences(references); err != nil {
 		return nil, err
 	}
-	selected, err := selectComponentPackages(ctx, atmos, references, actions)
-	if err != nil {
-		return nil, err
-	}
 	temporary, err := PrepareAvailable(ctx, atmos, options...)
 	if err != nil {
 		return nil, err
 	}
 	defer temporary()
-	registry, err := activateComponentPackages(ctx, selected)
+	registry, err := loadSelectedComponents(ctx, atmos, references)
 	if err != nil {
 		return nil, err
 	}
-	if err := requireComponentReferences(registry, references); err != nil {
+	missing := missingReferences(registry, references)
+	if len(missing) == 0 {
+		return registry, nil
+	}
+	if err := repairProvider(ctx, atmos, missing, actions); err != nil {
 		return nil, err
+	}
+	return reloadComponents(ctx, atmos, references)
+}
+
+func loadSelectedComponents(ctx context.Context, atmos *schema.AtmosConfiguration, refs []ComponentReference) (*componentadapter.Registry, error) {
+	selected, err := componentPackages(ctx, atmos, refs)
+	if err != nil {
+		return nil, err
+	}
+	if len(selected.Plugins.Packages) == 0 {
+		return componentadapter.NewRegistry(nil)
+	}
+	return activateComponentPackages(ctx, selected)
+}
+
+func reloadComponents(ctx context.Context, atmos *schema.AtmosConfiguration, refs []ComponentReference) (*componentadapter.Registry, error) {
+	registry, err := loadSelectedComponents(ctx, atmos, refs)
+	if err != nil {
+		return nil, err
+	}
+	if missing := missingReferences(registry, refs); len(missing) != 0 {
+		return nil, missingProviderError(missing)
 	}
 	return registry, nil
 }
@@ -262,14 +284,15 @@ func packageDirectory(alias string, state *config.Selections, file *pluginlock.F
 	return directory
 }
 
-func requireComponentReferences(registry *componentadapter.Registry, references []ComponentReference) error {
+func missingReferences(registry *componentadapter.Registry, references []ComponentReference) []ComponentReference {
+	var missing []ComponentReference
 	for _, reference := range references {
 		provider, exists := registry.Get(reference.Provider)
 		if !exists || !provider.Supports(reference.Capability) {
-			return missingProviderError([]ComponentReference{reference})
+			missing = append(missing, reference)
 		}
 	}
-	return nil
+	return missing
 }
 
 func activateComponentPackages(ctx context.Context, atmos *schema.AtmosConfiguration) (*componentadapter.Registry, error) {
@@ -448,15 +471,4 @@ func newConfigurationSession(ctx context.Context, config *schema.AtmosConfigurat
 		}
 		return providers, nil
 	})
-}
-
-func selectComponentPackages(ctx context.Context, atmos *schema.AtmosConfiguration, references []ComponentReference, actions repairActions) (*schema.AtmosConfiguration, error) {
-	selected, err := componentPackages(ctx, atmos, references)
-	if err != nil || len(selected.Plugins.Packages) != 0 {
-		return selected, err
-	}
-	if err := repairProvider(ctx, atmos, references, actions); err != nil {
-		return nil, err
-	}
-	return componentPackages(ctx, atmos, references)
 }

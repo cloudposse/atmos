@@ -88,9 +88,45 @@ func TestRepairRefusesUnknownOrConflictingProviders(t *testing.T) {
 
 func TestRepairFailedInstallLeavesSnapshotUntouched(t *testing.T) {
 	a, refs := repairFixture(t)
-	actions := repairActions{interactive: func() bool { return true }, confirm: func(context.Context, string) (bool, error) { return true, nil }, add: func(context.Context, *schema.AtmosConfiguration, *manage.AddOptions) error { return context.Canceled }}
+	actions := repairActions{interactive: func() bool { return true }, confirm: func(context.Context, string) (bool, error) { return true, nil }, add: func(context.Context, *schema.AtmosConfiguration, string, *manage.AddOptions) error {
+		return context.Canceled
+	}}
 	_, err := loadComponents(t.Context(), a, refs, actions)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Empty(t, a.Plugins.Packages)
+	requireNoLock(t, a)
+}
+
+func TestRepairMixedProvidersUsesSelectedFile(t *testing.T) {
+	a, refs := repairFixture(t)
+	a.Plugins.Packages = localComponentFixture(t).Plugins.Packages
+	refs = append(refs, componentReferences()...)
+	selected := filepath.Join(a.BasePathConfigDir, "custom.yaml")
+	original := []byte("plugins:\n  packages: {}\n")
+	require.NoError(t, os.WriteFile(selected, original, 0o600))
+	a.CLIConfigSources.SelectedFiles = []string{selected}
+	fixture, _ := automaticFixture(t, strings.ReplaceAll(componentManifest, "fixture/hcl", "terragrunt"))
+	release := fixture.Plugins.Packages["fixture"]
+	a.Plugins.CacheDir = fixture.Plugins.CacheDir
+	actions := repairActions{source: release.Source, version: release.Version, interactive: func() bool { return true }, confirm: func(_ context.Context, filename string) (bool, error) {
+		require.Equal(t, "custom.yaml", filename)
+		return true, nil
+	}, add: addProvider}
+	registry, err := loadComponents(t.Context(), a, refs, actions)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"fixture/hcl", "terragrunt"}, registry.Names())
+	data, err := os.ReadFile(selected)
+	require.NoError(t, err)
+	require.Contains(t, string(data), release.Source)
+	data, err = os.ReadFile(filepath.Join(a.BasePathConfigDir, "atmos.yaml"))
+	require.NoError(t, err)
+	require.Equal(t, original, data)
+}
+
+func TestRepairAmbiguousConfigOnlyHints(t *testing.T) {
+	a, refs := repairFixture(t)
+	a.CLIConfigSources.SelectedFiles = []string{"custom.yaml", "atmos.yaml"}
+	_, err := loadComponents(t.Context(), a, refs, repairActions{interactive: func() bool { return true }})
+	require.ErrorIs(t, err, errUtils.ErrPluginUnsupportedExtension)
 	requireNoLock(t, a)
 }
