@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"text/template"
+	"unicode"
 
 	cockroachErrors "github.com/cockroachdb/errors"
 	"github.com/pkg/errors"
@@ -653,17 +654,14 @@ func isTemplateVariableAction(trimmed string) bool {
 	if !strings.HasPrefix(trimmed, "$") {
 		return false
 	}
-	i := 1
-	for i < len(trimmed) && (trimmed[i] == '_' ||
-		(trimmed[i] >= 'a' && trimmed[i] <= 'z') ||
-		(trimmed[i] >= 'A' && trimmed[i] <= 'Z') ||
-		(trimmed[i] >= '0' && trimmed[i] <= '9')) {
-		i++
-	}
-	if i == 1 {
+	// Same identifier characters as the text/template lexer, which accepts Unicode letters.
+	afterName := strings.TrimLeftFunc(trimmed[1:], func(c rune) bool {
+		return c == '_' || unicode.IsLetter(c) || unicode.IsDigit(c)
+	})
+	if len(afterName) == len(trimmed)-1 {
 		return false
 	}
-	rest := strings.TrimLeft(trimmed[i:], " \t\r\n")
+	rest := strings.TrimLeft(afterName, " \t\r\n")
 	return strings.HasPrefix(rest, ":=") || strings.HasPrefix(rest, "=")
 }
 

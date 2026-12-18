@@ -393,7 +393,12 @@ func TestImportContextPartialRenderingPreservesVariableBindings(t *testing.T) {
 	template := `vars:
   fqdn: '{{ .payload }}'
 `
-	importContext := "      payload: '{{ $p := \"blue\" }}{{ $p }}-{{ .vars.domain }}'\n"
-	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
-	assert.Equal(t, `{{ $p := "blue" }}{{ $p }}-{{ .vars.domain }}`, stackVars(t, res)["fqdn"])
+	for _, name := range []string{"$p", "$café", "$δ1"} {
+		t.Run(name, func(t *testing.T) {
+			value := `{{ ` + name + ` := "blue" }}{{ ` + name + ` }}-{{ .vars.domain }}`
+			importContext := "      payload: '" + value + "'\n"
+			res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+			assert.Equal(t, value, stackVars(t, res)["fqdn"])
+		})
+	}
 }
