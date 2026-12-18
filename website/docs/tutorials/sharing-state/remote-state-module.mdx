@@ -43,10 +43,25 @@ Use the remote-state module when you:
 - Are working with teams more familiar with Terraform than YAML
 
 :::note Upgrading to OpenTofu 1.13
-If you use `command: tofu`, update each `remote-state` module pinned to `1.5.0` to `1.8.1`
-and run `tofu init` in each affected component before planning. Even with a static backend,
-the module reads a placeholder state file unless you set `bypass = true`. Version `1.8.1`
-uses a state format that OpenTofu 1.13 can read.
+If you use `command: tofu`, update each `remote-state` module pinned to `1.5.0` to `1.8.1`.
+Even with a static backend, the module reads a placeholder state file unless you set
+`bypass = true`. Version `1.8.1` uses a format that OpenTofu 1.13 can read.
+
+For S3, check whether the target component sets `remote_state_backend.s3.privileged: true`.
+In `1.5.0`, that setting suppressed the configured role and profile. In `1.8.1`, only the
+module input controls this behavior. For each lookup that relied on direct access, confirm
+that the caller can already read the state directly, then set `privileged = true` in that
+`remote-state` module block. This grants no permissions. For lookups that require a role or
+profile, leave `privileged` at its default of `false`. Remove the obsolete nested key once
+all callers have migrated.
+
+Before planning, run `atmos terraform init <component> -s <stack>` from the repository root
+containing `atmos.yaml` for each component and stack that uses the updated module.
+For example, to initialize the `eks` component in the `dev` stack, run:
+
+```shell
+atmos terraform init eks -s dev
+```
 :::
 
 ## Basic Usage
