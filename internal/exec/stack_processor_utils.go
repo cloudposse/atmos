@@ -347,7 +347,10 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	if err != nil {
 		return nil, err
 	}
-	processedSection, deferredPlaceholder := processStructuredTemplateRefs(atmosConfig, section, context, delims, filePath)
+	processedSection, deferredPlaceholder, err := processStructuredTemplateRefs(atmosConfig, section, context, delims, filePath)
+	if err != nil {
+		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
+	}
 	sectionMap := processedSection.(map[string]any)
 
 	// Convert section to YAML for template processing.
@@ -400,41 +403,50 @@ type structuredTemplateRefResolver struct {
 	placeholder string
 }
 
-func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string) (any, string) {
+func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string) (any, string, error) {
 	resolver := structuredTemplateRefResolver{
 		atmosConfig: atmosConfig,
 		context:     context,
 		delims:      delims,
 		filePath:    filePath,
 	}
-	return resolver.process(value), resolver.placeholder
+	processed, err := resolver.process(value)
+	return processed, resolver.placeholder, err
 }
 
-func (r *structuredTemplateRefResolver) process(value any) any {
+func (r *structuredTemplateRefResolver) process(value any) (any, error) {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for k, v := range typed {
-			result[k] = r.process(v)
+			processed, err := r.process(v)
+			if err != nil {
+				return nil, err
+			}
+			result[k] = processed
 		}
-		return result
+		return result, nil
 	case []any:
 		result := make([]any, len(typed))
 		for i, v := range typed {
-			result[i] = r.process(v)
+			processed, err := r.process(v)
+			if err != nil {
+				return nil, err
+			}
+			result[i] = processed
 		}
-		return result
+		return result, nil
 	case string:
 		ref, ok, err := atmostmpl.ExtractPlainFieldRefWithDelimiters(typed, r.delims)
 		if err != nil || !ok {
-			return typed
+			return typed, nil
 		}
 		if resolved, found := atmostmpl.LookupFieldPath(r.context, ref.Path); found {
 			return r.resolveContextValue(resolved)
 		}
-		return typed
+		return typed, nil
 	default:
-		return value
+		return value, nil
 	}
 }
 
@@ -444,24 +456,32 @@ func (r *structuredTemplateRefResolver) process(value any) any {
 // settings value such as "{{ .locals.stage }}" stays available to a later vars template.
 // When it cannot be resolved, the template text is kept for the later full-context pass,
 // with the left delimiter neutralized so it is not executed here and YAML quoting survives an apostrophe.
-func (r *structuredTemplateRefResolver) resolveContextValue(resolved any) any {
+func (r *structuredTemplateRefResolver) resolveContextValue(resolved any) (any, error) {
 	switch typed := resolved.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, item := range typed {
-			result[key] = r.resolveContextValue(item)
+			val, err := r.resolveContextValue(item)
+			if err != nil {
+				return nil, err
+			}
+			result[key] = val
 		}
-		return result
+		return result, nil
 	case []any:
 		result := make([]any, len(typed))
 		for i, item := range typed {
-			result[i] = r.resolveContextValue(item)
+			val, err := r.resolveContextValue(item)
+			if err != nil {
+				return nil, err
+			}
+			result[i] = val
 		}
-		return result
+		return result, nil
 	case string:
 		return r.resolveContextString(typed)
 	default:
-		return resolved
+		return resolved, nil
 	}
 }
 
@@ -482,32 +502,38 @@ func (r *structuredTemplateRefResolver) renderContextString(str string) (string,
 	})
 }
 
-func (r *structuredTemplateRefResolver) resolveContextString(str string) string {
+func (r *structuredTemplateRefResolver) resolveContextString(str string) (string, error) {
 	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
 	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) {
-		return str
+		return str, nil
 	}
 	rendered, err := r.renderContextString(str)
 	if err == nil && !r.delims.Contains(rendered) {
-		return rendered
+		return rendered, nil
+	}
+	if err != nil && guard.IsPolicyError(err) {
+		return "", err
 	}
 	if err != nil && !contextTemplateUnresolved(err) {
-		return str
+		return str, nil
 	}
 	deferred := rendered
 	if err != nil {
-		deferred = r.resolvePartialContextString(str)
+		deferred, err = r.resolvePartialContextString(str)
+		if err != nil {
+			return "", err
+		}
 	}
 	if !r.delims.Contains(deferred) {
-		return deferred
+		return deferred, nil
 	}
 	if r.placeholder == "" {
 		r.placeholder = newDeferredTemplatePlaceholder()
 	}
-	return r.delims.Protect(deferred, r.placeholder)
+	return r.delims.Protect(deferred, r.placeholder), nil
 }
 
-func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) string {
+func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) (string, error) {
 	left, right := r.delims.Left, r.delims.Right
 	if left == "" {
 		left = delimiters.DefaultLeft
@@ -532,19 +558,21 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 		}
 		inner := strings.TrimSpace(str[start+len(left) : end])
 		if isTemplateControlAction(inner) {
-			return str
+			return str, nil
 		}
 		action := str[start : end+len(right)]
 		if strings.HasPrefix(inner, "-") || strings.HasSuffix(inner, "-") {
 			out.WriteString(action)
 		} else if rendered, err := r.renderContextString(action); err == nil {
 			out.WriteString(rendered)
+		} else if guard.IsPolicyError(err) {
+			return "", err
 		} else {
 			out.WriteString(action)
 		}
 		pos = end + len(right)
 	}
-	return out.String()
+	return out.String(), nil
 }
 
 func skipQuotedLiteral(str string, start int) int {
@@ -1666,7 +1694,17 @@ func processYAMLConfigFileWithContextInternal(
 			}
 			delims = parsedDelims
 			if rawStackConfig, err := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, stackYamlConfig, filePath); err == nil {
-				processedRaw, placeholder := processStructuredTemplateRefs(atmosConfig, rawStackConfig, context, delims, filePath)
+				processedRaw, placeholder, err := processStructuredTemplateRefs(atmosConfig, rawStackConfig, context, delims, filePath)
+				if err != nil {
+					if atmosConfig.Logs.Level == u.LogLevelTrace || atmosConfig.Logs.Level == u.LogLevelDebug {
+						stackManifestTemplatesErrorMessage = fmt.Sprintf("\n\n%s", stackYamlConfig)
+					}
+					wrappedErr := fmt.Errorf("%w: %w", errUtils.ErrInvalidStackManifest, err)
+					if mergeContext != nil {
+						return nil, nil, mergeContext.FormatError(wrappedErr, fmt.Sprintf("stack manifest %q%s", relativeFilePath, stackManifestTemplatesErrorMessage))
+					}
+					return nil, nil, fmt.Errorf("%w: stack manifest %q\n%w%s", errUtils.ErrInvalidStackManifest, relativeFilePath, err, stackManifestTemplatesErrorMessage)
+				}
 				if processedStructured, ok := processedRaw.(map[string]any); ok {
 					if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
 						stackManifestTemplateInput = renderedStructured

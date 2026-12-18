@@ -10,6 +10,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/function/starlarksource"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
@@ -132,12 +133,12 @@ func TestImportContextValueWithTemplateIsDeferred(t *testing.T) {
 	assert.Equal(t, "{{ .vars.root_domain }}", vars["domain"], "the value is kept for the later pass with the full context")
 }
 
-// loadImportedStack loads a stack that imports catalog/tmpl.yaml.tmpl and returns the merged manifest.
-func loadImportedStack(
+// loadImportedStackErr loads a stack that imports catalog/tmpl.yaml.tmpl and returns the result and error.
+func loadImportedStackErr(
 	t *testing.T,
 	atmosConfig *schema.AtmosConfiguration,
 	importContext, template string,
-) *schema.StackManifestProcessingResult {
+) (*schema.StackManifestProcessingResult, error) {
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "catalog"), 0o755))
@@ -145,10 +146,20 @@ func loadImportedStack(
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "dev.yaml"), []byte(stack), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog", "tmpl.yaml.tmpl"), []byte(template), 0o600))
 
-	res, err := ProcessYAMLConfigFile(
+	return ProcessYAMLConfigFile(
 		atmosConfig, dir, filepath.Join(dir, "dev.yaml"), map[string]map[string]any{}, nil,
 		false, false, false, false, nil, nil, nil, nil, "",
 	)
+}
+
+// loadImportedStack loads a stack that imports catalog/tmpl.yaml.tmpl and returns the merged manifest.
+func loadImportedStack(
+	t *testing.T,
+	atmosConfig *schema.AtmosConfiguration,
+	importContext, template string,
+) *schema.StackManifestProcessingResult {
+	t.Helper()
+	res, err := loadImportedStackErr(t, atmosConfig, importContext, template)
 	require.NoError(t, err)
 	return res
 }
@@ -309,7 +320,8 @@ func TestDeferredTemplatePlaceholderPreservesLiterals(t *testing.T) {
 	delims, err := delimiters.Parse(nil)
 	require.NoError(t, err)
 	section := map[string]any{"literal": literal}
-	processed, placeholder := processStructuredTemplateRefs(&schema.AtmosConfiguration{}, section, map[string]any{}, delims, "stacks/deploy.yaml")
+	processed, placeholder, err := processStructuredTemplateRefs(&schema.AtmosConfiguration{}, section, map[string]any{}, delims, "stacks/deploy.yaml")
+	require.NoError(t, err)
 	assert.Empty(t, placeholder)
 	assert.Equal(t, literal, restoreDeferredTemplateString(literal, delims, placeholder))
 	assert.Equal(t, map[string]any{"literal": literal}, restoreDeferredTemplateValue(processed, delims, placeholder))
@@ -355,4 +367,21 @@ func TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring(t *tes
 	commentContext := "      prefix: blue\n      payload: '{{ .vars.domain }}-{{/* don''t break */}}-{{ .prefix }}'\n"
 	commentRes := loadImportedStack(t, &schema.AtmosConfiguration{}, commentContext, template)
 	assert.Equal(t, "{{ .vars.domain }}--blue", stackVars(t, commentRes)["fqdn"])
+}
+
+// TestImportContextPartialRenderingPropagatesPolicyDenial verifies that a policy denial during
+// partial context rendering is returned immediately instead of being deferred as raw template text.
+func TestImportContextPartialRenderingPropagatesPolicyDenial(t *testing.T) {
+	templatePolicy(t, "function", "input.name == 'env'", nil)
+
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+	template := `vars:
+  secret: '{{ .payload }}'
+`
+	importContext := "      payload: '{{ .vars.domain }}-{{ env \"TOKEN\" }}'\n"
+	_, err := loadImportedStackErr(t, atmosConfig, importContext, template)
+	require.Error(t, err)
+	assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
 }
