@@ -212,6 +212,11 @@ name -> tool) under the `toolchain:` block, then run `atmos toolchain env` to ac
 interactive shell -- the pinned tool installs on first use, the same lazy-install behavior as an
 Aqua shim. See [Toolchain Proxies](https://atmos.tools/cli/configuration/toolchain/proxies).
 
+For a Bash or Zsh session, run `eval "$(atmos toolchain env --format=bash)"` from the project
+directory. In Fish, run `atmos toolchain env --format=fish | source`. In PowerShell, run
+`Invoke-Expression (atmos toolchain env --format powershell | Out-String)`. Re-run after changing
+projects to refresh directly exported tool paths.
+
 Without an explicit proxy entry, Atmos installs a tool when a component, workflow, or command
 that declares it runs, or when the user runs `atmos toolchain install` directly.
 
@@ -223,13 +228,23 @@ for it, or define an inline `type: atmos` registry entry with a `github_release`
 package type instead. See the [atmos-toolchain](../../atmos-toolchain/SKILL.md) skill for the
 full list of supported and unsupported registry features.
 
+### Porting other registry fields
+
+| Aqua field | Migration |
+|---|---|
+| `version_filter`, `version_expr`, `version_expr_prefix`, `go_version_file` | Pin a known version in `.tool-versions`. Atmos supports `version_prefix` directly. |
+| `import` | Declare multiple entries in `toolchain.registries`. |
+| `command_aliases` | Configure command names with `toolchain.proxies`. Use `toolchain.aliases` for registry lookups. |
+| `tags` | Select packages explicitly. Atmos does not filter installs by tag. |
+| `vars` | Put the resolved value in the URL template of an inline Atmos registry entry. |
+
 ## What to NOT Do
 
 - Do not point Atmos at `aqua.yaml` directly. Atmos does not read this file. Translate it by
   hand, using the recipes above.
 - Do not look for an Atmos equivalent of `aqua-policy.yaml` or `AQUA_POLICY_CONFIG`. Atmos has no
   trust step, by design.
-- Do not try to migrate `aqua-checksums.json`. Atmos writes its own lockfile automatically.
+- Do not try to migrate `aqua-checksums.json`. Use the Atmos lockfile settings in Shape B.
 - Do not use a naive `grep` on `name:` lines to convert `packages:` entries. This breaks on the
   common single-line `name: owner/repo@version` form. Use the recipe above instead.
 - Do not introduce Gomplate datasources for things YAML functions can express. See the Core
