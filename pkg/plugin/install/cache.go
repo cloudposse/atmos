@@ -84,8 +84,24 @@ func (c *Cache) Installed(entry *pluginlock.Entry, platform string) (string, err
 	if _, err := os.Stat(directory); err != nil {
 		return "", errors.Join(errUtils.ErrPluginNotInstalled, err)
 	}
+	// Avoid creating locks for absent releases. Recheck under the shared lock
+	// because a purge can remove the directory while we wait for its writer.
+	var payload string
+	err = filelock.New(directory+".lock").WithShared(context.Background(), func() error {
+		var verifyErr error
+		payload, verifyErr = installedPayload(entry, platform, directory)
+		return verifyErr
+	})
+	return payload, err
+}
+
+func installedPayload(entry *pluginlock.Entry, platform, directory string) (string, error) {
+	if _, err := os.Stat(directory); err != nil {
+		return "", errors.Join(errUtils.ErrPluginNotInstalled, err)
+	}
 	if evicted(directory) {
-		return "", errUtils.ErrPluginNotInstalled
+		// A variant can keep the directory alive after the base was removed.
+		return "", errors.Join(errUtils.ErrPluginNotInstalled, os.ErrNotExist)
 	}
 	index, err := atmosoci.LoadIndex(filepath.Join(directory, ociDirectory), entry.IndexDigest)
 	if err != nil {

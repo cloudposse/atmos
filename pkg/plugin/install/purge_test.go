@@ -4,11 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 
 	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filelock"
 	pluginlock "github.com/cloudposse/atmos/pkg/plugin/lock"
 )
 
@@ -77,4 +79,40 @@ func TestPurgeRestoresBaseWithoutQuarantiningVariant(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(filepath.Dir(payload), ociDirectory)))
 	_, err = cache.Installed(entry, platform)
 	require.ErrorIs(t, err, errUtils.ErrPluginCacheCorrupt)
+}
+
+func TestInstalledWaitsForPurge(t *testing.T) {
+	service, release, _ := installFixture(t)
+	cache := service.Cache
+	platform := CurrentPlatform()
+	entry := lockedEntry(release)
+	payload, err := cache.Store(t.Context(), release, platform, service.Descriptors)
+	require.NoError(t, err)
+	directory := filepath.Dir(payload)
+	require.NoError(t, os.Mkdir(filepath.Join(directory, "v3"), 0o700))
+	root, err := os.OpenRoot(directory)
+	require.NoError(t, err)
+	defer root.Close()
+
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := filelock.New(directory + ".lock").Exclusive(t.Context())
+		require.NoError(t, err)
+		defer unlock()
+		// Pause purge after removing the release but before marking eviction.
+		require.NoError(t, root.RemoveAll(payloadDirectory))
+		require.NoError(t, root.RemoveAll(ociDirectory))
+		result := make(chan error, 1)
+		go func() {
+			_, readErr := cache.Installed(entry, platform)
+			result <- readErr
+		}()
+		synctest.Wait()
+		require.Empty(t, result, "the reader must wait for the purge lock")
+		require.NoError(t, markEvicted(root))
+		unlock()
+		readErr := <-result
+		require.ErrorIs(t, readErr, errUtils.ErrPluginNotInstalled)
+		require.ErrorIs(t, readErr, os.ErrNotExist)
+		require.NotErrorIs(t, readErr, errUtils.ErrPluginCacheCorrupt)
+	})
 }
