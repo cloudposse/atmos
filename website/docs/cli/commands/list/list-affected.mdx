@@ -106,12 +106,29 @@ atmos list affected --include-dependents
 
 Filter by deletion status:
 ```shell
-# Show only deleted components (for destroy workflows)
-atmos list affected --format json | jq '[.[] | select(.deleted == true)]'
+# Add a Deleted column (template columns render as strings)
+atmos list affected --columns "Component={{ .component }},Stack={{ .stack }},Deleted={{ .deleted }}"
 
-# Show only modified components (for apply workflows)
-atmos list affected --format json | jq '[.[] | select(.deleted != true)]'
+# For destroy/apply workflows, filter the full `describe affected` output with jq
+atmos describe affected | jq '[.[] | select(.deleted == true)]'
+atmos describe affected | jq '[.[] | select(.deleted != true)]'
+
+# Pass the same selectors to keep the list scope
+atmos describe affected --tags=production --labels=ci=auto | jq '[.[] | select(.deleted == true)]'
 ```
+
+`describe affected` does not read the `list affected` selector variables `ATMOS_COMPONENT_TAGS` and
+`ATMOS_COMPONENT_LABELS`. It reads its own selector variables, `ATMOS_TAGS` and `ATMOS_LABELS`, instead.
+To filter the same components that `list affected` selects, pass the same `--tags` and `--labels` values to
+`describe affected` explicitly, as shown above. Without `--tags` or `--labels`, `describe affected` still
+applies any `ATMOS_TAGS` or `ATMOS_LABELS` set in the environment, so unset those variables when the `jq`
+examples must see every affected component (for example, every deleted component in a destroy workflow).
+
+:::note
+The `--format json` and `--format yaml` output of `list affected` contains one object per row, keyed by the
+column names (by default `Status`, `Component`, `Stack`, `Type`, `Affected`, `File`). Fields that are not
+selected as columns, such as `deleted`, are not included in the output.
+:::
 
 Custom columns:
 ```shell
@@ -198,12 +215,12 @@ The default table output shows:
 
 | Column | Description |
 |--------|-------------|
-| Status | Visual indicator: `●` (enabled), `◐` (locked), `○` (disabled) |
+| Status | A `●` dot colored green (enabled), red (locked), or gray (disabled). The column has no header in the table. Without a TTY, and in JSON/YAML/CSV/TSV output, the column shows the text `enabled`, `locked`, or `disabled` |
 | Component | Affected component name |
 | Stack | Affected stack name |
 | Type | Component type (`terraform`, `helmfile`, etc.) |
 | Affected | Reason for being affected (`component`, `file`, `folder`, `stack.vars`, etc.) |
-| File | External file that changed (if applicable) |
+| File | File dependency that matched a change (if applicable): a configured path or glob pattern, or, for reason `secret.file`, the [SOPS secret file](/cli/commands/describe/affected#output) the component's declared secrets are stored in |
 
 ## Available Fields
 
@@ -217,8 +234,8 @@ All fields from [`atmos describe affected`](/cli/commands/describe/affected) are
 - `namespace`, `tenant`, `environment`, `stage` - Stack naming parts
 - `affected` - Primary reason for being affected
 - `affected_all` - All reasons (comma-separated)
-- `file` - External file that changed
-- `folder` - External folder that changed
+- `file` - File dependency that matched a change: a configured path or glob pattern, or, for reason `secret.file`, the SOPS secret file the component's declared secrets are stored in
+- `folder` - Configured folder dependency (path or glob pattern) that matched a change
 - `spacelift_stack` - Spacelift stack name
 - `atlantis_project` - Atlantis project name
 - `enabled` - Component enabled status
@@ -248,10 +265,10 @@ See [`atmos describe affected`](/cli/commands/describe/affected#detecting-delete
 | Feature | `list affected` | `describe affected` |
 |---------|-----------------|---------------------|
 | **Default format** | Table | JSON |
-| **Formats supported** | table, json, yaml, csv, tsv | json, yaml |
+| **Formats supported** | table, json, yaml, csv, tsv | json, yaml, matrix |
 | **Custom columns** | Yes | No |
 | **Sorting** | Yes (multi-column) | No |
-| **Status indicator** | Yes (●/◐/○) | No |
+| **Status indicator** | Yes (colored ●) | No |
 | **Dependencies** | Flattened rows | Nested structure |
 | **Use case** | Quick overview, human-readable | Full details, machine processing |
 
@@ -262,12 +279,12 @@ Use `list affected` when you want a quick, scannable view of what changed. Use `
 <Terminal title="atmos list affected">
 ```
 ┌────────┬─────────────────────┬──────────────────┬──────────┬──────────┬────────────────────────────────────────┐
-│ Status │ Component           │ Stack            │ Type     │ Affected │ File                                   │
+│        │ Component           │ Stack            │ Type     │ Affected │ File                                   │
 ├────────┼─────────────────────┼──────────────────┼──────────┼──────────┼────────────────────────────────────────┤
 │ ●      │ vpc                 │ plat-ue2-dev     │ terraform│ component│                                        │
 │ ●      │ vpc                 │ plat-ue2-prod    │ terraform│ component│                                        │
 │ ●      │ eks                 │ plat-ue2-dev     │ terraform│ stack.vars│                                       │
-│ ◐      │ rds                 │ plat-ue2-staging │ terraform│ file     │ modules/rds/main.tf                    │
+│ ●      │ rds                 │ plat-ue2-staging │ terraform│ file     │ modules/rds/main.tf                    │
 └────────┴─────────────────────┴──────────────────┴──────────┴──────────┴────────────────────────────────────────┘
 ```
 </Terminal>

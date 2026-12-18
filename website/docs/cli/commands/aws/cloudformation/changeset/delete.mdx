@@ -38,7 +38,7 @@ atmos aws cloudformation changeset delete <component> --stack <stack> --changese
 ## Examples
 
 ```shell
-atmos aws cloudformation changeset delete vpc -s plat-ue2-dev --changeset-name vpc-2026-08-25
+atmos aws cloudformation changeset delete vpc -s plat-ue2-dev --changeset-name atmos-vpc-dev-1787654321000000000
 ```
 
 A changeset name that does not exist on the stack is an error
@@ -73,7 +73,7 @@ current `plan` or `diff` preview; deleting a named changeset never deletes its s
   <dd>Atmos stack. With bulk selection flags, limits the selected components to this stack.</dd>
 
   <dt>`--changeset-name` <em>(required)</em></dt>
-  <dd>Name of the changeset to delete.</dd>
+  <dd>Name of the changeset to delete. [`changeset create`](/cli/commands/aws/cloudformation/changeset/create) always generates the name as `atmos-<cloudformation-stack-name>-<timestamp>` and prints it; [`changeset list`](/cli/commands/aws/cloudformation/changeset/list) shows existing names.</dd>
 
   <dt>`--auto-approve` <em>(optional)</em></dt>
   <dd>Skip the interactive confirmation prompt. Without it, `changeset delete` prompts for confirmation on a TTY before deleting the changeset.</dd>

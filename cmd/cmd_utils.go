@@ -43,6 +43,7 @@ import (
 	l "github.com/cloudposse/atmos/pkg/list"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/reexec"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
@@ -80,6 +81,7 @@ const (
 	customCommandKeyCommand  = "command"
 	customCommandKeyIdentity = "identity"
 	customCommandKeyStep     = "step"
+	customCommandEnvStepType = "env"
 	annotationDefaultChain   = "atmos.custom.default.chain"
 	invalidCommandTitle      = "Invalid Command"
 	commandsConfigDocURL     = "https://atmos.tools/cli/configuration/commands"
@@ -525,6 +527,13 @@ func runDefaultSubcommand(cmd *cobra.Command, commandConfig *schema.Command, tra
 	// expanded only the parent's dependencies; the subcommand still resolves its own.
 	restoreContext := shareContext(lockedCtx, subcommand)
 	defer restoreContext()
+
+	restoreAdmission, err := internal.BeginNestedCommandAdmission(subcommand, trailingArgs)
+	if err != nil {
+		exitOrRecordDependencyErr(subcommand, err, "", "")
+		return true
+	}
+	defer restoreAdmission()
 
 	if subcommand.PreRunE != nil {
 		errUtils.CheckErrorPrintAndExit(subcommand.PreRunE(subcommand, trailingArgs), "", "")
@@ -1133,7 +1142,11 @@ func executeCustomCommand(
 		commandIdentity = strings.TrimSpace(commandConfig.Identity)
 	}
 
-	authManager, commandIdentity := prepareCustomCommandAuth(&atmosConfig, commandIdentity, commandConfig.Name, hasRunnableStep)
+	authManager, commandIdentity, err := prepareCustomCommandAuth(&atmosConfig, commandIdentity, commandConfig.Name, hasRunnableStep)
+	if err != nil {
+		exitOrRecordDependencyErr(cmd, err, "", "")
+		return
+	}
 
 	// Determine working directory for command execution.
 	workDir, err := resolveWorkingDirectory(commandConfig.WorkingDirectory, atmosConfig.BasePath, currentDirPath)
@@ -1270,6 +1283,15 @@ func executeCustomCommand(
 	var commandErr error
 	commandErrorsReported := true
 	conditionStatus := schema.ConditionPredicateSuccess
+	exportedStepEnv := map[string]string{}
+	templateOnlyStepEnv := map[string]bool{}
+	syncStepProcessEnv := func(key, value string) {
+		if templateOnlyStepEnv[key] {
+			stepVars.SetProcessEnv(key, value)
+			return
+		}
+		stepVars.SetEnv(key, value)
+	}
 	for i, step := range commandConfig.Steps {
 		// Resolved ahead of the when: check (non-fatally -- an invalid working_directory on a
 		// step `when:` would otherwise skip is still caught later, at the authoritative
@@ -1429,11 +1451,17 @@ func executeCustomCommand(
 		// Start with current environment + global env from atmos.yaml + the running binary
 		// (see workflow.CustomCommandBaseEnv, which the freshness environment also starts from).
 		env := workflowPkg.CustomCommandBaseEnv(&atmosConfig)
+		if commandIdentity != "" && authManager != nil {
+			// Carry forward only explicitly exported values. The current
+			// environment has precedence, and auth sanitizes the merged input.
+			merged := append(envpkg.ConvertMapToSlice(exportedStepEnv), env...)
+			env = envpkg.ConvertMapToSlice(envpkg.SliceToMap(merged))
+		}
 		stepVars.SetTemplateData(data)
 		for _, envVar := range env {
 			parts := strings.SplitN(envVar, "=", 2)
 			if len(parts) == 2 {
-				stepVars.SetEnv(parts[0], parts[1])
+				syncStepProcessEnv(parts[0], parts[1])
 			}
 		}
 
@@ -1464,6 +1492,11 @@ func executeCustomCommand(
 
 			// If the command to get the value for the ENV var is provided, execute it
 			if valCommand != "" {
+				// The helper inherits the process environment and runs before identity preparation.
+				if err := guard.UnmanagedEnvironment(cmd.Context()); err != nil {
+					exitOrRecordDependencyErr(cmd, err, "", "")
+					return
+				}
 				valCommandName := fmt.Sprintf("env-var-%s-valcommand", key)
 				res, err := u.ExecuteShellAndReturnOutput(valCommand, valCommandName, workDir, env, false)
 				if err != nil {
@@ -1483,7 +1516,7 @@ func executeCustomCommand(
 
 			// Add or update the environment variable in the env slice
 			env = envpkg.UpdateEnvVar(env, key, value)
-			stepVars.SetEnv(key, value)
+			syncStepProcessEnv(key, value)
 		}
 
 		// A command-level env can override PATH (e.g. rebuilding it from the
@@ -1504,21 +1537,34 @@ func executeCustomCommand(
 			log.Debug("Using custom ENV vars", "env", envVarsList)
 		}
 
+		// Determine step type - default to shell if not specified.
+		stepType := strings.TrimSpace(step.Type)
+		if stepType == "" {
+			stepType = "shell"
+		}
+
+		workflowStep := step.ToWorkflowStep()
+		envCtx := e.StepCredentialContext(cmd.Context(), &workflowStep, stepType, atmosConfig.Env, workflowPkg.StepContainerOverride(&workflowStep))
+
 		// Prepare shell environment with authentication credentials if identity is specified.
 		if commandIdentity != "" && authManager != nil {
-			ctx := context.Background()
-			env, err = authManager.PrepareShellEnvironment(ctx, commandIdentity, env)
+			env, err = authManager.PrepareShellEnvironment(envCtx, commandIdentity, env)
 			if err != nil {
 				exitOrRecordDependencyErr(cmd, fmt.Errorf("failed to prepare shell environment for identity %q in custom command %q step %d: %w",
 					commandIdentity, commandConfig.Name, i, err), "", "")
 				return
 			}
 			log.Debug("Prepared environment with identity for custom command step", customCommandKeyIdentity, commandIdentity, customCommandKeyCommand, commandConfig.Name, customCommandKeyStep, i)
+		} else if e.StepDeliversEnvironment(stepType) {
+			if err := guard.UnmanagedEnvironment(envCtx); err != nil {
+				exitOrRecordDependencyErr(cmd, err, "", "")
+				return
+			}
 		}
 		for _, envVar := range env {
 			parts := strings.SplitN(envVar, "=", 2)
 			if len(parts) == 2 {
-				stepVars.SetEnv(parts[0], parts[1])
+				syncStepProcessEnv(parts[0], parts[1])
 			}
 		}
 
@@ -1535,12 +1581,12 @@ func executeCustomCommand(
 			for key, value := range resolvedStepEnv {
 				env = envpkg.UpdateEnvVar(env, key, value)
 			}
-		}
-
-		// Determine step type - default to shell if not specified.
-		stepType := strings.TrimSpace(step.Type)
-		if stepType == "" {
-			stepType = "shell"
+			if commandIdentity != "" && authManager != nil {
+				if err := auth.CheckPreparedCredentialEnvironment(envCtx, authManager, commandIdentity, env); err != nil {
+					exitOrRecordDependencyErr(cmd, err, "", "")
+					return
+				}
+			}
 		}
 
 		// If this step will be enclosed in a CI log group, mark the subprocess
@@ -1550,7 +1596,7 @@ func executeCustomCommand(
 			sentinel := ci.LogGroupSentinelEnv()
 			env = append(env, sentinel)
 			if key, value, ok := strings.Cut(sentinel, "="); ok {
-				stepVars.SetEnv(key, value)
+				syncStepProcessEnv(key, value)
 			}
 		}
 
@@ -1647,6 +1693,11 @@ func executeCustomCommand(
 			if atmosConfig.CaseMaps != nil {
 				stepOwnEnv = atmosConfig.CaseMaps.ApplyCase("env", stepOwnEnv)
 			}
+			if commandIdentity != "" && authManager != nil {
+				// The prepared process environment is complete. Updating the
+				// previous map would retain keys removed during auth preparation.
+				stepVars.Env = envpkg.SliceToMap(env)
+			}
 			mergedStepEnv := envpkg.SliceToMap(env)
 			workflowStep.ScriptEnv = map[string]string{}
 			for key, value := range stepOwnEnv {
@@ -1668,7 +1719,17 @@ func executeCustomCommand(
 			}
 
 			// Execute the extended step.
-			_, execErr := executor.Execute(stepCtx, &workflowStep)
+			launchCtx := auth.WithCredentialLaunch(stepCtx, authManager, commandIdentity)
+			_, execErr := executor.Execute(launchCtx, &workflowStep)
+			if execErr == nil && stepType == customCommandEnvStepType {
+				exported := workflowStep.Export == nil || *workflowStep.Export
+				for key := range workflowStep.Vars {
+					templateOnlyStepEnv[key] = !exported
+					if exported {
+						exportedStepEnv[key] = stepVars.Env[key]
+					}
+				}
+			}
 			return execErr
 		}
 		// runContainerOverrideStep routes a step-level `container:` override through the same
@@ -2041,14 +2102,14 @@ var newCustomCommandAuthManagerFn = auth.NewAuthManager
 // identity alongside the AuthManager so callers use it (not the original sentinel) for any
 // identity-dependent operation that runs after authentication, e.g. PrepareShellEnvironment or
 // ExecuteCustomCommandControlStep.
-func prepareCustomCommandAuth(atmosConfig *schema.AtmosConfiguration, commandIdentity, commandName string, hasRunnableStep bool) (auth.AuthManager, string) {
+func prepareCustomCommandAuth(atmosConfig *schema.AtmosConfiguration, commandIdentity, commandName string, hasRunnableStep bool) (auth.AuthManager, string, error) {
 	if commandIdentity == "" || !hasRunnableStep {
-		return nil, commandIdentity
+		return nil, commandIdentity, nil
 	}
 	// A disabled identity must not reach control-step children: a non-empty
 	// identity with a nil AuthManager fails step environment preparation.
 	if cfg.NormalizeIdentityValue(commandIdentity) == cfg.IdentityFlagDisabledValue {
-		return nil, ""
+		return nil, "", nil
 	}
 
 	authStackInfo := &schema.ConfigAndStacksInfo{
@@ -2058,7 +2119,7 @@ func prepareCustomCommandAuth(atmosConfig *schema.AtmosConfiguration, commandIde
 	validator := validation.NewValidator()
 	authManager, err := newCustomCommandAuthManagerFn(&atmosConfig.Auth, credStore, validator, authStackInfo, atmosConfig.CliConfigPath)
 	if err != nil {
-		errUtils.CheckErrorPrintAndExit(fmt.Errorf("%w: %w", errUtils.ErrFailedToInitializeAuthManager, err), "", "")
+		return nil, "", fmt.Errorf("%w: %w", errUtils.ErrFailedToInitializeAuthManager, err)
 	}
 
 	// Resolve the interactive-selection sentinel (produced when --identity is passed without a
@@ -2066,30 +2127,39 @@ func prepareCustomCommandAuth(atmosConfig *schema.AtmosConfiguration, commandIde
 	commandIdentity, err = auth.ResolveSelectedIdentity(authManager, commandIdentity, cfg.IdentityFlagSelectValue)
 	if err != nil {
 		if errors.Is(err, errUtils.ErrUserAborted) {
-			errUtils.CheckErrorPrintAndExit(errUtils.ErrUserAborted, "", "")
+			return nil, "", errUtils.ErrUserAborted
 		}
-		errUtils.CheckErrorPrintAndExit(fmt.Errorf("%w for custom command %q: %w",
-			errUtils.ErrDefaultIdentity, commandName, err), "", "")
+		return nil, "", fmt.Errorf("%w for custom command %q: %w", errUtils.ErrDefaultIdentity, commandName, err)
 	}
 
+	if err := authenticateCustomCommandIdentity(authManager, commandIdentity, commandName); err != nil {
+		return nil, "", err
+	}
+	return authManager, commandIdentity, nil
+}
+
+func authenticateCustomCommandIdentity(authManager auth.AuthManager, commandIdentity, commandName string) error {
 	ctx := context.Background()
-	if _, err = authManager.GetCachedCredentials(ctx, commandIdentity); err == nil {
+	_, err := authManager.GetCachedCredentials(ctx, commandIdentity)
+	if err == nil {
 		log.Debug("Authenticated with cached identity for custom command", customCommandKeyIdentity, commandIdentity, customCommandKeyCommand, commandName)
-		return authManager, commandIdentity
+		return nil
 	}
 
+	if guard.IsCredentialPolicyFailure(err) {
+		return err
+	}
 	log.Debug("No valid cached credentials found, authenticating", customCommandKeyIdentity, commandIdentity, "error", err)
 	if _, err = authManager.Authenticate(ctx, commandIdentity); err == nil {
 		log.Debug("Authenticated with identity for custom command", customCommandKeyIdentity, commandIdentity, customCommandKeyCommand, commandName)
-		return authManager, commandIdentity
+		return nil
 	}
 	if errors.Is(err, errUtils.ErrUserAborted) {
-		errUtils.CheckErrorPrintAndExit(errUtils.ErrUserAborted, "", "")
+		return errUtils.ErrUserAborted
 	}
 	// Scope with the identity first so it is never lost (the manager's own scope is deduplicated).
 	err = errUtils.WrapAuthenticationFailed(err, "identity %q", commandIdentity)
-	errUtils.CheckErrorPrintAndExit(errUtils.WrapAuthenticationFailed(err, "custom command %q", commandName), "", "")
-	return authManager, commandIdentity
+	return errUtils.WrapAuthenticationFailed(err, "custom command %q", commandName)
 }
 
 // cloneCommand clones a custom command config into a new struct.

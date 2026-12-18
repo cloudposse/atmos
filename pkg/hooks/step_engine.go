@@ -100,8 +100,8 @@ func (stepEngine) Run(ctx *ExecContext) (*Output, error) {
 
 	var result *runnerstep.StepResult
 	run := func(attemptCtx context.Context) error {
-		r, runErr := runHookStep(&hookStepRun{runCtx: attemptCtx, ctx: ctx, vars: vars, policy: policy, step: ws, index: 0}, func() (*runnerstep.StepResult, error) {
-			return executor.Execute(attemptCtx, ws)
+		r, runErr := runHookStep(&hookStepRun{runCtx: attemptCtx, ctx: ctx, vars: vars, policy: policy, step: ws, index: 0}, func(launchCtx context.Context) (*runnerstep.StepResult, error) {
+			return executor.Execute(launchCtx, ws)
 		})
 		result = r
 		return runErr
@@ -293,8 +293,8 @@ func (stepsEngine) Run(ctx *ExecContext) (*Output, error) {
 			}
 			var result *runnerstep.StepResult
 			runErr := runUnderStepDeadline(runCtx, step, vars, func(stepCtx context.Context) error {
-				r, stepErr := runHookStep(&hookStepRun{runCtx: stepCtx, ctx: ctx, vars: vars, policy: policy, step: step, index: i}, func() (*runnerstep.StepResult, error) {
-					return executor.Execute(stepCtx, step)
+				r, stepErr := runHookStep(&hookStepRun{runCtx: stepCtx, ctx: ctx, vars: vars, policy: policy, step: step, index: i}, func(launchCtx context.Context) (*runnerstep.StepResult, error) {
+					return executor.Execute(launchCtx, step)
 				})
 				result = r
 				return stepErr

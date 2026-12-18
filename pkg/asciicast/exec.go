@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 )
 
@@ -65,10 +65,18 @@ func ExecRecord(ctx context.Context, opts *ExecOptions) (*ExecResult, error) {
 	if opts == nil || len(opts.Command) == 0 {
 		return nil, ErrMissingExecCommand
 	}
-	env := opts.Env
-	if env == nil {
-		env = os.Environ()
-	}
+	var result *ExecResult
+	err := guard.LaunchWithCredentials(ctx, opts.Env, func(env []string) error {
+		var runErr error
+		result, runErr = execRecord(ctx, opts, env)
+		return runErr
+	})
+	return result, err
+}
+
+func execRecord(ctx context.Context, opts *ExecOptions, env []string) (*ExecResult, error) {
+	defer perf.Track(nil, "asciicast.execRecord")()
+
 	rec, err := Start(&Options{
 		Path:    opts.Path,
 		Command: opts.Command,

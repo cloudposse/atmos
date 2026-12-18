@@ -245,6 +245,8 @@ func Test_processEnvVars(t *testing.T) {
 				"ATMOS_COMPONENTS_HELMFILE_KUBECONFIG_PATH":          "/path/to/kubeconfig",
 				"ATMOS_COMPONENTS_HELMFILE_HELM_AWS_PROFILE_PATTERN": "{namespace}-{tenant}-{environment}-{stage}-helm-aws-profile",
 				"ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_PATTERN":     "{namespace}-{tenant}-{environment}-{stage}-cluster",
+				"ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME":             "prod-cluster",
+				"ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_TEMPLATE":    "{{ .vars.namespace }}-{{ .vars.stage }}-eks",
 			},
 			expectedConfig: schema.AtmosConfiguration{
 				Components: schema.Components{
@@ -255,6 +257,8 @@ func Test_processEnvVars(t *testing.T) {
 						KubeconfigPath:        "/path/to/kubeconfig",
 						HelmAwsProfilePattern: "{namespace}-{tenant}-{environment}-{stage}-helm-aws-profile",
 						ClusterNamePattern:    "{namespace}-{tenant}-{environment}-{stage}-cluster",
+						ClusterName:           "prod-cluster",
+						ClusterNameTemplate:   "{{ .vars.namespace }}-{{ .vars.stage }}-eks",
 					},
 				},
 			},
@@ -782,4 +786,35 @@ func TestFindAllStackConfigsInPaths(t *testing.T) {
 	assert.Equal(t, "deploy/prod.yaml", relativePaths[1])
 	assert.Equal(t, "deploy/sandbox.yaml", relativePaths[2])
 	assert.Equal(t, "deploy/staging.yaml", relativePaths[3])
+}
+
+// TestProcessEnvVars_HelmfileClusterName verifies that the documented
+// ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME and _CLUSTER_NAME_TEMPLATE variables
+// override components.helmfile.cluster_name and cluster_name_template.
+func TestProcessEnvVars_HelmfileClusterName(t *testing.T) {
+	t.Setenv("ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME", "prod-cluster")
+	t.Setenv("ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_TEMPLATE", "{{ .vars.namespace }}-{{ .vars.stage }}-eks")
+
+	config := &schema.AtmosConfiguration{Schemas: make(map[string]interface{})}
+	config.Components.Helmfile.ClusterName = "from-config"
+	config.Components.Helmfile.ClusterNameTemplate = "from-config-template"
+
+	require.NoError(t, processEnvVars(config))
+	assert.Equal(t, "prod-cluster", config.Components.Helmfile.ClusterName)
+	assert.Equal(t, "{{ .vars.namespace }}-{{ .vars.stage }}-eks", config.Components.Helmfile.ClusterNameTemplate)
+}
+
+// TestProcessEnvVars_HelmfileClusterNameUnset verifies that configured values
+// are kept when the cluster name variables are not set.
+func TestProcessEnvVars_HelmfileClusterNameUnset(t *testing.T) {
+	t.Setenv("ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME", "")
+	t.Setenv("ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_TEMPLATE", "")
+
+	config := &schema.AtmosConfiguration{Schemas: make(map[string]interface{})}
+	config.Components.Helmfile.ClusterName = "from-config"
+	config.Components.Helmfile.ClusterNameTemplate = "from-config-template"
+
+	require.NoError(t, processEnvVars(config))
+	assert.Equal(t, "from-config", config.Components.Helmfile.ClusterName)
+	assert.Equal(t, "from-config-template", config.Components.Helmfile.ClusterNameTemplate)
 }

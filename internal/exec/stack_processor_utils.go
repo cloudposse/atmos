@@ -29,7 +29,6 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/function/literalsource"
 	"github.com/cloudposse/atmos/pkg/function/starlarksource"
-	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -1079,7 +1078,9 @@ func processYAMLConfigFilesWithOptions(
 				return
 			}
 
+			var namingInputs []staticTemplateVars
 			if loadOptions != nil && loadOptions.StaticOnly {
+				namingInputs = finishStaticVariableLayers(atmosConfig, finalConfig, true)
 				// Retain merged globals so an empty stack can still resolve its logical name.
 				for _, section := range []string{cfg.VarsSectionName, cfg.SettingsSectionName, cfg.EnvSectionName} {
 					finalConfig[section] = processingResult.DeepMergedConfig[section]
@@ -1091,6 +1092,12 @@ func processYAMLConfigFilesWithOptions(
 			if err != nil {
 				results <- stackProcessResult{index: i, err: err}
 				return
+			}
+
+			// Only the in-memory static name resolver needs to know a vars map
+			// is incomplete. The serialized document above contains public vars.
+			for _, input := range namingInputs {
+				input.component[cfg.VarsSectionName] = input.vars
 			}
 
 			// Send result via channel (lock-free).
@@ -1268,6 +1275,10 @@ func processManifestWithOptions(atmosConfig *schema.AtmosConfiguration, basePath
 		nil,
 		options,
 	)
+	if err == nil && options.StaticOnly && atmosConfig.DeferStackIncludes {
+		finishStaticVariableLayers(atmosConfig, result.DeepMergedConfig, false)
+		finishStaticVariableLayers(atmosConfig, result.YAMLConfig, false)
+	}
 	return result, err
 }
 
@@ -1798,6 +1809,11 @@ func processYAMLConfigFileWithContextInternal(
 		positions = hclPositions
 	}
 
+	deferredLayers, err := normalizeVariableLayers(stackConfigMap, relativeFilePath, atmosConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// A null mapping key (`null:` or `~:`) would panic JSON Schema validation and merging below.
 	if err := checkStackManifestNullKeys(stackConfigMap, relativeFilePath); err != nil {
 		return nil, nil, err
@@ -1829,14 +1845,7 @@ func processYAMLConfigFileWithContextInternal(
 
 	// If the path to the Atmos manifest JSON Schema is provided, validate the stack manifest against it
 	if atmosManifestJsonSchemaFilePath != "" {
-		// Convert the data to JSON and back to Go map to prevent the error:
-		// jsonschema: invalid jsonType: map[interface {}]interface {}
-		dataJson, err := u.ConvertToJSONFast(yamlsource.Display(stackConfigMap))
-		if err != nil {
-			return nil, nil, err
-		}
-
-		dataFromJson, err := u.ConvertFromJSON(dataJson)
+		dataFromJson, err := jsonSchemaInstance(stackConfigMap)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -2452,6 +2461,10 @@ func processYAMLConfigFileWithContextInternal(
 	if err != nil {
 		return nil, nil, err
 	}
+	rawStackConfig, err := rawVariableLayerManifest(stackConfigMap, deferredLayers)
+	if err != nil {
+		return nil, nil, err
+	}
 	return &schema.StackManifestProcessingResult{
 		DeepMergedConfig:          stackConfigsDeepMerged,
 		YAMLConfig:                yamlConfig,
@@ -2459,7 +2472,7 @@ func processYAMLConfigFileWithContextInternal(
 		ImportedUnitSources:       importedUnitSources,
 		ImportMetadata:            finalMetadata,
 		ImportsConfig:             importsConfig,
-		StackConfig:               stackConfigMap,
+		StackConfig:               rawStackConfig,
 		TerraformOverridesInline:  parentTerraformOverridesInline,
 		TerraformOverridesImports: parentTerraformOverridesImports,
 		HelmfileOverridesInline:   parentHelmfileOverridesInline,

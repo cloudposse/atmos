@@ -128,7 +128,7 @@ func TestLoadValuesFile(t *testing.T) {
 			if tt.write {
 				require.NoError(t, os.WriteFile(path, []byte(tt.content), 0o600))
 			}
-			out, err := loadValuesFile(path)
+			out, err := loadValuesFile(path, false)
 			if tt.wantErr {
 				require.Error(t, err)
 				return

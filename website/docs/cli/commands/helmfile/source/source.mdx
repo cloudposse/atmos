@@ -192,7 +192,7 @@ atmos helmfile source list --stack dev
 
 ### Delete Vendored Source
 
-Remove the vendored component directory (requires --force for safety):
+Remove the vendored component directory (prompts for confirmation in a terminal; `--force` skips the prompt and is required in non-interactive runs):
 
 ```shell
 atmos helmfile source delete ingress-nginx --stack dev --force
@@ -359,10 +359,11 @@ Example:
 
 ### Component Directory Exists
 
-```
-Error: component directory already exists
+This is not an error. When the component is already vendored, `pull` skips it, prints the
+message below, and exits successfully. Use `--force` to re-vendor:
 
-Hint: Use --force to overwrite the existing directory
+```
+Component already exists at `components/helmfile/ingress-nginx` (use --force to re-vendor)
 ```
 
 ### Download Failed

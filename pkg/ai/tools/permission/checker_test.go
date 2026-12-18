@@ -21,6 +21,7 @@ type MockTool struct {
 	name        string
 	description string
 	restricted  bool
+	readOnly    bool
 }
 
 func (m *MockTool) Name() string {
@@ -33,6 +34,12 @@ func (m *MockTool) Description() string {
 
 func (m *MockTool) IsRestricted() bool {
 	return m.restricted
+}
+
+// RequiresPermission is true unless the mock is marked read-only, so tests that
+// expect a prompt by default keep prompting.
+func (m *MockTool) RequiresPermission() bool {
+	return !m.readOnly
 }
 
 // MockPrompter is a mock implementation of the Prompter interface.

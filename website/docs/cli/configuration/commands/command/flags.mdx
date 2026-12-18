@@ -99,18 +99,23 @@ commands:
         default: true
     steps:
       - |
-        {{ if .Flags.dry-run }}
+        {{ if index .Flags "dry-run" }}
         echo "DRY RUN MODE"
         {{ end }}
         {{ if .Flags.verbose }}
         echo "Verbose output enabled"
         {{ end }}
-        {{ if .Flags.auto-approve }}
+        {{ if not (index .Flags "dry-run") }}
+        {{ if index .Flags "auto-approve" }}
         terraform apply -auto-approve
         {{ else }}
         terraform apply
         {{ end }}
+        {{ end }}
 ```
+
+Go templates cannot read a key that contains a hyphen with dot syntax (`.Flags.dry-run` is a template parse
+error), so use `index .Flags "dry-run"` for flag names with hyphens.
 
 Usage:
 

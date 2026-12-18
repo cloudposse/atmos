@@ -31,16 +31,22 @@ type renderOptions struct {
 func resolveRenderOptions(flags map[string]any, componentSection map[string]any) renderOptions {
 	options := renderOptionsFromComponent(componentSection)
 
-	if value, ok := flags["output"].(string); ok && value != "" {
-		options.Output = value
+	outputFlag, _ := flags["output"].(string)
+	outputDirFlag, _ := flags["output_dir"].(string)
+	if outputFlag != "" {
+		options.Output = outputFlag
 		options.OutputDir = ""
 		// --output is single-file mode; clear any component-configured split so it
 		// does not fail validation ("--split requires --output-dir").
 		options.Split = false
 	}
-	if value, ok := flags["output_dir"].(string); ok && value != "" {
-		options.OutputDir = value
-		options.Output = ""
+	if outputDirFlag != "" {
+		options.OutputDir = outputDirFlag
+		// Keep an explicit --output so validation rejects the conflicting flags
+		// instead of silently preferring --output-dir.
+		if outputFlag == "" {
+			options.Output = ""
+		}
 	}
 	if value, ok := flags["split"].(bool); ok && value {
 		options.Split = true
@@ -113,8 +119,16 @@ func dispatchRender(objects []*unstructured.Unstructured, options renderOptions)
 	}
 }
 
+// documentStart opens every YAML stream written to stdout. Bulk renders write one
+// stream per component, so the marker keeps the concatenated output a valid
+// multi-document YAML stream.
+const documentStart = "---\n"
+
 func writeRenderedManifestStdout(manifests []byte, atmosConfig *schema.AtmosConfiguration) error {
-	output := string(manifests)
+	if len(manifests) == 0 {
+		return nil
+	}
+	output := documentStart + string(manifests)
 	if highlighted, err := u.HighlightCodeWithConfig(atmosConfig, output, "yaml"); err == nil {
 		output = highlighted
 	}

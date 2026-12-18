@@ -1284,3 +1284,80 @@ func stubAffectedExecutionFailures(t *testing.T) func() {
 		executeAffectedWithRefCheckout = originalCheckout
 	}
 }
+
+// TestExecuteBulkDeleteRunsInReverseDependencyOrder verifies that bulk delete
+// removes dependents before their dependencies while other operations keep
+// dependency order.
+func TestExecuteBulkDeleteRunsInReverseDependencyOrder(t *testing.T) {
+	originalDescribeStacks := executeDescribeStacks
+	originalExecuteGraph := executeGraph
+	t.Cleanup(func() {
+		executeDescribeStacks = originalDescribeStacks
+		executeGraph = originalExecuteGraph
+	})
+
+	executeDescribeStacks = func(
+		*schema.AtmosConfiguration, string, []string, []string, []string,
+		bool, bool, bool, bool, []string, auth.AuthManager,
+	) (map[string]any, error) {
+		return map[string]any{"dev": map[string]any{}}, nil
+	}
+
+	tests := []struct {
+		operation Operation
+		reverse   bool
+	}{
+		{operation: OperationDelete, reverse: true},
+		{operation: OperationApply, reverse: false},
+		{operation: OperationRender, reverse: false},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.operation), func(t *testing.T) {
+			var graphOptions component.GraphExecutionOptions
+			executeGraph = func(_ context.Context, opts *component.GraphExecutionOptions) error {
+				graphOptions = *opts
+				return nil
+			}
+
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", All: true}
+			err := executeBulk(&component.ExecutionContext{Flags: map[string]any{}}, &schema.AtmosConfiguration{}, info, tt.operation)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.reverse, graphOptions.ReverseOrder)
+		})
+	}
+}
+
+// TestExecuteRefusesToApplyAbstractComponent verifies that an abstract component
+// cannot be applied, while read-only operations still run.
+func TestExecuteRefusesToApplyAbstractComponent(t *testing.T) {
+	originalInit := initCliConfig
+	originalProcessStacks := processStacks
+	t.Cleanup(func() {
+		initCliConfig = originalInit
+		processStacks = originalProcessStacks
+	})
+
+	initCliConfig = func(schema.ConfigAndStacksInfo, bool) (schema.AtmosConfiguration, error) {
+		return schema.AtmosConfiguration{}, nil
+	}
+	processStacks = func(
+		_ *schema.AtmosConfiguration, info schema.ConfigAndStacksInfo, _, _, _ bool, _ []string, _ auth.AuthManager,
+	) (schema.ConfigAndStacksInfo, error) {
+		info.ComponentIsEnabled = true
+		info.ComponentIsAbstract = true
+		return info, nil
+	}
+
+	err := Execute(&component.ExecutionContext{
+		Flags:               map[string]any{},
+		ConfigAndStacksInfo: schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "api-defaults"},
+	}, OperationApply)
+	require.ErrorIs(t, err, errUtils.ErrAbstractComponentCantBeProvisioned)
+	require.ErrorContains(t, err, "api-defaults")
+
+	for _, operation := range []Operation{OperationRender, OperationDiff, OperationValidate, OperationDelete} {
+		require.NoError(t, checkAbstractComponent(&schema.ConfigAndStacksInfo{ComponentIsAbstract: true}, operation), operation)
+	}
+	require.NoError(t, checkAbstractComponent(&schema.ConfigAndStacksInfo{}, OperationApply))
+}

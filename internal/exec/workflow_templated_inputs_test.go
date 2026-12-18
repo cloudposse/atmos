@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -408,7 +409,7 @@ func TestExecuteWorkflow_TemplatedInputsEnvUsesStepStack(t *testing.T) {
 // renderWorkflowFreshnessDeclarations renders declared the way ExecuteWorkflow does, with the shared
 // executor's variables and the step environment prepareStepEnvironment assembles.
 func renderWorkflowFreshnessDeclarations(step *schema.WorkflowStep, env *workflowPkg.WorkflowFreshnessEnv, authManager authTypes.AuthManager, declared freshness.StepDeclarations) (freshness.StepDeclarations, error) {
-	return workflowPkg.RenderWorkflowFreshness(stepExecutorVariables(), step, workflowStepFreshnessEnv(step, authManager, env), declared)
+	return workflowPkg.RenderWorkflowFreshness(stepExecutorVariables(), step, workflowStepFreshnessEnv(context.Background(), step.Type, step, authManager, env), declared)
 }
 
 // TestRenderWorkflowFreshnessDeclarations_IdentityEnv verifies that a step with an identity renders

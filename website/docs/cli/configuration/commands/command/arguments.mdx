@@ -46,7 +46,7 @@ empty string, or contain non-ASCII text, and it still maps to its own argument.
 
 ## Optional Arguments
 
-An argument that is not `required` and has no `default` can be omitted. Its value is an empty
+An argument with `required: false` and no `default` can be omitted. Its value is an empty
 string in `{{ .Arguments.<name> }}` and in `ctx.arguments` for [script steps](/steps/type/script#reading-command-inputs-in-script-steps),
 so a step can test for it without the command failing:
 
@@ -89,7 +89,7 @@ arguments or replace their defaults, and they are not exposed through `ctx.argum
   <dd>Help text shown in `atmos help`. The command usage line shows required arguments as `<required>` and optional arguments as `[optional]`.</dd>
 
   <dt>`required`</dt>
-  <dd>When `true`, the command fails if the argument is omitted and no `default` is set. When `false` (the default), an omitted argument without a `default` is an empty string. See [Optional Arguments](#optional-arguments).</dd>
+  <dd>When `true`, the command fails if the argument is omitted and no `default` is set. When `false`, an omitted argument without a `default` is an empty string. An argument that sets neither `required` nor `default` is required; write `required: false` to make it optional. See [Optional Arguments](#optional-arguments).</dd>
 
   <dt>`default`</dt>
   <dd>Value used when the argument is omitted.</dd>
