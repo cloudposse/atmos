@@ -168,26 +168,38 @@ func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	}, nil)
 
 	transport := &recordingTransport{Transport: s.buildTransport(context.WithoutCancel(ctx), env)}
+	return s.handshakeAndListTools(ctx, transport)
+}
+
+// handshakeAndListTools connects through transport and lists the server's tools, both within
+// ctx. Start holds the session lock while this runs, so neither step may outlast ctx: a stdio
+// write to a server that stopped reading does not honor its context once it started, so the
+// listing runs under runWithin and a failed start closes the connection, which ends the stuck
+// write and stops a stdio child.
+func (s *Session) handshakeAndListTools(ctx context.Context, transport *recordingTransport) error {
 	session, err := connectWithin(ctx, s.client, transport)
 	if err != nil {
 		s.status = StatusError
 		s.lastError = fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerStartFailed, s.name, err)
 		return s.lastError
 	}
-	s.session = session
-	s.conn = transport.connection()
+	conn := transport.connection()
 
-	toolsResult, err := s.session.ListTools(ctx, nil)
+	toolsResult, err := runWithin(ctx, func() (*mcpsdk.ListToolsResult, error) {
+		return session.ListTools(ctx, nil)
+	})
 	if err != nil {
 		s.status = StatusError
 		s.lastError = fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerToolListFailed, s.name, err)
 		// Close in the background: closing an unresponsive HTTP server's session can block
-		// past the timeout that just expired.
-		go func(cs *mcpsdk.ClientSession) { _ = cs.Close() }(s.session)
-		s.session = nil
+		// past the timeout that just expired, and a stuck listing holds the session open until
+		// closeSession closes the connection under it.
+		go func() { _ = closeSession(session, conn, stopGrace) }()
 		return s.lastError
 	}
 
+	s.session = session
+	s.conn = conn
 	s.tools = toolsResult.Tools
 	s.status = StatusRunning
 	s.lastError = nil
@@ -224,6 +236,9 @@ func connectWithin(ctx context.Context, client *mcpsdk.Client, transport *record
 	case result := <-done:
 		return result.session, result.err
 	case <-ctx.Done():
+		// A handshake stuck writing to a server that stopped reading does not return at the
+		// deadline. Closing the connection makes that write fail and stops a stdio child.
+		go transport.closeConnection()
 		go func() {
 			if late := <-done; late.session != nil {
 				_ = late.session.Close()
@@ -630,8 +645,9 @@ func findExecutable(dir, command string, extensions []string) string {
 // buildEnv creates the environment variable list for the subprocess.
 // It starts with the current process environment and appends the configured vars.
 func buildEnv(env map[string]string) []string {
-	// auth.Environ waits for a scoped authentication still applying another server's ATMOS_*
-	// overrides to the process environment, so they never reach this server.
+	// auth.Environ leaves out the ATMOS_* overrides a scoped authentication still in progress
+	// (possibly another server's stalled start) applied to the process, so they never reach
+	// this server, and it does not wait for that authentication.
 	result := auth.Environ()
 	for k, v := range env {
 		result = append(result, fmt.Sprintf("%s=%s", k, v))

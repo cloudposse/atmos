@@ -287,3 +287,90 @@ func TestStdioTransport_KillsServerThatIgnoresStdinEOF(t *testing.T) {
 		t.Fatal("the stdio server outlived Stop's budget")
 	}
 }
+
+// closeSignalTransport closes closed when the connection it opened is closed, so a test can
+// tell that a failed start released the server.
+type closeSignalTransport struct {
+	mcpsdk.Transport
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newCloseSignalTransport(inner mcpsdk.Transport) *closeSignalTransport {
+	return &closeSignalTransport{Transport: inner, closed: make(chan struct{})}
+}
+
+func (t *closeSignalTransport) Connect(ctx context.Context) (mcpsdk.Connection, error) {
+	conn, err := t.Transport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &closeSignalConn{Connection: conn, transport: t}, nil
+}
+
+type closeSignalConn struct {
+	mcpsdk.Connection
+	transport *closeSignalTransport
+}
+
+func (c *closeSignalConn) Close() error {
+	c.transport.once.Do(func() { close(c.transport.closed) })
+	return c.Connection.Close()
+}
+
+// requireClosed fails the test when the connection is not closed in time.
+func requireClosed(t *testing.T, transport *closeSignalTransport) {
+	t.Helper()
+	select {
+	case <-transport.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection to the stuck server was left open")
+	}
+}
+
+// TestConnectWithin_StuckHandshakeClosesConnection verifies a handshake stuck writing to a
+// server that stopped reading returns at the deadline and closes the connection. The write
+// does not honor the deadline, so without the close a stdio child would keep running.
+func TestConnectWithin_StuckHandshakeClosesConnection(t *testing.T) {
+	t.Parallel()
+
+	clientTransport, _ := newRawPeer(t) // The peer never reads: the initialize write blocks.
+	signal := newCloseSignalTransport(clientTransport)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "atmos-test", Version: "1"}, nil)
+	started := time.Now()
+	session, err := connectWithin(ctx, client, &recordingTransport{Transport: signal})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Nil(t, session)
+	assert.Less(t, time.Since(started), 5*time.Second)
+	requireClosed(t, signal)
+}
+
+// TestSession_StartBoundsStuckToolListing verifies a tool listing stuck writing to a server that
+// completed the handshake and then stopped reading fails the start at the deadline, closes the
+// connection, and leaves Stop free to run: Start holds the session lock while it lists tools.
+func TestSession_StartBoundsStuckToolListing(t *testing.T) {
+	t.Parallel()
+
+	clientTransport, peer := newRawPeer(t)
+	peerCtx, cancelPeer := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelPeer()
+	go func() { _ = completeHandshake(peerCtx, peer) }()
+	signal := newCloseSignalTransport(clientTransport)
+
+	session := NewSession(&ParsedConfig{Name: "stuck-list"})
+	session.client = mcpsdk.NewClient(&mcpsdk.Implementation{Name: "atmos-test", Version: "1"}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+	err := session.handshakeAndListTools(ctx, &recordingTransport{Transport: signal})
+	require.ErrorIs(t, err, errUtils.ErrMCPServerToolListFailed)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(started), 5*time.Second, "the stuck write must not outlast the deadline")
+	assert.Equal(t, StatusError, session.Status())
+	requireClosed(t, signal)
+	require.NoError(t, session.Stop())
+}

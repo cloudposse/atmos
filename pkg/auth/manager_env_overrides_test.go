@@ -548,12 +548,13 @@ func TestFilterAtmosOverrides(t *testing.T) {
 	}
 }
 
-// TestEnviron_WaitsForScopedOverridesToBeRestored verifies Environ never returns the ATMOS_*
-// overrides of a scoped authentication still in progress. A caller that stopped waiting for a
-// stalled authentication (an MCP server start bounded by its timeout) must not hand those
-// overrides to the next child process.
-func TestEnviron_WaitsForScopedOverridesToBeRestored(t *testing.T) {
+// TestEnviron_ExcludesScopedOverridesInProgress verifies Environ never returns the ATMOS_*
+// overrides of a scoped authentication still in progress, and does not wait for it: a caller
+// that stopped waiting for a stalled authentication (an MCP server start bounded by its timeout)
+// can start the next child at once, without handing it those overrides.
+func TestEnviron_ExcludesScopedOverridesInProgress(t *testing.T) {
 	unsetEnvForTest(t, "ATMOS_PROFILE")
+	t.Setenv("ATMOS_TEST_ENVIRON_KEPT", "kept")
 	withStubbedManagerEnvOverrides(t, nil, nil, nil)
 
 	applied := make(chan struct{})
@@ -569,21 +570,33 @@ func TestEnviron_WaitsForScopedOverridesToBeRestored(t *testing.T) {
 		defer close(authDone)
 		_, _ = CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{"ATMOS_PROFILE": "server-a"})
 	}()
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		<-authDone
+	})
 	<-applied
 	// Precondition: the stalled authentication has its override applied to the process.
 	require.Equal(t, "server-a", os.Getenv("ATMOS_PROFILE"))
 
 	snapshot := make(chan []string, 1)
 	go func() { snapshot <- Environ() }()
+	var env []string
 	select {
-	case <-snapshot:
-		t.Fatal("Environ returned while a scoped authentication had its overrides applied")
-	case <-time.After(100 * time.Millisecond):
+	case env = <-snapshot:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Environ waited for the stalled authentication")
 	}
+	assert.NotContains(t, env, "ATMOS_PROFILE=server-a")
+	assert.Contains(t, env, "ATMOS_TEST_ENVIRON_KEPT=kept", "the rest of the environment is kept")
 
+	// Once the authentication finished, Environ reads the live environment again.
 	close(release)
 	<-authDone
-	env := <-snapshot
-	require.NotEmpty(t, env)
-	assert.NotContains(t, env, "ATMOS_PROFILE=server-a")
+	t.Setenv("ATMOS_TEST_ENVIRON_LATER", "later")
+	assert.Contains(t, Environ(), "ATMOS_TEST_ENVIRON_LATER=later")
+	assert.NotContains(t, Environ(), "ATMOS_PROFILE=server-a")
 }

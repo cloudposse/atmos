@@ -3,6 +3,7 @@ package auth
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -89,14 +90,11 @@ func CreateAndAuthenticateManagerWithEnvOverrides(envOverrides map[string]string
 
 	atmosOnly := filterAtmosOverrides(envOverrides)
 
-	restore, err := setEnvWithRestoreFn(atmosOnly)
+	restore, err := applyEnvOverrides(atmosOnly)
 	if err != nil {
-		if restore != nil {
-			restore()
-		}
 		return nil, fmt.Errorf("%w: failed to apply ATMOS_* env overrides: %w", errUtils.ErrAuthManager, err)
 	}
-	defer restore()
+	defer restoreEnvOverrides(restore)
 
 	loadedConfig, err := initCliConfigFn(schema.ConfigAndStacksInfo{}, false)
 	if err != nil {
@@ -108,17 +106,60 @@ func CreateAndAuthenticateManagerWithEnvOverrides(envOverrides map[string]string
 	)
 }
 
+// environMu guards the process environment while scoped overrides are applied or restored,
+// and overrideBase. It is held only for those short steps, never across an authentication, so
+// Environ does not wait for one.
+var (
+	environMu sync.Mutex
+	// overrideBase is the process environment from before the scoped overrides in effect were
+	// applied, or nil when none are.
+	overrideBase []string
+)
+
+// applyEnvOverrides applies the scoped overrides to the process environment and records the
+// environment from before them for Environ. On failure the overrides applied so far are
+// restored and no restore function is returned.
+func applyEnvOverrides(overrides map[string]string) (func(), error) {
+	environMu.Lock()
+	defer environMu.Unlock()
+
+	base := os.Environ()
+	restore, err := setEnvWithRestoreFn(overrides)
+	if err != nil {
+		if restore != nil {
+			restore()
+		}
+		return nil, err
+	}
+	overrideBase = base
+	return restore, nil
+}
+
+// restoreEnvOverrides restores the process environment from before the scoped overrides.
+func restoreEnvOverrides(restore func()) {
+	environMu.Lock()
+	defer environMu.Unlock()
+
+	restore()
+	overrideBase = nil
+}
+
 // Environ returns a snapshot of the process environment, like os.Environ, that never contains
-// the scoped ATMOS_* overrides of a CreateAndAuthenticateManagerWithEnvOverrides call: it waits
-// for a call in progress to restore the environment first.
+// the scoped ATMOS_* overrides of a CreateAndAuthenticateManagerWithEnvOverrides call in
+// progress: while one runs, it returns the environment from before the overrides were applied.
+// It does not wait for the authentication to finish.
 //
 // Use it to build the environment of a child process. A caller can stop waiting for a stalled
 // scoped authentication (an MCP server start bounded by its timeout) while the call still runs
 // with its overrides applied; a plain os.Environ would then hand those overrides, such as
 // another server's ATMOS_PROFILE, to the next child.
 func Environ() []string {
-	managerEnvOverridesMu.Lock()
-	defer managerEnvOverridesMu.Unlock()
+	environMu.Lock()
+	defer environMu.Unlock()
+
+	if overrideBase != nil {
+		return slices.Clone(overrideBase)
+	}
 	return os.Environ()
 }
 
