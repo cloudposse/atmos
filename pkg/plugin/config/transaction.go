@@ -22,6 +22,7 @@ const (
 	permissionBits       = 0o777
 	defaultConfigMode    = 0o644
 	privateDirectoryMode = 0o700
+	privateJournalMode   = 0o600
 )
 
 // Change is one root-level configuration or lock replacement. Before is nil
@@ -93,6 +94,13 @@ func checkTransactionJournal(project string) error {
 // preparing another. The callback stages complete file bytes without writing them.
 func Mutate(ctx context.Context, project string, prepare func() ([]Change, error)) error {
 	defer perf.Track(nil, "pluginconfig.Mutate")()
+	return MutateThen(ctx, project, prepare, nil)
+}
+
+// MutateThen runs afterCommit only after a successful nonempty commit and before
+// unlocking the project. A cleanup error cannot roll back the committed files.
+func MutateThen(ctx context.Context, project string, prepare func() ([]Change, error), afterCommit func() error) error {
+	defer perf.Track(nil, "pluginconfig.MutateThen")()
 
 	journal := journalPath(project)
 	if err := os.MkdirAll(filepath.Dir(journal), privateDirectoryMode); err != nil {
@@ -109,24 +117,13 @@ func Mutate(ctx context.Context, project string, prepare func() ([]Change, error
 		if len(changes) == 0 {
 			return nil
 		}
-		if err := validateChanges(project, changes); err != nil {
+		if err := commitChanges(ctx, project, journal, changes); err != nil {
 			return err
 		}
-		if err := setChangeModes(project, changes); err != nil {
-			return err
+		if afterCommit != nil {
+			return afterCommit()
 		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		raw, err := json.Marshal(changes)
-		if err != nil {
-			return err
-		}
-		if err := filesystem.NewOSFileSystem().WriteFileAtomic(journal, raw, 0o600); err != nil {
-			return err
-		}
-		// Once journaled, finish the small commit even if the request is canceled.
-		return recoverTransaction(project)
+		return nil
 	})
 }
 
@@ -290,4 +287,25 @@ func validateChange(change *Change) error {
 		return errUtils.ErrPluginInvalidConfig
 	}
 	return nil
+}
+
+func commitChanges(ctx context.Context, project, journal string, changes []Change) error {
+	if err := validateChanges(project, changes); err != nil {
+		return err
+	}
+	if err := setChangeModes(project, changes); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(changes)
+	if err != nil {
+		return err
+	}
+	if err := filesystem.NewOSFileSystem().WriteFileAtomic(journal, raw, privateJournalMode); err != nil {
+		return err
+	}
+	// Once journaled, finish the small commit even if the request is canceled.
+	return recoverTransaction(project)
 }

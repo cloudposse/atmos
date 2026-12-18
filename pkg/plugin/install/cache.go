@@ -21,10 +21,12 @@ import (
 	pluginoci "github.com/cloudposse/atmos/pkg/plugin/oci"
 	pluginplatform "github.com/cloudposse/atmos/pkg/plugin/platform"
 	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/ui/batch"
 	"github.com/cloudposse/atmos/pkg/xdg"
 )
 
 const (
+	ociDirectory         = "oci"
 	privateDirectoryMode = 0o700
 	payloadDirectory     = "payload"
 )
@@ -82,7 +84,7 @@ func (c *Cache) Installed(entry *pluginlock.Entry, platform string) (string, err
 	if _, err := os.Stat(directory); err != nil {
 		return "", errors.Join(errUtils.ErrPluginNotInstalled, err)
 	}
-	index, err := atmosoci.LoadIndex(filepath.Join(directory, "oci"), entry.IndexDigest)
+	index, err := atmosoci.LoadIndex(filepath.Join(directory, ociDirectory), entry.IndexDigest)
 	if err != nil {
 		return "", errors.Join(errUtils.ErrPluginCacheCorrupt, errUtils.ErrOCIIntegrity, err)
 	}
@@ -128,6 +130,10 @@ func (c *Cache) DiscoveryDirectory(entry *pluginlock.Entry, platform string) (st
 func (c *Cache) Store(ctx context.Context, release *pluginoci.Release, platform string, descriptors *extension.Registry) (string, error) {
 	defer perf.Track(nil, "plugininstall.Cache.Store")()
 
+	return c.store(ctx, release, platform, descriptors, func(batch.Event) {})
+}
+
+func (c *Cache) store(ctx context.Context, release *pluginoci.Release, platform string, descriptors *extension.Registry, report progressReporter) (string, error) {
 	if _, err := c.location(release.Digest, platform); err != nil {
 		return "", err
 	}
@@ -153,7 +159,7 @@ func (c *Cache) Store(ctx context.Context, release *pluginoci.Release, platform 
 				return err
 			}
 		}
-		return stageRelease(ctx, release, &cacheStage{directory: directory, platform: platform, selected: selected.Digest, descriptors: descriptors})
+		return stageRelease(ctx, release, &cacheStage{directory: directory, platform: platform, selected: selected.Digest, descriptors: descriptors, report: report})
 	})
 	if err != nil {
 		return "", err
@@ -162,7 +168,7 @@ func (c *Cache) Store(ctx context.Context, release *pluginoci.Release, platform 
 }
 
 func (c *Cache) verifyExisting(release *pluginoci.Release, platform, directory string) error {
-	index, err := atmosoci.LoadIndex(filepath.Join(directory, "oci"), release.Digest)
+	index, err := atmosoci.LoadIndex(filepath.Join(directory, ociDirectory), release.Digest)
 	if err != nil {
 		return errors.Join(errUtils.ErrPluginCacheCorrupt, errUtils.ErrOCIIntegrity, err)
 	}
@@ -190,11 +196,18 @@ func stageRelease(ctx context.Context, release *pluginoci.Release, target *cache
 		return err
 	}
 	defer os.RemoveAll(stage)
-	if err := atmosoci.SaveSelection(filepath.Join(stage, "oci"), release.Index, []v1.Hash{target.selected}); err != nil {
+	if err := atmosoci.SaveSelection(filepath.Join(stage, ociDirectory), progressIndex{release.Index, target.report}, []v1.Hash{target.selected}); err != nil {
 		return err
 	}
 	payload := filepath.Join(stage, payloadDirectory)
-	if err := release.Extract(target.platform, payload); err != nil {
+	target.report.phase("Verifying")
+	// Verify the exact bytes we will promote, without fetching the layer again.
+	staged := *release
+	staged.Index, err = atmosoci.LoadIndex(filepath.Join(stage, ociDirectory), release.Digest)
+	if err != nil {
+		return err
+	}
+	if err := staged.Extract(target.platform, payload); err != nil {
 		return err
 	}
 	if _, err := target.descriptors.Validate(payload, release.Definition.Spec.Capabilities); err != nil {
@@ -203,10 +216,12 @@ func stageRelease(ctx context.Context, release *pluginoci.Release, target *cache
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	target.report.phase("Installing")
 	return os.Rename(stage, target.directory)
 }
 
 type cacheStage struct {
+	report              progressReporter
 	directory, platform string
 	selected            v1.Hash
 	descriptors         *extension.Registry

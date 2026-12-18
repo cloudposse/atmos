@@ -142,16 +142,24 @@ func TestBatchReportsRealPhasesAndCachedReuse(t *testing.T) {
 	observer := func(event batch.Event) { events = append(events, event) }
 	entries, err := service.prepareBatch(t.Context(), map[string]*Request{"fixture": request}, observer)
 	require.NoError(t, err)
-	require.Len(t, events, 4)
-	assert.Equal(t, []string{"Resolving", "Downloading and verifying", "Validating"}, []string{events[0].Phase, events[1].Phase, events[2].Phase})
-	assert.True(t, events[3].Done)
-	assert.Equal(t, "installed", events[3].Outcome)
-	assert.Equal(t, "1.0.0", events[3].Version)
+	var phases []string
+	var transferred, total int64
 	for _, event := range events {
-		assert.Zero(t, event.Downloaded)
-		assert.Zero(t, event.Total)
-		assert.Zero(t, event.Fraction)
+		if event.Bytes {
+			require.Greater(t, event.Downloaded, transferred)
+			transferred = event.Downloaded
+			total = event.Total
+		} else if !event.Done {
+			phases = append(phases, event.Phase)
+		}
 	}
+	require.Positive(t, total)
+	require.Equal(t, total, transferred)
+	require.Equal(t, []string{"Resolving", "Checking cache", "Downloading", "Verifying", "Installing", "Validating"}, phases)
+	done := events[len(events)-1]
+	require.True(t, done.Done)
+	require.Equal(t, "installed", done.Outcome)
+	require.Equal(t, "1.0.0", done.Version)
 	locked := entries["fixture"]
 	request.Locked = &locked
 	events = nil

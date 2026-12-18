@@ -34,6 +34,10 @@ type ComponentReference struct{ Provider, Capability string }
 func LoadComponents(ctx context.Context, atmos *schema.AtmosConfiguration, references []ComponentReference, options ...Option) (*componentadapter.Registry, error) {
 	defer perf.Track(atmos, "pluginbootstrap.LoadComponents")()
 
+	return loadComponents(ctx, atmos, references, repairActions{source: terragruntSource, version: terragruntVersion, interactive: interactiveRepair, confirm: confirmRepair, add: addProvider}, options...)
+}
+
+func loadComponents(ctx context.Context, atmos *schema.AtmosConfiguration, references []ComponentReference, actions repairActions, options ...Option) (*componentadapter.Registry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -46,12 +50,9 @@ func LoadComponents(ctx context.Context, atmos *schema.AtmosConfiguration, refer
 	if err := validComponentReferences(references); err != nil {
 		return nil, err
 	}
-	selected, err := componentPackages(ctx, atmos, references)
+	selected, err := selectComponentPackages(ctx, atmos, references, actions)
 	if err != nil {
 		return nil, err
-	}
-	if len(selected.Plugins.Packages) == 0 {
-		return nil, missingProviderError(references)
 	}
 	temporary, err := PrepareAvailable(ctx, atmos, options...)
 	if err != nil {
@@ -447,4 +448,15 @@ func newConfigurationSession(ctx context.Context, config *schema.AtmosConfigurat
 		}
 		return providers, nil
 	})
+}
+
+func selectComponentPackages(ctx context.Context, atmos *schema.AtmosConfiguration, references []ComponentReference, actions repairActions) (*schema.AtmosConfiguration, error) {
+	selected, err := componentPackages(ctx, atmos, references)
+	if err != nil || len(selected.Plugins.Packages) != 0 {
+		return selected, err
+	}
+	if err := repairProvider(ctx, atmos, references, actions); err != nil {
+		return nil, err
+	}
+	return componentPackages(ctx, atmos, references)
 }
