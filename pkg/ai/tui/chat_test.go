@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/agent/anthropic"
 	"github.com/cloudposse/atmos/pkg/ai/agent/grok"
 	aiRegistry "github.com/cloudposse/atmos/pkg/ai/registry"
@@ -3976,4 +3977,27 @@ func TestCreateSession_ClientFailureKeepsCurrentSession(t *testing.T) {
 	sessions, err := model.manager.ListSessions(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, sessions)
+}
+
+// TestSwitchProviderAsync_FailuresKeepCurrentProvider verifies a failed switch reports the
+// error and keeps the configured default provider: without configuration, for a provider
+// not in atmos.yaml, and when the client cannot be created.
+func TestSwitchProviderAsync_FailuresKeepCurrentProvider(t *testing.T) {
+	noConfig := &ChatModel{}
+	msg, ok := noConfig.switchProviderAsync(testSwitchProvider)().(providerSwitchedMsg)
+	require.True(t, ok)
+	require.ErrorIs(t, msg.err, errUtils.ErrAIConfigNil)
+
+	model, current := newCreateSessionTestModel(t)
+	for _, provider := range []string{"not-configured", testFailingProvider} {
+		msg, ok := model.switchProviderAsync(provider)().(providerSwitchedMsg)
+		require.True(t, ok)
+		require.Error(t, msg.err, provider)
+		assert.Nil(t, msg.newClient)
+		assert.Equal(t, "anthropic", model.atmosConfig.AI.DefaultProvider, provider)
+
+		model.handleProviderSwitched(msg)
+		assert.Equal(t, current, model.client, "the current client is kept")
+		assert.Contains(t, model.messages[len(model.messages)-1].Content, "Error switching provider")
+	}
 }

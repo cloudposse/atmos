@@ -92,7 +92,7 @@ const (
 type ChatModel struct {
 	client               ai.Client
 	clientFactory        func(*schema.AtmosConfiguration) (ai.Client, error) // Creates clients on a provider switch; ai.NewClient when nil.
-	atmosConfig          *schema.AtmosConfiguration // Configuration for recreating clients when switching providers
+	atmosConfig          *schema.AtmosConfiguration                          // Configuration for recreating clients when switching providers
 	manager              *session.Manager
 	sess                 *session.Session
 	executor             *tools.Executor
