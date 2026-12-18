@@ -50,7 +50,9 @@ func executeMCPStatus(cmd *cobra.Command, args []string) error {
 		ui.Info(nudge)
 	}
 
-	if len(atmosConfig.MCP.Servers) == 0 {
+	// Without names, an empty configuration only needs the hint. Named servers go through the
+	// normal lookup, so an unknown name is still an error.
+	if len(atmosConfig.MCP.Servers) == 0 && len(args) == 0 {
 		ui.Info(noServersConfiguredMessage(atmosConfig.MCP.IsEnabled()))
 		return nil
 	}

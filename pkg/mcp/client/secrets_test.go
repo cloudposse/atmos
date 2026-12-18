@@ -63,6 +63,23 @@ func TestClearTextSecrets_KnownSecretPattern(t *testing.T) {
 	assert.Equal(t, "gh env UPSTREAM", found[0])
 }
 
+// TestClearTextSecrets_PatternDetectedWithMaskingDisabled verifies --mask=false does not hide a
+// known secret pattern: the value is still reported before it is written to a config file.
+func TestClearTextSecrets_PatternDetectedWithMaskingDisabled(t *testing.T) {
+	require.NoError(t, iolib.Initialize())
+	masker := iolib.GetContext().Masker()
+	masker.SetEnabled(false)
+	t.Cleanup(func() { masker.SetEnabled(true) })
+
+	token := "ghp_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2"
+	require.Equal(t, token, iolib.MaskString(token), "precondition: display masking is disabled")
+
+	found := ClearTextSecrets(&MCPJSONConfig{MCPServers: map[string]MCPJSONServer{
+		"gh": {Env: map[string]string{"UPSTREAM": token}},
+	}})
+	assert.Equal(t, []string{"gh env UPSTREAM"}, found)
+}
+
 func TestEnvReferencePattern(t *testing.T) {
 	t.Parallel()
 

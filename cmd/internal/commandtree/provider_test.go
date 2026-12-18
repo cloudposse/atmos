@@ -28,6 +28,11 @@ func (p *fakeProvider) GetAliases() []internal.CommandAlias                     
 func (p *fakeProvider) IsExperimental() bool                                       { return false }
 
 func TestInstallProvidesRegisteredCommands(t *testing.T) {
+	// Start from an empty registry and leave one behind, so repeated runs (-count=2) do not
+	// fail with a duplicate registration of the fake provider.
+	internal.Reset()
+	t.Cleanup(internal.Reset)
+
 	root := &cobra.Command{Use: "commandtree-fake", Short: "Fake root"}
 	root.AddCommand(&cobra.Command{Use: "child", Short: "Fake child"})
 	require.NoError(t, internal.TryRegister(&fakeProvider{cmd: root}))

@@ -312,15 +312,31 @@ func installServers(
 		return err
 	}
 	reportMCPInstallResult(result, opts.dryRun)
-	if opts.scope == mcpinstall.ScopeProject && hasWrittenServers(result) {
-		warnClearTextSecrets("the project MCP client config files", mcpclient.GenerateMCPConfig(servers, ""))
+	// A dry run writes nothing, so there is nothing to warn about.
+	if opts.scope == mcpinstall.ScopeProject && !opts.dryRun {
+		if written := writtenServers(result, servers); len(written) > 0 {
+			warnClearTextSecrets("the project MCP client config files", mcpclient.GenerateMCPConfig(written, ""))
+		}
 	}
 	return nil
 }
 
-// hasWrittenServers reports whether Install wrote (or, in dry-run mode, would write) any entry.
-func hasWrittenServers(result *mcpinstall.Result) bool {
-	return len(result.AddedServers) > 0 || len(result.UpdatedServers) > 0
+// writtenServers returns the requested servers that Install added or updated in at least one
+// client config. A server whose overwrite was declined in every client is left out, so its
+// values are not reported as written.
+func writtenServers(result *mcpinstall.Result, servers map[string]schema.MCPServerConfig) map[string]schema.MCPServerConfig {
+	written := make(map[string]schema.MCPServerConfig)
+	for _, entry := range append(append([]string{}, result.AddedServers...), result.UpdatedServers...) {
+		// Entries are formatted "<client>:<name>"; client names never contain ':'.
+		_, name, ok := strings.Cut(entry, ":")
+		if !ok {
+			continue
+		}
+		if server, found := servers[name]; found {
+			written[name] = server
+		}
+	}
+	return written
 }
 
 // withUserScopeCwd returns a copy of servers with Cwd set to the absolute

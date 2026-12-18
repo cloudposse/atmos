@@ -137,3 +137,18 @@ mcp:
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrMCPInvalidTransport, "an http server without a url is rejected")
 }
+
+// TestExecuteMCPStatus_UnknownNameWithoutServersFails verifies a named status call fails for
+// an unknown name also when no servers are configured, instead of printing the empty hint.
+func TestExecuteMCPStatus_UnknownNameWithoutServersFails(t *testing.T) {
+	isolateUserDirs(t)
+	stderr := setupCapturedUI(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.yaml"), []byte("mcp:\n  enabled: true\n"), 0o644))
+	t.Chdir(dir)
+
+	err := executeMCPStatus(&cobra.Command{}, []string{"missing"})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrMCPServerNotFound)
+	assert.NotContains(t, stripANSI(stderr.String()), "No MCP servers configured")
+}

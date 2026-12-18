@@ -244,3 +244,54 @@ func TestResolveInstallClients_AllClientsBypassesDetectionEvenWhenEmpty(t *testi
 	require.NoError(t, err)
 	assert.ElementsMatch(t, mcpinstall.SupportedClients, clients)
 }
+
+// TestWrittenServers verifies only servers added or updated in some client are reported as
+// written: a server whose overwrite was declined everywhere is left out.
+func TestWrittenServers(t *testing.T) {
+	servers := map[string]schema.MCPServerConfig{
+		"public":   {Command: "public-server"},
+		"secret":   {Command: "secret-server", Env: map[string]string{"API_KEY": "plain-value"}},
+		"existing": {Command: "existing-server"},
+	}
+	result := &mcpinstall.Result{
+		AddedServers:   []string{mcpinstall.ClientClaudeCode + ":public"},
+		UpdatedServers: []string{mcpinstall.ClientCursor + ":existing", "malformed-entry"},
+		SkippedServers: []string{mcpinstall.ClientClaudeCode + ":secret"},
+	}
+
+	written := writtenServers(result, servers)
+	assert.Equal(t, map[string]schema.MCPServerConfig{
+		"public":   servers["public"],
+		"existing": servers["existing"],
+	}, written)
+	assert.Empty(t, writtenServers(&mcpinstall.Result{}, servers))
+}
+
+// TestInstallServers_ClearTextSecretWarningOnlyForRealWrites verifies the clear-text secret
+// warning is shown after a project install writes a secret, and not for a dry run.
+func TestInstallServers_ClearTextSecretWarningOnlyForRealWrites(t *testing.T) {
+	servers := map[string]schema.MCPServerConfig{
+		"secret": {Command: "secret-server", Env: map[string]string{"API_KEY": "plain-value"}},
+	}
+	for _, dryRun := range []bool{true, false} {
+		isolateUserDirs(t)
+		stderr := setupCapturedUI(t)
+		base := t.TempDir()
+
+		err := installServers(&schema.AtmosConfiguration{BasePath: base}, servers, installCommandOptions{
+			clients: []string{mcpinstall.ClientClaudeCode},
+			scope:   mcpinstall.ScopeProject,
+			dryRun:  dryRun,
+		})
+		require.NoError(t, err)
+
+		out := stripANSI(stderr.String())
+		if dryRun {
+			assert.NotContains(t, out, "clear text", "a dry run writes nothing")
+			assert.NoFileExists(t, filepath.Join(base, ".mcp.json"))
+		} else {
+			assert.Contains(t, out, "secret env API_KEY")
+			assert.FileExists(t, filepath.Join(base, ".mcp.json"))
+		}
+	}
+}

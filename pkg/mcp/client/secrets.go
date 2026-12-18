@@ -57,7 +57,9 @@ func looksLikeClearTextSecret(key, value string) bool {
 	if strings.TrimSpace(value) == "" || envReferencePattern.MatchString(value) {
 		return false
 	}
-	if iolib.ContainsSecret(value) || iolib.MaskString(value) != value {
+	// MatchesSecret ignores --mask=false: display masking being off must not hide a secret
+	// that is about to be written to a client config file.
+	if iolib.MatchesSecret(value) {
 		return true
 	}
 	return hasSensitiveName(key)
