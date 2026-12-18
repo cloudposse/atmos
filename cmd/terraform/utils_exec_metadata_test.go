@@ -587,6 +587,41 @@ func TestRecordExecResult_AfterHookFailureFailsOperation(t *testing.T) {
 	}
 }
 
+// TestRecordExecResult_SavedPlanApplyAssertsNoSyncState verifies a successful apply from a saved
+// plan records no sync state, because the plan can describe a teardown, while a failure stays failed.
+func TestRecordExecResult_SavedPlanApplyAssertsNoSyncState(t *testing.T) {
+	tests := []struct {
+		name      string
+		savedPlan bool
+		execErr   error
+		postErr   error
+		wantState string
+		hasState  bool
+	}{
+		{name: "saved plan succeeds", savedPlan: true, hasState: false},
+		{name: "plain apply succeeds", savedPlan: false, wantState: "in_sync", hasState: true},
+		{name: "saved plan fails", savedPlan: true, execErr: errUtils.ExitCodeError{Code: 1}, wantState: "failed", hasState: true},
+		{name: "saved plan after-hook fails", savedPlan: true, postErr: errors.New("after-hook failed"), wantState: "failed", hasState: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "apply"}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", UseTerraformPlan: tt.savedPlan}
+			nodeHooks.recordExecResult(info, "", tt.execErr, tt.postErr)
+
+			require.Len(t, nodeHooks.results, 1)
+			data, ok := nodeHooks.results[0].(map[string]any)
+			require.True(t, ok)
+			if tt.hasState {
+				assert.Equal(t, tt.wantState, fmt.Sprint(data["state"]))
+			} else {
+				assert.NotContains(t, data, "state")
+			}
+			assert.Contains(t, data, "exit_code")
+		})
+	}
+}
+
 // TestRecordExecResult_ApplyDestroyIsNotRecordedAsApply verifies `apply -destroy` is treated as a
 // destroy, which the exec data shape does not cover, while a plain apply is still recorded.
 func TestRecordExecResult_ApplyDestroyIsNotRecordedAsApply(t *testing.T) {

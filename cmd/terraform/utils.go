@@ -743,8 +743,9 @@ func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, 
 	notChanges := execErr != nil && (!errUtils.IsDetailedPlanChanges(execErr) || isPrerequisiteError(execErr))
 
 	// `apply -destroy` is a destroy, which this shape does not cover, so it is not recorded as an apply.
+	command := execution.CommandName(n.subCommand, info.AdditionalArgsAndFlags)
 	data := buildTerraformExecDataWithProvenance(&terraformExecInput{
-		subCommand: execution.CommandName(n.subCommand, info.AdditionalArgsAndFlags),
+		subCommand: command,
 		output:     ansi.Strip(output),
 		component:  info.ComponentFromArg,
 		stack:      info.Stack,
@@ -756,6 +757,10 @@ func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, 
 		return
 	}
 	data = stripComponentVersion(data)
+	// A saved plan can describe a teardown, so a successful apply from it asserts no sync state.
+	if proexec.AppliesSavedPlan(command, info) {
+		proexec.WithholdStateOnSuccess(data)
+	}
 
 	n.mu.Lock()
 	n.results = append(n.results, data)
