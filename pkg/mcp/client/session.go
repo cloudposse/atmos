@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -427,7 +428,9 @@ func closeSession(cs *mcpsdk.ClientSession, conn mcpsdk.Connection, grace time.D
 	}
 }
 
-// CallTool calls a tool on the MCP server.
+// CallTool calls a tool on the MCP server. When the call ends without a result because its time is
+// up or it was canceled, the error is ErrMCPToolResultUnknown: the server may have received the
+// request, or may still receive it, so the caller cannot tell whether the tool ran.
 func (s *Session) CallTool(ctx context.Context, toolName string, args map[string]any) (*mcpsdk.CallToolResult, error) {
 	defer perf.Track(nil, "mcp.client.Session.CallTool")()
 
@@ -438,12 +441,16 @@ func (s *Session) CallTool(ctx context.Context, toolName string, args map[string
 
 	callCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 	defer cancel()
-	return runWithin(callCtx, func() (*mcpsdk.CallToolResult, error) {
+	result, err := runWithin(callCtx, func() (*mcpsdk.CallToolResult, error) {
 		return session.CallTool(callCtx, &mcpsdk.CallToolParams{
 			Name:      toolName,
 			Arguments: args,
 		})
 	})
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrMCPToolResultUnknown, err)
+	}
+	return result, err
 }
 
 // Ping checks connectivity to the MCP server.

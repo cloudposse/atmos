@@ -770,3 +770,114 @@ func TestRepeatedSwitch_LaterChangesWait(t *testing.T) {
 		})
 	}
 }
+
+// TestPlaceSummaries_OrdersByChatPosition verifies summaries follow the order of the chat when the
+// messages were stored in another order, so a message that is not stored keeps its place, and that
+// a summary of messages the chat does not have stays after the one stored before it.
+func TestPlaceSummaries_OrdersByChatPosition(t *testing.T) {
+	conversation := []ChatMessage{
+		{Role: roleUser, Content: "A", save: savedMessage(2)},
+		{Role: roleUser, Content: "unsaved", save: savedMessage(0)},
+		{Role: roleUser, Content: "B", save: savedMessage(1)},
+		{Role: roleUser, Content: "C", save: savedMessage(3)},
+	}
+	compacted := compactedHistory{
+		archived: map[int64]bool{1: true, 2: true},
+		summaries: []*session.Message{
+			{Content: "summary B", Summarizes: []int64{1}},
+			{Content: "summary of others", Summarizes: []int64{9}},
+			{Content: "summary A", Summarizes: []int64{2}},
+		},
+	}
+	history := []types.Message{{Role: roleUser, Content: "unsaved"}, {Role: roleUser, Content: "C"}}
+
+	contents := make([]string, 0, 5)
+	for _, msg := range compacted.merge(conversation, "", history) {
+		contents = append(contents, msg.Content)
+	}
+
+	assert.Equal(t, []string{"summary A", "unsaved", "summary B", "summary of others", "C"}, contents)
+}
+
+// TestSwitchSession_CurrentSessionKeepsLiveMessages verifies selecting the session the chat already
+// has, with messages loaded before a turn that completed since, keeps that turn. Selecting another
+// session still replaces the messages.
+func TestSwitchSession_CurrentSessionKeepsLiveMessages(t *testing.T) {
+	model, calls := newCompactChatModel(t, newProviderTestConfig("anthropic"))
+	selected := model.switchSession(model.sess)()
+
+	_, request := model.handleSendMessage("hello")
+	_, _ = model.Update(selected)
+	require.Len(t, model.transitions, 1, "the selection waits for the turn")
+	batch, ok := request().(tea.BatchMsg)
+	require.True(t, ok)
+	for _, command := range batch {
+		if response, ok := command().(aiResponseMsg); ok {
+			_, _ = model.Update(response)
+		}
+	}
+
+	assert.Empty(t, model.transitions)
+	require.Len(t, model.messages, 10)
+	assert.Equal(t, "message 1", model.messages[0].Content)
+	assert.Equal(t, "hello", model.messages[8].Content)
+	assert.Equal(t, roleAssistant, model.messages[9].Role)
+	require.Len(t, *calls, 1)
+
+	ctx := context.Background()
+	other, err := model.manager.CreateSession(ctx, session.CreateSessionParams{Name: "other", Model: "m", Provider: "anthropic"})
+	require.NoError(t, err)
+	require.NoError(t, model.manager.AddMessage(ctx, other.ID, roleUser, "other question"))
+	_, _ = model.Update(model.switchSession(other)())
+	require.Len(t, model.messages, 1)
+	assert.Equal(t, "other question", model.messages[0].Content)
+}
+
+// TestSwitchSession_CurrentSessionNoticeOnce verifies selecting the current session again does not
+// repeat the notice about its unavailable provider.
+func TestSwitchSession_CurrentSessionNoticeOnce(t *testing.T) {
+	model, _ := newCompactChatModel(t, newProviderTestConfig(testSwitchProvider))
+	model.clientFactory = func(*schema.AtmosConfiguration) (airegistry.Client, error) { return nil, assert.AnError }
+	require.Len(t, model.messages, 9, "the history and a notice")
+
+	_, _ = model.Update(model.switchSession(model.sess)())
+
+	assert.Len(t, model.messages, 9)
+	assert.Equal(t, testSwitchProvider, model.getCurrentProvider())
+}
+
+// TestNewChatModel_ClientFactoryCreatesSwitchedClients verifies the chat creates the client of
+// another provider with the factory it was started with.
+func TestNewChatModel_ClientFactoryCreatesSwitchedClients(t *testing.T) {
+	isolateChatHome(t)
+	model, err := NewChatModel(ChatModelParams{
+		Client:        &mockAIClient{model: "m", maxTokens: 4096},
+		AtmosConfig:   newProviderTestConfig("anthropic"),
+		ClientFactory: fakeClientFactory,
+	})
+	require.NoError(t, err)
+
+	_, _ = model.Update(model.switchProviderAsync(testSwitchProvider)())
+
+	assert.Equal(t, testSwitchProvider, model.getCurrentProvider())
+	assert.Equal(t, testSwitchProviderModel, model.client.GetModel())
+}
+
+// TestProviderSwitch_NoticeMentionsSummary verifies the notice of a provider switch says that the
+// new provider can get a summary of the earlier messages only when auto-compact applies.
+func TestProviderSwitch_NoticeMentionsSummary(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("auto-compact %t", enabled), func(t *testing.T) {
+			atmosConfig := newProviderTestConfig("anthropic")
+			atmosConfig.AI.Sessions.AutoCompact.Enabled = enabled
+			model, _ := newCompactChatModel(t, atmosConfig)
+			model.clientFactory = fakeClientFactory
+
+			_, _ = model.Update(model.switchProviderAsync(testSwitchProvider)())
+
+			notice := model.messages[len(model.messages)-1].Content
+			assert.Contains(t, notice, "Starting fresh conversation")
+			assert.Equal(t, enabled, strings.Contains(notice, "summary of the earlier messages"))
+		})
+	}
+}

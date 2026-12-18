@@ -163,12 +163,13 @@ var chatCmd = &cobra.Command{
 
 		// Start chat TUI with session, tools, and instructions.
 		if err := tui.RunChat(tui.ChatOptions{
-			Client:      client,
-			AtmosConfig: &atmosConfig,
-			Manager:     manager,
-			Session:     sess,
-			Executor:    executor,
-			MemoryMgr:   memoryMgr,
+			Client:        client,
+			AtmosConfig:   &atmosConfig,
+			Manager:       manager,
+			Session:       sess,
+			Executor:      executor,
+			MemoryMgr:     memoryMgr,
+			ClientFactory: chatClientFactory(mcpServers),
 		}); err != nil {
 			return fmt.Errorf("chat session failed: %w", err)
 		}
@@ -223,8 +224,17 @@ func newChatClient(atmosConfig *schema.AtmosConfiguration, sess *session.Session
 		ui.Warningf("Session %s used the AI provider %s, which is not available: %v. Using %s instead.", sess.Name, sess.Provider, err, configured)
 	}
 
-	clientConfig := clientConfigForMCP(atmosConfig, mcpServers)
-	return ai.NewClient(&clientConfig)
+	return chatClientFactory(mcpServers)(atmosConfig)
+}
+
+// chatClientFactory returns the function that creates every client of a chat, also after a provider
+// or session change. When --mcp was given, it filters MCP.Servers for CLI providers, whose clients
+// otherwise read atmosConfig.MCP.Servers directly and ignore --mcp entirely (see clientConfigForMCP).
+func chatClientFactory(mcpServers []string) tui.ClientFactory {
+	return func(atmosConfig *schema.AtmosConfiguration) (ai.Client, error) {
+		clientConfig := clientConfigForMCP(atmosConfig, mcpServers)
+		return ai.NewClient(&clientConfig)
+	}
 }
 
 // newProviderChatClient creates a chat client for a provider. The provider does not have to be
@@ -233,10 +243,7 @@ func newChatClient(atmosConfig *schema.AtmosConfiguration, sess *session.Session
 func newProviderChatClient(atmosConfig *schema.AtmosConfiguration, provider string, mcpServers []string) (ai.Client, error) {
 	providerConfig := *atmosConfig
 	providerConfig.AI.DefaultProvider = provider
-	// When --mcp was given, filter MCP.Servers for CLI providers, whose clients otherwise read
-	// atmosConfig.MCP.Servers directly and ignore --mcp entirely (see clientConfigForMCP).
-	clientConfig := clientConfigForMCP(&providerConfig, mcpServers)
-	return ai.NewClient(&clientConfig)
+	return chatClientFactory(mcpServers)(&providerConfig)
 }
 
 func init() {

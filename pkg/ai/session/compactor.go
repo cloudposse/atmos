@@ -198,8 +198,12 @@ func (c *DefaultCompactor) buildSummary(plan *CompactPlan, messageIDs []int64, c
 //
 //nolint:unparam // config parameter reserved for future summary customization options
 func (c *DefaultCompactor) generateAISummary(ctx context.Context, messages []*Message, config *CompactConfig) (string, error) {
-	// Create AI client.
-	client, err := ai.NewClient(c.atmosConfig)
+	// Create AI client. A summary needs no tools, so the client gets no MCP servers: CLI providers
+	// would otherwise start all configured ones, and Claude Code would run their tools without
+	// asking, because the chat's approval and its --mcp selection do not apply to this client.
+	clientConfig := *c.atmosConfig
+	clientConfig.MCP.Servers = nil
+	client, err := ai.NewClient(&clientConfig)
 	if err != nil {
 		return "", fmt.Errorf("failed to create AI client: %w", err)
 	}

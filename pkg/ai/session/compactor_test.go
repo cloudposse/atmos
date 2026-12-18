@@ -8,6 +8,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
+	airegistry "github.com/cloudposse/atmos/pkg/ai/registry"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 // MockStorage implements Storage interface for testing.
@@ -497,4 +501,32 @@ func TestCompactor_TokenEstimation(t *testing.T) {
 
 	// Token count should be estimated (rough: chars / 4).
 	assert.Greater(t, result.TokenCount, 0, "Token count should be estimated")
+}
+
+// TestCompactor_AISummaryClientHasNoMCPServers verifies the client that writes an AI summary gets no
+// MCP servers, because their tools would run without the chat's approval, and that the shared
+// configuration keeps them.
+func TestCompactor_AISummaryClientHasNoMCPServers(t *testing.T) {
+	const provider = "summary-test-provider"
+	client := airegistry.NewMockClient(gomock.NewController(t))
+	client.EXPECT().SendMessage(gomock.Any(), gomock.Any()).Return("AI summary", nil)
+	var servers []map[string]schema.MCPServerConfig
+	airegistry.Register(provider, func(_ context.Context, atmosConfig *schema.AtmosConfiguration) (airegistry.Client, error) {
+		servers = append(servers, atmosConfig.MCP.Servers)
+		return client, nil
+	})
+
+	atmosConfig := &schema.AtmosConfiguration{
+		AI:  schema.AISettings{Enabled: true, DefaultProvider: provider},
+		MCP: schema.MCPSettings{Servers: map[string]schema.MCPServerConfig{"aws": {Command: "aws-mcp"}}},
+	}
+	plan := &CompactPlan{SessionID: "s", MessagesToCompact: generateTestMessages(2)}
+
+	result, err := NewCompactor(&MockStorage{}, atmosConfig).Compact(context.Background(), plan, &CompactConfig{Enabled: true, UseAISummary: true})
+
+	require.NoError(t, err)
+	assert.Contains(t, result.SummaryContent, "AI summary")
+	require.Len(t, servers, 1)
+	assert.Empty(t, servers[0])
+	assert.Contains(t, atmosConfig.MCP.Servers, "aws")
 }

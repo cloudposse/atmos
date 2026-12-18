@@ -405,7 +405,7 @@ func summaryMessages(summaries []*Summary, config *CompactConfig) []*Message {
 // combineConversation combines summary messages, archived messages without a summary, and active
 // messages in conversation order: each one is placed by its position in stored, the stored
 // messages in conversation order, and a summary by the first message it replaces. Active
-// messages stored after stored was read come last.
+// messages stored after stored was read, and summaries of only such messages, come last.
 //
 // Summaries cannot be ordered by time, because a summary is written after the recent messages
 // that the compaction kept, nor by message ID, because messages saved at the same time can get
@@ -418,7 +418,7 @@ func combineConversation(stored, summaries, uncovered, active []*Message) []*Mes
 	}
 	position := func(msg *Message) int {
 		if msg.IsSummary {
-			return firstPosition(msg.Summarizes, storedAt)
+			return firstPosition(msg.Summarizes, storedAt, len(stored))
 		}
 		if at, ok := storedAt[msg.ID]; ok {
 			return at
@@ -433,15 +433,15 @@ func combineConversation(stored, summaries, uncovered, active []*Message) []*Mes
 	return combined
 }
 
-// firstPosition returns the first place of any of ids in storedAt, or 0 when none is stored.
-func firstPosition(ids []int64, storedAt map[int64]int) int {
-	first := -1
+// firstPosition returns the first place of any of ids in storedAt, or end when none is stored.
+func firstPosition(ids []int64, storedAt map[int64]int, end int) int {
+	first := end
 	for _, id := range ids {
-		if at, ok := storedAt[id]; ok && (first < 0 || at < first) {
-			first = at
+		if at, ok := storedAt[id]; ok {
+			first = min(first, at)
 		}
 	}
-	return max(first, 0)
+	return first
 }
 
 // getCompactConfig returns the auto-compact configuration.

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
@@ -81,29 +82,54 @@ func newCompactedHistory(stored, combined []*session.Message) compactedHistory {
 
 // merge adds the summaries to history, the last messages of the conversation that are sent to
 // provider as they are. Each summary takes the place of the first message it replaces in the
-// chat, so messages that are not stored keep their place too. Summaries are always sent, also
-// when the history limits dropped the messages around them.
+// chat, so messages that are not stored keep their place too, also when messages are stored in
+// another order than the chat's. Summaries are always sent, also when the history limits dropped
+// the messages around them.
 func (c *compactedHistory) merge(conversation []ChatMessage, provider string, history []aiTypes.Message) []aiTypes.Message {
 	dropped := len(filterMessages(conversation, provider, c.archived)) - len(history)
 	merged := make([]aiTypes.Message, 0, len(c.summaries)+len(history)+1)
 	next := 0
-	for _, summary := range c.summaries {
-		before := conversation[:firstSummarized(conversation, summary)]
+	for _, placed := range placeSummaries(conversation, c.summaries) {
+		before := conversation[:placed.at]
 		end := max(len(filterMessages(before, provider, c.archived))-dropped, next)
 		merged = append(merged, history[next:end]...)
-		merged = append(merged, aiTypes.Message{Role: aiTypes.RoleUser, Content: summary.Content})
+		merged = append(merged, aiTypes.Message{Role: aiTypes.RoleUser, Content: placed.content})
 		next = end
 	}
 	return append(merged, history[next:]...)
 }
 
+// placedSummary is a summary with its place in the chat.
+type placedSummary struct {
+	at      int // The index of the first message in the chat that the summary replaces.
+	content string
+}
+
+// placeSummaries returns summaries, which are in stored order, in the order of their places in
+// conversation. A summary that replaces no message in the chat, because another process added and
+// compacted them, stays after the summary stored before it.
+func placeSummaries(conversation []ChatMessage, summaries []*session.Message) []placedSummary {
+	placed := make([]placedSummary, 0, len(summaries))
+	previous := 0
+	for _, summary := range summaries {
+		at := firstSummarized(conversation, summary)
+		if at < 0 {
+			at = previous
+		}
+		placed = append(placed, placedSummary{at: at, content: summary.Content})
+		previous = at
+	}
+	slices.SortStableFunc(placed, func(a, b placedSummary) int { return cmp.Compare(a.at, b.at) })
+	return placed
+}
+
 // firstSummarized returns the index of the first message in conversation that summary replaces,
-// or 0 when the chat has none of them, because another process added and compacted them.
+// or -1 when the chat has none of them.
 func firstSummarized(conversation []ChatMessage, summary *session.Message) int {
 	for i := range conversation {
 		if id := conversation[i].save.storageID(); id != 0 && slices.Contains(summary.Summarizes, id) {
 			return i
 		}
 	}
-	return 0
+	return -1
 }

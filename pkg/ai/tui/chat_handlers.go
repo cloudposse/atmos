@@ -345,10 +345,18 @@ func (m *ChatModel) handleProviderSwitched(msg providerSwitchedMsg) {
 
 	// Add system message indicating the switch.
 	providerName := providerMetaFor(msg.provider).Description
-	m.addMessage(roleSystem, fmt.Sprintf("\U0001f504 Switched to %s (model: %s)\n\nStarting fresh conversation with this provider.", providerName, model))
+	m.addMessage(roleSystem, fmt.Sprintf("\U0001f504 Switched to %s (model: %s)\n\n%s", providerName, model, m.switchNotice()))
 
 	// Force viewport update to show the message immediately.
 	m.updateViewportContent()
+}
+
+// switchNotice tells what the provider the chat switched to gets of the conversation so far.
+func (m *ChatModel) switchNotice() string {
+	if m.autoCompactEnabled() {
+		return "Starting fresh conversation with this provider. Auto-compact is enabled, so it can get a summary of the earlier messages."
+	}
+	return "Starting fresh conversation with this provider."
 }
 
 // handleWindowResize processes window size changes and adjusts UI components.

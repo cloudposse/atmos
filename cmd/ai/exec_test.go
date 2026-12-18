@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,10 +23,12 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/agent/ollama"
 	"github.com/cloudposse/atmos/pkg/ai/formatter"
+	airegistry "github.com/cloudposse/atmos/pkg/ai/registry"
 	"github.com/cloudposse/atmos/pkg/ai/session"
 	"github.com/cloudposse/atmos/pkg/ansi"
 	iolib "github.com/cloudposse/atmos/pkg/io"
@@ -3857,4 +3861,32 @@ func TestExitWithError_ExitCodeAndUnwrap(t *testing.T) {
 			assert.Equal(t, tt.code, execErr.ExitCode())
 		})
 	}
+}
+
+// TestChatClientFactory_KeepsMCPSelection verifies every client created for a chat started with
+// --mcp gets only the selected MCP servers, also the one for another provider after a switch.
+func TestChatClientFactory_KeepsMCPSelection(t *testing.T) {
+	const provider = "claude-code"
+	original, err := airegistry.GetFactory(provider)
+	require.NoError(t, err)
+	t.Cleanup(func() { airegistry.Register(provider, original) })
+	var got map[string]schema.MCPServerConfig
+	airegistry.Register(provider, func(_ context.Context, atmosConfig *schema.AtmosConfiguration) (airegistry.Client, error) {
+		got = atmosConfig.MCP.Servers
+		return airegistry.NewMockClient(gomock.NewController(t)), nil
+	})
+	atmosConfig := &schema.AtmosConfiguration{
+		AI:  schema.AISettings{Enabled: true, DefaultProvider: provider},
+		MCP: schema.MCPSettings{Servers: map[string]schema.MCPServerConfig{"aws": {Command: "a"}, "github": {Command: "g"}}},
+	}
+
+	for _, tt := range []struct{ selected, want []string }{
+		{[]string{"aws"}, []string{"aws"}},
+		{nil, []string{"aws", "github"}},
+	} {
+		_, err = chatClientFactory(tt.selected)(atmosConfig)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, tt.want, slices.Collect(maps.Keys(got)))
+	}
+	assert.Len(t, atmosConfig.MCP.Servers, 2, "the chat's configuration is not changed")
 }

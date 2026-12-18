@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -211,9 +212,15 @@ func listHasSchemaRef(list []any) bool {
 func (t *BridgedTool) Execute(ctx context.Context, params map[string]interface{}) (*tools.Result, error) {
 	result, err := t.session.CallTool(ctx, t.mcpTool.Name, params)
 	if err != nil {
+		// An unknown result is not reported as a failure, so the model does not just repeat a call
+		// that may have changed something.
+		outcome := "execution failed"
+		if errors.Is(err, errUtils.ErrMCPToolResultUnknown) {
+			outcome = "outcome is unknown"
+		}
 		return &tools.Result{
 			Success: false,
-			Output:  fmt.Sprintf("MCP tool %q execution failed: %v", t.Name(), err),
+			Output:  fmt.Sprintf("MCP tool %q %s: %v", t.Name(), outcome, err),
 			Error:   err,
 		}, nil
 	}

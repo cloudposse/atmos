@@ -91,9 +91,9 @@ const (
 // ChatModel represents the state of the chat TUI.
 type ChatModel struct {
 	client               ai.Client
-	clientProvider       string                                              // The provider that client sends to; empty when unknown.
-	clientFactory        func(*schema.AtmosConfiguration) (ai.Client, error) // Creates clients on a provider switch; ai.NewClient when nil.
-	atmosConfig          *schema.AtmosConfiguration                          // Configuration for recreating clients when switching providers
+	clientProvider       string                     // The provider that client sends to; empty when unknown.
+	clientFactory        ClientFactory              // Creates clients on a provider switch; ai.NewClient when nil.
+	atmosConfig          *schema.AtmosConfiguration // Configuration for recreating clients when switching providers
 	manager              *session.Manager
 	sess                 *session.Session
 	executor             *tools.Executor
@@ -206,12 +206,13 @@ func waitForSaves(ctx context.Context, conversation []ChatMessage) {
 
 // ChatModelParams holds the parameters for creating a new ChatModel.
 type ChatModelParams struct {
-	Client      ai.Client
-	AtmosConfig *schema.AtmosConfiguration
-	Manager     *session.Manager
-	Session     *session.Session
-	Executor    *tools.Executor
-	MemoryMgr   *instructions.Manager
+	Client        ai.Client
+	AtmosConfig   *schema.AtmosConfiguration
+	Manager       *session.Manager
+	Session       *session.Session
+	Executor      *tools.Executor
+	MemoryMgr     *instructions.Manager
+	ClientFactory ClientFactory // Creates the client when the chat changes its provider; ai.NewClient when nil.
 }
 
 // NewChatModel creates a new chat model with the provided parameters.
@@ -242,6 +243,7 @@ func NewChatModel(p ChatModelParams) (*ChatModel, error) {
 		sess:                 sess,
 		executor:             executor,
 		memoryMgr:            memoryMgr,
+		clientFactory:        p.ClientFactory,
 		messages:             make([]ChatMessage, 0),
 		viewport:             initViewport(),
 		textarea:             initTextarea(),

@@ -177,25 +177,9 @@ func (m *ChatModel) applyTransition(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-// repeatSwitch switches to sess again, with a client for its provider.
-func (m *ChatModel) repeatSwitch(sess *session.Session) tea.Cmd {
-	m.repeatingSwitch = true
-	switchSession := m.switchSession(sess)
-	return func() tea.Msg {
-		result, _ := switchSession().(sessionSwitchedMsg)
-		return switchRepeatedMsg{result: result}
-	}
-}
-
-// needsSessionClient reports whether a change to sess has to be repeated to get a client for its
-// provider: the change kept the chat's client, because the chat used the session's provider when
-// the change started, but another change that was applied since replaced that client.
-func (m *ChatModel) needsSessionClient(sess *session.Session, client ai.Client, current string) bool {
-	return client == nil && sess != nil && sess.Provider != "" &&
-		sess.Provider == current && sess.Provider != m.getCurrentProvider()
-}
-
-// handleSessionSwitched processes the session switched message.
+// handleSessionSwitched processes the session switched message. Selecting the session the chat
+// already has keeps the chat's messages: the loaded ones can be older than a turn that completed
+// since, and do not have the messages that could not be saved.
 func (m *ChatModel) handleSessionSwitched(msg *sessionSwitchedMsg) tea.Cmd {
 	if msg.err != nil {
 		m.sessionListError = msg.err.Error()
@@ -205,21 +189,25 @@ func (m *ChatModel) handleSessionSwitched(msg *sessionSwitchedMsg) tea.Cmd {
 		return m.repeatSwitch(msg.session)
 	}
 
+	current := m.isCurrentSession(msg.session)
+	notified := current && m.usesFallbackProvider()
 	if msg.client != nil {
 		m.useClient(msg.client, msg.session.Provider)
 	}
+	if !current {
+		m.messages = make([]ChatMessage, 0)
+		sessionProvider := ""
+		if msg.session != nil {
+			sessionProvider = msg.session.Provider
+		}
+		m.convertSessionMessages(msg.messages, sessionProvider)
+	}
 	m.sess = msg.session
-	m.messages = make([]ChatMessage, 0)
 
 	m.restoreSkillFromSession(msg.session)
-
-	sessionProvider := ""
-	if msg.session != nil {
-		sessionProvider = msg.session.Provider
+	if !notified {
+		m.notifyProviderMismatch()
 	}
-
-	m.convertSessionMessages(msg.messages, sessionProvider)
-	m.notifyProviderMismatch()
 	m.updateViewportContent()
 	m.currentView = viewModeChat
 	m.textarea.Focus()

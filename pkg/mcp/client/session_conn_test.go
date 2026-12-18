@@ -167,7 +167,20 @@ func TestSession_CallToolTimeoutCoversBlockedWrite(t *testing.T) {
 	started := time.Now()
 	_, err = session.CallTool(context.Background(), "anything", map[string]any{"payload": "x"})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, errUtils.ErrMCPToolResultUnknown, "the server can still read the request")
 	assert.Less(t, time.Since(started), 5*time.Second, "the blocked write must not outlast the timeout")
+
+	// The model is told that the outcome is unknown, not that the call failed.
+	canceled, cancelCall := context.WithCancel(context.Background())
+	cancelCall()
+	tool := &BridgedTool{serverName: "stalled", mcpTool: &mcpsdk.Tool{Name: "anything"}, session: session}
+	result, err := tool.Execute(canceled, nil)
+	require.NoError(t, err)
+	assert.False(t, result.Success)
+	require.ErrorIs(t, result.Error, errUtils.ErrMCPToolResultUnknown)
+	require.ErrorIs(t, result.Error, context.Canceled)
+	assert.Contains(t, result.Output, "outcome is unknown")
+	assert.NotContains(t, result.Output, "failed")
 
 	require.ErrorIs(t, session.Ping(context.Background()), context.DeadlineExceeded)
 

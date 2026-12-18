@@ -18,14 +18,18 @@ import (
 	"github.com/cloudposse/atmos/pkg/ui/theme"
 )
 
+// ClientFactory creates a client for the default provider of atmosConfig.
+type ClientFactory func(atmosConfig *schema.AtmosConfiguration) (ai.Client, error)
+
 // ChatOptions holds all parameters needed to start a chat session.
 type ChatOptions struct {
-	Client      ai.Client
-	AtmosConfig *schema.AtmosConfiguration
-	Manager     *session.Manager
-	Session     *session.Session
-	Executor    *tools.Executor
-	MemoryMgr   *instructions.Manager
+	Client        ai.Client
+	AtmosConfig   *schema.AtmosConfiguration
+	Manager       *session.Manager
+	Session       *session.Session
+	Executor      *tools.Executor
+	MemoryMgr     *instructions.Manager
+	ClientFactory ClientFactory // Creates the client when the chat changes its provider; ai.NewClient when nil.
 }
 
 // RunChat starts the chat TUI with the provided options.
@@ -247,6 +251,29 @@ func (m *ChatModel) sessionClient(atmosConfig *schema.AtmosConfiguration, sess *
 		return nil
 	}
 	return client
+}
+
+// repeatSwitch switches to sess again, with a client for its provider.
+func (m *ChatModel) repeatSwitch(sess *session.Session) tea.Cmd {
+	m.repeatingSwitch = true
+	switchSession := m.switchSession(sess)
+	return func() tea.Msg {
+		result, _ := switchSession().(sessionSwitchedMsg)
+		return switchRepeatedMsg{result: result}
+	}
+}
+
+// needsSessionClient reports whether a change to sess has to be repeated to get a client for its
+// provider: the change kept the chat's client, because the chat used the session's provider when
+// the change started, but another change that was applied since replaced that client.
+func (m *ChatModel) needsSessionClient(sess *session.Session, client ai.Client, current string) bool {
+	return client == nil && sess != nil && sess.Provider != "" &&
+		sess.Provider == current && sess.Provider != m.getCurrentProvider()
+}
+
+// isCurrentSession reports whether sess is the session the chat already has.
+func (m *ChatModel) isCurrentSession(sess *session.Session) bool {
+	return m.sess != nil && sess != nil && m.sess.ID == sess.ID
 }
 
 // renderProviderLine renders a single provider entry in the selection list.

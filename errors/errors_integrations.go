@@ -385,6 +385,7 @@ var (
 	ErrMCPServerInvalidTimeout  = errors.New("MCP server timeout is invalid")
 	ErrMCPServerToolListFailed  = errors.New("failed to list tools from MCP server")
 	ErrMCPServerToolError       = errors.New("MCP server returned error for tool")
+	ErrMCPToolResultUnknown     = errors.New("no result from the MCP tool call, which may still take effect; check the current state before calling the tool again")
 	ErrMCPServerStopTimeout     = errors.New("MCP server did not stop in time")
 	ErrMCPConfigWriteFailed     = errors.New("failed to write MCP config file")
 	ErrMCPConfigPermsFailed     = errors.New("failed to set MCP config file permissions")

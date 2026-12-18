@@ -88,6 +88,9 @@ exist, the documentation is corrected instead.
   - each ping.
 
   Start returns at the deadline even when an unresponsive HTTP server delays cleanup.
+- A tool call that times out or is canceled is reported to the model as having an unknown outcome, not as failed
+  (`pkg/mcp/client/session.go`, `bridge.go`): the server may still run it, so the model is told to check the
+  current state before calling the tool again.
 - Stdio MCP servers started for `atmos ai` commands keep running after tool registration. Before, they were
   stopped as soon as registration finished.
 - `atmos mcp install --yes` overwrites an existing server entry that differs, as `atmos mcp add --yes` does.
@@ -118,7 +121,8 @@ exist, the documentation is corrected instead.
   - Summaries, archived messages and active messages keep the order of the conversation, including messages
     that could not be stored.
   - `use_ai_summary` stays off unless it is set, as documented: the messages are not sent to a provider to
-    summarize them.
+    summarize them. When it is set, the summary is written without MCP servers: a CLI provider would
+    otherwise start all of them, and Claude Code would run their tools without asking.
 - Provider of a resumed chat session (`cmd/ai/chat.go`, `pkg/ai/tui/keys.go`, `sessions.go`): a session resumed
   with `--session` or selected in the session picker continues with its own provider. Before, its history was
   sent to the provider that was active. When the session's provider is not available, the chat keeps the
@@ -126,7 +130,10 @@ exist, the documentation is corrected instead.
   does not get or write a summary of them either.
 - Provider and session changes during a chat request (`pkg/ai/tui/sessions.go`): a change that finishes while a
   request is running is applied when the response has arrived. Before, the rest of the request could go to the
-  new provider, and the response could be added to the new session.
+  new provider, and the response could be added to the new session. Selecting the current session again keeps
+  the messages of the chat.
+- MCP server selection in chat (`cmd/ai/chat.go`, `pkg/ai/tui/chat_providers.go`): `atmos ai chat --mcp <servers>`
+  also limits the servers of a CLI provider that the chat switches to. Before, it got all configured servers.
 - Providers without settings (`cmd/ai/chat.go`, `pkg/ai/tui/chat_providers.go`): a session continues with a
   provider that works without an `ai.providers` entry, such as an auto-detected CLI provider. `Ctrl+P` can
   switch to the providers it offers when `ai.providers` is empty; before, every switch failed.

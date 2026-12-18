@@ -485,3 +485,20 @@ func TestGetCompactConfig_AISummaryIsOptIn(t *testing.T) {
 		assert.Equal(t, enabled, config.UseAISummary)
 	}
 }
+
+// TestCombineConversation_SummariesOfNewMessagesComeLast verifies a summary of messages that another
+// process stored and compacted after the stored messages were read comes after them.
+func TestCombineConversation_SummariesOfNewMessagesComeLast(t *testing.T) {
+	t.Parallel()
+
+	stored := []*Message{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4, Content: "recent"}}
+	summaries := []*Message{
+		{ID: -1, IsSummary: true, Summarizes: []int64{1, 2}, Content: "summary 1-2"},
+		{ID: -1, IsSummary: true, Summarizes: []int64{7, 8}, Content: "summary 7-8"},
+		{ID: -1, IsSummary: true, Summarizes: []int64{3}, Content: "summary 3"},
+	}
+
+	got := combineConversation(stored, summaries, nil, stored[3:])
+
+	assert.Equal(t, []string{"summary 1-2", "summary 3", "recent", "summary 7-8"}, messageContents(got))
+}
