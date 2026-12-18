@@ -1,10 +1,14 @@
 package helm
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
+	"gopkg.in/yaml.v2"
 	"helm.sh/helm/v4/pkg/chart/v2/loader"
 	"helm.sh/helm/v4/pkg/cli/values"
 	"helm.sh/helm/v4/pkg/getter"
@@ -18,6 +22,9 @@ import (
 )
 
 const defaultNamespace = "default"
+
+// Registrations made with --values replay files with Helm's CLI semantics.
+const nativeValuesKey = "helm_native_values"
 
 const (
 	flagValues     = "values"
@@ -85,8 +92,11 @@ func buildChartSpec(
 func buildValues(atmosConfig *schema.AtmosConfiguration, section map[string]any, componentPath string) (map[string]any, error) {
 	layers := make([]map[string]any, 0)
 
+	metadata, _ := section[cfg.MetadataSectionName].(map[string]any)
+	custom, _ := metadata["custom"].(map[string]any)
+	native := boolField(custom, nativeValuesKey)
 	for _, file := range asStringSlice(section[cfg.ValuesFilesSectionName]) {
-		loaded, err := loadValuesFile(resolveLocalChart(file, componentPath))
+		loaded, err := loadValuesFile(resolveLocalChart(file, componentPath), native)
 		if err != nil {
 			return nil, err
 		}
@@ -142,19 +152,60 @@ func stringArrayFlag(flags map[string]any, name string) []string {
 	return values
 }
 
-func loadValuesFile(path string) (map[string]any, error) {
+func loadValuesFile(path string, native bool) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read Helm values file %q: %w", path, err)
 	}
-	var out map[string]any
-	if err := sigsyaml.Unmarshal(data, &out); err != nil {
+	var values map[string]any
+	if native {
+		// Keep an unterminated line at an exact Kubernetes reader buffer boundary.
+		if len(data) > 0 && data[len(data)-1] != '\n' {
+			data = append(data, '\n')
+		}
+		values, err = loader.LoadValues(bytes.NewReader(data))
+	} else {
+		values, err = loadAtmosValues(data)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse Helm values file %q: %w", path, err)
 	}
-	if out == nil {
-		out = map[string]any{}
+	return values, nil
+}
+
+// loadAtmosValues decodes the original bytes so a final block scalar retains
+// its chomping semantics. Helm's document reader supplies a final newline.
+func loadAtmosValues(data []byte) (map[string]any, error) {
+	values := map[string]any{}
+	if !bytes.Contains(data, []byte("\n---")) {
+		err := sigsyaml.Unmarshal(data, &values)
+		if values == nil {
+			values = map[string]any{}
+		}
+		return values, err
 	}
-	return out, nil
+	// Merge complete YAML documents using the same JSON conversion as a
+	// single values file, including nested maps and non-string YAML keys.
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var doc any
+		err := decoder.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			return values, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		raw, err := yaml.Marshal(doc)
+		if err != nil {
+			return nil, err
+		}
+		var overlay map[string]any
+		if err := sigsyaml.Unmarshal(raw, &overlay); err != nil {
+			return nil, err
+		}
+		values = loader.MergeMaps(values, overlay)
+	}
 }
 
 // resolveLocalChart resolves a relative chart/value path against the component
