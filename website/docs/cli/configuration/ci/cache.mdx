@@ -114,7 +114,9 @@ supported CI provider, the cache is a no-op.
     Prefix fallback keys tried (in order) when the exact key is absent, mirroring
     `actions/cache` restore-keys. Each entry also supports template syntax.
 
-    **Default:** the default key's prefix (without the lockfile hash)
+    **Default:** the default key's prefix (without the lockfile hash), added only when both `ci.cache.key` and
+    `ci.cache.restore_keys` are unset. When you set a custom `ci.cache.key`, no restore key is added unless you
+    list one here.
   </dd>
 
   <dt>`ci.cache.compression`</dt>

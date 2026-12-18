@@ -196,7 +196,7 @@ func (e *Executor) finishMainTerraformCommand(
 	// Upload status only when explicitly requested via --upload-status flag.
 	// Upload failures are logged but never cause the terraform command to fail —
 	// the exit code should reflect the plan/apply result, not telemetry.
-	if uploadStatusFlag && e.services.ShouldUploadStatus(info) {
+	if uploadStatusFlag && e.services.ShouldUploadStatus(atmosConfig, info) {
 		if uploadErr := e.uploadCommandStatus(atmosConfig, info, exitCode); uploadErr != nil {
 			log.Warn("Failed to upload command status to Atmos Pro. The terraform command result is unaffected.", "error", uploadErr)
 		}

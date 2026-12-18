@@ -433,6 +433,30 @@ func TestEditionPinSource(t *testing.T) {
 		assert.Equal(t, "flag", EditionPinSource("2025-09"))
 	})
 
+	t.Run("env-bound global value is not reported as flag", func(t *testing.T) {
+		// The global edition key is bound to ATMOS_EDITION, so the global Viper
+		// returns the environment value even when --edition was never passed.
+		t.Setenv("ATMOS_EDITION", "2026")
+		viper.GetViper().Set(editionKey, "2026")
+		t.Cleanup(func() { viper.GetViper().Set(editionKey, "") })
+		origArgs := os.Args
+		os.Args = []string{"atmos", "describe", "edition"}
+		t.Cleanup(func() { os.Args = origArgs })
+
+		assert.Equal(t, "env", EditionPinSource("2026"))
+	})
+
+	t.Run("flag equal to env is still the flag when passed on the command line", func(t *testing.T) {
+		t.Setenv("ATMOS_EDITION", "2026")
+		viper.GetViper().Set(editionKey, "2026")
+		t.Cleanup(func() { viper.GetViper().Set(editionKey, "") })
+		origArgs := os.Args
+		os.Args = []string{"atmos", "describe", "edition", "--edition", "2026"}
+		t.Cleanup(func() { os.Args = origArgs })
+
+		assert.Equal(t, "flag", EditionPinSource("2026"))
+	})
+
 	t.Run("env when neither flag nor os.Args fallback is set", func(t *testing.T) {
 		t.Setenv("ATMOS_EDITION", "2026")
 		assert.Equal(t, "env", EditionPinSource("2026"))

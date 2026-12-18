@@ -1,6 +1,7 @@
 package cloudformation
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 
@@ -25,7 +26,7 @@ var (
 )
 
 // executeBulk discovers the dependency graph without resolving YAML functions, then executes producers
-// first for apply and consumers first for delete.
+// first for apply and consumers first for delete and stackset delete.
 func executeBulk(
 	ctx *component.ExecutionContext,
 	atmosConfig *schema.AtmosConfiguration,
@@ -63,10 +64,11 @@ func executeBulk(
 	if err != nil {
 		return err
 	}
+	flags = withBulkRenderStream(operation, flags)
 
 	graphErr := executeGraph(ctx.GoContext(), &component.GraphExecutionOptions{
 		Provider:      &ComponentProvider{},
-		ReverseOrder:  operation == OperationDelete,
+		ReverseOrder:  reverseOrderOperations[operation],
 		AtmosConfig:   atmosConfig,
 		Info:          info,
 		Stacks:        stacks,
@@ -75,10 +77,25 @@ func executeBulk(
 		Flags:         flags,
 		Selection:     selection,
 	})
+	// Templates rendered before a failure are still written.
+	graphErr = joinGraphAndFlushErrors(graphErr, flushRenderStream(flags))
 	if graphErr == nil {
 		graphErr = collector.flush()
 	}
 	return finishFmtBulk(flags, graphErr)
+}
+
+// joinGraphAndFlushErrors keeps both failures: a graph error must not hide a failure to
+// write the templates rendered before it, and the reverse.
+func joinGraphAndFlushErrors(graphErr, flushErr error) error {
+	return errors.Join(graphErr, flushErr)
+}
+
+// reverseOrderOperations remove infrastructure, so a bulk run processes consumers
+// before the producers they depend on.
+var reverseOrderOperations = map[Operation]bool{
+	OperationDelete:         true,
+	OperationStackSetDelete: true,
 }
 
 func authManagerForBulk(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (auth.AuthManager, error) {

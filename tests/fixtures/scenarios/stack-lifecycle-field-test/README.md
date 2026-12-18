@@ -9,7 +9,7 @@ Fixture for `atmos stack create`, `atmos stack deploy`, and `atmos stack destroy
 - `prod`: an `app` that depends on the `dev` network across stacks, which
   exercises the destroy surviving-consumer check.
 - `platform`: Helmfile and Packer components for previews. Helmfile needs a
-  Kubernetes context for a real run, and Packer has no lifecycle handler.
+  Kubernetes context for a real run, and the Packer image has no build template in this fixture.
 - `scaffolds/`: recipes for `stack create` that use scaffold hooks, ignore the
   reserved stack inputs, or render extra stack files from a matrix.
 

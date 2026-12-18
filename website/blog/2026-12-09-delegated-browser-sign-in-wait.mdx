@@ -1,0 +1,28 @@
+---
+slug: delegated-browser-sign-in-wait
+title: "Allow Time for Delegated Browser Sign-in"
+authors: [noeljackson]
+tags: [feature, enhancement]
+---
+
+Atmos could time out while you were still signing in through your browser. [Authentication plugins](/cli/configuration/plugins#native-authentication-interactions) that use a separate helper to finish sign-in can now tell Atmos when you’re signing in. Atmos then pauses the plugin’s usual timeout so you have time to finish.
+
+<!--truncate-->
+
+## How long Atmos waits
+
+When a plugin reports that it’s waiting, Atmos displays “Complete sign-in in your browser.” If the package sets a [`timeout`](/cli/configuration/plugins#pluginspackagesalias), the time until the plugin returns credentials counts toward [`interaction_timeout`](/cli/configuration/plugins#pluginspackagesalias), which defaults to 15 minutes. Without a package timeout, the package sets no sign-in limit. You can still cancel the command, and any earlier deadline still applies.
+
+## How to report a browser sign-in
+
+If your plugin uses a local helper to receive the browser callback, send this event on the authentication stream after the host Browser API successfully opens the authorization URL.
+
+```json
+{
+  "kind": "browser_wait"
+}
+```
+
+Send only one interaction per sign-in. Omit `fields` and keep the authorization URL and credentials out of the event. Make sure the helper stops waiting when the command is canceled. Atmos rejects prompts in noninteractive runs.
+
+If your plugin uses the Browser API’s `Listen` method, Atmos already accounts for the wait and you don’t need to send this event.

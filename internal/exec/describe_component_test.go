@@ -706,6 +706,7 @@ func TestDescribeComponentWithProvenance(t *testing.T) {
 		"vars", "settings", "env", "backend", "metadata", "overrides", "providers", "imports",
 		"dependencies", "component", "hooks",
 		"chart", "values", "values_files", "repositories",
+		"name", "release", "version", "repository", "namespace", "create_namespace", "kube_version", "api_versions",
 		"provider", "paths", "manifests", "render", "generate", "source", "provision",
 	}
 	for k := range filtered {

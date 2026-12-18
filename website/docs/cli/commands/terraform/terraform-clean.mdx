@@ -11,7 +11,7 @@ import Terminal from '@site/src/components/Terminal'
 import ActionCard from '@site/src/components/ActionCard'
 
 <Intro>
-Use this command to clean up Terraform files for an Atmos component in a stack. This removes `.terraform` folder, `.terraform.lock.hcl` file, and Atmos-generated varfiles and planfiles.
+Use this command to clean up Terraform files for an Atmos component in a stack. This removes the `.terraform` folder, the `.terraform.lock.hcl` file, Atmos-generated varfiles and planfiles, and, by default, local state files in the `terraform.tfstate.d` directory.
 </Intro>
 
 <CastPlayer title="atmos terraform clean --help" src="/casts/screengrabs/atmos-terraform-clean--help.cast" static chrome />
@@ -27,6 +27,15 @@ atmos terraform clean <component> -s <stack> [--skip-lock-file] [--everything] [
 :::warning
 The `clean` command, by default, deletes all Terraform-related files, including local state files, but will prompt for confirmation before proceeding. Using the `--force` flag skips the confirmation prompt and executes the deletion immediately.
 Use these flags with extreme caution as they can lead to irreversible data loss.
+:::
+
+When you clean a single component in a stack, Atmos also deletes the files it generates for that component:
+`backend.tf.json` (when `auto_generate_backend_file` is enabled), `providers_override.tf.json`, and the files declared
+in the component's `generate` section (when `components.terraform.auto_generate_files` is `true`). Local state is
+removed from the stack's folders under `terraform.tfstate.d`.
+
+:::warning
+The stack folders under `terraform.tfstate.d` are selected by name **prefix**, not by exact match. Cleaning stack `dev` also collects state in folders such as `terraform.tfstate.d/dev2`. Once a folder matches, the folders directly inside it are collected too, even without the prefix (for example, `terraform.tfstate.d/dev/prod`). With `--force`, Atmos deletes all the collected state files without prompting, which can destroy the state of other stacks. Run `atmos terraform clean <component> -s <stack> --dry-run --cache=false` first: it lists what would be deleted and returns before any deletion (see the `TF_DATA_DIR` note below). Keep `--cache=false` in the preview, because when `ATMOS_TERRAFORM_CLEAN_CACHE` is `true` the command cleans only the plugin cache and does not list the component or its state files. Some entries, such as a directory set through `TF_DATA_DIR`, are listed as directories and are deleted recursively with their contents, so inspect listed directories before you run the real clean. The preview treats `TF_DATA_DIR` as a glob pattern, while the real clean deletes the literal path, so if the value contains glob characters (`*`, `?`, `[`) the preview can differ from what is deleted; inspect the literal path yourself first (tracked in [#3899](https://github.com/cloudposse/atmos/issues/3899)). That path is the component folder joined with `TF_DATA_DIR`, even when `TF_DATA_DIR` is absolute: with `TF_DATA_DIR=/tmp/.tf` and the component in `/work/project/vpc`, the path deleted is `/work/project/vpc/tmp/.tf`, not `/tmp/.tf`. Paths inside the Atmos base path start with the name of the base path directory, so they are relative to the parent of the base path (for example, `myproject/components/terraform/vpc/.terraform` when the base path is `/work/myproject`), not to your current directory. If the Terraform components folder is outside the base path, the displayed path is still relative to the parent of the base path, so it can start with `..` (for example, `shared/vpc/.terraform` when the base path is `/work/project` and the Terraform components folder is `/work/shared`, but `../opt/shared/vpc/.terraform` when the components folder is `/opt/shared`). Do not use a run without `--force` as a preview, because it shows only a count and `ATMOS_TERRAFORM_CLEAN_FORCE` can skip the prompt.
 :::
 
 :::tip

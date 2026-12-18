@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"helm.sh/helm/v4/pkg/chart/v2/loader"
 	"helm.sh/helm/v4/pkg/cli/values"
 	"helm.sh/helm/v4/pkg/getter"
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/helm/valuesfile"
 	"github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -162,20 +162,10 @@ func loadValuesFile(path string) (map[string]any, error) {
 // resolveLocalChart resolves a relative chart/value path against the component
 // path. Absolute paths, OCI refs, and repo/name references pass through. A
 // reference is treated as local when it begins with "./" or "../", or it
-// resolves on disk relative to the component path.
+// resolves on disk relative to the component path. The rules live in
+// valuesfile.Resolve so `describe affected` watches the same values files.
 func resolveLocalChart(ref, componentPath string) string {
-	if ref == "" || componentPath == "" || filepath.IsAbs(ref) {
-		return ref
-	}
-	if strings.HasPrefix(ref, ".") || pathExistsRelative(componentPath, ref) {
-		return filepath.Join(componentPath, ref)
-	}
-	return ref
-}
-
-func pathExistsRelative(base, ref string) bool {
-	_, err := os.Stat(filepath.Join(base, ref))
-	return err == nil
+	return valuesfile.Resolve(ref, componentPath)
 }
 
 func resolveReleaseName(section map[string]any, info *schema.ConfigAndStacksInfo) string {

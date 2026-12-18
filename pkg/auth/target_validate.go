@@ -8,6 +8,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -241,4 +242,69 @@ func warnTargetIdentityBypassed(options *TargetAuthOptions) {
 		subject = fmt.Sprintf("Provision target %q", options.TargetName)
 	}
 	warnTargetAuthBypass(fmt.Sprintf("%s declares identity %q, but Atmos authentication is disabled (--identity=false or ATMOS_IDENTITY=false), so the AWS SDK default credential chain is used instead.", subject, declared))
+}
+
+// validateDeclaredTargetIdentity rejects a target identity that no auth scope
+// defines, so a dry run fails the same way the real run does when it cannot
+// find the identity. The check applies only when the target's own declaration
+// is the identity that will be used: an explicit --identity replaces it unless
+// the declared identity wins, and disabled authentication ignores it. Only dry runs
+// check, because a real run authenticates and can recover, for example by offering
+// the profile that defines the identity.
+func validateDeclaredTargetIdentity(options *TargetAuthOptions, block map[string]any) error {
+	declared := declaredTargetIdentity(block)
+	if !options.DryRun || !declaredTargetIdentityApplies(options, declared) {
+		return nil
+	}
+	merged, err := mergeTargetAuthScopes(options)
+	if err != nil {
+		return targetAuthError(options, errUtils.ErrProvisionTargetAuthInvalid).WithCause(err).Err()
+	}
+	if hasIdentityNamed(merged.Identities, declared) {
+		return nil
+	}
+	return targetAuthError(options, errUtils.ErrProvisionTargetAuthFailed).
+		WithCause(fmt.Errorf(errUtils.ErrWrapWithNameFormat, errUtils.ErrIdentityNotFound, declared)).
+		WithExplanationf("The target's `auth` block selects identity %q, but no identity with that name is defined.", declared).
+		WithHint("Define the identity under `auth.identities` in atmos.yaml or the stack, or correct the identity name in the target's `auth` block.").
+		WithContext("identity", declared).
+		Err()
+}
+
+// declaredTargetIdentityApplies reports whether the target's declared identity
+// is the one that will be used, so it must be defined in an auth scope. It does
+// not apply when nothing is declared, the auth context is missing, authentication
+// is disabled, or an explicit --identity replaces the declaration.
+func declaredTargetIdentityApplies(options *TargetAuthOptions, declared string) bool {
+	if declared == "" || options.AtmosConfig == nil || options.Info == nil || options.Info.AuthDisabled {
+		return false
+	}
+	requested := cfg.NormalizeIdentityValue(options.RequestedIdentity)
+	if requested == cfg.IdentityFlagDisabledValue {
+		return false
+	}
+	return requested == "" || options.DeclaredIdentityWins
+}
+
+// mergeTargetAuthScopes merges the global, component and target auth scopes in
+// that order, the same layering the real run resolves the identity from.
+func mergeTargetAuthScopes(options *TargetAuthOptions) (*schema.AuthConfig, error) {
+	merged, err := MergeComponentAuthFromConfig(&options.AtmosConfig.Auth, options.Info.ComponentSection, options.AtmosConfig, cfg.AuthSectionName)
+	if err != nil {
+		return nil, err
+	}
+	return MergeComponentAuthFromConfig(merged, options.TargetConfig, options.AtmosConfig, cfg.AuthSectionName)
+}
+
+// hasIdentityNamed reports whether identities contains name, compared
+// case-insensitively. Names are folded with ToLower, the normalization the
+// identity resolver uses, so a name resolves here exactly when it resolves there.
+func hasIdentityNamed(identities map[string]schema.Identity, name string) bool {
+	lowered := strings.ToLower(name)
+	for key := range identities {
+		if strings.ToLower(key) == lowered {
+			return true
+		}
+	}
+	return false
 }

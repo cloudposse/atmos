@@ -68,8 +68,9 @@ The command performs the following:
   used (`refs/remotes/origin/HEAD` Git ref, usually the `main` branch)
 
 - Otherwise, (if the `--repo-path` and `--clone-target-ref=true` flags are not passed), the command does not clone anything
-  from the remote origin, but instead just copies the current repo into a temp directory and checks out the target
-  reference with which to compare the current working branch.
+  from the remote origin, but instead creates a detached Git worktree of the current repo in a temp directory
+  (`git worktree add --detach`) at the target reference with which to compare the current working branch. The worktree
+  shares the local repository's object database, so your current checkout is not modified.
   If the `--ref` flag or the commit SHA flag `--sha` are
   provided, the command uses them to check out. Otherwise, the `HEAD` of the remote origin is used
   (`refs/remotes/origin/HEAD` Git ref, usually the `main` branch).
@@ -90,9 +91,10 @@ The command performs the following:
 - And finally, the command outputs a JSON or YAML document consisting of a list of the affected components and stacks
   and what caused it to be affected. Results are sorted by stack. Within a stack, components of each type are sorted by name.
 
-Since Atmos first checks the component folders for changes, if it finds any affected files, it will mark all related
-components and stacks as affected. Atmos will then skip evaluating the stacks for differences since it already
-knows that they are affected.
+A component that is affected by a change in its component folder is still compared section by section with the
+target reference. Each component appears once per stack in the output: the first detected reason is reported in
+`affected`, and every detected reason (component folder, module, stack sections, file/folder dependencies) is listed in
+`affected_all`.
 
 ## Evaluated sections
 
@@ -106,6 +108,13 @@ top-level component sections. A change in any of them marks the component as aff
 
 In addition, changes to a component's Terraform/OpenTofu files (and any local modules they reference) are detected by
 scanning the component folder — reported as `component` and `component.module`.
+
+[`aws/cloudformation`](/stacks/components/aws-cloudformation) components use their own fixed list of sections. In
+addition to `metadata`, `settings` (with file and folder dependencies), and a change in the component folder (reported
+as `component`), Atmos compares `vars`, `env`, `source`, `provision`, and the CloudFormation sections `stack_name`,
+`template`, `path`, `parameters`, `capabilities`, `tags`, `stack_policy`, `role_arn`, `notification_arns`,
+`disable_rollback`, `termination_protection`, and `timeout_in_minutes`. A section that was added, changed, or removed
+is reported as `stack.<section>` (for example `stack.stack_name`, `stack.template`, or `stack.parameters`).
 
 The following sections are **intentionally not** evaluated:
 
@@ -150,8 +159,10 @@ resolution logic.
 | `pull_request` (opened/synchronize, or closed without merging) | `git merge-base(HEAD, origin/<target>)` — fork point. Falls back to `event.pull_request.base.sha` if merge-base is unavailable. |
 | `pull_request` (closed and merged) | Checkout-classified (see below) — anchored on `event.pull_request.merge_commit_sha`, or on `event.pull_request.base.sha` for fast-forward merges, never on the moving tip of `<target>` |
 | `push` | Previous HEAD from event payload (`before`) |
-| `push` (force-push) | Parent of current commit (`HEAD~1`) |
+| `push` (new branch, `before` is all zeros or missing) | `refs/remotes/origin/HEAD` |
+| `push` (force-push) | Parent of current commit (`HEAD~1`), or `refs/remotes/origin/HEAD` if `HEAD~1` cannot be resolved |
 | `merge_group` | Merge queue base (`event.merge_group.base_sha`) |
+| Any other event (for example `workflow_dispatch` or `schedule`) | `refs/remotes/origin/HEAD` |
 
 The open-PR strategy uses `git merge-base` as the gold standard. When the local repository is a shallow checkout (the default for `actions/checkout@v6`), Atmos automatically runs a targeted `git fetch origin <target>` and retries — you do not need to set `fetch-depth: 0` on your checkout step. If even the auto-fetch fails (offline runner, deeply orphaned history), Atmos falls back to `event.pull_request.base.sha` from the event payload, which is at worst stale by however many commits have landed on `<target>` since the PR was last synced.
 
@@ -323,16 +334,6 @@ Affected components and stacks:
     "atlantis_project": "tenant1-ue2-test-1-top-level-component3",
     "affected": "file",
     "file": "tests/fixtures/scenarios/complete/components/terraform/mixins/introspection.mixin.tf"
-  },
-  {
-    "component": "top-level-component3",
-    "component_type": "terraform",
-    "component_path": "components/terraform/top-level-component1",
-    "stack": "tenant1-ue2-test-1",
-    "stack_slug": "tenant1-ue2-test-1-top-level-component3",
-    "atlantis_project": "tenant1-ue2-test-1-top-level-component3",
-    "affected": "folder",
-    "folder": "tests/fixtures/scenarios/complete/components/helmfile/infra/infra-server"
   }
 ]
 ```
@@ -374,7 +375,8 @@ Affected components and stacks:
 
     <dt>`--format` <em>(optional)</em></dt>
     <dd>
-        Specify the output format: `json` or `yaml` (`json` is default)
+        Specify the output format: `json`, `yaml`, or `matrix` (`json` is default).
+        The `matrix` format outputs a GitHub Actions job matrix (see `--output-file`)
     </dd>
 
     <dt>`--ssh-key` <em>(optional)</em></dt>
@@ -392,9 +394,10 @@ Affected components and stacks:
         Path to the already cloned target repository with which to compare the current branch. Conflicts with `--base`, `--ref`, `--sha`, `--ssh-key` and `--ssh-key-password`
     </dd>
 
-    <dt>`--verbose` <em>(optional)</em></dt>
+    <dt>`--verbose` <em>(deprecated)</em></dt>
     <dd>
-        Print more detailed output when cloning and checking out the target Git repository and processing the result
+        **Deprecated: use `--logs-level=Debug` instead.**
+        Alias for `--logs-level=Debug`. Atmos prints a deprecation warning when the flag is used.
     </dd>
 
     <dt>`--include-spacelift-admin-stacks` <em>(optional)</em></dt>
@@ -433,9 +436,10 @@ Affected components and stacks:
         `atmos describe affected --include-settings=true`
     </dd>
 
-    <dt>`--query` <em>(optional)</em></dt>
+    <dt>`--query` / `-q` <em>(optional)</em></dt>
     <dd>
         Query the results of the command using YQ expressions.
+        This flag is shared by all `atmos describe` commands (see [Global Flags](/cli/global-flags)).
 
         `atmos describe affected --query=<yq-expression>`
 
@@ -466,6 +470,16 @@ Affected components and stacks:
         `atmos describe affected --skip=terraform.output --skip=include`
 
         `atmos describe affected --skip=terraform.output,include`
+    </dd>
+
+    <dt>`--error-mode` <em>(optional)</em></dt>
+    <dd>
+        How to handle recoverable errors while processing stack manifests (for example, a Terraform backend that is not
+        provisioned yet): `warn` (degrade and print a summary), `silent` (degrade without a summary), or `strict`
+        (fail immediately). Defaults to `describe.error_mode` in `atmos.yaml`, or `warn`.
+        Environment variable: `ATMOS_DESCRIBE_ERROR_MODE`.
+
+        `atmos describe affected --error-mode=strict`
     </dd>
 
     <dt>`--exclude-locked` <em>(optional)</em></dt>
@@ -543,7 +557,8 @@ Affected components and stacks:
 
         `atmos describe affected --identity my-aws-identity` (specific identity)
 
-        For more details, refer to [Authentication](/cli/commands/auth/usage).
+        `--identity` is a [global flag](/cli/global-flags), so it can also be set with the `ATMOS_IDENTITY` environment
+        variable. For more details, refer to [Authentication](/cli/commands/auth/usage).
     </dd>
 </dl>
 
@@ -618,13 +633,15 @@ where:
     <dt>`file`</dt>
     <dd>
         If the Atmos component depends on an external file, and the file was changed,
-        the `file` attributes shows the modified file.
+        the `file` attribute shows the dependency path (or glob pattern) as configured for the component, not the
+        individual changed file. Only the first matching file or folder dependency is reported.
     </dd>
 
     <dt>`folder`</dt>
     <dd>
         If the Atmos component depends on an external folder, and any file in the folder was changed,
-        the `folder` attributes shows the modified folder.
+        the `folder` attribute shows the dependency folder path (or glob pattern) as configured for the component.
+        Only the first matching file or folder dependency is reported.
     </dd>
 
     <dt>`dependents`</dt>
@@ -1125,8 +1142,8 @@ where:
             "stack_slug": "nonprod-component-1",
             "affected": "stack.metadata",
             "affected_all": [
-              "component",
               "stack.metadata",
+              "component",
               "stack.vars",
               "stack.env",
               "stack.settings"
@@ -1148,13 +1165,13 @@ where:
                 <dd>
                     Shows all the affected sections and attributes:
                     <dl>
-                        <dt>`component`</dt>
-                        <dd>
-                            The Terraform component (Terraform configuration) was affected (since it was just added).
-                        </dd>
                         <dt>`stack.metadata`</dt>
                         <dd>
                             The Atmos component's `metadata` section was changed.
+                        </dd>
+                        <dt>`component`</dt>
+                        <dd>
+                            The Terraform component (Terraform configuration) was affected (since it was just added).
                         </dd>
                         <dt>`stack.vars`</dt>
                         <dd>
@@ -1262,24 +1279,9 @@ are also not included in the output since they are explicitly disabled.
     "atlantis_project": "tenant1-ue2-test-1-top-level-component3",
     "affected": "file",
     "affected_all": [
-      "file",
-      "folder"
-    ]
+      "file"
+    ],
     "file": "tests/fixtures/scenarios/complete/components/terraform/mixins/introspection.mixin.tf"
-  },
-  {
-    "component": "top-level-component3",
-    "component_type": "terraform",
-    "component_path": "components/terraform/top-level-component1",
-    "stack": "tenant1-ue2-test-1",
-    "stack_slug": "tenant1-ue2-test-1-top-level-component3",
-    "atlantis_project": "tenant1-ue2-test-1-top-level-component3",
-    "affected": "folder",
-    "affected_all": [
-      "file",
-      "folder"
-    ]
-    "folder": "tests/fixtures/scenarios/complete/components/helmfile/infra/infra-server"
   }
 ]
 ```
@@ -1609,8 +1611,8 @@ An [Authorization](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Aut
 variable is set) to provide credentials to authenticate with the server.
 
 :::note
-If the `--upload=true` command-line flag is passed, the `--include-dependencies` and `--include-settings` flags are
-automatically set to `true`, so the affected components will be uploaded with their dependencies and settings
+If the `--upload=true` command-line flag is passed, the `--include-dependents` and `--include-settings` flags are
+automatically set to `true`, so the affected components will be uploaded with their dependents and settings
 (if they are configured in Atmos stack manifests).
 :::
 

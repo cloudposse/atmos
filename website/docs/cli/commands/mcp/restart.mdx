@@ -10,7 +10,7 @@ import Experimental from '@site/src/components/Experimental'
 import CastPlayer from '@site/src/components/CastPlayer'
 
 <Intro>
-Use this command to stop and restart an external MCP server. This is useful for picking up configuration changes or recovering from server errors.
+Use this command to check that an external MCP server can go through a clean stop and start cycle. Within a single run, Atmos starts the server from the current `atmos.yaml`, completes the MCP handshake, reports how many tools it exposes, and stops it again. Nothing is left running afterward.
 </Intro>
 
 <Experimental />
@@ -29,6 +29,8 @@ atmos mcp restart <name>
   <dt>`name`</dt>
   <dd>The name of the MCP server to restart (as shown in `atmos mcp list`).</dd>
 </dl>
+
+External MCP servers are started on demand by each command that uses them (for example `atmos ai ask` or `atmos ai chat`) and stopped when that command exits. Configuration changes in `atmos.yaml` therefore take effect on the next command without a restart; use `atmos mcp restart` (or `atmos mcp test`) to confirm the server still starts with the new settings.
 
 ## Flags
 

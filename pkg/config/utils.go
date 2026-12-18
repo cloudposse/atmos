@@ -54,7 +54,7 @@ func resolveStackGlobMatches(atmosConfig *schema.AtmosConfiguration, p string) (
 	ext := filepath.Ext(p)
 	if ext == "" {
 		// Get all patterns since filtering is done later.
-		patterns = getStackFilePatterns(p, true)
+		patterns = stackManifestPatterns(p)
 	}
 
 	var allMatches []string
@@ -299,13 +299,15 @@ func validateVersionConstraint(constraint schema.VersionConstraint) error {
 		return nil
 	}
 
+	// Invalid constraint syntax is a configuration error regardless of the
+	// enforcement level, so it is checked before `silent` skips evaluation.
+	if _, err := goversion.NewConstraint(constraint.Require); err != nil {
+		return buildInvalidVersionConstraintError(constraint, fmt.Errorf("invalid version constraint %q: %w", constraint.Require, err))
+	}
+
 	enforcement := getVersionEnforcement(constraint.Enforcement)
 	if enforcement == "silent" {
 		return nil
-	}
-
-	if _, err := goversion.NewConstraint(constraint.Require); err != nil {
-		return buildInvalidVersionConstraintError(constraint, fmt.Errorf("invalid version constraint %q: %w", constraint.Require, err))
 	}
 
 	requestedVersion := explicitVersionOverride()

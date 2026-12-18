@@ -96,7 +96,7 @@ func init() {
 	toolchainParser = flags.NewStandardParser(
 		flags.WithStringFlag(flagGitHubToken, "", "", "GitHub token for authenticated requests"),
 		flags.WithStringFlag(flagToolVersions, "", ".tool-versions", "Path to tool-versions file"),
-		flags.WithStringFlag(flagToolchainPath, "", ".tools", "Directory to store installed tools"),
+		flags.WithStringFlag(flagToolchainPath, "", "", "Directory to store installed tools (default: toolchain.install_path, else the XDG cache toolchain directory, else .tools)"),
 		// Prefer the Atmos Pro-brokered token, then ATMOS_GITHUB_TOKEN, then GITHUB_TOKEN.
 		// This matches the go-getter token injector and pkg/http GetGitHubTokenFromEnv so
 		// toolchain installs use the same token as every other GitHub-talking path.

@@ -41,8 +41,9 @@ ci:
 
   <dt>`ci.checks.context_prefix`</dt>
   <dd>
-    Prefix for status check names. For example, with prefix `atmos`, checks appear as
-    `atmos/terraform/plan`.
+    Prefix for status check names. Component statuses are named `<prefix>/<command>/<stack>/<component>`, so with
+    prefix `atmos`, planning `vpc` in `dev` appears as `atmos/plan/dev/vpc`. Per-operation statuses append the
+    operation: `atmos/plan/dev/vpc/add`, `atmos/plan/dev/vpc/change`, and `atmos/plan/dev/vpc/destroy`.
 
     **Default:** `atmos`
   </dd>

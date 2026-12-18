@@ -620,6 +620,13 @@ func ProcessStackConfig(
 		return nil, nil, err
 	}
 
+	// Helmfile hooks section: root-level `hooks:` merged with `helmfile.hooks:`,
+	// gated by edition (see resolveGlobalAndHelmfileHooks).
+	globalAndHelmfileHooks, err := resolveGlobalAndHelmfileHooks(atmosConfig, globalHooksSection, globalHelmfileSection, stackName)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// Packer section.
 	if i, ok := globalPackerSection[cfg.CommandSectionName]; ok {
 		packerCommand, ok = i.(string)
@@ -1182,6 +1189,7 @@ func ProcessStackConfig(
 					GlobalAuth:               globalAndHelmfileAuth,
 					GlobalSecrets:            globalSecretsSection,
 					GlobalDependencies:       globalAndHelmfileDependencies,
+					GlobalAndTerraformHooks:  globalAndHelmfileHooks,
 					GlobalMetadata:           globalMetadataSection,
 					GlobalComponentRetry:     globalRetrySection,
 					GlobalCommand:            helmfileCommand,
@@ -1477,17 +1485,8 @@ func ProcessStackConfig(
 	// Custom components don't need the same processing as built-in types - they just
 	// pass through with global vars/settings merged. This enables custom commands to
 	// access component configuration via {{ .Component.* }} templates.
-	builtInTypes := map[string]bool{
-		cfg.TerraformComponentType:      true,
-		cfg.HelmfileComponentType:       true,
-		cfg.PackerComponentType:         true,
-		cfg.AnsibleComponentType:        true,
-		cfg.KubernetesComponentType:     true,
-		cfg.HelmComponentType:           true,
-		cfg.CloudFormationComponentType: true,
-	}
 	for componentType, components := range globalComponentsSection {
-		if builtInTypes[componentType] {
+		if cfg.IsBuiltinStackKind(componentType) {
 			continue // Already processed above.
 		}
 		// Skip if filter is set and doesn't match this custom type.
@@ -1497,6 +1496,13 @@ func ProcessStackConfig(
 		componentsMap, ok := components.(map[string]any)
 		if !ok {
 			continue
+		}
+		// The stack-level component-type section (e.g. top-level `container:` or
+		// `emulator:`) provides defaults for every component of this type, the same
+		// way `terraform:` does for Terraform components.
+		typeDefaults, typeDefaultsErr := customComponentTypeDefaults(config, componentType, stackName)
+		if typeDefaultsErr != nil {
+			return nil, nil, typeDefaultsErr
 		}
 		// For each custom component, merge global vars/settings into component section.
 		processedComponents := make(map[string]any)
@@ -1514,7 +1520,13 @@ func ProcessStackConfig(
 			if inheritErr != nil {
 				return nil, nil, inheritErr
 			}
-			componentMap = resolvedMap
+			// Component-type defaults sit beneath the component's own (and inherited) config.
+			componentMap, err = mergeCustomComponentTypeDefaults(
+				effectiveAtmosConfig(atmosConfig, globalSettingsSection), typeDefaults, resolvedMap,
+			)
+			if err != nil {
+				return nil, nil, err
+			}
 			// Merge global vars into component vars.
 			componentVars := map[string]any{}
 			for k, v := range globalVarsSection {

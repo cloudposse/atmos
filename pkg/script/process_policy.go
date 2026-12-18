@@ -3,6 +3,7 @@ package script
 import (
 	"context"
 	"errors"
+	"regexp"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/process"
@@ -10,25 +11,38 @@ import (
 )
 
 func runProcessWithPolicy(ctx context.Context, runner process.Runner, call *ProcessCall) (ProcessOutput, error) {
-	var output ProcessOutput
-	var retryable bool
+	var last attempt
 	var conditions []string
 	if call.Policy.Retry != nil {
 		conditions = call.Policy.Retry.Conditions
 	}
 	patterns, err := retry.CompileConditions(conditions)
 	if err != nil {
-		return output, serviceFailure(errUtils.ErrScriptInvalidArgument, err, "invalid retry conditions: %s", err)
+		return ProcessOutput{}, serviceFailure(errUtils.ErrScriptInvalidArgument, err, "invalid retry conditions: %s", err)
 	}
 	err = call.Policy.Execute(ctx, func(attemptContext context.Context) error {
 		var attemptError error
-		output, retryable, attemptError = runProcessOnce(attemptContext, runner, call)
+		last, attemptError = runProcessOnce(attemptContext, runner, call)
 		return attemptError
 	}, func(err error) bool {
-		if !retryable || !errors.Is(err, errUtils.ErrScriptProcessFailed) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return false
-		}
-		return len(patterns) == 0 || retry.MatchesAny(patterns, output.Stdout+"\n"+output.Stderr)
+		return shouldRetryProcess(call, &last, patterns, err)
 	})
-	return output, err
+	return last.output, err
+}
+
+// shouldRetryProcess decides whether a failed attempt runs again. Cancellation and timeouts never
+// retry. An expect mismatch retries whenever retry is set, regardless of its conditions: only the
+// script knows that the command is safe to repeat, and setting retry says so. A failed exit
+// retries when it was a normal non-zero exit whose output matches the retry conditions, if any.
+func shouldRetryProcess(call *ProcessCall, last *attempt, patterns []*regexp.Regexp, err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, errUtils.ErrScriptProcessFailed) {
+		return false
+	}
+	if last.mismatch {
+		return call.Policy.Retry != nil
+	}
+	if !last.retryable {
+		return false
+	}
+	return len(patterns) == 0 || retry.MatchesAny(patterns, last.output.Stdout+"\n"+last.output.Stderr)
 }

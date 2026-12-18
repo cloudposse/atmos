@@ -1293,3 +1293,58 @@ func TestExecute_InvalidProviderConfigSkipsUnhandledEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestExecute_HandlerPlanfileUploadErrorPropagates(t *testing.T) {
+	backup := testSaveAndClearRegistry()
+	defer testRestoreRegistry(backup)
+	Register(&capturingProvider{mockProvider: mockProvider{name: "generic", detected: false}})
+
+	tests := []struct {
+		name       string
+		handlerErr error
+		wantErr    error
+	}{
+		{
+			name:       "planfile upload failure fails the hook",
+			handlerErr: fmt.Errorf("%w: store unavailable", errUtils.ErrPlanfileUploadFailed),
+			wantErr:    errUtils.ErrPlanfileUploadFailed,
+		},
+		{
+			name:       "other handler failures stay warnings",
+			handlerErr: fmt.Errorf("%w: summary", errUtils.ErrCIOutputWriteFailed),
+			wantErr:    nil,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ClearPlugins()
+			require.NoError(t, RegisterPlugin(&stubPlugin{
+				componentType: "terraform",
+				bindings: []plugin.HookBinding{{
+					Event:   "after.terraform.plan",
+					Handler: func(*plugin.HookContext) error { return tc.handlerErr },
+				}},
+			}))
+
+			err := Execute(ExecuteOptions{
+				Event:       "after.terraform.plan",
+				ForceCIMode: true,
+				AtmosConfig: &schema.AtmosConfiguration{CI: schema.CIConfig{Enabled: true}},
+				Info:        &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc"},
+			})
+			if tc.wantErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestIsFatalHookError(t *testing.T) {
+	assert.True(t, IsFatalHookError(fmt.Errorf("wrapped: %w", errUtils.ErrInvalidURL)))
+	assert.True(t, IsFatalHookError(fmt.Errorf("wrapped: %w", errUtils.ErrPlanfileUploadFailed)))
+	assert.False(t, IsFatalHookError(errUtils.ErrCIOutputWriteFailed))
+	assert.False(t, IsFatalHookError(nil))
+}

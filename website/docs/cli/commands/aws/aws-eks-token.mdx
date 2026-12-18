@@ -53,7 +53,7 @@ atmos aws eks token --cluster-name dev-cluster --region us-west-2 | jq .
 
   <dt>`--identity` <em>(alias `-i`)</em></dt>
   <dd>
-    Identity name to authenticate with for token generation. If omitted, Atmos uses the default identity (single identity auto-selected) or the `ATMOS_IDENTITY` environment variable.
+    Identity name to authenticate with for token generation. If omitted, Atmos uses the `ATMOS_IDENTITY` environment variable, or the only identity when exactly one is configured. Identities marked `default: true` are not used for selection here: with more than one identity configured, pass `--identity` or set `ATMOS_IDENTITY`.
   </dd>
 </dl>
 
@@ -117,7 +117,7 @@ The user is named `atmos-eks-<cluster>-<region>-<account>-<identity>-<hash>`, so
 
 ## Notes
 
-- Tokens expire after approximately 15 minutes (AWS-enforced STS pre-signed URL expiration)
+- The returned `expirationTimestamp` is set about 14 minutes ahead, so kubectl caches and reuses the token for about 14 minutes and requests a new one before the AWS-enforced 15-minute limit
 - This command is designed to be called by kubectl, not manually
 - The command suppresses usage errors since kubectl invokes it automatically
 - Required IAM permission: `sts:GetCallerIdentity` (typically allowed by default)
