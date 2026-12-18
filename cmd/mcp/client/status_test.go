@@ -99,3 +99,41 @@ mcp:
 	assert.Contains(t, out, "broken")
 	assert.NotContains(t, out, "other", "only the named server is checked")
 }
+
+// TestExecuteMCPStatus_NoServersShowsHintAndProNudge verifies `atmos mcp status` with no
+// configured servers succeeds and explains how to add one, and suggests the Atmos Pro preset
+// when Atmos Pro is configured.
+func TestExecuteMCPStatus_NoServersShowsHintAndProNudge(t *testing.T) {
+	isolateUserDirs(t)
+	stderr := setupCapturedUI(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.yaml"), []byte(`
+settings:
+  pro:
+    workspace_id: "ws-123"
+`), 0o644))
+	t.Chdir(dir)
+
+	require.NoError(t, executeMCPStatus(&cobra.Command{}, nil))
+	out := stripANSI(stderr.String())
+	assert.Contains(t, out, "No MCP servers configured")
+	assert.Contains(t, out, "atmos mcp add atmos-pro")
+}
+
+// TestExecuteMCPStatus_InvalidServerConfigFails verifies an invalid server entry fails the
+// command instead of printing a status table.
+func TestExecuteMCPStatus_InvalidServerConfigFails(t *testing.T) {
+	isolateUserDirs(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "atmos.yaml"), []byte(`
+mcp:
+  servers:
+    remote:
+      type: "http"
+`), 0o644))
+	t.Chdir(dir)
+
+	err := executeMCPStatus(&cobra.Command{}, nil)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrMCPInvalidTransport, "an http server without a url is rejected")
+}

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -135,4 +136,76 @@ func TestImportContext_AllFields(t *testing.T) {
 	exported := manager.extractContext(ctx, sess.ID)
 	assert.ElementsMatch(t, []string{"a.yaml", "b.yaml"}, exported.FilesAccessed)
 	assert.Equal(t, "rules", exported.ProjectInstructions)
+}
+
+// sqliteDB returns the database of the manager's SQLite storage, so a test can make one table
+// fail without mocking the storage.
+func sqliteDB(t *testing.T, manager *Manager) *sql.DB {
+	t.Helper()
+	storage, ok := manager.storage.(*SQLiteStorage)
+	require.True(t, ok, "the test manager uses SQLite storage")
+	return storage.db
+}
+
+// TestImportSession_ContextWriteFailureRollsBack verifies a failed context write fails the
+// import and removes the half-imported session instead of leaving it without its context.
+func TestImportSession_ContextWriteFailureRollsBack(t *testing.T) {
+	t.Parallel()
+
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "ATMOS.md"), []byte("source instructions"), 0o600))
+	source := newContextTestManager(t, projectDir, nil)
+	createSessionWithMessages(t, source, "shared")
+	ctx := context.Background()
+	checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
+	require.NoError(t, source.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{IncludeContext: true}))
+
+	target := newContextTestManager(t, t.TempDir(), nil)
+	_, err := sqliteDB(t, target).ExecContext(ctx,
+		`CREATE TRIGGER fail_context BEFORE INSERT ON session_context BEGIN SELECT RAISE(FAIL, 'context write failed'); END`)
+	require.NoError(t, err)
+
+	_, err = target.ImportSession(ctx, checkpointPath, ImportOptions{Name: "with-context", IncludeContext: true})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to import session context")
+	sessions, err := target.ListSessions(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, sessions, "the failed import is rolled back")
+
+	// Negative path: without --context the context table is not written, so the import succeeds.
+	imported, err := target.ImportSession(ctx, checkpointPath, ImportOptions{Name: "without-context", IncludeContext: false})
+	require.NoError(t, err)
+	assert.Equal(t, 2, imported.MessageCount)
+}
+
+// TestExtractContext_ContextReadFailureKeepsInstructions verifies a failure to read the stored
+// session context still exports the project instructions and working directory.
+func TestExtractContext_ContextReadFailureKeepsInstructions(t *testing.T) {
+	t.Parallel()
+
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "ATMOS.md"), []byte("project rules"), 0o600))
+	manager := newContextTestManager(t, projectDir, nil)
+	sess := createSessionWithMessages(t, manager, "broken-context")
+	ctx := context.Background()
+	_, err := sqliteDB(t, manager).ExecContext(ctx, `DROP TABLE session_context`)
+	require.NoError(t, err)
+
+	extracted := manager.extractContext(ctx, sess.ID)
+	assert.Equal(t, "project rules", extracted.ProjectInstructions)
+	assert.NotEmpty(t, extracted.WorkingDirectory)
+	assert.Empty(t, extracted.FilesAccessed)
+}
+
+// TestLoadProjectInstructions_UnreadableFileIsSkipped verifies an ATMOS.md that exists but
+// cannot be read is skipped (exported as no instructions) instead of failing the export.
+func TestLoadProjectInstructions_UnreadableFileIsSkipped(t *testing.T) {
+	t.Parallel()
+
+	projectDir := t.TempDir()
+	// A directory named ATMOS.md passes the existence check but cannot be read as a file.
+	require.NoError(t, os.MkdirAll(filepath.Join(projectDir, "ATMOS.md"), 0o755))
+	manager := newContextTestManager(t, projectDir, nil)
+
+	assert.Empty(t, manager.loadProjectInstructions(context.Background()))
 }

@@ -114,3 +114,15 @@ func TestChatModel_AutoCompactNeedsSession(t *testing.T) {
 	assert.Nil(t, summaries)
 	assert.Zero(t, compacted)
 }
+
+// TestChatModel_AutoCompactStorageFailureSkipsCompaction verifies a session storage failure
+// skips auto-compact for the turn: no summaries and no replaced messages, so the full in-memory
+// history is sent.
+func TestChatModel_AutoCompactStorageFailureSkipsCompaction(t *testing.T) {
+	model, _ := newCompactChatModel(t, compactConfig(true))
+	require.NoError(t, model.manager.Close())
+
+	summaries, replaced := model.runAutoCompact(context.Background())
+	assert.Nil(t, summaries)
+	assert.Zero(t, replaced)
+}
