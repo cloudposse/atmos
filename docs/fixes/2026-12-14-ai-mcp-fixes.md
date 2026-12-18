@@ -109,6 +109,12 @@ exist, the documentation is corrected instead.
   - Compacted messages are matched by their storage ID, so a message that was never saved is still sent.
   - A summary and the archive of its messages are stored in one transaction. A compaction that overlaps one
     from another process is discarded (`pkg/ai/session/sqlite_compaction.go`).
+  - Summaries come before the messages that are still active. `atmos ai ask` and `atmos ai exec` with
+    `--session` sent them after the recent messages. They are sent as labeled user messages, because
+    Anthropic models reject a conversation that starts with an assistant message
+    (`pkg/ai/session/manager.go`).
+- Chat requests (`pkg/ai/tui/chat_handlers.go`): the message being sent reaches the provider once instead of
+  twice.
 - Resumed chat history (`pkg/ai/tui/chat.go`, `sessions.go`): a resumed conversation sends the stored user
   messages as well as the assistant messages.
 - Session export and import context (`pkg/ai/session/context_items.go`, `export.go`, `import.go`):

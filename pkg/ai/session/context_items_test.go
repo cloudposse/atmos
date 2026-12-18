@@ -532,10 +532,68 @@ func TestGetMessagesWithCompaction_UsesCompetingCompaction(t *testing.T) {
 	got, err := manager.GetMessagesWithCompaction(ctx, sessionID, 0)
 	require.NoError(t, err)
 	require.Len(t, got, 4, "the competitor's summary and the three messages it left")
-	var contents []string
-	for _, msg := range got {
-		contents = append(contents, msg.Content)
-	}
-	assert.ElementsMatch(t, []string{"competitor", "message 4", "message 5", "message 6"}, contents)
+	assert.Equal(t, []string{"competitor", "message 4", "message 5", "message 6"}, messageContents(got))
 	assert.Equal(t, []string{"starting", "failed"}, stages)
+}
+
+// messageContents returns the texts of messages in order, without the header of summaries.
+func messageContents(messages []*Message) []string {
+	contents := make([]string, 0, len(messages))
+	for _, msg := range messages {
+		contents = append(contents, strings.TrimPrefix(msg.Content, summaryHeader))
+	}
+	return contents
+}
+
+// TestGetMessagesWithCompaction_SummariesComeFirst verifies the summaries of compacted messages
+// come before the messages that are still active, in the order they were made: they replace the
+// oldest part of the conversation although they are written after the later messages.
+func TestGetMessagesWithCompaction_SummariesComeFirst(t *testing.T) {
+	t.Parallel()
+
+	manager, storage, messages := newCommitTestSession(t)
+	ctx := context.Background()
+	sessionID := messages[0].SessionID
+	require.NoError(t, storage.CommitCompaction(ctx, testSummary(sessionID, "summary of 1-2", messages[:2])))
+	require.NoError(t, storage.CommitCompaction(ctx, testSummary(sessionID, "summary of 3-4", messages[2:4])))
+	require.NoError(t, manager.AddMessage(ctx, sessionID, RoleUser, "message 7"))
+
+	got, err := manager.GetMessagesWithCompaction(ctx, sessionID, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"summary of 1-2", "summary of 3-4", "message 5", "message 6", "message 7"}, messageContents(got))
+	assert.True(t, got[0].IsSummary)
+	assert.False(t, got[4].IsSummary)
+
+	// A limit keeps the most recent messages.
+	got, err = manager.GetMessagesWithCompaction(ctx, sessionID, 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"message 6", "message 7"}, messageContents(got))
+}
+
+// TestCombineMessagesAndSummaries_LabelsSummaries verifies a summary is a user message, because
+// Anthropic rejects a conversation that starts with an assistant message, and that its text
+// always says once that it is a summary, so it is not taken for a request of the user.
+func TestCombineMessagesAndSummaries_LabelsSummaries(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		content string
+		markers bool
+		want    string
+	}{
+		{"Uses a VPC.", false, summaryHeader + "Uses a VPC."},
+		{summaryHeader + "[user]: hi", false, summaryHeader + "[user]: hi"},
+		{"Uses a VPC.", true, "[SUMMARY: Messages 1-4]\n\nUses a VPC.\n\n[END SUMMARY]"},
+	} {
+		got := (&Manager{}).combineMessagesAndSummaries(
+			[]*Summary{{MessageRange: "Messages 1-4", SummaryContent: tt.content}},
+			[]*Message{{ID: 5, Role: RoleAssistant, Content: "recent"}},
+			&CompactConfig{ShowSummaryMarkers: tt.markers},
+		)
+		require.Len(t, got, 2)
+		assert.Equal(t, RoleUser, got[0].Role)
+		assert.Equal(t, tt.want, got[0].Content)
+		assert.True(t, got[0].IsSummary)
+		assert.Equal(t, "recent", got[1].Content)
+	}
 }

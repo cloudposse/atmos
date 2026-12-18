@@ -176,6 +176,16 @@ func (m *ChatModel) focusCreateFormField(focusName bool) {
 
 // handleSendMessage handles user message sending.
 func (m *ChatModel) handleSendMessage(msg sendMessageMsg) (bool, tea.Cmd) {
+	// Create cancellable context for this AI request.
+	// Providers managing their own timeout exclude approval waits from the deadline.
+	// User can still cancel manually with Esc key if needed.
+	ctx, cancel := m.requestContext()
+	m.cancelFunc = cancel
+
+	// Build the request before adding the message to the chat: it takes the conversation so
+	// far and adds the message itself, so the message would otherwise be sent twice.
+	request := m.getAIResponseWithContext(string(msg), ctx)
+
 	m.addMessage(roleUser, string(msg))
 	// Add to message history for navigation.
 	m.messageHistory = append(m.messageHistory, string(msg))
@@ -187,17 +197,8 @@ func (m *ChatModel) handleSendMessage(msg sendMessageMsg) (bool, tea.Cmd) {
 	m.turnSteps = m.turnSteps[:0] // Reuse backing array; new turn starts with an empty step log.
 	m.isCancelling = false
 
-	// Create cancellable context for this AI request.
-	// Providers managing their own timeout exclude approval waits from the deadline.
-	// User can still cancel manually with Esc key if needed.
-	ctx, cancel := m.requestContext()
-	m.cancelFunc = cancel
-
 	m.updateViewportContent()
-	return true, tea.Batch(
-		m.spinner.Tick,
-		m.getAIResponseWithContext(string(msg), ctx),
-	)
+	return true, tea.Batch(m.spinner.Tick, request)
 }
 
 // handleAIMessage handles AI response and error messages.

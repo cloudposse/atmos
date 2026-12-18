@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -359,11 +360,17 @@ func allMessagesIn(ids []int64, set map[int64]bool) bool {
 	return true
 }
 
-// combineMessagesAndSummaries combines summaries and active messages in chronological order.
+// combineMessagesAndSummaries combines summaries and active messages in conversation order. A
+// compaction always replaces the oldest active messages, so the summaries, oldest first, come
+// before every active message. They cannot be ordered by time: a summary is written after the
+// recent messages that the compaction kept.
+//
+// A summary is a user message: Anthropic models reject a conversation that starts with an
+// assistant message.
 func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, messages []*Message, config *CompactConfig) []*Message {
 	var combined []*Message
 
-	// Add summaries as special assistant messages.
+	// Add summaries as labeled user messages.
 	for _, summary := range summaries {
 		content := summary.SummaryContent
 
@@ -371,12 +378,14 @@ func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, messages []*
 		if config.ShowSummaryMarkers {
 			content = fmt.Sprintf("[SUMMARY: %s]\n\n%s\n\n[END SUMMARY]",
 				summary.MessageRange, summary.SummaryContent)
+		} else if !strings.HasPrefix(content, summaryHeader) {
+			content = summaryHeader + content
 		}
 
 		combined = append(combined, &Message{
 			ID:        -1, // Negative ID to indicate it's a summary.
 			SessionID: summary.SessionID,
-			Role:      RoleAssistant,
+			Role:      RoleUser,
 			Content:   content,
 			CreatedAt: summary.CompactedAt,
 			Archived:  false,
@@ -385,14 +394,7 @@ func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, messages []*
 	}
 
 	// Add active messages.
-	combined = append(combined, messages...)
-
-	// Sort by timestamp.
-	sort.Slice(combined, func(i, j int) bool {
-		return combined[i].CreatedAt.Before(combined[j].CreatedAt)
-	})
-
-	return combined
+	return append(combined, messages...)
 }
 
 // getCompactConfig returns the auto-compact configuration.

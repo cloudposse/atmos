@@ -131,6 +131,10 @@ func (c *DefaultCompactor) Compact(ctx context.Context, plan *CompactPlan, confi
 	}, nil
 }
 
+// summaryHeader starts the text of a summary in a conversation, so the model does not take it for
+// a request of the user.
+const summaryHeader = "SUMMARY OF EARLIER CONVERSATION:\n\n"
+
 // compactionCommitter is implemented by storage that stores a summary and archives the messages
 // it replaces in one transaction, and rejects a summary of messages that another process
 // archived since the compaction was planned.
@@ -266,7 +270,7 @@ Generate a concise but comprehensive summary in 150-400 words that captures all 
 func (c *DefaultCompactor) generateSimpleSummary(messages []*Message) string {
 	var summary strings.Builder
 
-	summary.WriteString("SUMMARY OF EARLIER CONVERSATION:\n\n")
+	summary.WriteString(summaryHeader)
 
 	for _, msg := range messages {
 		// Format: [Role]: First defaultMaxTokensPerMessage chars of message.

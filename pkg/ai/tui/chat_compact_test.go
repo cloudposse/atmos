@@ -75,7 +75,7 @@ func TestChatModel_AutoCompactRunsInChat(t *testing.T) {
 	require.Len(t, *calls, 1)
 	messages := (*calls)[0].messages
 	require.Len(t, messages, 6, "summary + 4 recent messages + the new message")
-	assert.Equal(t, types.RoleAssistant, messages[0].Role)
+	assert.Equal(t, types.RoleUser, messages[0].Role, "Anthropic rejects a conversation that starts with an assistant message")
 	assert.Contains(t, messages[0].Content, "SUMMARY OF EARLIER CONVERSATION")
 	assert.Contains(t, messages[0].Content, "message 1")
 	assert.Equal(t, "message 5", messages[1].Content, "compacted messages are not sent verbatim")
@@ -246,6 +246,43 @@ func TestChatModel_CompactionKeepsInputLocked(t *testing.T) {
 
 			_, _ = model.Update(aiResponseMsg{content: "done"})
 			assert.False(t, model.isLoading, "the response ends the turn")
+		})
+	}
+}
+
+// runSentTurn sends a chat message the way the UI does and runs the turn's request.
+func runSentTurn(t *testing.T, model *ChatModel, content string) {
+	t.Helper()
+	handled, cmd := model.handleSendMessage(sendMessageMsg(content))
+	require.True(t, handled)
+	require.NotNil(t, cmd)
+	batch, ok := cmd().(tea.BatchMsg)
+	require.True(t, ok, "sending starts the spinner and the request")
+	for _, command := range batch {
+		_ = command()
+	}
+}
+
+// TestChatModel_SendsCurrentMessageOnce verifies a message sent in the chat reaches the provider
+// once, after the conversation before it, and that sending the same text again in a later turn
+// keeps both messages.
+func TestChatModel_SendsCurrentMessageOnce(t *testing.T) {
+	for _, autoCompact := range []bool{false, true} {
+		t.Run(fmt.Sprintf("auto-compact %t", autoCompact), func(t *testing.T) {
+			model, calls := newCompactChatModel(t, compactConfig(autoCompact))
+
+			runSentTurn(t, model, "hello")
+			contents := requestContents(t, calls)
+			require.Greater(t, len(contents), 2)
+			assert.Equal(t, []string{"message 8", "hello"}, contents[len(contents)-2:])
+			assert.NotContains(t, contents[:len(contents)-1], "hello")
+			assert.Equal(t, "hello", model.messages[len(model.messages)-1].Content, "the message is shown in the chat")
+
+			*calls = nil
+			runSentTurn(t, model, "hello")
+			contents = requestContents(t, calls)
+			require.Greater(t, len(contents), 3)
+			assert.Equal(t, []string{"message 8", "hello", "hello"}, contents[len(contents)-3:])
 		})
 	}
 }

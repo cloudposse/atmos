@@ -3153,6 +3153,46 @@ ai:
 	assert.Equal(t, "Second answer", messages[3].Content)
 }
 
+// TestPrepareSession_SummaryPrecedesRecentMessages verifies the history atmos ai ask and exec send
+// for a compacted session starts with the summary of its oldest messages, followed by the recent
+// messages.
+func TestPrepareSession_SummaryPrecedesRecentMessages(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{BasePath: t.TempDir(), AI: schema.AISettings{
+		MaxHistoryMessages: 10,
+		Sessions: schema.AISessionSettings{
+			Enabled: true,
+			Path:    "sessions.db",
+			AutoCompact: schema.AIAutoCompactConfig{
+				Enabled:          true,
+				TriggerThreshold: 0.5,
+				CompactRatio:     0.5,
+				PreserveRecent:   2,
+				UseAISummary:     false, // Never call a provider to summarize.
+			},
+		},
+	}}
+	ctx := context.Background()
+
+	first, err := prepareSession(ctx, atmosConfig, "compacted", "test-model")
+	require.NoError(t, err)
+	for i := 1; i <= 4; i++ {
+		first.recordTurn(ctx, fmt.Sprintf("question %d", i), fmt.Sprintf("answer %d", i))
+	}
+	require.NoError(t, first.Close())
+
+	resumed, err := prepareSession(ctx, atmosConfig, "compacted", "test-model")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resumed.Close() })
+	var contents []string
+	for _, msg := range resumed.History() {
+		contents = append(contents, msg.Content)
+	}
+	require.Len(t, contents, 5, "a summary and the four messages the compaction kept")
+	assert.Contains(t, contents[0], "question 1")
+	assert.Equal(t, "user", resumed.History()[0].Role, "Anthropic rejects a conversation that starts with an assistant message")
+	assert.Equal(t, []string{"question 3", "answer 3", "question 4", "answer 4"}, contents[1:])
+}
+
 // TestExecCommand_SessionFlagWarnsWhenSessionsDisabled is a regression test:
 // passing --session while ai.sessions.enabled is false (the default) must
 // warn, not silently no-op. Before this fix, prepareSession returned (nil,

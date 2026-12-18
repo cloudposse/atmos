@@ -16,7 +16,7 @@ func (m *ChatModel) autoCompactEnabled() bool {
 
 // runAutoCompact compacts the session's stored history when it reached the trigger threshold,
 // as `atmos ai ask` and `atmos ai exec` do with --session. It returns the session's summaries
-// as assistant messages and the storage IDs of the archived messages they replace. The
+// as user messages and the storage IDs of the archived messages they replace. The
 // compaction progress is shown through the session manager's status callback.
 //
 // Archived messages are identified by storage ID, not by position or text: messages are saved
@@ -47,7 +47,7 @@ func (m *ChatModel) runAutoCompact(ctx context.Context) ([]aiTypes.Message, map[
 	active := make(map[int64]bool, len(combined))
 	for _, msg := range combined {
 		if msg.IsSummary {
-			summaries = append(summaries, aiTypes.Message{Role: aiTypes.RoleAssistant, Content: msg.Content})
+			summaries = append(summaries, aiTypes.Message{Role: aiTypes.RoleUser, Content: msg.Content})
 			continue
 		}
 		active[msg.ID] = true

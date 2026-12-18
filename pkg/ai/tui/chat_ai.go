@@ -263,6 +263,8 @@ func (m *ChatModel) hasRegisteredTools() bool {
 	return m.executor != nil && len(m.executor.ListTools()) > 0
 }
 
+// getAIResponseWithContext returns the command that runs a turn: it sends the conversation as it
+// is now, followed by userMessage, which must not be in the conversation yet.
 func (m *ChatModel) getAIResponseWithContext(userMessage string, ctx context.Context) tea.Cmd {
 	// Bind the turn to the skill active now, before the command runs in the background.
 	scope := m.toolScope()
