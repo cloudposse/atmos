@@ -816,9 +816,9 @@ provision:
 Only `apply` and `deploy` create missing buckets automatically. This check does
 not change an existing bucket. Explicit `backend create` and `backend update`
 reapply versioning and public-access blocking, apply AES-256 encryption only
-when the bucket has no default encryption (an existing SSE-KMS configuration is
-kept), and add or update the `Name` and `ManagedBy` tags without removing other
-tags.
+when Atmos reads no default encryption rule, and add or update the `Name` and `ManagedBy` tags.
+Avoid concurrent encryption changes because the AES-256 write can overwrite an SSE-KMS rule
+added after the read.
 
 The `validate`, `diff`/`plan`, and `changeset create` commands can upload oversized
 templates, but do not create buckets. Create the bucket before running them.

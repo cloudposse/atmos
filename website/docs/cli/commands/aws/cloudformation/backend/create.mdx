@@ -75,14 +75,16 @@ atmos aws cloudformation backend create vpc -s plat-ue2-dev --target artifacts
 For an existing bucket, Atmos asks for confirmation before reapplying its
 settings. Use `--auto-approve` in CI. A new bucket does not require confirmation.
 
-Reapplying the settings never weakens an existing bucket:
+For an existing bucket, Atmos applies these settings:
 
 - Versioning is enabled and all public-access-block settings are turned on.
-- An existing default encryption configuration (for example SSE-KMS with a
-  customer-managed key) is kept. AES-256 is applied only when the bucket has
-  no default encryption.
+- Atmos keeps the default encryption rule it reads and applies AES-256 only if it finds no rule.
 - Existing tags are kept. The `Name` and `ManagedBy=Atmos` tags are added, or
   updated if they already exist.
+
+Avoid changing bucket encryption while Atmos applies these settings. If Atmos reads no default rule
+and another writer sets SSE-KMS before Atmos writes AES-256, the AES-256 rule can replace that
+SSE-KMS setting.
 
 A new bucket gets versioning, AES-256 encryption, all public-access-block
 settings, and the `Name` and `ManagedBy=Atmos` tags.

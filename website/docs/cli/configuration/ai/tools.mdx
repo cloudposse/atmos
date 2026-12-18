@@ -483,7 +483,7 @@ the name is cut to 128 characters. Use these names, or a `<server>__*` pattern, 
 
 "Always allow" and "always deny" choices from interactive prompts are saved to `.atmos/ai.settings.local.json`. This file is user-specific and gitignored by default.
 
-Cached decisions apply to every command that uses the permission system, including `atmos ai ask` with the `claude-code` provider.
+The CLI uses saved decisions for requests that would otherwise prompt for approval, including requests from `atmos ai ask` with the `claude-code` provider.
 
 **Priority order:** `tools.allowed` (registration filter) > Blocked tools (config) > Allowed tools (config) > Cached allowances > Cached denials > Prompt. Atmos checks the decision cache before it checks for a terminal, so a cached decision also applies when `atmos ai ask` or `atmos ai exec` runs without a TTY. Without a cached decision, restricted tools and tools that write or execute require approval. Read-only tools that are not restricted, such as `atmos_list_stacks` or `read_component_file`, run without a prompt, but they still go through the permission check: a matching `blocked` entry denies them, and a matching `restricted` entry makes them prompt (or be refused where nobody can be asked and no cached decision applies). Requests delegated by the `claude-code` provider are checked under the provider-supplied name (for example, `mcp__atmos__read_component_file`).
 

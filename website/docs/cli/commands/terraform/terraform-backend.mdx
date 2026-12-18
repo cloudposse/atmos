@@ -67,9 +67,7 @@ This creates an S3 bucket (if it doesn't exist) with:
 - Public access blocked
 - Resource tags applied
 
-If the bucket already exists, Atmos only strengthens it: versioning is enabled and public access is blocked,
-but an existing default encryption (for example SSE-KMS) is kept and existing tags are preserved. See
-[Hardcoded Defaults](#s3-aws) below.
+For an existing bucket, see [S3 defaults and concurrent changes](#s3-aws) before running this command.
 
 ### List Backends
 
@@ -351,11 +349,14 @@ components:
 
 **Existing Buckets:**
 
-When the bucket already exists, `backend create` and `backend update` never weaken it:
+For an existing bucket, `backend create` and `backend update` apply these settings:
 - Versioning is enabled and public access is blocked, as for a new bucket.
-- An existing default encryption configuration (for example SSE-KMS with a customer-managed key) is kept.
-  AES-256 is applied only when the bucket has no default encryption.
+- Atmos keeps the default encryption rule it reads and applies AES-256 only if it finds no rule.
 - Existing tags are kept. The `Name` and `ManagedBy=Atmos` tags are added, or updated if they already exist.
+
+Avoid changing bucket encryption while Atmos applies these settings. If Atmos reads no default rule
+and another writer sets SSE-KMS before Atmos writes AES-256, the AES-256 rule can replace that
+SSE-KMS setting.
 
 **Required Configuration:**
 ```yaml

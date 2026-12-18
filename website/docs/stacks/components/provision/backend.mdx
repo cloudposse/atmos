@@ -148,9 +148,14 @@ Automatic provisioning only creates a bucket that does not exist: when the bucke
 and none of these settings are changed. To apply them to an existing bucket, run `atmos terraform backend create`
 or `atmos terraform backend update`.
 
-When the bucket already exists and one of those commands runs, Atmos never weakens it. Versioning is enabled and public access is blocked,
-but an existing default encryption (for example SSE-KMS) is kept, and AES-256 is applied only when the bucket
-has no default encryption. Existing tags are kept; `Name` and `ManagedBy=Atmos` are added or updated. S3 allows
+For an existing bucket, Atmos enables versioning, blocks public access and keeps any default encryption
+rule it reads. It applies AES-256 only if it finds no rule.
+
+Avoid changing bucket encryption while Atmos applies these settings. If Atmos reads no default rule
+and another writer sets SSE-KMS before Atmos writes AES-256, the AES-256 rule can replace that
+SSE-KMS setting.
+
+Existing tags are kept; `Name` and `ManagedBy=Atmos` are added or updated. S3 allows
 at most 50 tags per bucket, so when custom tags leave no room for a standard tag, that tag is skipped and the
 provisioning prints a warning that names the skipped tags; custom tags are never removed. S3 replaces the whole
 tag set on each write and has no conditional write, so Atmos reads the tags immediately before writing and writes
