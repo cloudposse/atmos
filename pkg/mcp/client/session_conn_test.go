@@ -3,6 +3,8 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -373,4 +375,60 @@ func TestSession_StartBoundsStuckToolListing(t *testing.T) {
 	assert.Equal(t, StatusError, session.Status())
 	requireClosed(t, signal)
 	require.NoError(t, session.Stop())
+}
+
+// recordingRoundTripper records each request it receives and answers it at once.
+type recordingRoundTripper struct {
+	mu       sync.Mutex
+	requests []*http.Request
+}
+
+func (r *recordingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.mu.Lock()
+	r.requests = append(r.requests, req)
+	r.mu.Unlock()
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+}
+
+// TestHeaderRoundTripper_BoundsOnlyTheClosingDelete verifies the HTTP client adds the configured
+// headers to every request and puts a deadline only on the DELETE request that closes the
+// session, so the long-lived event stream and ordinary requests are never cut.
+func TestHeaderRoundTripper_BoundsOnlyTheClosingDelete(t *testing.T) {
+	t.Parallel()
+
+	base := &recordingRoundTripper{}
+	client := &http.Client{Transport: headerRoundTripper{headers: map[string]string{"X-Team": "platform"}, base: base}}
+	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+		req, err := http.NewRequestWithContext(context.Background(), method, "http://mcp.invalid/mcp", nil)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+	}
+
+	require.Len(t, base.requests, 3)
+	for _, req := range base.requests {
+		assert.Equal(t, "platform", req.Header.Get("X-Team"), req.Method)
+		_, hasDeadline := req.Context().Deadline()
+		assert.Equal(t, req.Method == http.MethodDelete, hasDeadline, "only DELETE is bounded, got %s", req.Method)
+	}
+}
+
+// TestHTTPClient_DeleteToUnresponsiveServerReturns verifies the DELETE that closes an HTTP
+// session returns when the server never answers, also for a server without headers, which
+// previously used the SDK's default client with no bound at all.
+func TestHTTPClient_DeleteToUnresponsiveServerReturns(t *testing.T) {
+	t.Parallel()
+
+	server := newHangingHTTPServer(t)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, server.URL, nil)
+	require.NoError(t, err)
+
+	started := time.Now()
+	resp, err := httpClientWithHeaders(nil).Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(started), closeRequestTimeout+3*time.Second)
 }

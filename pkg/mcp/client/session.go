@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -303,10 +304,17 @@ func (s *Session) buildTransport(ctx context.Context, env []string) mcpsdk.Trans
 	return &mcpsdk.CommandTransport{Command: cmd, TerminateDuration: stdioTerminateGrace}
 }
 
+// closeRequestTimeout bounds the DELETE request that closing an HTTP session sends. The SDK
+// sends it without a deadline and cancels the session's other requests only after it returns,
+// so a server that never answers would keep the close, and every goroutine waiting on it,
+// blocked for good: the session of a failed start is closed in the background and never
+// stored, so Stop cannot reach it either.
+const closeRequestTimeout = stopGrace
+
+// httpClientWithHeaders returns the HTTP client for a server: it adds the configured headers
+// to every request and bounds the session's closing DELETE request. It sets no overall client
+// timeout, which would cut the long-lived event stream.
 func httpClientWithHeaders(headers map[string]string) *http.Client {
-	if len(headers) == 0 {
-		return nil
-	}
 	return &http.Client{
 		Transport: headerRoundTripper{
 			headers: headers,
@@ -321,11 +329,37 @@ type headerRoundTripper struct {
 }
 
 func (h headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	cloned := req.Clone(req.Context())
+	ctx := req.Context()
+	var cancel context.CancelFunc
+	if req.Method == http.MethodDelete {
+		ctx, cancel = context.WithTimeout(ctx, closeRequestTimeout)
+	}
+	cloned := req.Clone(ctx)
 	for k, v := range h.headers {
 		cloned.Header.Set(k, v)
 	}
-	return h.base.RoundTrip(cloned)
+	resp, err := h.base.RoundTrip(cloned)
+	if cancel == nil {
+		return resp, err
+	}
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
+}
+
+// cancelOnClose releases a request's timeout once its response body is closed. A body that is
+// never closed is released when the timeout expires.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c cancelOnClose) Close() error {
+	defer c.cancel()
+	return c.ReadCloser.Close()
 }
 
 // Stop gracefully shuts down the MCP server subprocess.
