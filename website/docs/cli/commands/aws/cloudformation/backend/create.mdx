@@ -81,6 +81,7 @@ For an existing bucket, Atmos applies these settings:
 - Atmos keeps the default encryption rule it reads and applies AES-256 only if it finds no rule.
 - Existing tags are kept. The `Name` and `ManagedBy=Atmos` tags are added, or
   updated if they already exist.
+  S3 allows at most 50 tags per bucket. When the existing custom tags leave no room, Atmos skips the missing standard tags, keeps the custom tags, and finishes with a warning that names the skipped tags. Remove unused tags and run the command again to add them.
 
 Avoid changing bucket encryption while Atmos applies these settings. If Atmos reads no default rule
 and another writer sets SSE-KMS before Atmos writes AES-256, the AES-256 rule can replace that

@@ -817,6 +817,7 @@ Only `apply` and `deploy` create missing buckets automatically. This check does
 not change an existing bucket. Explicit `backend create` and `backend update`
 reapply versioning and public-access blocking, apply AES-256 encryption only
 when Atmos reads no default encryption rule, and add or update the `Name` and `ManagedBy` tags.
+S3 allows at most 50 tags per bucket. When the existing custom tags leave no room, Atmos skips the missing standard tags, keeps the custom tags, and finishes with a warning that names the skipped tags. Remove unused tags and run the command again to add them.
 Avoid concurrent encryption changes because the AES-256 write can overwrite an SSE-KMS rule
 added after the read.
 
