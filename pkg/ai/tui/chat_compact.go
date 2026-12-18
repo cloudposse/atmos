@@ -16,39 +16,51 @@ func (m *ChatModel) autoCompactEnabled() bool {
 
 // runAutoCompact compacts the session's stored history when it reached the trigger threshold,
 // as `atmos ai ask` and `atmos ai exec` do with --session. It returns the session's summaries
-// as assistant messages and how many of the oldest conversation messages they replace. The
-// compaction progress is shown through the session manager's status callback.
-func (m *ChatModel) runAutoCompact(ctx context.Context) ([]aiTypes.Message, int) {
+// as assistant messages and the archived messages they replace, as a multiset keyed by
+// archivedKey. The compaction progress is shown through the session manager's status callback.
+//
+// Archived messages are identified by storage ID, not by position: messages are saved
+// asynchronously, so storage order can differ from the chat's order, and a message whose save
+// failed is not stored at all. Every stored message is read before compaction runs; a stored
+// message that is no longer active afterwards is archived. A message saved in between is
+// never counted as archived, and a message that never reached storage is always sent.
+func (m *ChatModel) runAutoCompact(ctx context.Context) ([]aiTypes.Message, map[string]int) {
 	if !m.autoCompactEnabled() {
-		return nil, 0
+		return nil, nil
 	}
 
-	// Count the stored messages before loading the compacted history. Messages are saved
-	// asynchronously, and compaction only archives messages that exist when it runs: a message
-	// saved between the two reads then lowers the archived count below, so at worst an
-	// already-summarized message is also sent. Counting afterwards would raise it instead and
-	// drop a message that no summary covers.
-	total, err := m.manager.GetMessageCount(ctx, m.sess.ID)
+	stored, err := m.manager.GetMessages(ctx, m.sess.ID, 0)
 	if err != nil {
 		log.Debugf("Auto-compact skipped: %v", err)
-		return nil, 0
+		return nil, nil
 	}
 	combined, err := m.manager.GetMessagesWithCompaction(ctx, m.sess.ID, 0)
 	if err != nil {
 		log.Debugf("Auto-compact skipped: %v", err)
-		return nil, 0
+		return nil, nil
 	}
 
 	var summaries []aiTypes.Message
-	active := 0
+	active := make(map[int64]bool, len(combined))
 	for _, msg := range combined {
 		if msg.IsSummary {
 			summaries = append(summaries, aiTypes.Message{Role: aiTypes.RoleAssistant, Content: msg.Content})
 			continue
 		}
-		active++
+		active[msg.ID] = true
 	}
 
-	// Stored messages that are neither active nor returned are archived into the summaries.
-	return summaries, max(total-active, 0)
+	archived := make(map[string]int)
+	for _, msg := range stored {
+		if !active[msg.ID] {
+			archived[archivedKey(msg.Role, msg.Content)]++
+		}
+	}
+	return summaries, archived
+}
+
+// archivedKey identifies a conversation message by role and content, to match chat messages
+// against archived storage messages.
+func archivedKey(role, content string) string {
+	return role + "\x00" + content
 }

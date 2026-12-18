@@ -118,7 +118,13 @@ func (s *Session) Start(ctx context.Context, opts ...StartOption) error {
 	s.status = StatusStarting
 	log.Debug("Starting MCP server", logFieldName, s.name, "command", s.config.Command)
 
-	env, err := prepareEnv(ctx, s.config, opts)
+	// Credential resolution counts toward the server's timeout, as the handshake does. runWithin
+	// bounds it even when an identity step does not honor its context.
+	prepCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
+	env, err := runWithin(prepCtx, func() ([]string, error) {
+		return prepareEnv(prepCtx, s.config, opts)
+	})
 	if err != nil {
 		s.status = StatusError
 		s.lastError = err

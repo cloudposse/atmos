@@ -94,6 +94,27 @@ func (m *Manager) buildCheckpoint(ctx context.Context, session *Session, message
 	}
 
 	// Convert messages.
+	addCheckpointMessages(checkpoint, messages)
+
+	// Add context if requested.
+	if opts.IncludeContext {
+		checkpointContext, err := m.extractContext(ctx, session.ID)
+		if err != nil {
+			return nil, err
+		}
+		checkpoint.Context = checkpointContext
+	}
+
+	// Get current user for exported_by field.
+	if currentUser, err := user.Current(); err == nil {
+		checkpoint.ExportedBy = currentUser.Username
+	}
+
+	return checkpoint, nil
+}
+
+// addCheckpointMessages converts messages into the checkpoint and counts them by role.
+func addCheckpointMessages(checkpoint *Checkpoint, messages []*Message) {
 	var userCount, assistantCount int
 	for _, msg := range messages {
 		checkpoint.Messages = append(checkpoint.Messages, CheckpointMessage{
@@ -114,22 +135,6 @@ func (m *Manager) buildCheckpoint(ctx context.Context, session *Session, message
 
 	checkpoint.Statistics.UserMessages = userCount
 	checkpoint.Statistics.AssistantMessages = assistantCount
-
-	// Add context if requested.
-	if opts.IncludeContext {
-		checkpointContext, err := m.extractContext(ctx, session.ID)
-		if err != nil {
-			return nil, err
-		}
-		checkpoint.Context = checkpointContext
-	}
-
-	// Get current user for exported_by field.
-	if currentUser, err := user.Current(); err == nil {
-		checkpoint.ExportedBy = currentUser.Username
-	}
-
-	return checkpoint, nil
 }
 
 // warnIfCheckpointMayNotReimport warns (without blocking the export) when a

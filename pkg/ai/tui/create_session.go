@@ -159,17 +159,12 @@ func (m *ChatModel) submitCreateSession() tea.Cmd {
 		// A session for another provider needs that provider's client. Create it first, so a
 		// failure leaves the current session and client in place.
 		var client ai.Client
-		previousDefault := ""
-		if m.atmosConfig != nil {
-			previousDefault = m.atmosConfig.AI.DefaultProvider
-		}
 		if provider.Name != m.getCurrentProvider() {
 			var err error
 			if _, client, err = m.newProviderClient(provider.Name); err != nil {
 				return sessionCreatedMsg{err: err}
 			}
 			if err := m.configureProviderApproval(client); err != nil {
-				m.atmosConfig.AI.DefaultProvider = previousDefault
 				return sessionCreatedMsg{err: err}
 			}
 		}
@@ -188,9 +183,6 @@ func (m *ChatModel) submitCreateSession() tea.Cmd {
 			},
 		)
 		if err != nil {
-			if client != nil {
-				m.atmosConfig.AI.DefaultProvider = previousDefault
-			}
 			return sessionCreatedMsg{err: fmt.Errorf("failed to create session: %w", err)}
 		}
 
@@ -208,6 +200,9 @@ func (m *ChatModel) handleSessionCreated(msg sessionCreatedMsg) {
 	// Switch to the newly created session, and to its provider's client.
 	if msg.client != nil {
 		m.client = msg.client
+		if m.atmosConfig != nil {
+			m.atmosConfig.AI.DefaultProvider = msg.session.Provider
+		}
 	}
 	m.sess = msg.session
 	m.messages = make([]ChatMessage, 0)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +44,56 @@ func answerRequest(ctx context.Context, conn mcpsdk.Connection, method, result s
 		}
 		return conn.Write(ctx, &jsonrpc.Response{ID: req.ID, Result: json.RawMessage(result)})
 	}
+}
+
+// completeHandshake answers initialize and then reads until notifications/initialized
+// arrives, so the client's handshake never waits on the peer. After it returns, the peer
+// reads nothing more.
+func completeHandshake(ctx context.Context, conn mcpsdk.Connection) error {
+	if err := answerRequest(ctx, conn, "initialize", rawPeerInit); err != nil {
+		return err
+	}
+	for {
+		msg, err := conn.Read(ctx)
+		if err != nil {
+			return err
+		}
+		if req, ok := msg.(*jsonrpc.Request); ok && req.Method == "notifications/initialized" {
+			return nil
+		}
+	}
+}
+
+// signalingTransport closes started when the client begins writing its first tools/call
+// request, so a test knows the request is in flight before it acts.
+type signalingTransport struct {
+	mcpsdk.Transport
+	started chan struct{}
+	once    sync.Once
+}
+
+func newSignalingTransport(inner mcpsdk.Transport) *signalingTransport {
+	return &signalingTransport{Transport: inner, started: make(chan struct{})}
+}
+
+func (t *signalingTransport) Connect(ctx context.Context) (mcpsdk.Connection, error) {
+	conn, err := t.Transport.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &signalingConn{Connection: conn, transport: t}, nil
+}
+
+type signalingConn struct {
+	mcpsdk.Connection
+	transport *signalingTransport
+}
+
+func (c *signalingConn) Write(ctx context.Context, msg jsonrpc.Message) error {
+	if req, ok := msg.(*jsonrpc.Request); ok && req.Method == "tools/call" {
+		c.transport.once.Do(func() { close(c.transport.started) })
+	}
+	return c.Connection.Write(ctx, msg)
 }
 
 // TestConnectWithin_UnsupportedProtocolClosesConnection verifies a handshake that fails on an
@@ -97,7 +148,7 @@ func TestSession_CallToolTimeoutCoversBlockedWrite(t *testing.T) {
 	defer cancel()
 
 	// Complete the handshake, then stop reading.
-	go func() { _ = answerRequest(ctx, peer, "initialize", rawPeerInit) }()
+	go func() { _ = completeHandshake(ctx, peer) }()
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "atmos-test", Version: "1"}, nil)
 	transport := &recordingTransport{Transport: clientTransport}
 	cs, err := connectWithin(ctx, client, transport)
@@ -158,18 +209,44 @@ func TestCloseSession_GivesUpWhenCloseHangs(t *testing.T) {
 	clientTransport, peer := newRawPeer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	go func() { _ = answerRequest(ctx, peer, "initialize", rawPeerInit) }()
-	transport := &recordingTransport{Transport: clientTransport}
+	go func() { _ = completeHandshake(ctx, peer) }()
+	signaling := newSignalingTransport(clientTransport)
+	transport := &recordingTransport{Transport: signaling}
 	cs, err := connectWithin(ctx, mcpsdk.NewClient(&mcpsdk.Implementation{Name: "atmos-test", Version: "1"}, nil), transport)
 	require.NoError(t, err)
 	t.Cleanup(transport.closeConnection)
 
 	// A request stuck writing keeps the graceful close waiting.
 	go func() { _, _ = cs.CallTool(context.Background(), &mcpsdk.CallToolParams{Name: "anything"}) }()
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-signaling.started:
+	case <-ctx.Done():
+		t.Fatal("the tool call never started")
+	}
 
 	started := time.Now()
 	err = closeSession(cs, blockingConn{}, 100*time.Millisecond)
 	require.ErrorIs(t, err, errUtils.ErrMCPServerStopTimeout)
 	assert.Less(t, time.Since(started), 5*time.Second)
+}
+
+// TestSession_StartBoundsCredentialResolution verifies the server's timeout also limits the
+// start options that resolve credentials, even one that ignores its context.
+func TestSession_StartBoundsCredentialResolution(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	blockingOpt := func(_ context.Context, _ *ParsedConfig, env []string) ([]string, error) {
+		<-release // Ignores the context, as a blocking identity step would.
+		return env, nil
+	}
+
+	session := NewSession(&ParsedConfig{Name: "slow-auth", Command: "unused", Timeout: 200 * time.Millisecond})
+	started := time.Now()
+	err := session.Start(context.Background(), blockingOpt)
+	require.ErrorIs(t, err, errUtils.ErrMCPServerStartFailed)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(started), 5*time.Second)
+	assert.Equal(t, StatusError, session.Status())
 }

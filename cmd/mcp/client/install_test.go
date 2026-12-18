@@ -255,8 +255,9 @@ func TestWrittenServers(t *testing.T) {
 	}
 	result := &mcpinstall.Result{
 		AddedServers:   []string{mcpinstall.ClientClaudeCode + ":public"},
-		UpdatedServers: []string{mcpinstall.ClientCursor + ":existing", "malformed-entry"},
+		UpdatedServers: []string{mcpinstall.ClientCursor + ":existing"},
 		SkippedServers: []string{mcpinstall.ClientClaudeCode + ":secret"},
+		WrittenServers: []string{mcpinstall.ClientClaudeCode + ":public", mcpinstall.ClientCursor + ":existing", "malformed-entry"},
 	}
 
 	written := writtenServers(result, servers)
@@ -294,4 +295,24 @@ func TestInstallServers_ClearTextSecretWarningOnlyForRealWrites(t *testing.T) {
 			assert.FileExists(t, filepath.Join(base, ".mcp.json"))
 		}
 	}
+}
+
+// TestInstallServers_WarnsForWrittenConfigsWhenLaterClientFails verifies the clear-text
+// secret warning still covers a config that was written when a later client fails.
+func TestInstallServers_WarnsForWrittenConfigsWhenLaterClientFails(t *testing.T) {
+	isolateUserDirs(t)
+	stderr := setupCapturedUI(t)
+	base := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(base, ".cursor"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(base, ".cursor", "mcp.json"), []byte("{not json"), 0o600))
+
+	err := installServers(&schema.AtmosConfiguration{BasePath: base}, map[string]schema.MCPServerConfig{
+		"secret": {Command: "secret-server", Env: map[string]string{"API_KEY": "plain-value"}},
+	}, installCommandOptions{
+		clients: []string{mcpinstall.ClientClaudeCode, mcpinstall.ClientCursor},
+		scope:   mcpinstall.ScopeProject,
+	})
+	require.Error(t, err, "the malformed Cursor config fails the install")
+	assert.FileExists(t, filepath.Join(base, ".mcp.json"), "the Claude Code config was written first")
+	assert.Contains(t, stripANSI(stderr.String()), "secret env API_KEY")
 }

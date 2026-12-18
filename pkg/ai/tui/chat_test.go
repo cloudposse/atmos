@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -3889,7 +3890,43 @@ func TestSwitchProviderAsync_OmittedProviderSettings(t *testing.T) {
 	require.NoError(t, msg.err)
 	assert.Nil(t, msg.providerConfig)
 	assert.Equal(t, testSwitchProviderModel, providerModel(msg.providerConfig, msg.newClient))
-	assert.Equal(t, testSwitchProvider, atmosConfig.AI.DefaultProvider)
+	assert.Equal(t, "anthropic", atmosConfig.AI.DefaultProvider,
+		"the background command does not modify the shared configuration")
+
+	model.handleProviderSwitched(msg)
+	assert.Equal(t, testSwitchProvider, atmosConfig.AI.DefaultProvider, "the UI goroutine applies the switch")
+}
+
+// TestNewProviderClient_ConcurrentSwitchesDoNotShareConfig verifies concurrent client
+// creations each build their client for their own provider and leave the chat's default
+// provider unchanged (run with -race to check for shared writes).
+func TestNewProviderClient_ConcurrentSwitchesDoNotShareConfig(t *testing.T) {
+	model, _ := newCreateSessionTestModel(t)
+	seen := make(chan string, 2)
+	model.clientFactory = func(atmosConfig *schema.AtmosConfiguration) (aiRegistry.Client, error) {
+		seen <- atmosConfig.AI.DefaultProvider
+		return &mockAIClient{model: atmosConfig.AI.DefaultProvider, maxTokens: 4096}, nil
+	}
+
+	var wg sync.WaitGroup
+	for _, provider := range []string{testSwitchProvider, testFailingProvider} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, client, err := model.newProviderClient(provider)
+			assert.NoError(t, err)
+			assert.Equal(t, provider, client.GetModel(), "each client is built for its own provider")
+		}()
+	}
+	wg.Wait()
+	close(seen)
+
+	var providers []string
+	for provider := range seen {
+		providers = append(providers, provider)
+	}
+	assert.ElementsMatch(t, []string{testSwitchProvider, testFailingProvider}, providers)
+	assert.Equal(t, "anthropic", model.atmosConfig.AI.DefaultProvider)
 }
 
 // newCreateSessionTestModel returns a chat model on the current provider "anthropic", with

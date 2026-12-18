@@ -109,10 +109,10 @@ func TestChatModel_AutoCompactNeedsSession(t *testing.T) {
 	t.Parallel()
 
 	model := &ChatModel{atmosConfig: compactConfig(true)}
-	summaries, compacted := model.runAutoCompact(context.Background())
+	summaries, archived := model.runAutoCompact(context.Background())
 
 	assert.Nil(t, summaries)
-	assert.Zero(t, compacted)
+	assert.Empty(t, archived)
 }
 
 // TestChatModel_AutoCompactStorageFailureSkipsCompaction verifies a session storage failure
@@ -122,7 +122,33 @@ func TestChatModel_AutoCompactStorageFailureSkipsCompaction(t *testing.T) {
 	model, _ := newCompactChatModel(t, compactConfig(true))
 	require.NoError(t, model.manager.Close())
 
-	summaries, replaced := model.runAutoCompact(context.Background())
+	summaries, archived := model.runAutoCompact(context.Background())
 	assert.Nil(t, summaries)
-	assert.Zero(t, replaced)
+	assert.Empty(t, archived)
+}
+
+// TestChatModel_AutoCompactMatchesArchivedMessagesByIdentity verifies compacted messages are
+// removed from the request by identity, not by position: a chat message whose save failed
+// (never stored) is still sent, and messages stored in a different order than shown are
+// removed exactly once each.
+func TestChatModel_AutoCompactMatchesArchivedMessagesByIdentity(t *testing.T) {
+	model, calls := newCompactChatModel(t, compactConfig(true))
+	provider := model.getCurrentProvider()
+
+	// A message whose save failed is only in memory, before every stored message.
+	unsaved := ChatMessage{Role: roleUser, Content: "unsaved question", Provider: provider}
+	model.messages = append([]ChatMessage{unsaved}, model.messages...)
+	// Messages 1 and 2 are shown in the opposite order of storage.
+	model.messages[1], model.messages[2] = model.messages[2], model.messages[1]
+
+	_ = model.getAIResponseWithContext("hello", context.Background())()
+
+	require.Len(t, *calls, 1)
+	var contents []string
+	for _, msg := range (*calls)[0].messages {
+		contents = append(contents, msg.Content)
+	}
+	require.Len(t, contents, 7, "summary + unsaved + 4 recent + new message")
+	assert.Contains(t, contents[0], "SUMMARY OF EARLIER CONVERSATION")
+	assert.Equal(t, []string{"unsaved question", "message 5", "message 6", "message 7", "message 8", "hello"}, contents[1:])
 }

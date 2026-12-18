@@ -261,6 +261,9 @@ When you switch providers:
   cannot be replayed to another provider. Switch back to continue where you left off with that provider.
   One exception: when [auto-compact](/cli/configuration/ai/sessions#auto-compact-configuration) has summarized
   older messages, the summary covers the whole session and is sent to the new provider before its own messages.
+  The summary includes content from other providers' messages: without `use_ai_summary` it contains excerpts of
+  them, and with `use_ai_summary: true` the original messages being compacted, from every provider, are sent to
+  the provider that is active when compaction runs, so it can write the summary.
 - **The transcript stays on screen** - Earlier messages remain visible, labeled with the provider that answered.
 - **Session is updated** - The new provider is saved to your session
 

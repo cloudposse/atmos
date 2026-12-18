@@ -193,7 +193,7 @@ ai:
   <dd>Number of most recent messages to never compact (default: `10`). Ensures immediate context is always available verbatim.</dd>
 
   <dt>`auto_compact.use_ai_summary`</dt>
-  <dd>Use AI to generate intelligent summaries that preserve infrastructure decisions and technical details (default: `false`). If `false`, uses simple concatenation. Set it to `true` explicitly to get AI-generated summaries.</dd>
+  <dd>Use AI to generate intelligent summaries that preserve infrastructure decisions and technical details (default: `false`). If `false`, uses simple concatenation, so the summary contains excerpts of the original messages. Set it to `true` explicitly to get AI-generated summaries. When `true`, the original messages being compacted, including messages exchanged with other providers, are sent to the provider that is active when compaction runs.</dd>
 
   <dt>`auto_compact.show_summary_markers`</dt>
   <dd>Display visual markers `[SUMMARY: Messages 1-20]` around summaries (default: `false`). Enable for debugging.</dd>

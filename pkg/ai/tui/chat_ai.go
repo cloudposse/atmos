@@ -72,12 +72,13 @@ when they need information you do not have.`
 // buildFilteredMessages builds message history filtered by the current provider.
 // Only includes messages from the current provider session for complete isolation.
 func (m *ChatModel) buildFilteredMessages() []aiTypes.Message {
-	return m.buildFilteredMessagesAfter(0)
+	return m.buildFilteredMessagesAfter(nil)
 }
 
-// buildFilteredMessagesAfter builds the provider-filtered history without the oldest skip
-// conversation messages, which auto-compact replaced with summaries.
-func (m *ChatModel) buildFilteredMessagesAfter(skip int) []aiTypes.Message {
+// buildFilteredMessagesAfter builds the provider-filtered history without the conversation
+// messages that auto-compact archived into summaries. archived counts them by archivedKey;
+// each archived message removes one matching chat message, the oldest first.
+func (m *ChatModel) buildFilteredMessagesAfter(archived map[string]int) []aiTypes.Message {
 	currentProvider := m.getCurrentProvider()
 
 	messages := make([]aiTypes.Message, 0, len(m.messages)+1)
@@ -88,8 +89,8 @@ func (m *ChatModel) buildFilteredMessagesAfter(skip int) []aiTypes.Message {
 		}
 
 		// Skip the conversation messages that were compacted into a summary.
-		if skip > 0 {
-			skip--
+		if key := archivedKey(msg.Role, msg.Content); archived[key] > 0 {
+			archived[key]--
 			continue
 		}
 

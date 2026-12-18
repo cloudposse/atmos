@@ -436,9 +436,11 @@ func (m *ChatModel) switchProviderAsync(provider string) tea.Cmd {
 	}
 }
 
-// newProviderClient creates a client for provider and makes it the configured default
-// provider. On failure the previous default provider is kept. The provider's settings are
-// returned too; they are nil when atmos.yaml lists the provider without settings.
+// newProviderClient creates a client for provider. The client is built from a copy of the
+// configuration with provider as the default, so concurrent switches never share or modify
+// the chat's configuration from a background command; the caller makes provider the default
+// on the UI goroutine once the switch succeeds. The provider's settings are returned too;
+// they are nil when atmos.yaml lists the provider without settings.
 // PERFORMANCE: creating a client can take 1-3 seconds, so callers run this asynchronously.
 func (m *ChatModel) newProviderClient(provider string) (*schema.AIProviderConfig, ai.Client, error) {
 	if m.atmosConfig == nil {
@@ -451,21 +453,15 @@ func (m *ChatModel) newProviderClient(provider string) (*schema.AIProviderConfig
 		return nil, nil, fmt.Errorf("cannot switch to provider %s: %w", provider, err)
 	}
 
-	// Store old provider for rollback on failure.
-	oldDefaultProvider := m.atmosConfig.AI.DefaultProvider
-
-	// Update atmosConfig to use the new provider.
-	m.atmosConfig.AI.DefaultProvider = provider
-
-	// Create new client with the updated provider.
+	// Create new client with the provider as the default.
+	switchConfig := *m.atmosConfig
+	switchConfig.AI.DefaultProvider = provider
 	factory := m.clientFactory
 	if factory == nil {
 		factory = ai.NewClient
 	}
-	newClient, err := factory(m.atmosConfig)
+	newClient, err := factory(&switchConfig)
 	if err != nil {
-		// Restore old settings on failure.
-		m.atmosConfig.AI.DefaultProvider = oldDefaultProvider
 		return nil, nil, fmt.Errorf("failed to create new client for provider %s: %w", provider, err)
 	}
 	return providerConfig, newClient, nil

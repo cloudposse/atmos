@@ -309,24 +309,31 @@ func installServers(
 	}
 	result, err := installer.Install(servers)
 	if err != nil {
+		// The configs written before the failing client keep their values: still warn.
+		warnWrittenSecrets(result, servers, opts.scope)
 		return err
 	}
 	reportMCPInstallResult(result, opts.dryRun)
-	// A dry run writes nothing, so there is nothing to warn about.
-	if opts.scope == mcpinstall.ScopeProject && !opts.dryRun {
-		if written := writtenServers(result, servers); len(written) > 0 {
-			warnClearTextSecrets("the project MCP client config files", mcpclient.GenerateMCPConfig(written, ""))
-		}
-	}
+	warnWrittenSecrets(result, servers, opts.scope)
 	return nil
 }
 
-// writtenServers returns the requested servers that Install added or updated in at least one
-// client config. A server whose overwrite was declined in every client is left out, so its
-// values are not reported as written.
+// warnWrittenSecrets warns about clear-text secrets in the servers a project install wrote.
+func warnWrittenSecrets(result *mcpinstall.Result, servers map[string]schema.MCPServerConfig, scope string) {
+	if scope != mcpinstall.ScopeProject || result == nil {
+		return
+	}
+	if written := writtenServers(result, servers); len(written) > 0 {
+		warnClearTextSecrets("the project MCP client config files", mcpclient.GenerateMCPConfig(written, ""))
+	}
+}
+
+// writtenServers returns the requested servers that Install wrote into at least one client
+// config file. A server whose overwrite was declined in every client, or whose only target
+// failed or was a dry run, is left out, so its values are not reported as written.
 func writtenServers(result *mcpinstall.Result, servers map[string]schema.MCPServerConfig) map[string]schema.MCPServerConfig {
 	written := make(map[string]schema.MCPServerConfig)
-	for _, entry := range append(append([]string{}, result.AddedServers...), result.UpdatedServers...) {
+	for _, entry := range result.WrittenServers {
 		// Entries are formatted "<client>:<name>"; client names never contain ':'.
 		_, name, ok := strings.Cut(entry, ":")
 		if !ok {

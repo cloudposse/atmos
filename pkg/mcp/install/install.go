@@ -170,6 +170,10 @@ type Result struct {
 	// content and were overwritten (confirmed or --force), formatted
 	// "<client>:<name>".
 	UpdatedServers []string
+	// WrittenServers lists the added and updated entries whose target file was written,
+	// formatted "<client>:<name>". It is empty for a dry run, and when Install fails it holds
+	// only the entries of the targets written before the failure.
+	WrittenServers []string
 	// UnchangedServers lists server entries that already existed with
 	// identical content, so nothing was written and no overwrite
 	// confirmation was asked for, formatted "<client>:<name>".
@@ -375,8 +379,14 @@ func (i *Installer) Install(servers map[string]schema.MCPServerConfig) (*Result,
 		return result, err
 	}
 	for _, target := range targets {
+		added, updated := len(result.AddedServers), len(result.UpdatedServers)
 		if err := i.installTarget(target, servers, result); err != nil {
 			return result, err
+		}
+		// The target's file is written: its added and updated entries are now on disk.
+		if !i.opts.DryRun {
+			result.WrittenServers = append(result.WrittenServers, result.AddedServers[added:]...)
+			result.WrittenServers = append(result.WrittenServers, result.UpdatedServers[updated:]...)
 		}
 	}
 	if i.opts.Gitignore && i.opts.Scope == ScopeProject && !i.opts.DryRun {
