@@ -341,4 +341,18 @@ func TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring(t *tes
 	charLitContext := "      prefix: blue\n      payload: '{{ .vars.domain }}-{{ printf \"%c%c\" ''\"'' ''\\'''' }}-{{ .prefix }}'\n"
 	charLitRes := loadImportedStack(t, &schema.AtmosConfiguration{}, charLitContext, template)
 	assert.Equal(t, "{{ .vars.domain }}-\"'-blue", stackVars(t, charLitRes)["fqdn"])
+
+	// A closing delimiter that starts with a quote character must be matched before quote scanning.
+	quoteDelimConfig := &schema.AtmosConfiguration{}
+	quoteDelimConfig.Templates.Settings.Enabled = true
+	quoteDelimConfig.Templates.Settings.Delimiters = []string{"[[", "'>"}
+	quoteDelimTemplate := "vars:\n  fqdn: \"[[ .payload '>\"\n"
+	quoteDelimContext := "      prefix: blue\n      payload: \"[[ .prefix '>-[[ .vars.domain '>\"\n"
+	quoteDelimRes := loadImportedStack(t, quoteDelimConfig, quoteDelimContext, quoteDelimTemplate)
+	assert.Equal(t, "blue-[[ .vars.domain '>", stackVars(t, quoteDelimRes)["fqdn"])
+
+	// Go template comments containing apostrophes or quotes must not confuse the action scanner.
+	commentContext := "      prefix: blue\n      payload: '{{ .vars.domain }}-{{/* don''t break */}}-{{ .prefix }}'\n"
+	commentRes := loadImportedStack(t, &schema.AtmosConfiguration{}, commentContext, template)
+	assert.Equal(t, "{{ .vars.domain }}--blue", stackVars(t, commentRes)["fqdn"])
 }

@@ -567,14 +567,38 @@ func skipQuotedLiteral(str string, start int) int {
 	return len(str) - 1
 }
 
+func skipTemplateComment(str string, start int) (int, bool) {
+	i := start
+	if i < len(str) && str[i] == '-' {
+		i++
+		for i < len(str) && (str[i] == ' ' || str[i] == '\t' || str[i] == '\r' || str[i] == '\n') {
+			i++
+		}
+	}
+	if !strings.HasPrefix(str[i:], "/*") {
+		return start, false
+	}
+	end := strings.Index(str[i+2:], "*/")
+	if end < 0 {
+		return len(str), true
+	}
+	return i + 2 + end + 2, true
+}
+
 func findTemplateActionEnd(str string, start int, right string) int {
+	if next, isComment := skipTemplateComment(str, start); isComment {
+		if idx := strings.Index(str[next:], right); idx >= 0 {
+			return next + idx
+		}
+		return -1
+	}
 	for i := start; i < len(str); i++ {
+		if strings.HasPrefix(str[i:], right) {
+			return i
+		}
 		if str[i] == '"' || str[i] == '\'' || str[i] == '`' {
 			i = skipQuotedLiteral(str, i)
 			continue
-		}
-		if strings.HasPrefix(str[i:], right) {
-			return i
 		}
 	}
 	return -1
