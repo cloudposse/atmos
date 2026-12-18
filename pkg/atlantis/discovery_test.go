@@ -97,7 +97,7 @@ func TestAtlantisIdenticalDeploymentAcrossFiles(t *testing.T) {
 	out, err := atlantis.Generate(atlantisTestConfig(t), "", &atlantis.Options{}, stacks, naming.Resolver{})
 	require.NoError(t, err)
 	require.Len(t, out.Projects, 1)
-	assert.ElementsMatch(t, []string{"components/terraform/app/**/*", "atmos.yaml", "atlantis.yaml", "atmos.d/**/*", ".atmos.d/**/*", "stacks/primary.yaml", "stacks/extra.yaml", "stacks/shared.yaml", "stacks/a.yaml", "stacks/b.yaml"}, out.Projects[0].Autoplan.WhenModified)
+	assert.ElementsMatch(t, []string{"components/terraform/app/**/*", "stacks/primary.yaml", "stacks/extra.yaml", "stacks/shared.yaml", "stacks/a.yaml", "stacks/b.yaml"}, out.Projects[0].Autoplan.WhenModified)
 }
 
 func TestAtlantisAffectedProjects(t *testing.T) {
@@ -107,4 +107,66 @@ func TestAtlantisAffectedProjects(t *testing.T) {
 		{ComponentType: "helmfile", Component: "app", Stack: "prod"},
 	}
 	assert.Equal(t, map[[2]string]bool{{"dev", "app"}: true, {"prod", "db"}: true}, atlantis.AffectedProjects(affected))
+}
+
+func TestSharedWorkflowProjectDependencies(t *testing.T) {
+	config := atlantisTestConfig(t)
+	stacks := map[string]any{}
+	for _, stage := range []string{"demo", "qa"} {
+		stack := atlantisStack(stage, map[string]any{"hello": map[string]any{}})
+		stack["imports"] = []string{"common", "catalog/" + stage}
+		stacks["deploy/"+stage] = stack
+	}
+	out, err := atlantis.Generate(config, "", nil, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	require.Len(t, out.Projects, 2)
+	require.Len(t, out.Workflows, 1)
+	require.Equal(t, map[string]any{
+		"plan":  map[string]any{"steps": []any{map[string]any{"run": "atmos terraform plan"}}},
+		"apply": map[string]any{"steps": []any{map[string]any{"run": "atmos terraform apply"}}},
+	}, out.Workflows["atmos"])
+	again, err := atlantis.Generate(config, "", nil, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	require.Equal(t, out, again)
+	for i, stage := range []string{"demo", "qa"} {
+		p := out.Projects[i]
+		require.Equal(t, stage+"-hello", p.Name)
+		assert.Equal(t, "atmos", p.Workflow)
+		assert.True(t, p.Autoplan.Enabled)
+		assert.ElementsMatch(t, []string{
+			"components/terraform/hello/**/*",
+			"stacks/common.yaml", "stacks/catalog/" + stage + ".yaml", "stacks/deploy/" + stage + ".yaml",
+		}, p.Autoplan.WhenModified)
+		selected := atlantis.Project{Name: p.Name, Dir: p.Dir, Workspace: p.Workspace}
+		component, logical, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+		require.NoError(t, err)
+		assert.Equal(t, "hello", component)
+		assert.Equal(t, stage, logical)
+		selected.Workspace = "wrong"
+		_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+		require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+	}
+}
+
+func TestAtlantisNativeDependencies(t *testing.T) {
+	config := atlantisTestConfig(t)
+	deps := map[string]any{
+		"components": []any{map[string]any{"component": "vpc", "stack": "shared"}},
+		"files":      []any{"policies/*.json", "config/app.yaml"},
+		"folders":    []any{"modules/shared"},
+	}
+	stacks := map[string]any{
+		"deploy/demo":   atlantisStack("demo", map[string]any{"app": map[string]any{"dependencies": deps}}),
+		"deploy/shared": atlantisStack("shared", map[string]any{"vpc": map[string]any{}}),
+	}
+	out, err := atlantis.Generate(config, "", nil, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	require.Len(t, out.Projects, 2)
+	app, vpc := out.Projects[0], out.Projects[1]
+	assert.Equal(t, []string{"shared-vpc"}, app.DependsOn)
+	assert.Greater(t, app.ExecutionOrderGroup, vpc.ExecutionOrderGroup)
+	assert.ElementsMatch(t, []string{"components/terraform/app/**/*", "stacks/deploy/demo.yaml", "policies/*.json", "config/app.yaml", "modules/shared/**/*"}, app.Autoplan.WhenModified)
+	assert.ElementsMatch(t, []string{"components/terraform/vpc/**/*", "stacks/deploy/shared.yaml"}, vpc.Autoplan.WhenModified)
+	_, err = atlantis.Generate(config, "", &atlantis.Options{Stacks: []string{"demo"}}, stacks, naming.Resolver{})
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 }

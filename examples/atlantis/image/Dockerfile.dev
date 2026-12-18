@@ -1,0 +1,6 @@
+# The build context contains only the Linux binary and the demo policy.
+FROM ghcr.io/runatlantis/atlantis:v0.37.1
+COPY atmos /usr/local/bin/atmos
+COPY repos.yaml /repos.yaml
+RUN ATMOS_TELEMETRY_ENABLED=false /usr/local/bin/atmos version --format json --check=false \
+    | grep -Eq '"ci\.atlantis"[[:space:]]*:[[:space:]]*true'

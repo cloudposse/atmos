@@ -220,7 +220,7 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 	if err != nil {
 		return err
 	}
-	return g.recordProject(&project, atlantisWorkflow(name, context.Stack, args...), source)
+	return g.recordProject(&project, atlantisWorkflow(args...), source)
 }
 
 func (g *Generator) recordProject(project *schema.AtlantisProjectConfig, workflow any, source string) error {
@@ -270,7 +270,7 @@ func (g *Generator) defaultProject(context *schema.Context, file string, imports
 		return schema.AtlantisProjectConfig{}, err
 	}
 	return schema.AtlantisProjectConfig{
-		Name: name, Workspace: context.Workspace, Workflow: name, Dir: dir,
+		Name: name, Workspace: context.Workspace, Workflow: "atmos", Dir: dir,
 		Autoplan: schema.AtlantisProjectAutoplanConfig{Enabled: true, WhenModified: patterns}, ApplyRequirements: []string{"approved"},
 	}, nil
 }
@@ -309,16 +309,16 @@ func (p *atlantisPaths) configArgument(flag, path string) (string, error) {
 	return shellescape.Quote(flag + "=" + strings.TrimSuffix(value.String(), "\n")), nil
 }
 
-func atlantisWorkflow(component, stack string, configArgs ...string) map[string]any {
-	target := shellescape.Quote(component) + " -s " + shellescape.Quote(stack)
+func atlantisWorkflow(configArgs ...string) map[string]any {
+	suffix := ""
 	if len(configArgs) > 0 {
-		target += " " + strings.Join(configArgs, " ")
+		suffix = " " + strings.Join(configArgs, " ")
 	}
 	run := func(command string) map[string]any {
 		return map[string]any{"steps": []any{map[string]any{"run": command}}}
 	}
 	return map[string]any{
-		"plan":  run("atmos terraform plan " + target + ` -input=false -out="$PLANFILE"`),
-		"apply": run("atmos terraform apply " + target + ` --planfile "$PLANFILE"`),
+		"plan":  run("atmos terraform plan" + suffix),
+		"apply": run("atmos terraform apply" + suffix),
 	}
 }

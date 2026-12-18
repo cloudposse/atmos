@@ -10,6 +10,7 @@ func HostCapabilities() map[string]bool {
 	return map[string]bool{
 		"container.managed_network": true,
 		"emulator.private_ports":    true, // An explicit empty ports list disables driver defaults.
+		"ci.atlantis":               true,
 		"http.follow_redirects":     true,
 	}
 }

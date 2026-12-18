@@ -27,11 +27,20 @@ commands:
               padding: 1
             script: module.load("scripts/docker.star").setup()
       - name: up
-        description: Prepare missing images and start Gitea, Floci and Atlantis
+        description: Start or resume Gitea, Floci and Atlantis
+        flags:
+          - name: dev
+            type: bool
+            default: false
+            description: Use Atmos built from this checkout for the Linux runner
+          - name: reset
+            type: bool
+            default: false
+            description: Delete the local demo and its data before starting fresh
         steps:
           - <<: *starlark
             viewport: *build_viewport
-            script: module.load("scripts/atlantis.star").up()
+            script: module.load("scripts/atlantis.star").up(reset = ctx.flags["reset"], dev = ctx.flags["dev"])
       - name: open
         description: Open Gitea and Atlantis in your browser
         flags:
@@ -67,10 +76,15 @@ commands:
           - <<: *starlark
             script: module.load("scripts/atlantis.star").approve(ctx.flags["revision"])
       - name: down
-        description: Remove the disposable local stack
+        description: Stop the local stack and keep its data
         steps:
           - <<: *starlark
             script: module.load("scripts/atlantis.star").down()
+      - name: reset
+        description: Remove the local stack, repository, plans and Terraform state
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").reset()
       - name: status
         description: Discover the three native services
         steps:

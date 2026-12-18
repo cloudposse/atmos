@@ -106,6 +106,7 @@ func TestVersionStructuredOutputDoesNotNotify(t *testing.T) {
 					"capabilities": map[string]any{
 						"container.managed_network": true,
 						"emulator.private_ports":    true,
+						"ci.atlantis":               true,
 						"http.follow_redirects":     true,
 					},
 				}, decoded)

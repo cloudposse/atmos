@@ -187,6 +187,10 @@ func preResolveInteractiveSelection(cmd_ *cobra.Command, args []string) error {
 		return err
 	}
 
+	if err := resolveAtlantisTarget(cmd_, &info); err != nil {
+		return err
+	}
+
 	// resolveAndPromptForArgs is a no-op when not interactive or when both values are
 	// already provided; otherwise it shows the component/stack pickers.
 	if err := resolveAndPromptForArgs(&info, cmd_); err != nil {
@@ -1940,6 +1944,14 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 			cmd: actualCmd, args: args, subCommand: subCommand,
 			beforeEvent: before, afterEvent: after,
 		}
+	}
+
+	snapshot, routeErr := routeAtlantisPlan(actualCmd, &info)
+	if routeErr != nil {
+		return routeErr
+	}
+	if snapshot != "" {
+		defer os.Remove(snapshot)
 	}
 
 	// Verify the stored planfile matches current state before deploying.

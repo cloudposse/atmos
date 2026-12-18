@@ -6,18 +6,33 @@ gitea = module.load("gitea.star")
 
 # Keep the lock outside the files removed by teardown. Snapshot the project
 # before waiting so an old down cannot follow a new up into the next run.
-def start(directory, create):
+def start(directory, create, destroy = None, prepare = None, dev = False):
     # Serialize startup so two terminals cannot seed the same stack.
-    fs.lock(directory + "lifecycle.lock", _start, args = [directory, create])
+    fs.lock(
+        directory + "lifecycle.lock", _start,
+        args = [directory, create, common.current(directory), destroy, prepare, dev],
+    )
 
 def startup_complete(directory, project):
     # Containers can be running before webhook registration.
     marker = directory + "ready"
     return fs.exists(marker) and fs.read_file(marker) == project
 
-def _start(directory, create):
+def _start(directory, create, expected, destroy, prepare, dev):
     # Distinguish a running stack from an incomplete startup before creating anything.
     project = common.current(directory)
+    if project != expected:
+        fail("The local stack changed during startup. Try again.")
+
+    # Finish the build before an explicit reset can remove saved data.
+    if prepare != None and (not project or destroy != None):
+        prepare()
+
+    # Reset and create share the lock so a second caller cannot replace the run.
+    if project and destroy != None:
+        _reset(directory, project, destroy)
+        project = None
+
     if project == None:
         create()
         return
@@ -25,12 +40,16 @@ def _start(directory, create):
     # A marker survives interrupted startup. Only report a running stack when
     # all three native instances belong to this generation and its network.
     if startup_complete(directory, project):
-        docker.inspect_stack(project, require_browser = True)
-        ready(already_running = True)
+        docker.check_mode(directory, project, dev)
+        resumed = docker.resume(project)
+        if resumed:
+            gitea.check_version()
+            wait_for_atlantis(project)
+        ready(already_running = not resumed)
         return
 
     (errors.build("The local Atlantis stack is incomplete.")
-        .with_hint("Run `atmos atlantis down`, then `atmos atlantis up` to start fresh.")
+        .with_hint("Run `atmos atlantis up --reset` to discard this demo and start fresh.")
         .fail())
 
 # Keep validation and approval on one generation, including the wait for
@@ -69,16 +88,16 @@ def review_once(directory, project, review, apply):
 
     return (result, apply())
 
-def stop(directory, expected, destroy):
+def reset_project(directory, expected, destroy):
     # Wait for active work, then remove only the run the caller observed.
     if expected != None:
         fs.lock(
-            directory + "lifecycle.lock", _stop,
+            directory + "lifecycle.lock", _reset,
             args = [directory, expected, destroy],
             wait = True, timeout = "2m",
         )
 
-def _stop(directory, expected, destroy):
+def _reset(directory, expected, destroy):
     # Leave a newer run intact if cleanup waited behind a restart.
     if common.current(directory) != expected:
         return
@@ -86,7 +105,7 @@ def _stop(directory, expected, destroy):
     destroy(expected)
     for path in [
         "ready", "seed", "server.env", "author", "reviewer", "atlantis", "robot",
-        "revision", "digest", "approval", "project",
+        "revision", "digest", "approval", "dev", "project",
     ]:
         if fs.exists(directory + path):
             fs.remove(directory + path, recursive = True)
@@ -101,36 +120,20 @@ def prepare_repository(directory):
 
     for stage in ["demo", "qa"]:
         path = directory + "/stacks/deploy/" + stage + ".yaml"
-        deployment = yaml.decode(fs.read_file(path))
-        backend = yaml.decode(fs.read_file("seed/backend.yaml").replace("STAGE", stage))
-        deployment["components"]["terraform"]["hello"].update(backend)
-        fs.write_file(path, json.indent(json.encode(deployment)), overwrite = True)
+        manifest = fs.read_file(path)
+        local = "      backend_type: local\n      backend:\n        local:\n          path: " + stage + "-hello.tfstate"
+        if manifest.count(local) != 1:
+            fail("Expected one local backend in " + path)
+
+        backend = fs.read_file("seed/backend.yaml").replace("STAGE", stage)
+        replacement = "\n".join(["      " + line for line in backend.splitlines()])
+        fs.write_file(path, manifest.replace(local, replacement), overwrite = True)
 
     common.run([
         "cp", "seed/bucket.tf", "seed/.terraform.lock.hcl",
         directory + "/components/terraform/hello/",
     ])
     generate(directory)
-    bind_reviewed_apply(directory + "/atlantis.yaml")
-
-def bind_reviewed_apply(path):
-    # Pin the demo workflow to the exact bytes authorized by the reviewer.
-    config = yaml.decode(fs.read_file(path))
-
-    # Atlantis can replace PLANFILE on a same-commit replan. Snapshot it first,
-    # then consume the one-use approval for that commit and snapshot digest.
-    # A missing or mismatched approval stops the workflow before Terraform.
-    config["workflows"]["demo-hello"]["apply"]["steps"] = [{"run": """set -eu
-snapshot=$(mktemp)
-trap 'rm -f "$snapshot"' EXIT
-cp "$PLANFILE" "$snapshot"
-digest=$(sha256sum "$snapshot")
-revision=$(git rev-parse HEAD)
-rmdir "/tmp/approved-$revision-${digest%% *}"
-atmos terraform apply hello -s demo --planfile "$snapshot"
-"""}]
-
-    fs.write_file(path, json.indent(json.encode(config)), overwrite = True)
 
 def generate(directory):
     # Require both deployments in the real generated repository configuration.
@@ -142,17 +145,22 @@ def check_projects(directory):
     if sorted([p["name"] for p in config["projects"]]) != ["demo-hello", "qa-hello"]:
         fail("Expected both projects")
 
-def up():
+def up(reset = False, dev = False):
     # Start three native services on a dedicated Docker bridge and register the webhook.
-    docker.check_host()
+    docker.check_host(dev)
     docker.prepare_directory()
-    start(common.root, _up)
+    start(
+        common.root,
+        lambda: _up(dev),
+        destroy = _destroy if reset else None,
+        prepare = lambda: docker.prepare_runner(dev),
+        dev = dev,
+    )
 
-def _up():
+def _up(dev):
     # Run startup under the lifecycle lock, in the order the services need each other.
     docker.check_prerequisites()
-    docker.build_atlantis()
-    project = docker.start_dependencies()
+    project = docker.start_dependencies(dev)
 
     gitea.check_version()
     gitea.create_accounts()
@@ -203,7 +211,7 @@ def ready(already_running = False):
 2. Run `atmos atlantis validate` to open a pull request for `demo-hello`.
 3. Review the plan in Gitea. QA should have no changes.
 
-Run `atmos atlantis down` to remove the stack when finished.
+Run `atmos atlantis down` to stop the demo or `atmos atlantis reset` to delete it.
 """.format(title, _browser_links()))
 
 def open_browser(headless = False):
@@ -263,16 +271,38 @@ def logs(follow = False):
     container_id = in_project(common.root, docker.log_container)
     docker.follow_logs(container_id)
 
-def down():
-    # Remove only the generation observed before waiting for the lock.
-    project = common.current(common.root)
-    if not project:
-        ui.info("No local Atlantis stack to remove")
-        return
-
+def _check_owner(project):
     if os.getenv("ATLANTIS_PROJECT", project) != project:
         fail("The local stack changed. Refusing to stop a different run.")
-    stop(common.root, project, docker.remove_services)
+
+def down():
+    project = common.current(common.root)
+    if not project:
+        ui.info("No local Atlantis stack to stop")
+        return
+
+    _check_owner(project)
+    stop(common.root, project, docker.stop_services)
+
+def stop(directory, project, suspend):
+    # Preserve every local marker, including the single-use approval.
+    fs.lock(
+        directory + "lifecycle.lock", _run,
+        args = [directory, project, suspend, []],
+        wait = True, timeout = "2m",
+    )
+
+def _destroy(project):
+    _check_owner(project)
+    docker.remove_services(project)
+
+def reset():
+    project = common.current(common.root)
+    if not project:
+        ui.info("No local Atlantis stack to reset")
+        return
+
+    reset_project(common.root, project, _destroy)
 
 def validate():
     # Open a demo-only PR and save its reviewed plan digest.
@@ -381,7 +411,7 @@ def _show_apply_result(accepted, comment, applied):
 
 Atlantis applied the reviewed plan for `demo-hello`. QA was not targeted.
 
-Run `atmos atlantis down` to remove the local stack.
+Run `atmos atlantis down` to stop the demo. Use `atmos atlantis reset` to delete it.
 """)
 
 checkout = "/home/atlantis/.atlantis/repos/author/hello/1/default"
@@ -409,7 +439,7 @@ def review_plan(pr):
         path = common.root + name
         if fs.exists(path) and fs.read_file(path) != value:
             (errors.build("The previously reviewed revision or saved plan changed.")
-                .with_hint("Run `atmos atlantis down`, then `atmos atlantis up` for a new review.")
+                .with_hint("Run `atmos atlantis up --reset` to discard this demo and start a new review.")
                 .fail())
 
     # Keep Gitea text literal inside the review block.

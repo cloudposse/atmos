@@ -2,6 +2,7 @@ package atlantis
 
 import (
 	"fmt"
+	"path"
 	"slices"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -41,6 +42,39 @@ type source struct {
 func Generate(config *schema.AtmosConfiguration, outputPath string, opts *Options, stacks map[string]any, resolver naming.Resolver) (*schema.AtlantisConfigOutput, error) {
 	defer perf.Track(config, "atlantis.Generate")()
 
+	d, err := discover(config, outputPath, opts, stacks, resolver)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.linkProjects(); err != nil {
+		return nil, err
+	}
+	return d.generator.RepoConfig(), nil
+}
+
+// Project identifies the Atlantis run step within its repository.
+type Project struct{ Name, Dir, Workspace string }
+
+// ResolveProject uses the original deployment keys because normalized names are not reversible.
+func ResolveProject(config *schema.AtmosConfiguration, stacks map[string]any, resolver naming.Resolver, selected Project) (componentName, stack string, err error) {
+	defer perf.Track(config, "atlantis.ResolveProject")()
+	d, err := discover(config, config.Integrations.Atlantis.Path, nil, stacks, resolver)
+	if err != nil {
+		return "", "", err
+	}
+	for key, src := range d.sources {
+		if src.project.generator == nil {
+			continue
+		}
+		p := d.generator.output.Projects[src.project.index]
+		if p.Name == selected.Name && path.Clean(p.Dir) == path.Clean(selected.Dir) && p.Workspace == selected.Workspace {
+			return key[1], key[0], nil
+		}
+	}
+	return "", "", fmt.Errorf("%w: no deployment matches Atlantis project %q in %q with workspace %q", errUtils.ErrAtlantisRepositoryConfig, selected.Name, selected.Dir, selected.Workspace)
+}
+
+func discover(config *schema.AtmosConfiguration, outputPath string, opts *Options, stacks map[string]any, resolver naming.Resolver) (*discovery, error) {
 	if opts == nil {
 		opts = &Options{}
 	}
@@ -69,7 +103,7 @@ func Generate(config *schema.AtmosConfiguration, outputPath string, opts *Option
 			}
 		}
 	}
-	return gen.RepoConfig(), nil
+	return &d, nil
 }
 
 func (d *discovery) addComponent(file, name string, stack, section map[string]any) error {

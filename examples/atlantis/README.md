@@ -35,32 +35,29 @@ Run `atmos atlantis generate repo-config` to write both projects to
 
 ### Run a local pull request
 
-> The full walkthrough needs a host CLI with managed networks, private emulator
-> ports and HTTP redirect controls. Both `setup` and `up` check the host before
-> contacting Docker. The container uses Atmos 1.235.1 independently of the host.
-> You can still generate projects locally without Docker.
-
-Copy this directory, including `.atmos.d`, to any working directory. Install Atmos,
-Docker with Linux containers, Git, OpenSSL and base64. On startup, `up` builds the Atlantis
-image using Docker’s layer cache and pulls any missing Gitea and Floci images.
-The image copies the published Atmos CLI and the server policy into the
-official Atlantis image. No Go toolchain or Atmos checkout is required.
-During the first plan, Terraform downloads the AWS provider and verifies
-it against the committed lock file. The demo uses dummy credentials and sends
-AWS requests to Floci on a dedicated Docker bridge. Only Gitea and Atlantis
-publish ports on `127.0.0.1`. Atmos checks those ports directly. Terraform stores
-state in Floci on the demo network.
+Install Atmos 1.236.0, Docker with Linux containers, Git, OpenSSL and base64.
+If you copy the example to another directory, include the hidden `.atmos.d`
+directory and `seed/.terraform.lock.hcl`.
 
 ```shell
 atmos atlantis up
 atmos atlantis open
 ```
 
-To refresh the images explicitly, run `atmos atlantis setup` while the stack is stopped.
+On first startup, `atmos atlantis up` builds the Atlantis runner with the CLI from
+`ghcr.io/cloudposse/atmos:1.236.0` and pulls any missing Gitea and Floci images.
+Setup runs automatically. To refresh the images yourself, run
+`atmos atlantis setup` before the first start or after a reset.
 
-`up` generates both projects in `.atmos/atlantis/seed/atlantis.yaml` and
-commits that file at the root of the Gitea repository. You can skip local
-generation entirely. The demo ignores any existing `./atlantis.yaml`.
+Atmos generates both projects in `.atmos/atlantis/seed/atlantis.yaml` and
+commits that YAML unchanged at the root of the Gitea repository. Both projects
+share the `atmos` workflow. Each watches its own stack and the shared component.
+You can skip local generation. The demo ignores any existing `./atlantis.yaml`.
+
+During the first plan, Terraform downloads the AWS provider and verifies it
+against the committed lock file. The demo uses dummy credentials and sends AWS
+requests to Floci on a private Docker network. Terraform stores state in Floci.
+Only Gitea and Atlantis publish ports on `127.0.0.1`.
 
 The `open` command opens the [Gitea repository](http://127.0.0.1:3002/author/hello)
 and [Atlantis dashboard](http://127.0.0.1:4141) in your default browser and returns.
@@ -92,13 +89,23 @@ atmos atlantis approve --revision=REVIEWED_SHA
 
 Atlantis applies only the reviewed `demo-hello` plan. QA stays untouched.
 
-## Clean Up
+## Stop, resume or reset
 
-Run this even if you skip approval. It removes the local repository, buckets,
-Terraform state and demo network.
+`atmos atlantis down` stops the three containers and releases their ports.
+Run `atmos atlantis up` to resume the same pull request, saved plan and
+Terraform state. A previous approval stays consumed.
+
+Docker keeps the stopped containers, private network and two data volumes.
+Keep `.atmos/atlantis/` with the example. It holds the local credentials,
+project identity and review records. Removing containers or pruning Docker
+storage can break the saved demo.
+
+**Both reset commands permanently delete the local Gitea repository, saved
+plans, and Terraform state.** Choose one only if you want to discard the demo.
 
 ```shell
-atmos atlantis down
+atmos atlantis reset       # Delete the demo and leave it stopped
+atmos atlantis up --reset  # Delete the demo and start a fresh one
 ```
 
 ## Key Files
@@ -122,8 +129,8 @@ atmos atlantis down
 ## Optional integration checks
 
 Maintainers can check Floci at each stage of a running demo. These tests require
-a private test image with signed S3 reads. The pinned 1.235.1 image lacks
-this feature, so the tests report that limitation. The walkthrough runs without them.
+a runner with signed S3 reads. The requests run inside Atlantis on the private
+network. The walkthrough runs without them.
 
 | When | Command |
 |------|---------|

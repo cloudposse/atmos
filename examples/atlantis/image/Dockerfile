@@ -1,7 +1,9 @@
-# Use the published Linux binary for the target architecture.
-FROM ghcr.io/cloudposse/atmos:1.235.1@sha256:f82c87a1bb7662f6976a2a5575a5a3a013778734cf4d2177c89cd7226b04fcaa AS atmos
+# Use the Linux binary for the target architecture from the stable release.
+FROM ghcr.io/cloudposse/atmos:1.236.0 AS atmos
 
 FROM ghcr.io/runatlantis/atlantis:v0.37.1
 COPY --from=atmos /usr/local/bin/atmos /usr/local/bin/atmos
-RUN ATMOS_CHECK_FOR_UPDATES=false ATMOS_TELEMETRY_ENABLED=false /usr/local/bin/atmos version --format json | grep -Eq '"version"[[:space:]]*:[[:space:]]*"v?1\.235\.1"'
+RUN info="$(ATMOS_TELEMETRY_ENABLED=false /usr/local/bin/atmos version --format json --check=false)" \
+    && printf '%s\n' "$info" | grep -Eq '"version"[[:space:]]*:[[:space:]]*"v?1\.236\.0"' \
+    && printf '%s\n' "$info" | grep -Eq '"ci\.atlantis"[[:space:]]*:[[:space:]]*true'
 COPY repos.yaml /repos.yaml

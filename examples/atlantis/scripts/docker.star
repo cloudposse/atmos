@@ -10,7 +10,10 @@ emulator_images = [
     "mirror.gcr.io/floci/floci:2.2.0",
 ]
 
-def check_host():
+def check_host(dev = False):
+    if dev:
+        check_checkout()
+
     # A version override can select a different CLI for child commands.
     for key in ["ATMOS_VERSION_USE", "ATMOS_USE_VERSION", "ATMOS_VERSION"]:
         if os.getenv(key, ""):
@@ -25,7 +28,7 @@ def check_host():
             .with_hint("Run `atmos version --format json` and check that it returns valid JSON.")
             .fail())
 
-    required = ["container.managed_network", "emulator.private_ports", "http.follow_redirects"]
+    required = ["container.managed_network", "emulator.private_ports", "http.follow_redirects", "ci.atlantis"]
     available = info.get("capabilities")
     if type(available) != "dict":
         (errors.build("The host Atmos CLI did not report its capabilities.")
@@ -53,14 +56,115 @@ def setup():
 
 def _refresh():
     if common.current(common.root):
-        fail("Run `atmos atlantis down` before setup")
+        fail("Run `atmos atlantis reset` to discard the current demo before setup")
     build_atlantis()
     for image in emulator_images:
         docker_step("Pulling `{}`".format(image), ["pull", image])
 
 def build_atlantis():
     # Docker reuses unchanged layers and invalidates stale image or policy inputs.
-    atmos.container("build", "atlantis", flags = {"stack": "local"}, output = "viewport")
+    result = atmos.container(
+        "build", "atlantis",
+        flags = {"stack": "local"},
+        output = "viewport",
+        check = False,
+    )
+    check_release_build(result.exit_code)
+
+def check_release_build(exit_code):
+    if exit_code:
+        (errors.build("Could not build the Atlantis runner with Atmos 1.236.0.")
+            .with_explanation("The image build requires the published Linux image and native Atlantis CI support.")
+            .with_hint("Check the build output for image availability or compatibility errors.")
+            .with_hint("From examples/atlantis in the Atmos checkout, run `atmos atlantis up --dev`.")
+            .fail())
+
+def prepare_runner(dev):
+    if dev:
+        build_dev()
+    else:
+        build_atlantis()
+
+def check_checkout():
+    root = fs.resolve("../..")
+    if (
+        not fs.exists(root + "/.atmos.d/build.yaml") or
+        not fs.exists(root + "/go.mod") or
+        not fs.read_file(root + "/go.mod").startswith("module github.com/cloudposse/atmos\n") or
+        fs.resolve(".") != root + "/examples/atlantis"
+    ):
+        (errors.build("Development mode requires the Atmos source checkout.")
+            .with_hint("Run `atmos atlantis up --dev` from examples/atlantis in the Atmos repository.")
+            .fail())
+
+def runner_image(directory, project):
+    marker = directory + "dev"
+    if not fs.exists(marker):
+        return "atmos-atlantis:local"
+    if fs.read_file(marker) != project:
+        fail("Development image marker belongs to another demo")
+    return "atmos-atlantis:dev"
+
+def check_mode(directory, project, dev):
+    saved_dev = runner_image(directory, project) == "atmos-atlantis:dev"
+    if saved_dev != dev:
+        resume = "atmos atlantis up" + (" --dev" if saved_dev else "")
+        (errors.build("The saved demo uses a different runner image.")
+            .with_hint("Resume it with `" + resume + "`.")
+            .with_hint("Add `--reset` to discard its data and switch runners.")
+            .fail())
+
+def linux_arch(platform):
+    return {
+        "linux/amd64": "amd64",
+        "linux/x86_64": "amd64",
+        "linux/arm64": "arm64",
+        "linux/aarch64": "arm64",
+    }.get(platform)
+
+def build_dev():
+    platform = docker_step("Checking the Docker server architecture", [
+        "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}",
+    ])
+    arch = linux_arch(platform)
+    if not arch:
+        fail("Unsupported Docker server platform: " + platform)
+
+    override = os.getenv("DOCKER_DEFAULT_PLATFORM", "")
+    if override and linux_arch(override) != arch:
+        (errors.build("DOCKER_DEFAULT_PLATFORM conflicts with the Docker server architecture.")
+            .with_hint("Unset DOCKER_DEFAULT_PLATFORM before running `atmos atlantis up --dev`.")
+            .fail())
+
+    # Keep the host binary, credentials and demo data outside the build context.
+    context = fs.mkdtemp(prefix = "atlantis-dev-")
+    defer(fs.remove, context, recursive = True)
+    common.run(["cp", "image/Dockerfile.dev", context + "/Dockerfile"])
+    common.run(["cp", "image/repos.yaml", context + "/repos.yaml"])
+
+    steps.spin(
+        title = "Building Atmos from this checkout for linux/" + arch,
+        command = 'atmos build binary --target=linux --output="$ATMOS_RUNNER_BINARY"',
+        working_directory = fs.resolve("../.."),
+        env = {
+            "GOARCH": arch,
+            "ATMOS_CLI_CONFIG_PATH": fs.resolve("../.."),
+            "ATMOS_RUNNER_BINARY": context + "/atmos",
+        },
+    )
+
+    atmos.container(
+        "build", "atlantis-dev",
+        flags = {"stack": "local"},
+        env = {"ATLANTIS_DEV_CONTEXT": context},
+        output = "viewport",
+    )
+
+    actual = docker_step("Verifying the development image", [
+        "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", "atmos-atlantis:dev",
+    ])
+    if actual != "linux/" + arch:
+        fail("Development image platform mismatch: " + actual)
 
 def network_name(project):
     # Validate the run ID before using it to select a Docker network.
@@ -81,7 +185,10 @@ def native(service, verb, args = []):
         args = args,
         output = "viewport" if verb == "up" else "capture",
         env = {
+            "ATLANTIS_RUNNER_IMAGE": runner_image(common.root, project),
             "ATLANTIS_NETWORK": network_name(project),
+            "ATLANTIS_GITEA_VOLUME": volume_name(project, "gitea"),
+            "ATLANTIS_FLOCI_VOLUME": volume_name(project, "atlantis-aws"),
             "ATLANTIS_OWNER": owner_label + "=" + project,
         },
     )
@@ -131,7 +238,7 @@ def inspect_network(project, title = "Verifying the demo network"):
         fail("Unexpected demo network configuration")
     return network
 
-def inspect_stack(project, require_browser = False, require_gitea = False, removing = False):
+def inspect_stack(project, require_browser = False, require_gitea = False, removing = False, persistent = False):
     # Return the verified network and its services from the same inspection.
     network = inspect_network(project, None) if removing else inspect_network(project)
     found = discover(None) if removing else discover()
@@ -141,6 +248,8 @@ def inspect_stack(project, require_browser = False, require_gitea = False, remov
     # container environment, which can include the webhook secret.
     projection = (
         '{"Id":{{json .Id}},"Labels":{{json .Config.Labels}},' +
+        '"PublishAll":{{json .HostConfig.PublishAllPorts}},' +
+        '"AutoRemove":{{json .HostConfig.AutoRemove}},"Bindings":{{json .HostConfig.PortBindings}},' +
         '"Mounts":{{json .Mounts}},"Running":{{json .State.Running}},' +
         '"NetworkSettings":{{json .NetworkSettings}}}'
     )
@@ -163,6 +272,8 @@ def inspect_stack(project, require_browser = False, require_gitea = False, remov
                 fail("The service belongs to another bridge")
 
             verify_service(info, service, network, removing)
+            if persistent:
+                check_persistence(info, service, project)
             if (
                 (require_browser and service in ["gitea", "atlantis"]) or
                 (require_gitea and service == "gitea")
@@ -190,8 +301,9 @@ def _check_published_port(service, info):
 
 def verify_service(info, service, network, removing = False):
     # Reject an unexpected service or an attachment to a second network.
-    if any([mount["Type"] == "volume" for mount in info["Mounts"]]):
-        fail("The disposable services must not create persistent Docker volumes")
+    for mount in info["Mounts"]:
+        if mount["Type"] == "volume" and not expected_volume(mount, service, info["Labels"][owner_label]):
+            fail("Unexpected Docker volume on " + service)
 
     if info["Running"]:
         networks = info["NetworkSettings"]["Networks"]
@@ -203,7 +315,7 @@ def verify_service(info, service, network, removing = False):
         if service not in networks[network["Name"]]["Aliases"]:
             fail("Missing private service alias")
         # An old CLI may have published the default Floci port. Keep identity
-        # and membership checks, but let down remove this failed startup.
+        # and membership checks, but let reset remove this failed startup.
         if removing and service == "atlantis-aws":
             return
         for port, bindings in (info["NetworkSettings"]["Ports"] or {}).items():
@@ -219,14 +331,23 @@ def check_prerequisites():
     if existing:
         fail("Local services already exist: " + ", ".join(existing.keys()))
 
-def start_dependencies():
+def start_dependencies(dev = False):
     # The first emulator creates the declared bridge. Both emulators join it.
     project = "hello" + common.run(["openssl", "rand", "-hex", "8"])
 
     fs.write_file(common.root + "project", project)
+    if dev:
+        fs.write_file(common.root + "dev", project)
+    for service in data_paths:
+        name = volume_name(project, service)
+        docker_step("Preparing storage for " + service, [
+            "volume", "create", "--label", owner_label + "=" + project, name,
+        ])
+        verify_volume(project, name)
+
     native("gitea", "up")
     native("atlantis-aws", "up")
-    inspect_stack(project, require_gitea = True)
+    inspect_stack(project, require_gitea = True, persistent = True)
     return project
 
 def network_ids(name):
@@ -239,6 +360,94 @@ def _progress(title, action):
         return ui.spin(title, action)
     return action()
 
+# Keep the two emulator data directories on run-specific Docker volumes.
+# Atlantis keeps its checkout and saved plans in its stopped container.
+data_paths = {"gitea": "/data", "atlantis-aws": "/app/data"}
+
+def volume_name(project, service):
+    return network_name(project) + "-" + service
+
+def expected_volume(mount, service, project):
+    return (
+        service in data_paths and mount["Type"] == "volume" and
+        mount["Destination"] == data_paths[service] and
+        mount["Name"] == volume_name(project, service)
+    )
+
+def verify_volume(project, name):
+    owner = docker_step(None, [
+        "volume", "inspect", "--format", '{{index .Labels "atlantis.owner"}}', name,
+    ])
+    if owner != project:
+        fail("Refusing to use a volume from a different stack")
+
+def check_persistence(info, service, project):
+    if info["AutoRemove"]:
+        fail("The demo cannot safely stop an auto-removed container")
+
+    if service in data_paths and not any([expected_volume(m, service, project) for m in info["Mounts"]]):
+        (errors.build("This older demo uses temporary storage.")
+            .with_hint("Keep it running to preserve its data. Use `atmos atlantis up --reset` only to discard it.")
+            .fail())
+
+    # Effective bindings disappear when stopped. Check the saved configuration
+    # before allowing Docker to publish any port again.
+    expected = {}
+    if service == "gitea":
+        expected = {"3000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "3002"}]}
+    elif service == "atlantis":
+        expected = {"4141/tcp": [{"HostIp": "127.0.0.1", "HostPort": "4141"}]}
+    if info["PublishAll"] or (info["Bindings"] or {}) != expected:
+        fail("Unexpected port configuration on " + service)
+
+def _saved_services(project):
+    _, owned = inspect_stack(project, persistent = True)
+    if len(owned) != len(services):
+        (errors.build("The local Atlantis stack is incomplete.")
+            .with_hint("Use `atmos atlantis up --reset` to discard it and start fresh.")
+            .fail())
+
+    for service in data_paths:
+        verify_volume(project, volume_name(project, service))
+    return owned
+
+def stop_services(project):
+    owned = _saved_services(project)
+    running = discover(None, ["--filter", "status=running"])
+    for service in ["atlantis", "atlantis-aws", "gitea"]:
+        if running.get(service) == owned[service]:
+            docker_step("Stopping " + service, ["stop", owned[service]])
+
+    if discover(None, ["--filter", "status=exited"]) != owned:
+        fail("The local services did not stop cleanly")
+    flag = " --dev" if runner_image(common.root, project) == "atmos-atlantis:dev" else ""
+    ui.success("Demo stopped. Run atmos atlantis up" + flag + " to resume.")
+
+def resume(project):
+    running = discover(None, ["--filter", "status=running"])
+    if len(running) == len(services):
+        inspect_stack(project, require_browser = True)
+        return False
+
+    owned = _saved_services(project)
+    for service in ["gitea", "atlantis-aws", "atlantis"]:
+        if service not in running:
+            if discover(None).get(service) != owned[service]:
+                fail("The saved service changed before restart")
+            native(service, "up")
+
+    if discover(None) != owned:
+        fail("The saved demo containers changed during startup")
+    return True
+
+def _remove_volumes(project):
+    existing = docker_step(None, ["volume", "ls", "-q"]).splitlines()
+    for service in data_paths:
+        name = volume_name(project, service)
+        if name in existing:
+            verify_volume(project, name)
+            docker_step("Removing storage for " + service, ["volume", "rm", name])
+
 def remove_services(project):
     for service, label in [("atlantis", "Atlantis"), ("atlantis-aws", "Floci"), ("gitea", "Gitea")]:
         removed = _progress("Stopping " + label, lambda: _stop_service(project, service))
@@ -247,6 +456,9 @@ def remove_services(project):
         if removed:
             ui.success("Stopped " + label)
 
+    if discover(None) or network_ids(network_name(project)):
+        fail("Refusing to remove data before service cleanup finishes")
+    _remove_volumes(project)
     _progress("Verifying cleanup", lambda: _verify_removed(project))
     ui.success("Stack removed: 0 containers, 0 networks, 0 volumes")
 

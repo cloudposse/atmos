@@ -7,7 +7,6 @@ components:
   emulator:
     gitea:
       driver: gitea
-      ephemeral: true
       container:
         managed_network: &demo_network
           name: !env ATLANTIS_NETWORK "atlantis-not-started"
@@ -22,10 +21,13 @@ components:
           GITEA__server__OFFLINE_MODE: "true"
           GITEA__webhook__ALLOWED_HOST_LIST: 10.243.125.10
           GITEA__actions__ENABLED: "false"
+        mounts:
+          - type: volume
+            source: !env ATLANTIS_GITEA_VOLUME "atlantis-not-started-gitea"
+            target: /data
         run_args:
           - --label
           - !env ATLANTIS_OWNER "atlantis.owner=unset"
-          - --tmpfs=/data:rw,exec,size=256m
           - --cpus=1
           - --memory=1g
           - --log-opt=max-size=5m
@@ -33,31 +35,46 @@ components:
     atlantis-aws:
       driver: floci/aws
       region: us-east-1
-      ephemeral: true
       container:
         managed_network: *demo_network
         image: mirror.gcr.io/floci/floci:2.2.0
         # Only the containers use Floci. Omitted ports would publish the driver defaults.
         ports: []
+        env:
+          FLOCI_STORAGE_MODE: persistent
+          FLOCI_STORAGE_PERSISTENT_PATH: /app/data
+        mounts:
+          - type: volume
+            source: !env ATLANTIS_FLOCI_VOLUME "atlantis-not-started-atlantis-aws"
+            target: /app/data
         run_args:
           - --network-alias=aws
           - --label
           - !env ATLANTIS_OWNER "atlantis.owner=unset"
-          - --tmpfs=/app/data:rw,size=128m
           - --cpus=1
           - --memory=1g
           - --log-opt=max-size=5m
           - --log-opt=max-file=2
   container:
+    # Build only. The runtime service keeps the same name in both modes.
+    atlantis-dev:
+      metadata:
+        component: .
+      image: atmos-atlantis:dev
+      build:
+        context: !env ATLANTIS_DEV_CONTEXT ".atmos/atlantis/dev-context-not-prepared"
+        dockerfile: Dockerfile
+        tags: [atmos-atlantis:dev]
     atlantis:
       metadata:
         component: .
-      image: &atlantis_image atmos-atlantis:local
+      image: !env ATLANTIS_RUNNER_IMAGE "atmos-atlantis:local"
       build:
         context: image
         dockerfile: Dockerfile
-        tags: [*atlantis_image]
+        tags: [atmos-atlantis:local]
       env:
+        ATMOS_ATLANTIS_APPROVAL_DIR: /tmp
         ATLANTIS_GITEA_BASE_URL: http://gitea:3000
         ATLANTIS_GITEA_USER: atlantis
         ATLANTIS_REPO_ALLOWLIST: gitea/author/hello

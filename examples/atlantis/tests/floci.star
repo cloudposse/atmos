@@ -7,9 +7,6 @@ gitea = module.load("../scripts/gitea.star")
 def read_state(project, phase):
     # Keep the signed requests and the raw Terraform state inside Atlantis.
     _, services = docker.inspect_stack(project, require_browser = True)
-    version = json.decode(docker.server(["/usr/local/bin/atmos", "version", "--format", "json"]))
-    if version["version"].lstrip("v") == "1.235.1":
-        fail("The demo image lacks signed S3 reads. This test needs a private test image with s3_read.")
 
     result = common.run(
         [

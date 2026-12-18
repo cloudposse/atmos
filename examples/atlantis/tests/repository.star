@@ -25,17 +25,34 @@ for stage in ["demo", "qa"]:
     if not backend["use_path_style"] or backend["endpoints"]["s3"] != "http://aws:4566":
         fail("State must stay in Floci")
 
-# A replan can replace PLANFILE at any time. Only a verified snapshot may reach apply.
-workflows = yaml.decode(fs.read_file(fixture + "/atlantis.yaml"))["workflows"]
-steps_for_apply = workflows["demo-hello"]["apply"]["steps"]
-if len(steps_for_apply) != 1:
-    fail("Expected one guarded demo apply")
-command = steps_for_apply[0]["run"]
+# Shared files trigger both projects. A stack edit triggers only its own project.
+config = yaml.decode(fs.read_file(fixture + "/atlantis.yaml"))
+projects = {project["name"]: project for project in config["projects"]}
+if sorted(projects.keys()) != ["demo-hello", "qa-hello"]:
+    fail("Expected the demo and QA projects")
 
-if (
-    not command.startswith("set -eu") or
-    not command.strip().endswith('atmos terraform apply hello -s demo --planfile "$snapshot"')
-):
-    fail("Apply must consume the checked snapshot")
-if 'rmdir "/tmp/approved-$revision-${digest%% *}"' not in command:
-    fail("Missing one-use approval for the saved plan")
+for stage in ["demo", "qa"]:
+    autoplan = projects[stage + "-hello"]["autoplan"]
+    expected = [
+        "components/terraform/hello/**/*",
+        "stacks/deploy/" + stage + ".yaml",
+    ]
+
+    if not autoplan["enabled"] or sorted(autoplan["when_modified"]) != sorted(expected):
+        fail("Unexpected autoplan dependencies for " + stage)
+
+# Gitea must receive exactly what the generator wrote.
+original = fs.read_file(fixture + "/atlantis.yaml")
+atlantis.generate(fixture)
+if original != fs.read_file(fixture + "/atlantis.yaml") or original.strip().startswith("{"):
+    fail("Expected unchanged generated YAML")
+
+if sorted(config["workflows"].keys()) != ["atmos"]:
+    fail("Expected a single shared Atmos workflow")
+for project in config["projects"]:
+    if project["workflow"] != "atmos":
+        fail("Expected both projects to use the Atmos workflow")
+
+for action in ["plan", "apply"]:
+    if config["workflows"]["atmos"][action]["steps"] != [{"run": "atmos terraform " + action}]:
+        fail("Expected a native Atmos " + action + " step")

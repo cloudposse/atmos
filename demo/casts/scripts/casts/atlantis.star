@@ -1,6 +1,6 @@
 # Generate the walkthrough from the safe summaries of a reviewed demo.
 
-# Collect safe summaries including UI output for up, validate, approve and down under
+# Collect safe summaries including UI output for up, validate, approve, down and reset under
 # .context/atlantis-native-recording. Preserve the reviewed SHA and plan digest.
 # Generation and offline validation never start services or repeat the apply.
 
@@ -64,7 +64,8 @@ def generate():
         " --revision=" + revision,
     )
 
-    replay(rec, "down", "0 containers, 0 networks, 0 volumes")
+    replay(rec, "down", "Demo stopped")
+    replay(rec, "reset", "0 containers, 0 networks, 0 volumes")
     rec.generate()
     validate()
 
@@ -93,14 +94,9 @@ def validate():
 
     # Check the unfiltered preview on its own so the second run cannot hide a missing project.
     config = "\n".join(lines[positions[2] + 1:positions[3]])
-    for stack in ["demo", "qa"]:
-        for needle in [
-            "name: " + stack + "-hello",
-            'atmos terraform plan hello -s {} -input=false -out="$PLANFILE"'.format(stack),
-            'atmos terraform apply hello -s {} --planfile "$PLANFILE"'.format(stack),
-        ]:
-            if needle not in config:
-                fail("atlantis cast missing {!r}".format(needle))
+    for needle in ["name: demo-hello", "name: qa-hello", "run: atmos terraform plan", "run: atmos terraform apply"]:
+        if config.count(needle) != 1:
+            fail("Expected one occurrence of " + needle)
     names = [line.strip() for line in lines[positions[-1] + 1:] if "name:" in line]
     if names != ["- name: demo-hello"]:
         fail("atlantis cast must show only demo-hello after label selection")
@@ -145,11 +141,16 @@ def validate_stack(lines, text):
         "qa-hello: no plan, no apply",
 
         "> atmos atlantis down",
+        "Demo stopped. Run atmos atlantis up to resume.",
+        "> atmos atlantis reset",
         "Stack removed: 0 containers, 0 networks, 0 volumes",
     ]
 
     last = lines.index("> grep 'name:' atlantis.yaml")
     for line in ordered:
+        if line.startswith("Demo stopped.") or line.startswith("Stack removed:"):
+            if "✓ " + line in lines:
+                line = "✓ " + line
         if line not in lines or lines.index(line) <= last:
             fail("Missing or out-of-order stack evidence: " + line)
         last = lines.index(line)

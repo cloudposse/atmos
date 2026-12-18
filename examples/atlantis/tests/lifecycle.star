@@ -2,6 +2,7 @@
 
 atlantis = module.load("../scripts/atlantis.star")
 common = module.load("../scripts/common.star")
+docker = module.load("../scripts/docker.star")
 gitea = module.load("../scripts/gitea.star")
 
 directory = fs.mkdtemp() + "/"
@@ -16,29 +17,93 @@ def seed(value):
     for path in paths:
         fs.write_file(directory + path, value)
 
+# Select the Docker engine architecture independently of the host OS.
+for platform, arch in [
+    ("linux/amd64", "amd64"),
+    ("linux/x86_64", "amd64"),
+    ("linux/arm64", "arm64"),
+    ("linux/aarch64", "arm64"),
+    ("darwin/arm64", None),
+    ("linux/386", None),
+]:
+    if docker.linux_arch(platform) != arch:
+        fail("Unexpected build target for " + platform)
+
+# Development builds use only the local binary and the Atlantis base image.
+dev_recipe = fs.read_file("image/Dockerfile.dev")
+if "ghcr.io/cloudposse/atmos" in dev_recipe or "COPY atmos /usr/local/bin/atmos" not in dev_recipe:
+    fail("Development builds must be independent of the Atmos release image")
+
+release_recipe = fs.read_file("image/Dockerfile")
+if "FROM ghcr.io/cloudposse/atmos:1.236.0 AS atmos" not in release_recipe:
+    fail("Expected the stable Atmos release tag")
+
+docker.check_release_build(0)
+destroyed = []
+
 def destroy(project):
     # Record which run teardown selected without calling Docker.
+    destroyed.append(project)
     fs.write_file(directory + "destroyed-" + project, project)
+
+# Ordinary shutdown retains the reviewed plan and the consumed approval.
+def suspend(project):
+    fs.write_file(directory + "stopped", project)
+
+atlantis.start(directory, lambda: seed("saved"))
+if docker.runner_image(directory, "saved") != "atmos-atlantis:local":
+    fail("Default mode selected a development image")
+
+fs.write_file(directory + "dev", "saved")
+docker.check_mode(directory, "saved", True)
+if docker.runner_image(directory, "saved") != "atmos-atlantis:dev":
+    fail("Development mode selected a release image")
+
+fs.write_file(directory + "ready", "saved")
+fs.write_file(directory + "approval", "saved")
+atlantis.stop(directory, "saved", suspend)
+
+if (
+    fs.read_file(directory + "stopped") != "saved" or
+    any([fs.read_file(directory + path) != "saved" for path in paths + ["ready", "approval"]])
+):
+    fail("Stopping the demo lost the saved run")
+
+# up --reset must discard the old run exactly once before creating a new one.
+atlantis.start(directory, lambda: seed("fresh"), destroy)
+if (
+    destroyed != ["saved"] or fs.exists(directory + "dev") or
+    not fs.exists(directory + "destroyed-saved") or
+    common.current(directory) != "fresh" or
+    fs.exists(directory + "approval") or fs.exists(directory + "ready")
+):
+    fail("Fresh startup reused saved state")
+
+atlantis.reset_project(directory, "fresh", destroy)
+atlantis.reset_project(directory, common.current(directory), destroy)
+atlantis.reset_project(directory, common.current(directory), destroy)
+if destroyed != ["saved", "fresh"] or common.current(directory) != None:
+    fail("Empty reset invoked destruction or retained a project")
 
 # Pause cleanup after it sees the old ID, then replace the stack before it resumes.
 atlantis.start(directory, lambda: seed("old"))
 paused = common.current(directory)
-atlantis.stop(directory, common.current(directory), destroy)
+atlantis.reset_project(directory, common.current(directory), destroy)
 
 atlantis.start(directory, lambda: seed("new"))
-atlantis.stop(directory, paused, destroy)
+atlantis.reset_project(directory, paused, destroy)
 if (
     fs.exists(directory + "destroyed-new") or
     any([fs.read_file(directory + path) != "new" for path in paths])
 ):
     fail("Stale teardown affected the replacement stack")
 
-atlantis.stop(directory, common.current(directory), destroy)
+atlantis.reset_project(directory, common.current(directory), destroy)
 if (
     not fs.exists(directory + "destroyed-new") or
     any([fs.exists(directory + path) for path in paths])
 ):
-    fail("Normal teardown left stack files")
+    fail("Reset left stack files")
 
 def unexpected():
     # Fail if a stale or repeated request reaches a remote side effect.
@@ -69,7 +134,7 @@ atlantis.start(directory, lambda: seed("first"))
 atlantis.in_project(directory, exercise_approval)
 atlantis.in_project(directory, exercise_repeat)
 
-atlantis.stop(directory, common.current(directory), destroy)
+atlantis.reset_project(directory, common.current(directory), destroy)
 if fs.exists(directory + "approval"):
     fail("Teardown left an approval marker")
 

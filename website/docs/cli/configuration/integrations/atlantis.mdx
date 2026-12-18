@@ -16,7 +16,7 @@ Atmos natively supports [Atlantis](https://runatlantis.io) for Terraform Pull Re
 
 ## How it works
 
-Atlantis runs the pull request workflow. Its plan and apply steps call `atmos terraform` with a component and stack. Atmos reads the stack variables and backend, initializes Terraform, and selects the component's workspace. Atlantis supplies `$PLANFILE` so the approved apply uses the plan saved for review.
+Atlantis runs the pull request workflow. Its shared workflow calls `atmos terraform plan` and `atmos terraform apply`. Atmos resolves the component instance and logical stack from the matching Atlantis project, directory, and workspace. Atmos reads the stack variables and backend, initializes Terraform, and selects the component's workspace. Atlantis supplies `$PLANFILE` so the approved apply uses the plan saved for review.
 
 Put Atmos on the Atlantis runner's `PATH`. For the demo as written, put Terraform on `PATH` too. A project that pins Terraform in the Atmos toolchain can have Atmos install it on the runner. Configure the Atlantis server to permit the repository's custom workflow and approval requirement. [Atlantis server configuration](https://www.runatlantis.io/docs/server-side-repo-config.html)
 
@@ -30,7 +30,7 @@ Run the generator from the Atmos project directory.
 atmos atlantis generate repo-config
 ```
 
-Atmos generates an Atlantis v3 project for each deployable Terraform component in each stack. The [runnable example](/examples/atlantis) registers `hello` in stacks `demo` and `qa`. One command generates both `demo-hello` and `qa-hello`. Each project's workflow invokes `atmos terraform` with its own component and stack.
+Atmos generates an Atlantis v3 project for each deployable Terraform component in each stack. The [runnable example](/examples/atlantis) registers `hello` in stacks `demo` and `qa`. One command generates both `demo-hello` and `qa-hello`. Both projects use one workflow named `atmos`. The runner must support native Atlantis CI (`ci.atlantis` in `atmos version --format json`).
 
 By default the command prints YAML. The example writes a file by setting the output path in `atmos.yaml`.
 
@@ -40,7 +40,30 @@ integrations:
     path: atlantis.yaml
 ```
 
-Commit the generated `atlantis.yaml` at the repository root. Atlantis watches the component and stack files, then runs plans from the directory containing `atmos.yaml`. Once a reviewer approves the pull request, comment `atlantis apply -p demo-hello` to apply that project's saved plan.
+Commit the generated `atlantis.yaml` at the repository root. By default, each project watches its component directory, stack manifest, and imported manifests. Changes to `atmos.yaml`, `atmos.d/`, `.atmos.d/`, or the default `atlantis.yaml` alone do not trigger plans. Explicit `--config` and `--config-path` selections add watches for their configuration inputs. Atlantis runs plans from the directory containing `atmos.yaml`. Once a reviewer approves the pull request, comment `atlantis apply -p demo-hello` to apply that project's saved plan.
+
+### Project dependencies
+
+Declare dependencies on the component instance in the stack manifest.
+
+```yaml
+components:
+  terraform:
+    app:
+      dependencies:
+        components:
+          - component: vpc
+            stack: shared
+        files:
+          - policies/*.json
+        folders:
+          - modules/shared
+```
+
+Atmos resolves `shared-vpc` from the generated projects and adds it to the app's `depends_on`. A dependency without a stack uses the app's stack. Generation fails if a required Terraform project is missing from the selection. Include the prerequisite in the selection or mark the dependency optional if it can be absent.
+
+The generator assigns execution order groups by dependency depth for bulk commands. For targeted applies, Atlantis checks `depends_on`. File and folder dependencies add `policies/*.json` and `modules/shared/**/*` to the app's `autoplan.when_modified`. They do not impose apply ordering.
+
 
 ### Select deployments by label
 
