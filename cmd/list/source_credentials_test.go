@@ -43,3 +43,8 @@ func TestInventorySafeRevision(t *testing.T) {
 		require.Equal(t, "https://example.org/repo", inventoryURI("https://example.org/repo?"+query))
 	}
 }
+
+func TestInventoryGetterSCP(t *testing.T) {
+	require.Equal(t, "git::github.com:org/repo.git?ref=v1", inventoryURI("git::git@github.com:org/repo.git?ref=v1&token=hidden"), "getter lost SCP address")
+	require.NotContains(t, inventoryURI("git::user:secret@github.com:org/repo.git?ref=v1"), "secret")
+}

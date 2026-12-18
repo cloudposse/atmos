@@ -163,7 +163,7 @@ func vendorPullTarget(ctx context.Context, params *ProvisionParams, target *Targ
 	// Like automatic provisioning, take the stamp before copying, so an edit made during the
 	// copy refreshes the workdir on the next run.
 	stamp := ""
-	if target.IsWorkdir {
+	if target.IsWorkdir && !staged {
 		stamp = localSourceStamp(sourceSpec)
 	}
 	err := spinner.ExecWithSpinner(progressMsg, completedMsg, func() error {

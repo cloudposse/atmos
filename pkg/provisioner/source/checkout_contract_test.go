@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 
 	"github.com/cloudposse/atmos/pkg/provisioner"
@@ -245,6 +247,7 @@ func TestCorruptReceiptRollback(t *testing.T) {
 }
 
 func TestLegacyRemoteBackendEvidence(t *testing.T) {
+	t.Setenv("TF_DATA_DIR", "")
 	dir := t.TempDir()
 	target := &Target{Dir: dir, Instance: "demo", kind: cfg.TerraformComponentType, IsWorkdir: true, EnforceOwner: true, customWorkdir: true, policy: terraformRuntime}
 	require.NoError(t, writeWorkdirMetadata(dir, "demo", "dev", &schema.VendorComponentSource{Uri: t.TempDir()}))
@@ -282,4 +285,97 @@ func TestOfflineLiteralCheckout(t *testing.T) {
 		require.Error(t, Provision(t.Context(), params))
 		requireCheckoutBytes(t, filepath.Join(params.AtmosConfig.AnsibleDirAbsolutePath, "demo"), "site.yml", "saved")
 	}
+}
+
+func TestReceiptWithoutPayload(t *testing.T) {
+	for _, suffix := range []string{"#local", "?local"} {
+		if runtime.GOOS == "windows" && suffix == "?local" {
+			continue
+		}
+		for _, mode := range []string{"automatic", "pull", "force"} {
+			params, _, _ := isolatedFixture(t)
+			delete(params.ComponentConfig, "provision")
+			base := filepath.Join(t.TempDir(), "content")
+			src := base + suffix
+			refreshWrite(t, base, "site.yml", "decoy")
+			refreshWrite(t, src, "site.yml", "original")
+			params.ComponentConfig["source"] = src
+			require.NoError(t, Provision(t.Context(), params))
+			payload := filepath.Join(params.AtmosConfig.AnsibleDirAbsolutePath, "demo", "site.yml")
+			require.NoError(t, os.Remove(payload))
+			if mode == "pull" {
+				refreshWrite(t, filepath.Dir(payload), "unrelated.txt", "keep")
+			}
+			require.NoError(t, os.RemoveAll(src))
+			params.Force = mode == "force"
+			var err error
+			if mode == "automatic" {
+				err = AutoProvisionSource(t.Context(), params.AtmosConfig, params.ComponentType, params.ComponentConfig, nil, provisioner.OutputWriters{})
+			} else {
+				err = Provision(t.Context(), params)
+			}
+			require.ErrorIs(t, err, errUtils.ErrSourceInvalidSpec, "missing payload permitted fetch")
+			require.NoFileExists(t, payload)
+		}
+	}
+}
+
+func TestCustomBackendEvidence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TF_DATA_DIR", ".terraform/dev")
+	target := &Target{Dir: dir, Instance: "demo", kind: cfg.TerraformComponentType, IsWorkdir: true, EnforceOwner: true, customWorkdir: true, policy: terraformRuntime}
+	require.NoError(t, writeWorkdirMetadata(dir, "demo", "dev", &schema.VendorComponentSource{Uri: t.TempDir()}))
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["main.tf"]}`)
+	refreshWrite(t, dir, ".terraform/dev/terraform.tfstate", `{"version":3,"backend":{"type":"s3","config":{}}}`)
+	require.Error(t, validateTargetOwner(target, "other"))
+	require.NoError(t, validateTargetOwner(target, "dev"), "custom backend ignored")
+	target.runtimeDataDir = t.TempDir()
+	refreshWrite(t, target.runtimeDataDir, "terraform.tfstate", `{"version":3,"backend":{"type":"s3","config":{}}}`)
+	require.Error(t, validateTargetOwner(target, "dev"))
+	target.runtimeDataDir = resolveRuntimeDataDir(dir, nil, map[string]any{"env": map[string]any{"TF_DATA_DIR": ""}})
+	require.Error(t, validateTargetOwner(target, "dev"))
+	target.runtimeDataDir = resolveRuntimeDataDir(dir, nil, map[string]any{"env": map[string]any{"TF_DATA_DIR": ".terraform/dev"}})
+	t.Setenv("TF_DATA_DIR", "ignored")
+	require.NoError(t, validateTargetOwner(target, "dev"))
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["main.tf",".terraform/dev/terraform.tfstate"]}`)
+	require.Error(t, validateTargetOwner(target, "dev"))
+}
+
+func TestStampPublicationOrder(t *testing.T) {
+	src := t.TempDir()
+	refreshWrite(t, src, "main.tf", "# first")
+	config := &schema.AtmosConfiguration{BasePath: t.TempDir()}
+	section := map[string]any{"atmos_component": "demo", "atmos_stack": "dev", "source": src, "provision": map[string]any{"workdir": map[string]any{"enabled": true}}}
+	var dir string
+	ctx := WithProvisionWrapper(t.Context(), func(ctx context.Context, target *Target, publish func(context.Context) error) error {
+		dir = target.Dir
+		if err := publish(ctx); err != nil {
+			return err
+		}
+		// Publish a later generation before the first caller returns.
+		refreshWrite(t, src, "main.tf", "# second")
+		return Provision(ctx, &ProvisionParams{AtmosConfig: config, ComponentType: cfg.TerraformComponentType, Component: "demo", Stack: "dev", ComponentConfig: section, Force: true})
+	})
+	require.NoError(t, AutoProvisionSource(ctx, config, cfg.TerraformComponentType, section, nil, provisioner.OutputWriters{}))
+	requireCheckoutBytes(t, dir, "main.tf", "# second")
+	owner, err := workdir.ReadMetadata(dir)
+	require.NoError(t, err)
+	require.NotNil(t, owner)
+	require.False(t, owner.RefreshPending)
+	require.Equal(t, localSourceStamp(&schema.VendorComponentSource{Uri: src}), owner.SourceStamp, "stale publisher overwrote stamp")
+
+	// A source edit during an explicit copy must not be stamped as already copied.
+	spec := &schema.VendorComponentSource{Uri: src}
+	opts := vendorSourceOptions{}
+	withProvenance(&Target{IsWorkdir: true, Dir: dir, Instance: "demo", policy: terraformRuntime, kind: cfg.TerraformComponentType}, "dev", spec, nil)(&opts)
+	stage := t.TempDir()
+	opts.beforeCopy()
+	before := localSourceStamp(spec)
+	refreshWrite(t, src, "main.tf", "# third")
+	require.NoError(t, opts.metadata(stage))
+	staged, err := workdir.ReadMetadata(stage)
+	require.NoError(t, err)
+	require.NotNil(t, staged)
+	require.Equal(t, before, staged.SourceStamp)
+	require.NotEqual(t, localSourceStamp(spec), staged.SourceStamp)
 }

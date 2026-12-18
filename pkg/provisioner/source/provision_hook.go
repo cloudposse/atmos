@@ -207,7 +207,7 @@ func publishProvisionedSource(ctx context.Context, params *ProvisionParams, targ
 	hadSource := isNonEmptyDir(targetDir)
 	// Take the stamp before copying so an edit made during the copy is seen on the next run.
 	stamp := ""
-	if isWorkdir {
+	if isWorkdir && target.policy == directCopy {
 		stamp = localSourceStamp(sourceSpec)
 	}
 	// Vendor the source to target directory.
@@ -661,6 +661,17 @@ func writeWorkdirMetadata(workdirPath, component, stack string, sourceSpec *sche
 }
 
 func buildWorkdirMetadata(workdirPath, component, stack string, sourceSpec *schema.VendorComponentSource, receipts ...*downloader.ResolvedArtifact) *workdir.WorkdirMetadata {
+	return buildStampedWorkdirMetadata(workdirPath, component, stack, sourceSnapshot{spec: sourceSpec, stamp: localSourceStamp(sourceSpec)}, receipts...)
+}
+
+// A source and its stamp must describe the same copy attempt.
+type sourceSnapshot struct {
+	spec  *schema.VendorComponentSource
+	stamp string
+}
+
+func buildStampedWorkdirMetadata(workdirPath, component, stack string, snapshot sourceSnapshot, receipts ...*downloader.ResolvedArtifact) *workdir.WorkdirMetadata {
+	sourceSpec := snapshot.spec
 	now := time.Now()
 
 	// Read existing metadata to preserve CreatedAt if it exists.
@@ -683,9 +694,7 @@ func buildWorkdirMetadata(workdirPath, component, stack string, sourceSpec *sche
 		UpdatedAt:     now,
 		LastAccessed:  now,
 		ContentHash:   "", // Content hash is computed separately for local sources.
-		// An explicit pull records the stamp too, so later edits to a local source still refresh
-		// the workdir. Automatic provisioning replaces it with the stamp taken before copying.
-		SourceStamp: localSourceStamp(sourceSpec),
+		SourceStamp:   snapshot.stamp,
 	}
 	// Use the fetch receipt captured before Git metadata is stripped. Compatibility
 	// callers without one get an honest content digest, never the enclosing repo HEAD.

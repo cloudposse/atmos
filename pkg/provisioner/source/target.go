@@ -9,6 +9,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/terraform/autoinit"
 )
 
 // Target is the directory the source provisioner populates for one component instance.
@@ -17,9 +18,10 @@ import (
 // used by render/deploy/plan) and by the `source pull` / `source delete` commands, so the commands
 // always act on exactly the directory the runtime reads from.
 type Target struct {
-	policy        publicationPolicy
-	kind          string
-	customWorkdir bool
+	policy         publicationPolicy
+	kind           string
+	customWorkdir  bool
+	runtimeDataDir string
 	// Instance is the stack component identity owning a source workdir.
 	Instance string
 	// EnforceOwner rejects reuse of an explicit workdir owned by another instance.
@@ -131,6 +133,9 @@ func setCustomWorkdir(target *Target, atmosConfig *schema.AtmosConfiguration, co
 			return absErr
 		}
 		target.customWorkdir = canonical != target.Dir
+		if target.policy == terraformRuntime {
+			target.runtimeDataDir = resolveRuntimeDataDir(target.Dir, atmosConfig, componentConfig)
+		}
 	}
 	return nil
 }
@@ -167,4 +172,25 @@ func hasDriveLetterPrefix(name string) bool {
 	}
 	c := name[0]
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// Match the subprocess environment, including explicit empty overrides.
+func resolveRuntimeDataDir(dir string, config *schema.AtmosConfiguration, section map[string]any) string {
+	return autoinit.DataDir(dir, func(key string) (string, bool) {
+		switch values := section["env"].(type) {
+		case map[string]any:
+			if value, ok := values[key].(string); ok {
+				return value, true
+			}
+		case map[string]string:
+			if value, ok := values[key]; ok {
+				return value, true
+			}
+		}
+		if config != nil {
+			value, ok := config.Env[key]
+			return value, ok
+		}
+		return "", false
+	})
 }

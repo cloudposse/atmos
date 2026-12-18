@@ -18,6 +18,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/terraform/autoinit"
 	"github.com/cloudposse/atmos/pkg/vendor"
 )
 
@@ -145,16 +146,16 @@ func recordProvenance(target *Target, stack string, spec *schema.VendorComponent
 // the same rollback journal. Existing creation time is carried forward explicitly.
 func withProvenance(target *Target, stack string, spec *schema.VendorComponentSource, receipt *downloader.ResolvedArtifact) VendorSourceOption {
 	return func(opts *vendorSourceOptions) {
+		var stamp string
+		if target.IsWorkdir {
+			opts.beforeCopy = func() { stamp = localSourceStamp(spec) }
+		}
 		opts.metadata = func(stage string) error {
 			if err := validateTargetOwner(target, stack); err != nil {
 				return err
 			}
 			if target.IsWorkdir {
-				if previous, err := workdir.ReadMetadata(target.Dir); err == nil && previous != nil {
-					if err := workdir.WriteMetadata(stage, previous); err != nil {
-						return err
-					}
-				}
+				return stageRuntimeOwner(stage, target, stack, sourceSnapshot{spec: spec, stamp: stamp}, receipt)
 			}
 			stagedTarget := *target
 			stagedTarget.Dir = stage
@@ -187,16 +188,25 @@ func legacyRuntimeOwner(target *Target, owner *workdir.WorkdirMetadata) bool {
 	if owner.Source == "" && owner.SourceURI == "" && owner.SourceType == "" {
 		return !owner.RefreshPending
 	}
-	return hasRuntimeState(target.Dir)
+	return hasRuntimeState(target)
 }
 
-func hasRuntimeState(dir string) bool {
+func hasRuntimeState(target *Target) bool {
+	dir := target.Dir
 	inventory, err := readSourceInventory(dir)
 	if err != nil || len(inventory.Files) == 0 {
 		return false
 	}
-	return runtimeEvidence(dir, inventory.Files, "terraform.tfstate", false) ||
-		runtimeEvidence(dir, inventory.Files, ".terraform/terraform.tfstate", true)
+	if runtimeEvidence(dir, inventory.Files, "terraform.tfstate", false) {
+		return true
+	}
+	// External data directories can be shared and cannot prove checkout ownership.
+	dataDir := target.runtimeDataDir
+	if dataDir == "" {
+		dataDir = autoinit.DataDir(dir, nil)
+	}
+	relative, err := filepath.Rel(dir, filepath.Join(dataDir, "terraform.tfstate"))
+	return err == nil && filepath.IsLocal(relative) && runtimeEvidence(dir, inventory.Files, filepath.ToSlash(relative), true)
 }
 
 // A remote backend stores its initialization record in the data directory.
@@ -359,8 +369,10 @@ func validateProvisionTarget(target *Target, stack string, spec *schema.VendorCo
 // legacy credential-bearing compatibility field into staging.
 func withCheckoutWorkdir(target *Target, stack string, spec *schema.VendorComponentSource, receipt *downloader.ResolvedArtifact) VendorSourceOption {
 	return func(opts *vendorSourceOptions) {
+		var stamp string
+		opts.beforeCopy = func() { stamp = localSourceStamp(spec) }
 		opts.metadata = func(stage string) error {
-			metadata := buildWorkdirMetadata(stage, target.Instance, stack, spec, receipt)
+			metadata := buildStampedWorkdirMetadata(stage, target.Instance, stack, sourceSnapshot{spec: spec, stamp: stamp}, receipt)
 			if previous, err := checkoutWorkdirOwner(target, stack); err != nil {
 				return err
 			} else if previous != nil && !previous.CreatedAt.IsZero() {
@@ -378,4 +390,19 @@ func withCheckoutWorkdir(target *Target, stack string, spec *schema.VendorCompon
 			return workdir.WriteMetadata(stage, metadata)
 		}
 	}
+}
+
+// Publish the pre-copy stamp with its owner in the same locked rollback journal.
+// A publisher returning late must never update a newer owner's metadata.
+func stageRuntimeOwner(stage string, target *Target, stack string, snapshot sourceSnapshot, receipt *downloader.ResolvedArtifact) error {
+	instance := target.Instance
+	if instance == "" {
+		instance = target.Component
+	}
+	metadata := buildStampedWorkdirMetadata(stage, instance, stack, snapshot, receipt)
+	metadata.ComponentType = cfg.TerraformComponentType
+	if prior, err := workdir.ReadMetadata(target.Dir); err == nil && prior != nil && !prior.CreatedAt.IsZero() {
+		metadata.CreatedAt = prior.CreatedAt
+	}
+	return workdir.WriteMetadata(stage, metadata)
 }

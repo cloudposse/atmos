@@ -117,6 +117,9 @@ func stageSourceRefresh(ctx context.Context, config *schema.AtmosConfiguration, 
 		return fmt.Errorf("%w: create source stage: %w", errUtils.ErrSourceCopyFailed, err)
 	}
 	defer os.RemoveAll(stage)
+	if opts.beforeCopy != nil {
+		opts.beforeCopy()
+	}
 	stagedOpts := opts
 	stagedOpts.policy, stagedOpts.replaceTarget, stagedOpts.metadata = directCopy, true, nil
 	if err := vendorSource(ctx, config, spec, stage, stagedOpts); err != nil {

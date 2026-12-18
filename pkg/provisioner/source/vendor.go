@@ -27,6 +27,7 @@ const (
 type VendorSourceOption func(*vendorSourceOptions)
 
 type vendorSourceOptions struct {
+	beforeCopy             func()
 	replaceTarget          bool
 	baseDir                string
 	policy                 publicationPolicy
@@ -100,6 +101,10 @@ func vendorSource(ctx context.Context, atmosConfig *schema.AtmosConfiguration, s
 		return vendorOpts.captureArtifact(ctx, atmosConfig, uri, targetDir, downloader.FetchMetadata{})
 	}
 
+	// Never let the getter reinterpret a vanished literal directory as a query or fragment.
+	if vendorOpts.checkout != nil && vendor.IsLocalPath(uri) && strings.ContainsAny(uri, "?#") {
+		return errUtils.ErrSourceInvalidSpec
+	}
 	return vendorRemoteSource(ctx, atmosConfig, sourceSpec, targetDir, vendorResolvedOptions{vendorSourceOptions: vendorOpts, uri: uri})
 }
 

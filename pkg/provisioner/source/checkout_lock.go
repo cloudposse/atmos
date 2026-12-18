@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -46,11 +47,29 @@ func withTargetLock(ctx context.Context, target *Target, spec *schema.VendorComp
 		}
 		// A literal local directory can disappear after publication. Only a
 		// matching receipt permits reuse, never a download or forced refresh.
-		if !force && matchesCheckoutPin(target.Dir, spec) {
+		if !force && matchesCheckoutPin(target.Dir, spec) && sharedPayloadPresent(target.Dir) {
 			return run(locked)
 		}
 		return errUtils.Build(errUtils.ErrSourceInvalidSpec).
 			WithExplanation("Shared checkout sources require recognized, well-formed query parameters").
 			WithHint("Check the source selectors or enable provision.workdir.enabled for a fresh isolated workdir").Err()
 	})
+}
+
+// A receipt or unrelated local file cannot stand in for the downloaded payload.
+func sharedPayloadPresent(dir string) bool {
+	inventory, err := generationInventory(dir)
+	if err != nil || len(inventory.Files) == 0 || !isNonEmptyDir(dir) {
+		return false
+	}
+	for _, name := range inventory.Files {
+		if rejectSourceSymlinkAncestors(dir, name) != nil {
+			return false
+		}
+		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
 }

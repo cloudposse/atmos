@@ -16,6 +16,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/artifact"
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/global"
 	"github.com/cloudposse/atmos/pkg/list/column"
@@ -498,8 +499,10 @@ var inventoryRevision = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/-]*$`)
 // Remove credentials before sorting, filtering or rendering any output format.
 func inventoryURI(raw string) string {
 	address := artifact.RedactURL(raw)
-	if artifact.IsSCPAddress(raw) {
-		_, address, _ = strings.Cut(raw, "@")
+	body := strings.TrimPrefix(raw, downloader.GitPrefix)
+	if artifact.IsSCPAddress(body) {
+		_, repo, _ := strings.Cut(body, "@")
+		address = strings.TrimSuffix(raw, body) + repo
 	}
 	address, _, _ = strings.Cut(address, "#")
 	base, query, _ := strings.Cut(address, "?")
