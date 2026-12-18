@@ -58,7 +58,16 @@ const (
 	// Context key for skipping auto-triggered integrations.
 	// Used when ExecuteIntegration explicitly runs an integration to avoid duplicate execution.
 	skipIntegrationsKey contextKey = "skipIntegrations"
+	// A credential process returns its session directly to the calling SDK.
+	credentialProcessKey contextKey = "credentialProcess"
 )
+
+// ContextForCredentialProcess requests JSON delivery without provisioning integrations.
+func ContextForCredentialProcess(ctx context.Context) context.Context {
+	defer perf.Track(nil, "auth.ContextForCredentialProcess")()
+
+	return context.WithValue(ContextWithSkipIntegrations(ctx), credentialProcessKey, true)
+}
 
 // ContextWithSkipIntegrations returns a context that skips auto-triggered integrations
 // during authentication. Use this when calling Authenticate() for token generation
@@ -108,6 +117,11 @@ type manager struct {
 	// authentication fail.
 	integrationFailures   []error
 	integrationFailuresMu sync.Mutex
+	// credentialFilesBasePath is inherited by nested Atmos commands during auth exec.
+	credentialFilesBasePath string
+	allocateCredentialFiles func() (string, error)
+	// authenticatedIdentities admits passive export only after current authentication succeeds.
+	authenticatedIdentities map[string]bool
 }
 
 // resolveIdentityName performs case-insensitive identity name lookup.
@@ -176,15 +190,22 @@ func NewAuthManager(
 
 	log.Debug("Auth realm computed", "realm", realmInfo.Value, "source", realmInfo.Source)
 
+	// Use a local binding so invocation state never leaks into global configuration.
+	inheritedFileConfig := viper.New()
+	if err := inheritedFileConfig.BindEnv(AuthExecCredentialFilesBasePathEnv); err != nil {
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrInvalidAuthConfig, err)
+	}
+
 	m := &manager{
-		config:          config,
-		providers:       make(map[string]types.Provider),
-		identities:      make(map[string]types.Identity),
-		credentialStore: credentialStore,
-		validator:       validator,
-		stackInfo:       stackInfo,
-		cliConfigPath:   cliConfigPath,
-		realm:           realmInfo,
+		config:                  config,
+		providers:               make(map[string]types.Provider),
+		identities:              make(map[string]types.Identity),
+		credentialStore:         credentialStore,
+		validator:               validator,
+		stackInfo:               stackInfo,
+		cliConfigPath:           cliConfigPath,
+		realm:                   realmInfo,
+		credentialFilesBasePath: inheritedFileConfig.GetString(AuthExecCredentialFilesBasePathEnv),
 	}
 
 	// Initialize providers.
@@ -230,6 +251,7 @@ func NewAuthManager(
 		}
 	}
 
+	m.configureScopedCredentialFiles()
 	return m, nil
 }
 
@@ -308,6 +330,7 @@ func (m *manager) Authenticate(ctx context.Context, identityName string) (*types
 	}
 	// Use the resolved lowercase name for internal lookups
 	identityName = resolvedName
+	delete(m.authenticatedIdentities, identityName)
 
 	// Build the complete authentication chain.
 	// buildAuthenticationChain already names the identity in its error.
@@ -319,17 +342,34 @@ func (m *manager) Authenticate(ctx context.Context, identityName string) (*types
 	m.chain = chain
 	log.Debug("Authentication chain discovered", logKeyIdentity, identityName, "chainLength", len(chain), "chain", chain)
 
+	return m.authenticateIdentityTransaction(ctx, identityName)
+}
+
+// authenticateIdentityTransaction admits passive export after all authentication hooks succeed.
+func (m *manager) authenticateIdentityTransaction(ctx context.Context, identityName string) (*types.WhoamiInfo, error) {
 	var result *types.WhoamiInfo
-	err = m.credentialTransaction(ctx, chain[0], func(ctx context.Context) error {
+	err := m.credentialTransaction(ctx, m.chain[0], func(ctx context.Context) error {
 		var err error
 		result, err = m.authenticateResolvedIdentity(ctx, identityName)
 		return err
 	})
+	if err == nil && m.RequiresFreshAuthentication(identityName) && !m.inMemoryCredentialProcess(ctx) {
+		if m.authenticatedIdentities == nil {
+			m.authenticatedIdentities = make(map[string]bool)
+		}
+		m.authenticatedIdentities[identityName] = true
+	}
 	return result, err
 }
 
-// authenticateResolvedIdentity authenticates the chain and materializes the
-// target identity's context before returning its identity metadata.
+// A standalone helper has no owner for fresh AWS files. An enclosing invocation
+// already owns its private directory and can use normal file-backed delivery.
+func (m *manager) inMemoryCredentialProcess(ctx context.Context) bool {
+	return m.credentialFilesBasePath == "" && ctx.Value(credentialProcessKey) == true && m.chainRootRequiresFreshAuthentication()
+}
+
+// authenticateResolvedIdentity authenticates the resolved chain, prepares identity files and integrations,
+// and removes superseded legacy credentials.
 func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName string) (*types.WhoamiInfo, error) {
 	// Perform credential chain authentication (bottom-up).
 	finalCreds, err := m.authenticateChain(ctx, identityName)
@@ -340,6 +380,14 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 	}
 
 	if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialIdentityDelivery, finalCreds, nil); err != nil {
+		return nil, err
+	}
+	if m.inMemoryCredentialProcess(ctx) {
+		// Skip file creation and legacy profile removal only after the policy check.
+		return &types.WhoamiInfo{Identity: identityName, Credentials: finalCreds}, nil
+	}
+
+	if err := m.ensureCredentialFilesScope(identityName); err != nil {
 		return nil, err
 	}
 
@@ -387,8 +435,11 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 	// Clean up legacy (pre-realm) keyring and file entries to prevent realm mismatch warnings.
 	// This runs after successful authentication so legacy credentials remain as a fallback
 	// if authentication fails.
+	// Invocation-owned files do not replace shared storage, so leave legacy profiles intact.
 	if m.operationScope == nil {
-		m.deleteLegacyCredentialFiles()
+		if !m.usesScopedCredentialFiles(identityName) {
+			m.deleteLegacyCredentialFiles()
+		}
 		for _, step := range m.chain {
 			m.deleteLegacyKeyringEntry(step)
 		}
@@ -529,6 +580,10 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 		return nil, err
 	}
 
+	// The current source must be evaluated before any credential can be reused.
+	if m.RequiresFreshAuthentication(identityName) {
+		return nil, fmt.Errorf("%w: identity %q requires fresh authentication", errUtils.ErrNoCredentialsFound, identityName)
+	}
 	// Retrieve credentials with automatic fallback from keyring to identity storage.
 	creds, err := m.loadCredentialsWithFallback(ctx, identityName)
 	if err != nil {

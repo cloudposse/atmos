@@ -32,6 +32,8 @@ func (m *manager) logoutIdentity(ctx context.Context, identityName string, delet
 		return fmt.Errorf("%w: identity %q", errUtils.ErrIdentityNotInConfig, identityName)
 	}
 
+	delete(m.authenticatedIdentities, identityName)
+
 	// Keyring entries for ambient chains (gcp/adc, azure/cli, the OIDC providers) hold
 	// nothing durable — the credentials are re-derived from the environment on every login —
 	// so there is nothing to preserve and a leftover entry can only be stale data written by

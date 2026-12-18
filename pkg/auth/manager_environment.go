@@ -24,6 +24,9 @@ func (m *manager) GetEnvironmentVariables(identityName string) (map[string]strin
 	if err := m.enforceAuthPolicy(context.Background(), identityName, nil); err != nil {
 		return nil, err
 	}
+	if err := m.requireCurrentAuthentication(identityName); err != nil {
+		return nil, err
+	}
 
 	// Verify identity exists.
 	identity, exists := m.identities[identityName]
@@ -66,6 +69,9 @@ func (m *manager) PrepareShellEnvironment(ctx context.Context, identityName stri
 	if err := m.enforceAuthPolicy(ctx, identityName, nil); err != nil {
 		return nil, err
 	}
+	if err := m.requireCurrentAuthentication(identityName); err != nil {
+		return nil, err
+	}
 
 	// Verify identity exists.
 	identity, exists := m.identities[identityName]
@@ -91,6 +97,11 @@ func (m *manager) PrepareShellEnvironment(ctx context.Context, identityName stri
 	preparedEnvMap, err = m.composeIntegrationEnvironment(identityName, preparedEnvMap)
 	if err != nil {
 		return nil, err
+	}
+
+	// Nested Atmos commands must use the same storage as their workflow step.
+	if m.allocateCredentialFiles != nil && m.usesScopedCredentialFiles(identityName) {
+		preparedEnvMap[AuthExecCredentialFilesBasePathEnv] = m.credentialFilesBasePath
 	}
 
 	if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialEnvironmentDelivery, nil, preparedEnvMap); err != nil {

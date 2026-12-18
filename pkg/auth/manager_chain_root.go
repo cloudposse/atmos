@@ -104,6 +104,14 @@ func (m *manager) chainRootIsStandalone() bool {
 	return ok && standalone.IsStandalone()
 }
 
+// chainRootRequiresFreshAuthentication reports the current root's freshness policy.
+func (m *manager) chainRootRequiresFreshAuthentication() bool {
+	if len(m.chain) == 0 {
+		return false
+	}
+	return types.ProviderRequiresFreshAuthentication(m.providers[m.chain[0]])
+}
+
 // chainRootHasPrivateCache forces configuration-bound session validation before cache reuse.
 func (m *manager) chainRootHasPrivateCache() bool {
 	if len(m.chain) == 0 {

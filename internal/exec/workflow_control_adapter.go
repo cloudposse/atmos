@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/ci"
@@ -27,6 +28,9 @@ type workflowControlContext struct {
 
 func executeWorkflowControlStep(ctx context.Context, control *workflowControlContext, parent *schema.WorkflowStep) error {
 	vars := workflowControlVariables(control)
+	// Parallel and matrix children share mutable authentication state. Hold the
+	// lock through scope publication and environment export, never command execution.
+	var authMu sync.Mutex
 	childExecutor := &workflow.ControlCommandExecutor{
 		ScriptSteps:         stepPkg.NewAutomationLibrary(vars, control.workflowDefinition),
 		InstallTools:        stepPkg.ScriptToolInstaller(&control.atmosConfig),
@@ -45,6 +49,10 @@ func executeWorkflowControlStep(ctx context.Context, control *workflowControlCon
 		CommandLineLabels:   control.commandLineLabels,
 		CommandLineIdentity: control.commandLineIdentity,
 		PrepareEnv: func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
+			if identity != "" && control.authManager != nil {
+				authMu.Lock()
+				defer authMu.Unlock()
+			}
 			envCtx := auth.WithCredentialEnvironmentDefaults(ctx, control.atmosConfig.Env)
 			return prepareStepEnvironment(envCtx, baseEnv, identity, stepName, control.authManager, workflowEnv, control.persistentEnv, stepEnv, true)
 		},

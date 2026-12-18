@@ -29,6 +29,9 @@ type authExecContext struct {
 	authManager         auth.AuthManager
 	identity            string
 	revokeOnExitDefault *bool
+	credentialDir       string
+	ctx                 context.Context
+	releaseSignals      func()
 }
 
 // execParser handles flags for the exec command.
@@ -73,7 +76,7 @@ func init() {
 }
 
 // executeAuthExecCommand is the main execution function for auth exec command.
-func executeAuthExecCommand(cmd *cobra.Command, args []string) error {
+func executeAuthExecCommand(cmd *cobra.Command, args []string) (resultErr error) {
 	defer perf.Track(nil, "auth.executeAuthExecCommand")()
 
 	handleHelpRequest(cmd, args)
@@ -107,12 +110,22 @@ func executeAuthExecCommand(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// Remove invocation-owned credential files after the child finishes, preserving
+	// its exit status while also reporting any cleanup failure.
+	childHandledShutdown := false
+	defer func() { cleanupFinishedAuthExec(execCtx, &resultErr, childHandledShutdown) }()
+
 	// Revoke ephemeral (github/sts) tokens at command-end so brokered credentials
 	// don't outlive the command. Gated on CI and revoke_on_exit (default true);
 	// set revoke_on_exit: false to keep credentials for a separate step.
 	defer revokeEphemeralAuthExec(execCtx)
 
 	// Execute the command with authentication environment.
+	if execCtx.credentialDir != "" {
+		var err error
+		childHandledShutdown, err = shell.RunCommandContext(execCtx.ctx, commandArgs, execCtx.envList)
+		return err
+	}
 	return shell.RunCommand(commandArgs, execCtx.envList)
 }
 
@@ -128,7 +141,10 @@ func revokeEphemeralAuthExec(execCtx *authExecContext) {
 	if !telemetry.IsCI() {
 		return
 	}
-	if err := execCtx.authManager.RevokeEphemeralIntegrations(context.Background(), execCtx.identity, execCtx.revokeOnExitDefault); err != nil {
+	// Revocation must still run after interruption. Each DELETE has its own HTTP
+	// client timeout, so earlier requests must not consume later requests' budgets.
+	revokeCtx := context.Background()
+	if err := execCtx.authManager.RevokeEphemeralIntegrations(revokeCtx, execCtx.identity, execCtx.revokeOnExitDefault); err != nil {
 		log.Debug("Command-end ephemeral revoke encountered errors", "identity", execCtx.identity, "error", err)
 	}
 }
@@ -145,7 +161,7 @@ func unauthenticatedExecContext(atmosConfig *schema.AtmosConfiguration) *authExe
 // environment. Returns the sanitized env list (os.Environ + global env + auth
 // vars, with credential leaks removed) for direct use as the child process's
 // Env so order is preserved and no duplicate-key collisions are introduced.
-func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (*authExecContext, error) {
+func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (execCtx *authExecContext, resultErr error) {
 	defer perf.Track(nil, "auth.exec.prepareAuthenticatedEnv")()
 
 	// Parse global flags and build ConfigAndStacksInfo to honor --base-path, --config, --config-path, --profile.
@@ -180,50 +196,46 @@ func prepareAuthenticatedEnv(cmd *cobra.Command, v *viper.Viper) (*authExecConte
 	// Capture the global revoke_on_exit default for command-end teardown.
 	revokeOnExitDefault := atmosConfig.Settings.Pro.GitSTS.RevokeOnExit
 
-	// Try to use cached credentials first (passive check, no prompts).
-	// Only authenticate if cached credentials are not available or expired.
-
 	// Get identity from flag or use default.
 	identityName, err := resolveIdentityNameForExec(cmd, v, authManager)
 	if err != nil {
 		return nil, maybeOfferProfileFallbackOnAuthConfigError(ctx, authManager, err)
 	}
 
-	_, err = authManager.GetCachedCredentials(ctx, identityName)
-	if guard.IsCredentialPolicyFailure(err) {
-		return nil, err
-	}
-	if err != nil {
-		log.Debug("No valid cached credentials found, authenticating", "identity", identityName, "error", err)
-		// No valid cached credentials - perform full authentication.
-		_, err = authManager.Authenticate(ctx, identityName)
-		if err != nil {
-			// Check for user cancellation - return clean error without wrapping.
-			if errors.Is(err, errUtils.ErrUserAborted) {
-				return nil, errUtils.ErrUserAborted
-			}
-			return nil, errUtils.EnsureAuthenticationFailed(err)
-		}
-	}
-
-	// Prepare shell environment with file-based credentials.
-	// Start with current OS environment + global env from atmos.yaml and let
-	// PrepareShellEnvironment configure auth. The returned env list is already
-	// sanitised (IRSA/credential leaks removed) — pass it through verbatim.
-	baseEnv := envpkg.MergeGlobalEnv(os.Environ(), atmosConfig.Env)
-	result := &authExecContext{
+	execCtx = &authExecContext{
 		authManager:         authManager,
 		identity:            identityName,
 		revokeOnExitDefault: revokeOnExitDefault,
+		ctx:                 ctx,
 	}
-	envList, err := authManager.PrepareShellEnvironment(ctx, identityName, baseEnv)
+	// Capture setup state now: an error return sets the named execCtx to nil.
+	defer cleanupFailedAuthCredentialScope(execCtx, &resultErr)
+
+	if err = prepareAuthCredentialScope(execCtx, &atmosConfig, "atmos-auth-exec-"); err != nil {
+		return nil, errUtils.EnsureAuthenticationFailed(err)
+	}
+	if err := prepareExecEnvironment(execCtx, &atmosConfig); err != nil {
+		return nil, err
+	}
+	return execCtx, nil
+}
+
+// prepareExecEnvironment shares shell authentication and handles failures before exec owns teardown.
+func prepareExecEnvironment(execCtx *authExecContext, atmosConfig *schema.AtmosConfiguration) error {
+	envList, _, err := prepareShellEnvironment(execCtx.ctx, execCtx.authManager, execCtx.identity, atmosConfig)
 	if err != nil {
-		revokeEphemeralAuthExec(result)
-		return nil, fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrPrepareShellEnvironment, err)
+		// Authentication may already have published ephemeral integration tokens.
+		if errors.Is(err, errUtils.ErrPrepareShellEnvironment) {
+			revokeEphemeralAuthExec(execCtx)
+		}
+		return err
 	}
 
-	result.envList = envList
-	return result, nil
+	execCtx.envList = envList
+	if execCtx.credentialDir != "" {
+		execCtx.envList = envpkg.UpdateEnvVar(envList, auth.AuthExecCredentialFilesBasePathEnv, execCtx.credentialDir)
+	}
+	return nil
 }
 
 // resolveIdentityNameForExec resolves the identity name from flags, viper, or prompts for selection.

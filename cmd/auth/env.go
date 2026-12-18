@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -24,6 +26,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/signals"
 )
 
 const (
@@ -131,13 +134,59 @@ func executeAuthEnvCommand(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Optionally trigger authentication if credentials are missing or expired.
 	if v.GetBool(LoginFlagName) {
-		if loginErr := loginIfNeeded(cmd.Context(), authManager, identityName); loginErr != nil {
-			return loginErr
-		}
+		return exportAfterLogin(cmd.Context(), authManager, identityName, atmosConfig, v)
+	}
+	return exportIdentityEnvironment(authManager, identityName, atmosConfig, v)
+}
+
+// exportAfterLogin keeps successful exports readable by downstream tools. An enclosing
+// invocation owns nested exports. Otherwise the job owns the temporary directory.
+func exportAfterLogin(ctx context.Context, manager auth.AuthManager, identity string, config *schema.AtmosConfiguration, v *viper.Viper) (resultErr error) {
+	scope := &authExecContext{ctx: ctx, authManager: manager, identity: identity}
+	parent := os.Getenv(auth.AuthExecCredentialFilesBasePathEnv) //nolint:forbidigo // Internal runtime marker from the enclosing command.
+	if parent == "" {
+		parent = os.TempDir()
+	}
+	exported := false
+	defer func() { finishAuthEnvExport(scope, &resultErr, exported) }()
+	if err := prepareAuthCredentialScopeAt(scope, config, parent, "atmos-auth-env-"); err != nil {
+		return errUtils.EnsureAuthenticationFailed(err)
+	}
+	if err := loginIfNeeded(scope.ctx, scope.authManager, identity); err != nil {
+		return err
+	}
+	if err := exportIdentityEnvironment(scope.authManager, identity, config, v); err != nil {
+		return err
+	}
+	exported = true
+	return nil
+}
+
+// finishAuthEnvExport keeps failed exports under shutdown protection through cleanup.
+func finishAuthEnvExport(scope *authExecContext, resultErr *error, exported bool) {
+	if !exported || *resultErr != nil || scope.credentialDir == "" || signals.CancellationSignal(scope.ctx) != nil {
+		finishAuthLogin(scope, resultErr)
+		return
 	}
 
+	// Cover the gap between releasing the shutdown owner and the CLI exiting.
+	// A signal during release can also trigger synchronous cleanup below.
+	dir := scope.credentialDir
+	remove := sync.OnceValue(func() error { return removeAuthCredentialDir(dir) })
+	signals.OnExitFailure(func() {
+		if err := remove(); err != nil {
+			log.Warn("Failed to remove interrupted auth export", "error", err)
+		}
+	})
+	scope.credentialDir = ""
+	finishAuthLogin(scope, resultErr)
+	if *resultErr != nil {
+		*resultErr = errors.Join(*resultErr, remove())
+	}
+}
+
+func exportIdentityEnvironment(authManager auth.AuthManager, identityName string, atmosConfig *schema.AtmosConfiguration, v *viper.Viper) error {
 	// Get environment variables using file-based credentials.
 	envVars, err := authManager.GetEnvironmentVariables(identityName)
 	if err != nil {

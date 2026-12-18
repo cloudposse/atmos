@@ -42,6 +42,7 @@ type assumeRoleIdentity struct {
 	manager          types.AuthManager // Auth manager for resolving root provider
 	rootProviderName string            // Cached root provider name from PostAuthenticate
 	realm            string            // Credential isolation realm set by auth manager.
+	fileBasePath     string            // Runtime directory for invocation-scoped AWS files.
 }
 
 // newSTSClient creates an STS client using the base credentials and configured region.
@@ -330,6 +331,11 @@ func (i *assumeRoleIdentity) toAWSCredentialsFromWebIdentity(result *sts.AssumeR
 	}, nil
 }
 
+// SetCredentialFilesBasePath configures invocation-owned AWS file storage.
+func (i *assumeRoleIdentity) SetCredentialFilesBasePath(basePath string) {
+	i.fileBasePath = basePath
+}
+
 // Validate validates the identity configuration.
 func (i *assumeRoleIdentity) Validate() error {
 	if i.config.Principal == nil {
@@ -374,7 +380,7 @@ func (i *assumeRoleIdentity) Environment() (map[string]string, error) {
 	}
 
 	// Get AWS file environment variables.
-	awsFileManager, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
+	awsFileManager, err := awsCloud.NewAWSFileManager(scopedFilesBasePath(i.manager, i.name, i.fileBasePath), i.realm)
 	if err != nil {
 		return nil, errors.Join(errUtils.ErrAuthAwsFileManagerFailed, err)
 	}
@@ -395,6 +401,12 @@ func (i *assumeRoleIdentity) Environment() (map[string]string, error) {
 	// Add environment variables from identity config.
 	for _, envVar := range i.config.Env {
 		env[envVar.Key] = envVar.Value
+	}
+	// Invocation-owned storage must not be redirected to a shared profile by identity env.
+	if i.fileBasePath != "" {
+		for _, envVar := range awsEnvVars {
+			env[envVar.Key] = envVar.Value
+		}
 	}
 
 	return env, nil
@@ -418,7 +430,7 @@ func (i *assumeRoleIdentity) PrepareEnvironment(ctx context.Context, environ map
 		return environ, fmt.Errorf("failed to get provider name: %w", err)
 	}
 
-	awsFileManager, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
+	awsFileManager, err := awsCloud.NewAWSFileManager(scopedFilesBasePath(i.manager, i.name, i.fileBasePath), i.realm)
 	if err != nil {
 		return environ, fmt.Errorf("failed to create AWS file manager: %w", err)
 	}
@@ -533,7 +545,7 @@ func (i *assumeRoleIdentity) PostAuthenticate(ctx context.Context, params *types
 
 	// Setup AWS files using shared AWS cloud package.
 	// Use realm from params for credential isolation.
-	if err := awsCloud.SetupFiles(params.ProviderName, params.IdentityName, params.Credentials, filesBasePath(params.Manager, params.IdentityName), params.Realm); err != nil {
+	if err := awsCloud.SetupFiles(params.ProviderName, params.IdentityName, params.Credentials, scopedFilesBasePath(params.Manager, params.IdentityName, i.fileBasePath), params.Realm); err != nil {
 		return errors.Join(errUtils.ErrAwsAuth, err)
 	}
 
@@ -544,7 +556,7 @@ func (i *assumeRoleIdentity) PostAuthenticate(ctx context.Context, params *types
 		ProviderName: params.ProviderName,
 		IdentityName: params.IdentityName,
 		Credentials:  params.Credentials,
-		BasePath:     filesBasePath(params.Manager, params.IdentityName),
+		BasePath:     scopedFilesBasePath(params.Manager, params.IdentityName, i.fileBasePath),
 		Manager:      params.Manager,
 		Realm:        params.Realm,
 	}); err != nil {
@@ -623,7 +635,7 @@ func (i *assumeRoleIdentity) CredentialsExist() (bool, error) {
 		return false, err
 	}
 
-	mgr, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
+	mgr, err := awsCloud.NewAWSFileManager(scopedFilesBasePath(i.manager, i.name, i.fileBasePath), i.realm)
 	if err != nil {
 		return false, err
 	}
@@ -682,7 +694,7 @@ func (i *assumeRoleIdentity) Logout(ctx context.Context) error {
 
 	// Use the root provider's spec.files.base_path, where PostAuthenticate wrote the files.
 	// Uses realm for credential isolation between different repositories.
-	basePath := filesBasePath(i.manager, i.name)
+	basePath := scopedFilesBasePath(i.manager, i.name, i.fileBasePath)
 
 	fileManager, err := awsCloud.NewAWSFileManager(basePath, i.realm)
 	if err != nil {

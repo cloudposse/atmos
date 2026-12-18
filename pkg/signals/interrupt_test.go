@@ -72,6 +72,18 @@ func TestExitCleanups_RunInReverseOrder(t *testing.T) {
 	assert.Equal(t, []string{"second", "first"}, order, "cleanups must run most-recent-first, like defers")
 }
 
+func TestExitCleanups_FinalPhase(t *testing.T) {
+	var order []string
+	record := func(name string) func() { return func() { order = append(order, name) } }
+	t.Cleanup(RegisterFinalExitCleanup(record("files1")))
+	t.Cleanup(RegisterExitCleanup(record("child1")))
+	t.Cleanup(RegisterFinalExitCleanup(record("files2")))
+	t.Cleanup(RegisterExitCleanup(record("child2")))
+
+	RunExitCleanups()
+	assert.Equal(t, []string{"child2", "child1", "files2", "files1"}, order)
+}
+
 func TestExitCleanups_DeregisterRemovesAndIsIdempotent(t *testing.T) {
 	ran := false
 	deregister := RegisterExitCleanup(func() { ran = true })

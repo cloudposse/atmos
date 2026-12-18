@@ -68,6 +68,35 @@ func TestDefaultRunnerUsesInjectedStreams(t *testing.T) {
 	assert.Equal(t, "stderr", stderr.String())
 }
 
+type failingProcessWriter struct{ err error }
+
+func (w failingProcessWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestDefaultRunnerForwardSignalsPreservesOutputErrors(t *testing.T) {
+	copyErr := errors.New("synthetic output-copy failure")
+	command, args, env := processHelperCommand(t, "stdout-stderr")
+	result := DefaultRunner{}.Run(t.Context(), TaskSpec{
+		Command: command, Args: args, Env: env, ForwardSignals: true,
+		Streams: Streams{Stdout: failingProcessWriter{err: copyErr}},
+	})
+
+	require.ErrorIs(t, result.Err, copyErr)
+	assert.False(t, result.Success())
+}
+
+func TestDefaultRunnerForwardSignalsSharedOutput(t *testing.T) {
+	var output bytes.Buffer
+	command, args, env := processHelperCommand(t, "stdout-stderr")
+	result := DefaultRunner{}.Run(t.Context(), TaskSpec{
+		Command: command, Args: args, Env: env, ForwardSignals: true,
+		Streams: Streams{Stdout: &output, Stderr: &output},
+	})
+
+	require.NoError(t, result.Err)
+	assert.Nil(t, result.OutputErr)
+	assert.Equal(t, "stdoutstderr", output.String(), "shared output must retain a single ordered pipe")
+}
+
 func TestDefaultRunnerPreservesExitCode(t *testing.T) {
 	command, args, env := processHelperCommand(t, "exit")
 	result := DefaultRunner{}.Run(context.Background(), TaskSpec{

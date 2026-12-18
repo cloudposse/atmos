@@ -17,7 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
-// main runs Atmos and coordinates signal-driven credential and process cleanup.
+// main installs coordinated shutdown handling and exits with the application result after cleanup.
 func main() {
 	installSignalExitNotice()
 	// Set up signal handling for graceful shutdown.
@@ -34,6 +34,9 @@ func main() {
 			// signal is forwarded to it once and Atmos waits; a second signal forces the exit.
 			if names, waiting := signals.BeginGracefulStop(sig); waiting {
 				ui.Warning(signals.GracefulStopNotice(sig, names))
+				continue
+			}
+			if signals.HandleShutdownSignal(sig) {
 				continue
 			}
 			signals.RequestExit(sig)
@@ -65,11 +68,16 @@ func installSignalExitNotice() {
 	exit := errUtils.OsExit
 	var notice sync.Once
 	errUtils.OsExit = func(code int) {
-		code = signals.ResolveExitCode(code)
+		// Commit first so the notice matches the status Atmos actually exits with.
+		// A pending credential handoff can keep a successful exit after a late signal.
+		code = signals.CommitExitCode(signals.ResolveExitCode(code))
 		// Script sessions own SIGINT and may return 130 without the global handler.
 		if signals.ExitRequested() || code == signalExitCodeBase+int(syscall.SIGINT) || code == signalExitCodeBase+int(syscall.SIGTERM) {
 			notice.Do(func() {
 				signals.RunExitCleanups()
+				if code == 0 {
+					return
+				}
 				if code == signalExitCodeBase+int(syscall.SIGINT) {
 					ui.Warning("Interrupted.")
 				} else {

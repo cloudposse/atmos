@@ -23,6 +23,14 @@ func filesBasePath(manager types.AuthManager, identityName string) string {
 	return awsCloud.GetFilesBasePath(provider)
 }
 
+// scopedFilesBasePath prefers invocation-owned storage over the provider's configured path.
+func scopedFilesBasePath(manager types.AuthManager, identityName, override string) string {
+	if override != "" {
+		return override
+	}
+	return filesBasePath(manager, identityName)
+}
+
 // FilesBasePath exposes filesBasePath to AWS identities implemented outside this package, such
 // as native plugin identities and the mock identity, so every AWS identity writes, reports and
 // removes its files under the same base path as its root provider.
