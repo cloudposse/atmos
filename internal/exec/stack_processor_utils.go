@@ -634,6 +634,9 @@ func findTemplateActionEnd(str string, start int, right string) int {
 
 func isTemplateControlAction(inner string) bool {
 	trimmed := strings.TrimSpace(strings.TrimPrefix(inner, "-"))
+	if isTemplateVariableAction(trimmed) {
+		return true
+	}
 	fields := strings.Fields(trimmed)
 	if len(fields) == 0 {
 		return false
@@ -644,6 +647,24 @@ func isTemplateControlAction(inner string) bool {
 	default:
 		return false
 	}
+}
+
+func isTemplateVariableAction(trimmed string) bool {
+	if !strings.HasPrefix(trimmed, "$") {
+		return false
+	}
+	i := 1
+	for i < len(trimmed) && (trimmed[i] == '_' ||
+		(trimmed[i] >= 'a' && trimmed[i] <= 'z') ||
+		(trimmed[i] >= 'A' && trimmed[i] <= 'Z') ||
+		(trimmed[i] >= '0' && trimmed[i] <= '9')) {
+		i++
+	}
+	if i == 1 {
+		return false
+	}
+	rest := strings.TrimLeft(trimmed[i:], " \t\r\n")
+	return strings.HasPrefix(rest, ":=") || strings.HasPrefix(rest, "=")
 }
 
 func templateExecDiagnostic(err error) string {

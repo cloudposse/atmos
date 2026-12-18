@@ -385,3 +385,15 @@ func TestImportContextPartialRenderingPropagatesPolicyDenial(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
 }
+
+// TestImportContextPartialRenderingPreservesVariableBindings verifies that a template string
+// declaring a Go template variable is preserved intact during partial context rendering so
+// dependent variable references keep their binding in the later component pass.
+func TestImportContextPartialRenderingPreservesVariableBindings(t *testing.T) {
+	template := `vars:
+  fqdn: '{{ .payload }}'
+`
+	importContext := "      payload: '{{ $p := \"blue\" }}{{ $p }}-{{ .vars.domain }}'\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	assert.Equal(t, `{{ $p := "blue" }}{{ $p }}-{{ .vars.domain }}`, stackVars(t, res)["fqdn"])
+}
