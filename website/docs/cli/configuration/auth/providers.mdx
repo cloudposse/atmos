@@ -228,6 +228,11 @@ itself. Use a job-specific temporary directory (`TMPDIR` on Unix,
 inside `auth exec` or `auth shell` with private storage, the enclosing invocation removes the files.
 Running `auth env` without `--login` cannot reuse a previous job's AWS session.
 
+The credential-process helpers, `auth env --format credential-process` and
+[`atmos aws credential-process`](/cli/commands/aws/credential-process), print the session to the calling SDK and do not write
+AWS credential or config files. Inside `auth exec` or `auth shell` with private storage, they use the
+enclosing invocation's files instead.
+
 The [`atmos auth exec`](/cli/commands/auth/exec) and [`auth shell`](/cli/commands/auth/shell) commands use a private temporary directory for AWS
 credential and config files, separate from existing login profiles and overlapping invocations.
 They remove that directory when the child exits, including on errors.

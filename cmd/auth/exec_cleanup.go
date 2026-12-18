@@ -60,6 +60,7 @@ func cleanupAuthCredentialScope(execCtx *authExecContext) error {
 	return removeAuthCredentialDir(execCtx.credentialDir)
 }
 
+// removeAuthCredentialDir deletes an invocation-owned directory; an empty path means nothing is owned.
 func removeAuthCredentialDir(dir string) error {
 	if dir == "" {
 		return nil

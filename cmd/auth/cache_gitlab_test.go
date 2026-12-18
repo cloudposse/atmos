@@ -15,6 +15,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	authpkg "github.com/cloudposse/atmos/pkg/auth"
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
+	"github.com/cloudposse/atmos/pkg/auth/cloud/aws/credentialprocess"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 )
 
@@ -74,6 +75,23 @@ func TestGitLabCachedCredentialConsumers(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Returning a credential document must not authorize passive export of a shared profile.
+func TestGitLabCredentialProcessKeepsProfilesPrivate(t *testing.T) {
+	t.Setenv(authpkg.AuthExecCredentialFilesBasePathEnv, "")
+	files, actions := setupGitLabExecFixture(t, false)
+	cmd := newIdentityFlowTestCmd(t)
+	_, manager, err := loadAuthManagerForEnv(cmd, viper.GetViper())
+	require.NoError(t, err)
+
+	doc, err := credentialprocess.Produce(t.Context(), manager, "production")
+	require.NoError(t, err)
+	require.True(t, json.Valid(doc))
+	assert.Equal(t, []string{"AssumeRoleWithWebIdentity", "AssumeRole"}, actions())
+	_, err = manager.GetEnvironmentVariables("production")
+	assert.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+	assertGitLabExecSharedProfilesPreserved(t, files)
 }
 
 // TestGitLabEnvLoginPinsEachExport verifies that a later job cannot replace a prior export.

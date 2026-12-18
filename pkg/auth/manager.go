@@ -58,7 +58,16 @@ const (
 	// Context key for skipping auto-triggered integrations.
 	// Used when ExecuteIntegration explicitly runs an integration to avoid duplicate execution.
 	skipIntegrationsKey contextKey = "skipIntegrations"
+	// A credential process returns its session directly to the calling SDK.
+	credentialProcessKey contextKey = "credentialProcess"
 )
+
+// ContextForCredentialProcess requests JSON delivery without provisioning integrations.
+func ContextForCredentialProcess(ctx context.Context) context.Context {
+	defer perf.Track(nil, "auth.ContextForCredentialProcess")()
+
+	return context.WithValue(ContextWithSkipIntegrations(ctx), credentialProcessKey, true)
+}
 
 // ContextWithSkipIntegrations returns a context that skips auto-triggered integrations
 // during authentication. Use this when calling Authenticate() for token generation
@@ -343,13 +352,19 @@ func (m *manager) authenticateIdentityTransaction(ctx context.Context, identityN
 		result, err = m.authenticateResolvedIdentity(ctx, identityName)
 		return err
 	})
-	if err == nil && m.RequiresFreshAuthentication(identityName) {
+	if err == nil && m.RequiresFreshAuthentication(identityName) && !m.inMemoryCredentialProcess(ctx) {
 		if m.authenticatedIdentities == nil {
 			m.authenticatedIdentities = make(map[string]bool)
 		}
 		m.authenticatedIdentities[identityName] = true
 	}
 	return result, err
+}
+
+// A standalone helper has no owner for fresh AWS files. An enclosing invocation
+// already owns its private directory and can use normal file-backed delivery.
+func (m *manager) inMemoryCredentialProcess(ctx context.Context) bool {
+	return m.credentialFilesBasePath == "" && ctx.Value(credentialProcessKey) == true && m.chainRootRequiresFreshAuthentication()
 }
 
 // authenticateResolvedIdentity authenticates the resolved chain, prepares identity files and integrations,
@@ -365,6 +380,10 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 
 	if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialIdentityDelivery, finalCreds, nil); err != nil {
 		return nil, err
+	}
+	if m.inMemoryCredentialProcess(ctx) {
+		// Skip file creation and legacy profile removal only after the policy check.
+		return &types.WhoamiInfo{Identity: identityName, Credentials: finalCreds}, nil
 	}
 
 	// Call post-authentication hook on the identity (now part of Identity interface).
