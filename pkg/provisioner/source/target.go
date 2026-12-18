@@ -22,6 +22,7 @@ type Target struct {
 	kind           string
 	customWorkdir  bool
 	runtimeDataDir string
+	runtimeRoot    string
 	// Instance is the stack component identity owning a source workdir.
 	Instance string
 	// EnforceOwner rejects reuse of an explicit workdir owned by another instance.
@@ -144,6 +145,7 @@ func setCustomWorkdir(target *Target, atmosConfig *schema.AtmosConfiguration, co
 			}
 			root = filepath.Join(root, subdir)
 		}
+		target.runtimeRoot = root
 		target.runtimeDataDir = resolveRuntimeDataDir(root, atmosConfig, componentConfig)
 	}
 	return nil

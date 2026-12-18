@@ -162,3 +162,46 @@ func TestLocalGenerationCollision(t *testing.T) {
 		require.NoFileExists(t, filepath.Join(root, "new.txt"))
 	}
 }
+
+func TestNewReceiptFailure(t *testing.T)         { checkReceiptFailure(t, false) }
+func TestReplacementReceiptFailure(t *testing.T) { checkReceiptFailure(t, true) }
+
+func checkReceiptFailure(t *testing.T, replace bool) {
+	t.Helper()
+	root := t.TempDir()
+	receipt := filepath.Join(root, generatedReceipt)
+	require.NoError(t, os.MkdirAll(filepath.Dir(receipt), 0o700))
+	path := filepath.Join(root, "hosts.ini")
+	g, err := readGeneratedInputs(receipt)
+	require.NoError(t, err)
+	if replace {
+		require.NoError(t, g.publish(root, map[string][]byte{"hosts.ini": []byte("old")}))
+		require.NoError(t, os.Chmod(path, 0o600))
+		require.NoError(t, os.Rename(receipt, receipt+".saved"))
+	}
+	require.NoError(t, os.Mkdir(receipt, 0o700))
+	pending := map[string][]byte{"hosts.ini": []byte("new")}
+	require.Error(t, g.publish(root, pending))
+	require.NoError(t, os.Remove(receipt))
+	if replace {
+		require.NoError(t, os.Rename(receipt+".saved", receipt))
+		before, readErr := os.ReadFile(path)
+		require.NoError(t, readErr)
+		require.Equal(t, "old", string(before), "replaced before receipt")
+	} else {
+		require.NoFileExists(t, path, "installed before receipt")
+	}
+	g, err = readGeneratedInputs(receipt)
+	require.NoError(t, err)
+	require.NoError(t, g.publish(root, pending))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "new", string(data))
+	if replace {
+		stat, statErr := os.Stat(path)
+		require.NoError(t, statErr)
+		if runtime.GOOS != "windows" {
+			require.Equal(t, os.FileMode(0o600), stat.Mode().Perm())
+		}
+	}
+}

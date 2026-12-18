@@ -1,7 +1,7 @@
 package ansible
 
 import (
-	"crypto/sha256"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,12 +18,13 @@ import (
 
 const (
 	generatedReceipt     = ".atmos/ansible-generated.json"
-	generatedInputMode   = 0o644
+	generatedInputMode   = 0o600
 	generatedReceiptMode = 0o600
 )
 
 type generatedInputs struct {
-	Files map[string]string `json:"files"`
+	Pending *inputChange      `json:"pending,omitempty"`
+	Files   map[string]string `json:"files"`
 }
 
 // The checkout lock covers both validation and publication. Only unchanged
@@ -43,6 +44,9 @@ func generateCheckoutInputs(root, dir string, info *schema.ConfigAndStacksInfo, 
 	receipt := filepath.Join(root, generatedReceipt)
 	previous, err := readGeneratedInputs(receipt)
 	if err != nil {
+		return err
+	}
+	if err := previous.recoverChange(root); err != nil {
 		return err
 	}
 	pending, err := renderCheckoutInputs(root, dir, info, plan, names)
@@ -83,31 +87,26 @@ func (g generatedInputs) checkDestination(path, key string) error {
 	if err != nil {
 		return err
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != g.Files[key] {
+	if !matchesInput(data, g.Files[key]) {
 		return fmt.Errorf("%w: refusing to overwrite local file %s", errUtils.ErrFileOperation, key)
 	}
 	return nil
 }
 
 func (g generatedInputs) publish(root string, pending map[string][]byte) error {
-	fs := &filesystem.OSFileSystem{}
 	for key, data := range pending {
 		path := filepath.Join(root, filepath.FromSlash(key))
 		if err := g.checkDestination(path, key); err != nil {
 			return err
 		}
-		digest := fmt.Sprintf("%x", sha256.Sum256(data))
-		if digest == g.Files[key] {
-			if _, err := os.Lstat(path); err == nil {
-				continue
+		current, err := os.ReadFile(path)
+		if err == nil && bytes.Equal(current, data) && strings.HasPrefix(g.Files[key], inputPrefix) {
+			if err := restrictInput(path); err != nil {
+				return err
 			}
+			continue
 		}
-		if err := fs.WriteFileAtomic(path, data, generatedInputMode); err != nil {
-			return err
-		}
-		g.Files[key] = digest
-		// Keep completed outputs recoverable even if the next write fails.
-		if err := g.save(root); err != nil {
+		if err := g.install(root, key, data); err != nil {
 			return err
 		}
 	}

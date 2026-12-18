@@ -197,15 +197,21 @@ func hasRuntimeState(target *Target) bool {
 	if err != nil || len(inventory.Files) == 0 {
 		return false
 	}
-	if runtimeEvidence(dir, inventory.Files, "terraform.tfstate", false) {
+	root := target.runtimeRoot
+	if root == "" {
+		root = dir
+	}
+	const stateName = "terraform.tfstate"
+	local, err := filepath.Rel(dir, filepath.Join(root, stateName))
+	if err == nil && filepath.IsLocal(local) && runtimeEvidence(dir, inventory.Files, filepath.ToSlash(local), false) {
 		return true
 	}
 	// External data directories can be shared and cannot prove checkout ownership.
 	dataDir := target.runtimeDataDir
 	if dataDir == "" {
-		dataDir = autoinit.DataDir(dir, nil)
+		dataDir = autoinit.DataDir(root, nil)
 	}
-	relative, err := filepath.Rel(dir, filepath.Join(dataDir, "terraform.tfstate"))
+	relative, err := filepath.Rel(dir, filepath.Join(dataDir, stateName))
 	return err == nil && filepath.IsLocal(relative) && runtimeEvidence(dir, inventory.Files, filepath.ToSlash(relative), true)
 }
 

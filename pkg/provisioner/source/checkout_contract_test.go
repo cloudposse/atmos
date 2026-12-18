@@ -410,3 +410,33 @@ func TestNestedBackendEvidence(t *testing.T) {
 	refreshWrite(t, dir, sourceFilesManifest, `{"files":["modules/app/main.tf","modules/app/.terraform/terraform.tfstate"]}`)
 	require.Error(t, validateTargetOwner(target, "dev"))
 }
+
+func TestNestedLocalEvidence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TF_DATA_DIR", "")
+	target := &Target{Dir: dir, Instance: "demo", Component: "demo", kind: cfg.TerraformComponentType, IsWorkdir: true, EnforceOwner: true, policy: terraformRuntime}
+	section := map[string]any{"atmos_stack": "dev", "metadata": map[string]any{"source_subdir": "modules/app"}}
+	require.NoError(t, setCustomWorkdir(target, &schema.AtmosConfiguration{BasePath: t.TempDir()}, section))
+	require.True(t, target.customWorkdir)
+	require.NoError(t, writeWorkdirMetadata(dir, "demo", "dev", &schema.VendorComponentSource{Uri: t.TempDir()}))
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["modules/app/main.tf"]}`)
+	refreshWrite(t, dir, "modules/app/main.tf", "# module")
+	forced := func(stack string) error {
+		return validatePullTarget(&ProvisionParams{Force: true, Stack: stack}, target, &schema.VendorComponentSource{})
+	}
+	const state = `{"version":4,"lineage":"local"}`
+	refreshWrite(t, dir, "modules/app/terraform.tfstate", state)
+	require.Error(t, forced("other"))
+	require.NoError(t, forced("dev"), "nested local state ignored")
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["modules/app/main.tf","modules/app/terraform.tfstate"]}`)
+	require.Error(t, forced("dev"))
+	refreshWrite(t, dir, sourceFilesManifest, `{"files":["modules/app/main.tf"]}`)
+	path := filepath.Join(dir, "modules", "app", "terraform.tfstate")
+	require.NoError(t, os.Remove(path))
+	refreshWrite(t, dir, "terraform.tfstate", state)
+	require.Error(t, forced("dev"))
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Symlink(filepath.Join(dir, "terraform.tfstate"), path))
+		require.Error(t, forced("dev"))
+	}
+}
