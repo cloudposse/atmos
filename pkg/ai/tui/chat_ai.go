@@ -76,8 +76,8 @@ func (m *ChatModel) buildFilteredMessages() []aiTypes.Message {
 }
 
 // buildFilteredMessagesAfter builds the provider-filtered history without the conversation
-// messages that auto-compact archived into summaries. archived counts them by archivedKey;
-// each archived message removes one matching chat message, the oldest first.
+// messages that auto-compact archived into summaries. The archived map counts them by
+// archivedKey; each archived message removes one matching chat message, the oldest first.
 func (m *ChatModel) buildFilteredMessagesAfter(archived map[string]int) []aiTypes.Message {
 	currentProvider := m.getCurrentProvider()
 

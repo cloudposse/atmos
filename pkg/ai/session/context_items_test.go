@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -277,4 +278,49 @@ func TestImportSession_FailedOverwriteKeepsOriginal(t *testing.T) {
 	require.Len(t, sessions, 1)
 	assert.Equal(t, replaced.ID, sessions[0].ID)
 	assert.NotEqual(t, original.ID, replaced.ID)
+}
+
+// TestGetMessagesWithCompaction_ReloadFailureAfterCompaction verifies a failed reload after a
+// successful compaction is returned as an error. Returning the reloaded active messages with
+// the previous summaries would drop the compacted conversation without any sign of it, since
+// the compacted messages are archived and only their new summary carries them.
+func TestGetMessagesWithCompaction_ReloadFailureAfterCompaction(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		table string
+		want  string
+	}{
+		{name: "summaries", table: "message_summaries", want: "reload summaries after compaction"},
+		{name: "active messages", table: "messages", want: "reload active messages after compaction"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			manager := newContextTestManager(t, t.TempDir(), &schema.AtmosConfiguration{})
+			ctx := context.Background()
+			sess, err := manager.CreateSession(ctx, CreateSessionParams{Name: "reload", Model: "m", Provider: "anthropic"})
+			require.NoError(t, err)
+			require.NoError(t, manager.AddMessage(ctx, sess.ID, RoleUser, "question"))
+
+			// The compaction succeeds, then its table becomes unreadable for the reload.
+			mockCompactor := NewMockCompactor(gomock.NewController(t))
+			mockCompactor.EXPECT().ShouldCompact(gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(true, &CompactPlan{MessagesToCompact: []*Message{{ID: 1}}})
+			mockCompactor.EXPECT().Compact(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(context.Context, *CompactPlan, *CompactConfig) (*CompactResult, error) {
+					_, err := sqliteDB(t, manager).Exec("DROP TABLE " + tt.table)
+					require.NoError(t, err)
+					return &CompactResult{Success: true}, nil
+				})
+			manager.compactor = mockCompactor
+
+			messages, err := manager.GetMessagesWithCompaction(ctx, sess.ID, 0)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+			assert.Nil(t, messages)
+		})
+	}
 }

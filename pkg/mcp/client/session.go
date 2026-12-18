@@ -14,6 +14,7 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/auth"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -118,12 +119,13 @@ func (s *Session) Start(ctx context.Context, opts ...StartOption) error {
 	s.status = StatusStarting
 	log.Debug("Starting MCP server", logFieldName, s.name, "command", s.config.Command)
 
-	// Credential resolution counts toward the server's timeout, as the handshake does. runWithin
-	// bounds it even when an identity step does not honor its context.
-	prepCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	// One timeout covers the whole start: credential resolution, handshake and tool listing.
+	// runWithin bounds credential resolution even when an identity step does not honor its
+	// context.
+	startCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 	defer cancel()
-	env, err := runWithin(prepCtx, func() ([]string, error) {
-		return prepareEnv(prepCtx, s.config, opts)
+	env, err := runWithin(startCtx, func() ([]string, error) {
+		return prepareEnv(startCtx, s.config, opts)
 	})
 	if err != nil {
 		s.status = StatusError
@@ -131,7 +133,7 @@ func (s *Session) Start(ctx context.Context, opts ...StartOption) error {
 		return fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerStartFailed, s.name, err)
 	}
 
-	if err := s.connectAndDiscover(ctx, env); err != nil {
+	if err := s.connectAndDiscover(startCtx, env); err != nil {
 		return err
 	}
 
@@ -155,9 +157,10 @@ func prepareEnv(ctx context.Context, config *ParsedConfig, opts []StartOption) (
 
 // connectAndDiscover spawns the MCP server, performs the handshake, and lists tools.
 //
-// The handshake and the tool listing are limited by the server's timeout. The subprocess is
-// not tied to ctx: callers start servers under a short-lived context and call their tools
-// later, so the process lives until Stop closes the session.
+// The handshake and the tool listing are limited by ctx, which carries what is left of the
+// server's start timeout. The subprocess is not tied to ctx: callers start servers under a
+// short-lived context and call their tools later, so the process lives until Stop closes the
+// session.
 func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	s.client = mcpsdk.NewClient(&mcpsdk.Implementation{
 		Name:    "atmos",
@@ -165,10 +168,7 @@ func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	}, nil)
 
 	transport := &recordingTransport{Transport: s.buildTransport(context.WithoutCancel(ctx), env)}
-	startCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
-	defer cancel()
-
-	session, err := connectWithin(startCtx, s.client, transport)
+	session, err := connectWithin(ctx, s.client, transport)
 	if err != nil {
 		s.status = StatusError
 		s.lastError = fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerStartFailed, s.name, err)
@@ -177,7 +177,7 @@ func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	s.session = session
 	s.conn = transport.connection()
 
-	toolsResult, err := s.session.ListTools(startCtx, nil)
+	toolsResult, err := s.session.ListTools(ctx, nil)
 	if err != nil {
 		s.status = StatusError
 		s.lastError = fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerToolListFailed, s.name, err)
@@ -285,7 +285,7 @@ func (s *Session) buildTransport(ctx context.Context, env []string) mcpsdk.Trans
 	if !s.suppressStderr {
 		cmd.Stderr = os.Stderr
 	}
-	return &mcpsdk.CommandTransport{Command: cmd}
+	return &mcpsdk.CommandTransport{Command: cmd, TerminateDuration: stdioTerminateGrace}
 }
 
 func httpClientWithHeaders(headers map[string]string) *http.Client {
@@ -337,6 +337,13 @@ func (s *Session) Stop() error {
 // stopGrace is how long Stop waits for the SDK to close a session gracefully before it closes
 // the transport connection under it, and again before it gives up.
 const stopGrace = 2 * time.Second
+
+// stdioTerminateGrace is how long closing a stdio connection waits for the server to exit after
+// its stdin is closed, and again after SIGTERM, before it kills the server. The SDK default
+// (5s) exceeds Stop's budget, so a server that ignores stdin EOF would outlive Stop and, when
+// Atmos exits right after, keep running. Two waits stay below stopGrace, so the server is
+// killed before Stop returns, also when the connection is closed only after the first grace.
+const stdioTerminateGrace = stopGrace / 4
 
 // requestGrace is how long a request whose deadline passed may still take to return. The SDK
 // returns promptly once the context is done, after telling the server to cancel the request;
@@ -623,7 +630,9 @@ func findExecutable(dir, command string, extensions []string) string {
 // buildEnv creates the environment variable list for the subprocess.
 // It starts with the current process environment and appends the configured vars.
 func buildEnv(env map[string]string) []string {
-	result := os.Environ()
+	// auth.Environ waits for a scoped authentication still applying another server's ATMOS_*
+	// overrides to the process environment, so they never reach this server.
+	result := auth.Environ()
 	for k, v := range env {
 		result = append(result, fmt.Sprintf("%s=%s", k, v))
 	}

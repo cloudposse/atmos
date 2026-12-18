@@ -547,3 +547,43 @@ func TestFilterAtmosOverrides(t *testing.T) {
 		})
 	}
 }
+
+// TestEnviron_WaitsForScopedOverridesToBeRestored verifies Environ never returns the ATMOS_*
+// overrides of a scoped authentication still in progress. A caller that stopped waiting for a
+// stalled authentication (an MCP server start bounded by its timeout) must not hand those
+// overrides to the next child process.
+func TestEnviron_WaitsForScopedOverridesToBeRestored(t *testing.T) {
+	unsetEnvForTest(t, "ATMOS_PROFILE")
+	withStubbedManagerEnvOverrides(t, nil, nil, nil)
+
+	applied := make(chan struct{})
+	release := make(chan struct{})
+	createAuthManager = func(_ string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration) (AuthManager, error) {
+		close(applied)
+		<-release
+		return nil, nil
+	}
+
+	authDone := make(chan struct{})
+	go func() {
+		defer close(authDone)
+		_, _ = CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{"ATMOS_PROFILE": "server-a"})
+	}()
+	<-applied
+	// Precondition: the stalled authentication has its override applied to the process.
+	require.Equal(t, "server-a", os.Getenv("ATMOS_PROFILE"))
+
+	snapshot := make(chan []string, 1)
+	go func() { snapshot <- Environ() }()
+	select {
+	case <-snapshot:
+		t.Fatal("Environ returned while a scoped authentication had its overrides applied")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(release)
+	<-authDone
+	env := <-snapshot
+	require.NotEmpty(t, env)
+	assert.NotContains(t, env, "ATMOS_PROFILE=server-a")
+}

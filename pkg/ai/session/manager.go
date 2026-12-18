@@ -176,7 +176,10 @@ func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID strin
 	}
 
 	// Run compaction if needed and reload data.
-	activeMessages, summaries = m.runCompactionIfNeeded(ctx, sessionID, activeMessages, summaries, compactConfig)
+	activeMessages, summaries, err = m.runCompactionIfNeeded(ctx, sessionID, activeMessages, summaries, compactConfig)
+	if err != nil {
+		return nil, err
+	}
 
 	// Combine summaries and active messages.
 	combinedMessages := m.combineMessagesAndSummaries(summaries, activeMessages, compactConfig)
@@ -190,11 +193,17 @@ func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID strin
 }
 
 // runCompactionIfNeeded checks if compaction is needed and performs it, returning updated messages and summaries.
-func (m *Manager) runCompactionIfNeeded(ctx context.Context, sessionID string, activeMessages []*Message, summaries []*Summary, config *CompactConfig) ([]*Message, []*Summary) {
+//
+// A failed compaction keeps the messages as they were. After a successful one, the compacted
+// messages are archived and only their new summary carries them, so the messages and the
+// summaries are both reloaded and a failed reload is returned as an error: the new active
+// messages with the old summaries would silently drop the compacted conversation, and the old
+// active messages with the new summaries would send it twice.
+func (m *Manager) runCompactionIfNeeded(ctx context.Context, sessionID string, activeMessages []*Message, summaries []*Summary, config *CompactConfig) ([]*Message, []*Summary, error) {
 	maxMessages := m.getMaxMessages()
 	shouldCompact, plan := m.compactor.ShouldCompact(activeMessages, maxMessages, config)
 	if !shouldCompact {
-		return activeMessages, summaries
+		return activeMessages, summaries, nil
 	}
 
 	plan.SessionID = sessionID
@@ -204,20 +213,22 @@ func (m *Manager) runCompactionIfNeeded(ctx context.Context, sessionID string, a
 	if err != nil {
 		m.notifyCompactStatus("failed", len(plan.MessagesToCompact), 0, err)
 		ui.Warningf("auto-compact failed: %v", err)
-		return activeMessages, summaries
+		return activeMessages, summaries, nil
 	}
 
 	m.notifyCompactStatus("completed", len(plan.MessagesToCompact), result.TokenCount, nil)
 
 	// Reload data after successful compaction.
-	if reloaded, reloadErr := m.storage.GetActiveMessages(ctx, sessionID, 0); reloadErr == nil {
-		activeMessages = reloaded
+	reloadedMessages, err := m.storage.GetActiveMessages(ctx, sessionID, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to reload active messages after compaction: %w", err)
 	}
-	if reloaded, reloadErr := m.storage.GetSummaries(ctx, sessionID); reloadErr == nil {
-		summaries = reloaded
+	reloadedSummaries, err := m.storage.GetSummaries(ctx, sessionID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to reload summaries after compaction: %w", err)
 	}
 
-	return activeMessages, summaries
+	return reloadedMessages, reloadedSummaries, nil
 }
 
 // notifyCompactStatus sends a compaction status update if a callback is registered.

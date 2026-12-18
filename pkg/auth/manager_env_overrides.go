@@ -2,6 +2,7 @@ package auth
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -105,6 +106,20 @@ func CreateAndAuthenticateManagerWithEnvOverrides(envOverrides map[string]string
 	return createAuthManager(
 		"", &loadedConfig.Auth, cfg.IdentityFlagSelectValue, &loadedConfig,
 	)
+}
+
+// Environ returns a snapshot of the process environment, like os.Environ, that never contains
+// the scoped ATMOS_* overrides of a CreateAndAuthenticateManagerWithEnvOverrides call: it waits
+// for a call in progress to restore the environment first.
+//
+// Use it to build the environment of a child process. A caller can stop waiting for a stalled
+// scoped authentication (an MCP server start bounded by its timeout) while the call still runs
+// with its overrides applied; a plain os.Environ would then hand those overrides, such as
+// another server's ATMOS_PROFILE, to the next child.
+func Environ() []string {
+	managerEnvOverridesMu.Lock()
+	defer managerEnvOverridesMu.Unlock()
+	return os.Environ()
 }
 
 // filterAtmosOverrides returns a new map containing only the entries whose

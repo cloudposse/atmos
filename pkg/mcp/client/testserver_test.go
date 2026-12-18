@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/signal"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,6 +18,14 @@ import (
 // envRunStdioServer makes the test binary act as a stdio MCP server, so tests can launch a
 // real server subprocess on every platform (via os.Executable) without external binaries.
 const envRunStdioServer = "_ATMOS_TEST_MCP_STDIO_SERVER"
+
+// envRunStubbornServer makes the test binary act as a stdio server that ignores both stdin EOF
+// and SIGTERM, so only a kill stops it. It announces with readyNotification that it ignores
+// SIGTERM.
+const envRunStubbornServer = "_ATMOS_TEST_MCP_STUBBORN_SERVER"
+
+// readyNotification is the JSON-RPC notification the stubborn server writes once it is ready.
+const readyNotification = `{"jsonrpc":"2.0","method":"ready"}`
 
 // Test tool names served by newTestMCPServer.
 const (
@@ -28,7 +38,20 @@ func TestMain(m *testing.M) {
 		_ = newTestMCPServer().Run(context.Background(), &mcpsdk.StdioTransport{})
 		os.Exit(0)
 	}
+	if os.Getenv(envRunStubbornServer) == "1" {
+		runStubbornServer()
+	}
 	os.Exit(m.Run())
+}
+
+// runStubbornServer ignores SIGTERM, reports that it is ready, reads stdin to EOF and keeps
+// running after it.
+func runStubbornServer() {
+	signal.Ignore(syscall.SIGTERM)
+	_, _ = os.Stdout.WriteString(readyNotification + "\n")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	time.Sleep(time.Minute)
+	os.Exit(0)
 }
 
 // newTestMCPServer returns an MCP server with an `echo` tool that answers at once and a

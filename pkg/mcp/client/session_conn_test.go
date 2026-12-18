@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -249,4 +250,40 @@ func TestSession_StartBoundsCredentialResolution(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(started), 5*time.Second)
 	assert.Equal(t, StatusError, session.Status())
+}
+
+// TestStdioTransport_KillsServerThatIgnoresStdinEOF verifies closing a stdio connection stops a
+// server that ignores stdin EOF and SIGTERM within Stop's budget. With the SDK's default
+// terminate duration (5s per step) the server outlived Stop and, when Atmos exited right after,
+// kept running.
+func TestStdioTransport_KillsServerThatIgnoresStdinEOF(t *testing.T) {
+	t.Parallel()
+
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	session := NewSession(&ParsedConfig{Name: "stubborn", Command: exe})
+	session.suppressStderr = true
+	transport := session.buildTransport(context.Background(), append(os.Environ(), envRunStubbornServer+"=1"))
+
+	conn, err := transport.Connect(context.Background())
+	require.NoError(t, err)
+	// Wait until the server ignores SIGTERM, so only the kill can stop it.
+	readCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ready, err := conn.Read(readCtx)
+	require.NoError(t, err)
+	notification, ok := ready.(*jsonrpc.Request)
+	require.True(t, ok)
+	require.Equal(t, "ready", notification.Method)
+
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		_ = conn.Close()
+	}()
+	select {
+	case <-closed:
+	case <-time.After(stopGrace):
+		t.Fatal("the stdio server outlived Stop's budget")
+	}
 }

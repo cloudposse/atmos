@@ -23,7 +23,9 @@ func (m *ChatModel) autoCompactEnabled() bool {
 // asynchronously, so storage order can differ from the chat's order, and a message whose save
 // failed is not stored at all. Every stored message is read before compaction runs; a stored
 // message that is no longer active afterwards is archived. A message saved in between is
-// never counted as archived, and a message that never reached storage is always sent.
+// never counted as archived, and a message that never reached storage is always sent. When
+// the session cannot be read completely, including after a compaction whose reload failed,
+// compaction is skipped for the turn and the full in-memory history is sent.
 func (m *ChatModel) runAutoCompact(ctx context.Context) ([]aiTypes.Message, map[string]int) {
 	if !m.autoCompactEnabled() {
 		return nil, nil

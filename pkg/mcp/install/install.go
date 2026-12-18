@@ -18,6 +18,7 @@ import (
 	yaml "gopkg.in/yaml.v3"
 
 	"github.com/cloudposse/atmos/pkg/config/homedir"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	mcpclient "github.com/cloudposse/atmos/pkg/mcp/client"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/utils"
@@ -803,18 +804,14 @@ func readYAMLConfig(path string) (map[string]any, error) {
 	return readConfigFile(path, func(data []byte, v any) error { return yaml.Unmarshal(data, v) })
 }
 
-// writeYAMLConfigFile mirrors writeConfigFile's create-dir + write +
-// enforce-permissions behavior, built on utils.WriteToFileAsYAML rather
-// than a raw os.WriteFile since the payload here is a Go value, not
-// pre-marshaled bytes.
+// writeYAMLConfigFile marshals data as utils.WriteToFileAsYAML does and writes it through
+// writeConfigFile, so a YAML config is replaced atomically like JSON and TOML ones.
 func writeYAMLConfigFile(path string, data map[string]any) error {
-	if err := os.MkdirAll(filepath.Dir(path), configDirMode); err != nil {
+	y, err := utils.ConvertToYAML(data, utils.YAMLOptions{Indent: utils.DefaultYAMLIndent, EmbeddedFunctionExpressions: true})
+	if err != nil {
 		return err
 	}
-	if err := utils.WriteToFileAsYAML(path, data, configFileMode); err != nil {
-		return err
-	}
-	return os.Chmod(path, configFileMode)
+	return writeConfigFile(path, []byte(y))
 }
 
 // extractServerMap returns the map[string]any stored under key in root
@@ -1173,14 +1170,26 @@ func (i *Installer) confirmConflict(target Target, serverName string) (bool, err
 	return i.opts.OnConflict(target, serverName)
 }
 
+// writeConfigFile replaces a client config file with data, which can hold credentials.
+//
+// The file is replaced atomically (temporary file and rename), so a write that fails leaves the
+// previous file and never a partial one holding part of a secret, and an install that fails
+// reports exactly the configs it wrote. A new file is created with configFileMode. The replace
+// keeps an existing file's permissions, so an existing config is restricted to configFileMode
+// first; when that fails, nothing is written. A symlinked config (a managed dotfile) keeps its
+// link: the file it points to is replaced. A config mounted as a single file, where the rename
+// is refused, is written in place instead.
 func writeConfigFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), configDirMode); err != nil {
+	target := filesystem.ResolveSymlinkTarget(path)
+	if err := os.MkdirAll(filepath.Dir(target), configDirMode); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, data, configFileMode); err != nil {
-		return err
+	if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() {
+		if err := os.Chmod(target, configFileMode); err != nil {
+			return err
+		}
 	}
-	return os.Chmod(path, configFileMode)
+	return filesystem.WriteFileAtomicOrInPlace(filesystem.NewOSFileSystem(), target, data, configFileMode)
 }
 
 func recordFileResult(result *Result, path string, existed bool) {
