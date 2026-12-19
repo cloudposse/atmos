@@ -2,9 +2,11 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -688,9 +690,9 @@ func newCommitTestSession(t *testing.T) (*Manager, *SQLiteStorage, []*Message) {
 	sess, err := manager.CreateSession(ctx, CreateSessionParams{Name: "commit", Model: "m", Provider: "anthropic"})
 	require.NoError(t, err)
 	for i := 1; i <= 6; i++ {
-		id, err := manager.SaveMessage(ctx, sess.ID, RoleUser, fmt.Sprintf("message %d", i))
-		require.NoError(t, err)
-		require.Positive(t, id)
+		message := &Message{SessionID: sess.ID, Role: RoleUser, Content: fmt.Sprintf("message %d", i)}
+		require.NoError(t, manager.SaveMessage(ctx, message))
+		require.Positive(t, message.ID)
 	}
 	storage, ok := manager.storage.(*SQLiteStorage)
 	require.True(t, ok)
@@ -698,6 +700,147 @@ func newCommitTestSession(t *testing.T) (*Manager, *SQLiteStorage, []*Message) {
 	require.NoError(t, err)
 	require.Len(t, active, 6)
 	return manager, storage, active
+}
+
+// createOldDatabase creates a session database as versions without the provider of messages did. Its
+// sessions "one" and "two" use other providers, and have a question each; "one" has a system message too.
+func createOldDatabase(t *testing.T) (string, *sql.DB) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	for _, statement := range schemaMigrations() {
+		_, err := db.Exec(statement)
+		require.NoError(t, err)
+	}
+	for _, statement := range []string{
+		`ALTER TABLE messages DROP COLUMN provider`,
+		`INSERT INTO sessions (id, name, project_path, model, provider, created_at, updated_at, metadata) VALUES
+			('one', 'one', '/p', 'm', 'anthropic', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '{}'),
+			('two', 'two', '/p', 'm', 'openai', '2026-01-01 00:00:00', '2026-01-01 00:00:00', '{}')`,
+		`INSERT INTO messages (session_id, role, content, created_at) VALUES
+			('one', 'user', 'question one', '2026-01-01 00:00:01'),
+			('one', 'system', 'notice', '2026-01-01 00:00:02'),
+			('two', 'user', 'question two', '2026-01-01 00:00:01')`,
+	} {
+		_, err := db.Exec(statement)
+		require.NoError(t, err)
+	}
+	return path, db
+}
+
+// storedProviders returns the providers of a session's messages, by content.
+func storedProviders(t *testing.T, storage *SQLiteStorage, sessionID string) map[string]string {
+	t.Helper()
+	messages, err := storage.GetMessages(context.Background(), sessionID, 0)
+	require.NoError(t, err)
+	active, err := storage.GetActiveMessages(context.Background(), sessionID, 0)
+	require.NoError(t, err)
+	require.Equal(t, messages, active, "both queries read the provider")
+	providers := make(map[string]string, len(messages))
+	for _, msg := range messages {
+		providers[msg.Content] = msg.Provider
+	}
+	return providers
+}
+
+// TestMigrate_OldMessagesGetSessionProvider verifies a database of an earlier version gets the
+// provider of its messages once, also when several processes open it at the same time, and that an
+// earlier version can still write to it.
+func TestMigrate_OldMessagesGetSessionProvider(t *testing.T) {
+	t.Parallel()
+
+	path, db := createOldDatabase(t)
+	const concurrency = 5
+	storages := make([]*SQLiteStorage, concurrency)
+	errs := make([]error, concurrency)
+	var wg sync.WaitGroup
+	for i := range concurrency {
+		wg.Go(func() { storages[i], errs[i] = NewSQLiteStorage(path) })
+	}
+	wg.Wait()
+	for i := range concurrency {
+		require.NoError(t, errs[i])
+		t.Cleanup(func() { _ = storages[i].Close() })
+	}
+	storage := storages[0]
+	assert.Equal(t, map[string]string{"question one": "anthropic", "notice": ""}, storedProviders(t, storage, "one"))
+	assert.Equal(t, map[string]string{"question two": "openai"}, storedProviders(t, storage, "two"))
+
+	// A later provider switch of the session does not change whose messages they are.
+	ctx := context.Background()
+	sess, err := storage.GetSession(ctx, "one")
+	require.NoError(t, err)
+	sess.Provider = "gemini"
+	require.NoError(t, storage.UpdateSession(ctx, sess))
+	require.NoError(t, storage.Migrate())
+	assert.Equal(t, "anthropic", storedProviders(t, storage, "one")["question one"])
+
+	_, err = db.Exec(`INSERT INTO messages (session_id, role, content, created_at) VALUES ('two', 'user', 'old version', '2026-01-01 00:00:03')`)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"question two": "openai", "old version": ""}, storedProviders(t, storage, "two"))
+}
+
+// TestCreateMessageProvider_AddedByAnotherProcess verifies losing the race to add the column is no
+// error and keeps the stored providers.
+func TestCreateMessageProvider_AddedByAnotherProcess(t *testing.T) {
+	t.Parallel()
+
+	path, _ := createOldDatabase(t)
+	storage, err := NewSQLiteStorage(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = storage.Close() })
+
+	require.NoError(t, storage.createMessageProvider())
+	assert.Equal(t, map[string]string{"question two": "openai"}, storedProviders(t, storage, "two"))
+}
+
+// TestMigrate_FailureKeepsOldDatabase verifies a failed migration is reported and changes nothing,
+// so the next start repeats it.
+func TestMigrate_FailureKeepsOldDatabase(t *testing.T) {
+	t.Parallel()
+
+	for name, statement := range map[string]string{
+		"column cannot be added":     `PRAGMA query_only = ON`,
+		"providers cannot be stored": `CREATE TRIGGER no_update BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, db := createOldDatabase(t)
+			db.SetMaxOpenConns(1)
+			storage := &SQLiteStorage{db: db}
+			_, err := db.Exec(statement)
+			require.NoError(t, err)
+
+			require.Error(t, storage.Migrate())
+			exists, err := storage.hasMessageProvider()
+			require.NoError(t, err)
+			assert.False(t, exists, "the column is added only with the providers")
+
+			require.NoError(t, db.Close())
+			require.Error(t, storage.addMessageProvider())
+			require.Error(t, storage.createMessageProvider())
+		})
+	}
+}
+
+// TestSaveMessage_Provider verifies a message is stored with its own provider, or with the
+// session's when it has none.
+func TestSaveMessage_Provider(t *testing.T) {
+	t.Parallel()
+
+	manager, storage, messages := newCommitTestSession(t)
+	ctx := context.Background()
+	sessionID := messages[0].SessionID
+	require.NoError(t, manager.SaveMessage(ctx, &Message{SessionID: sessionID, Role: RoleUser, Content: "fallback", Provider: "openai"}))
+	require.NoError(t, manager.AddMessage(ctx, sessionID, RoleSystem, "notice"))
+
+	providers := storedProviders(t, storage, sessionID)
+	assert.Equal(t, "anthropic", providers["message 1"])
+	assert.Equal(t, "openai", providers["fallback"])
+	assert.Empty(t, providers["notice"])
 }
 
 // TestCommitCompaction_RejectsOverlap verifies a compaction planned from an outdated view of the

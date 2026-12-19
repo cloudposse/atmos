@@ -3278,6 +3278,34 @@ func TestPrepareSession_SummaryPrecedesRecentMessages(t *testing.T) {
 	assert.Equal(t, []string{"question 3", "answer 3", "question 4", "answer 4"}, contents[1:])
 }
 
+// TestPrepareSession_TurnsKeepTheirProvider verifies ask and exec store each turn with the provider
+// of the command, also when it is not the session's, and still send the whole session.
+func TestPrepareSession_TurnsKeepTheirProvider(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{BasePath: t.TempDir(), AI: schema.AISettings{
+		Sessions: schema.AISessionSettings{Enabled: true, Path: "sessions.db"},
+	}}
+	ctx := context.Background()
+	for _, provider := range []string{"anthropic", "openai"} {
+		atmosConfig.AI.DefaultProvider = provider
+		sess, err := prepareSession(ctx, atmosConfig, "shared", "test-model")
+		require.NoError(t, err)
+		sess.recordTurn(ctx, provider+" question", provider+" answer")
+		require.NoError(t, sess.Close())
+	}
+
+	resumed, err := prepareSession(ctx, atmosConfig, "shared", "test-model")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resumed.Close() })
+	assert.Equal(t, "anthropic", resumed.session.Provider)
+	assert.Len(t, resumed.History(), 4, "the commands continue the whole session")
+	messages, err := resumed.manager.GetMessages(ctx, resumed.session.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
+	for i, want := range []string{"anthropic", "anthropic", "openai", "openai"} {
+		assert.Equal(t, want, messages[i].Provider, messages[i].Content)
+	}
+}
+
 // TestExecCommand_SessionFlagWarnsWhenSessionsDisabled is a regression test:
 // passing --session while ai.sessions.enabled is false (the default) must
 // warn, not silently no-op. Before this fix, prepareSession returned (nil,

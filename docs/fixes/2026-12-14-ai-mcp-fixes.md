@@ -127,8 +127,18 @@ exist, the documentation is corrected instead.
 - Provider of a resumed chat session (`cmd/ai/chat.go`, `pkg/ai/tui/keys.go`, `sessions.go`): a session resumed
   with `--session` or selected in the session picker continues with its own provider. Before, its history was
   sent to the provider that was active. When the session's provider is not available, the chat keeps the
-  active provider, which does not get the earlier messages. Auto-compact does not run then, so that provider
+  active provider, which gets only the messages exchanged with it. Auto-compact does not run then, so that provider
   does not get or write a summary of them either.
+- Provider of each session message (`pkg/ai/session/sqlite.go`, `manager.go`, `pkg/ai/tui/chat.go`, `sessions.go`,
+  `cmd/ai/session_helpers.go`): the session database stores the provider each message was exchanged with, and a
+  resumed chat sends a provider only its own messages.
+  - Before, all messages of a resumed session were taken for messages of the session's provider. The turns of a
+    provider that stood in for an unavailable one were later sent to the session's own provider, and after a
+    provider switch the earlier provider's messages were sent to the new one.
+  - Existing databases get the new column when they are opened. Their messages are assigned to the provider
+    their session has then, because the actual one was not stored.
+  - `atmos ai ask` and `atmos ai exec` store the provider they used. They still send the whole session.
+  - Session exports include the provider of each message. Messages of earlier exports get the session's provider.
 - Provider and session changes during a chat request (`pkg/ai/tui/sessions.go`): a change that finishes while a
   request is running is applied when the response has arrived. Before, the rest of the request could go to the
   new provider, and the response could be added to the new session. Selecting the current session again keeps

@@ -53,7 +53,7 @@ func (m *Manager) storeImportedSession(ctx context.Context, session *Session, ch
 	if err := m.storage.CreateSession(ctx, session); err != nil {
 		return fmt.Errorf("failed to create session: %w", err)
 	}
-	if err := m.importMessages(ctx, session.ID, checkpoint.Messages); err != nil {
+	if err := m.importMessages(ctx, session, checkpoint.Messages); err != nil {
 		return err
 	}
 	if includeContext {
@@ -133,13 +133,15 @@ func (m *Manager) buildImportedSession(name, projectPath string, checkpoint *Che
 	}
 }
 
-// importMessages imports checkpoint messages into storage for a session.
-func (m *Manager) importMessages(ctx context.Context, sessionID string, checkpointMsgs []CheckpointMessage) error {
+// importMessages imports checkpoint messages into storage for a session. A message without a
+// provider, from a checkpoint of an earlier version, gets the session's provider.
+func (m *Manager) importMessages(ctx context.Context, session *Session, checkpointMsgs []CheckpointMessage) error {
 	for _, checkpointMsg := range checkpointMsgs {
 		msg := &Message{
-			SessionID: sessionID,
+			SessionID: session.ID,
 			Role:      checkpointMsg.Role,
 			Content:   checkpointMsg.Content,
+			Provider:  messageProvider(checkpointMsg.Role, checkpointMsg.Provider, session),
 			CreatedAt: checkpointMsg.CreatedAt,
 			Archived:  checkpointMsg.Archived,
 		}

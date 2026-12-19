@@ -97,12 +97,13 @@ func (m *ChatModel) restoreSkillFromSession(sess *session.Session) {
 	m.currentSkill = skill
 }
 
-// convertSessionMessages converts session messages to chat messages.
+// convertSessionMessages converts session messages to chat messages. Each user and assistant message
+// keeps the provider it was exchanged with, so it is sent only to that provider again. A message that
+// an earlier version stored has none and gets the session's provider.
 func (m *ChatModel) convertSessionMessages(messages []*session.Message, sessionProvider string) {
 	for _, sessionMsg := range messages {
-		// Tag user and assistant messages with the session's provider, as addMessage does.
-		provider := ""
-		if sessionMsg.Role != roleSystem {
+		provider := sessionMsg.Provider
+		if provider == "" && sessionMsg.Role != roleSystem {
 			provider = sessionProvider
 		}
 

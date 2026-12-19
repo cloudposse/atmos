@@ -131,6 +131,7 @@ func addCheckpointMessages(checkpoint *Checkpoint, messages []*Message) {
 		checkpoint.Messages = append(checkpoint.Messages, CheckpointMessage{
 			Role:      msg.Role,
 			Content:   msg.Content,
+			Provider:  msg.Provider,
 			CreatedAt: msg.CreatedAt,
 			Archived:  msg.Archived,
 		})

@@ -212,7 +212,7 @@ func createChatSession(ctx context.Context, manager *session.Manager, name, mode
 // newChatClient creates the AI client of a chat. A resumed session continues with the provider it
 // was using, also when atmos.yaml selects another one by now: its conversation belongs to that
 // provider. The provider is made the default, so tools are set up for it too. When it is no longer
-// available, the chat uses the configured provider, which does not get the earlier messages.
+// available, the chat uses the configured provider, which gets only the messages exchanged with it.
 func newChatClient(atmosConfig *schema.AtmosConfiguration, sess *session.Session, mcpServers []string) (ai.Client, error) {
 	configured := atmosConfig.AI.DefaultProvider
 	if sess != nil && sess.Provider != "" && sess.Provider != configured {

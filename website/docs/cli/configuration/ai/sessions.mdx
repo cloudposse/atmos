@@ -158,7 +158,7 @@ Supported time units for `--older-than`: `h` (hours), `d` (days), `w` (weeks), `
 
 Auto-compact summarizes older messages instead of dropping them, allowing sessions to continue indefinitely without losing context. When a session reaches its trigger threshold, the oldest messages are summarized into a concise summary that preserves infrastructure decisions and technical details.
 
-Auto-compact runs before each request in `atmos ai chat` sessions and when `atmos ai ask` or `atmos ai exec` resume a session with `--session`. In chat, the summary replaces the compacted messages in what is sent to the AI provider; the chat transcript on screen keeps the original messages. A summary covers the whole session, so after a provider switch it is sent to the active provider. When a session is resumed and its provider is not available, the chat uses another provider and auto-compact does not run, so that provider receives no summary of the session.
+Auto-compact runs before each request in `atmos ai chat` sessions and when `atmos ai ask` or `atmos ai exec` resume a session with `--session`. In chat, the summary replaces the compacted messages in what is sent to the AI provider; the chat transcript on screen keeps the original messages. A summary covers the whole session, so after a provider switch it is sent to the active provider. When a session is resumed and its provider is not available, the chat uses another provider and auto-compact does not run, so that provider receives no summary of the session. Messages exchanged with that provider are part of the session, so a later summary covers them too.
 
 <File title="atmos.yaml">
 ```yaml
@@ -246,7 +246,11 @@ ai:
 
 ## Session Storage
 
-Sessions are stored locally in a SQLite database at `<project-root>/.atmos/sessions/sessions.db`. Each session stores messages, AI responses, metadata (name, timestamps, model, provider), and context references. No API keys or credentials are stored.
+Sessions are stored locally in a SQLite database at `<project-root>/.atmos/sessions/sessions.db`. Each session stores messages, AI responses, the AI provider of each message, metadata (name, timestamps, model, provider), and context references. No API keys or credentials are stored.
+
+In `atmos ai chat`, a provider receives only the messages exchanged with it. `atmos ai ask` and `atmos ai exec` continue the whole session: with `--session`, they send all its messages to the configured provider.
+
+Earlier Atmos versions did not store the provider of each message. The first time Atmos opens a database from an earlier version, it assigns the stored messages to the provider that their session has then.
 
 ### Backup and Restore
 

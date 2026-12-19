@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	stdio "io"
 	"os"
 	"path/filepath"
@@ -1802,5 +1803,45 @@ func TestImportSession_FailedReplacementKeepsOriginal(t *testing.T) {
 			require.Len(t, sessions, 1)
 			assert.Equal(t, original.ID, sessions[0].ID)
 		})
+	}
+}
+
+// TestExportImport_MessageProviders verifies a checkpoint carries the provider of each message, and
+// that the messages of a checkpoint without providers get the session's.
+func TestExportImport_MessageProviders(t *testing.T) {
+	for _, name := range []string{"session.json", "session.yaml"} {
+		for _, old := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s old %t", name, old), func(t *testing.T) {
+				manager := newContextTestManager(t, t.TempDir(), &schema.AtmosConfiguration{})
+				ctx := context.Background()
+				sess, err := manager.CreateSession(ctx, CreateSessionParams{Name: "providers", Model: "m", Provider: "anthropic"})
+				require.NoError(t, err)
+				require.NoError(t, manager.AddMessage(ctx, sess.ID, RoleUser, "own"))
+				require.NoError(t, manager.SaveMessage(ctx, &Message{SessionID: sess.ID, Role: RoleUser, Content: "fallback", Provider: "openai"}))
+				require.NoError(t, manager.AddMessage(ctx, sess.ID, RoleSystem, "notice"))
+				want := []string{"anthropic", "openai", ""}
+				if old {
+					_, err := sqliteDB(t, manager).Exec(`UPDATE messages SET provider = ''`)
+					require.NoError(t, err)
+					want = []string{"anthropic", "anthropic", ""}
+				}
+
+				path := filepath.Join(t.TempDir(), name)
+				require.NoError(t, manager.ExportSession(ctx, sess.ID, path, ExportOptions{}))
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				assert.Equal(t, !old, strings.Contains(string(data), "openai"))
+				imported, err := manager.ImportSession(ctx, path, ImportOptions{Name: "copy"})
+				require.NoError(t, err)
+
+				messages, err := manager.GetMessages(ctx, imported.ID, 0)
+				require.NoError(t, err)
+				providers := make([]string, 0, len(messages))
+				for _, msg := range messages {
+					providers = append(providers, msg.Provider)
+				}
+				assert.Equal(t, want, providers)
+			})
+		}
 	}
 }

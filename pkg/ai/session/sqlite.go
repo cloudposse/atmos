@@ -116,7 +116,56 @@ func (s *SQLiteStorage) Migrate() error {
 			return fmt.Errorf("migration failed: %w", err)
 		}
 	}
+	if err := s.addMessageProvider(); err != nil {
+		return fmt.Errorf("migration failed: %w", err)
+	}
 	return nil
+}
+
+// addMessageProvider adds the provider of messages to a database that an earlier version created.
+func (s *SQLiteStorage) addMessageProvider() error {
+	exists, err := s.hasMessageProvider()
+	if err != nil || exists {
+		return err
+	}
+	return s.createMessageProvider()
+}
+
+// createMessageProvider adds the provider column to messages. The stored messages get the provider
+// their session has now: which other providers a session used was not stored. Both changes are
+// committed together, so no process sees the column without the providers of the stored messages.
+func (s *SQLiteStorage) createMessageProvider() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // No-op after a commit.
+
+	if _, err := tx.Exec(`ALTER TABLE messages ADD COLUMN provider TEXT NOT NULL DEFAULT ''`); err != nil {
+		// Another process that opened the database at the same time added the column first.
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+			return nil
+		}
+		return fmt.Errorf("failed to add the provider of messages: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE messages
+	          SET provider = COALESCE((SELECT provider FROM sessions WHERE sessions.id = messages.session_id), '')
+	          WHERE role <> ?`, RoleSystem); err != nil {
+		return fmt.Errorf("failed to set the provider of messages: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit the provider of messages: %w", err)
+	}
+	return nil
+}
+
+// hasMessageProvider reports whether the messages table has the provider column.
+func (s *SQLiteStorage) hasMessageProvider() (bool, error) {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name = 'provider'`).Scan(&count); err != nil {
+		return false, fmt.Errorf("failed to read the columns of messages: %w", err)
+	}
+	return count > 0, nil
 }
 
 // schemaMigrations returns the ordered list of DDL statements for the database schema.
@@ -142,6 +191,7 @@ func schemaMigrations() []string {
 			session_id TEXT NOT NULL,
 			role TEXT NOT NULL,
 			content TEXT NOT NULL,
+			provider TEXT NOT NULL DEFAULT '',
 			created_at TIMESTAMP NOT NULL,
 			archived BOOLEAN DEFAULT 0,
 			FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -413,14 +463,15 @@ func (s *SQLiteStorage) DeleteOldSessions(ctx context.Context, olderThan time.Ti
 
 // AddMessage adds a message to a session.
 func (s *SQLiteStorage) AddMessage(ctx context.Context, message *Message) error {
-	query := `INSERT INTO messages (session_id, role, content, created_at)
-	          VALUES (?, ?, ?, ?)`
+	query := `INSERT INTO messages (session_id, role, content, provider, created_at)
+	          VALUES (?, ?, ?, ?, ?)`
 
 	result, err := s.db.ExecContext(
 		ctx, query,
 		message.SessionID,
 		message.Role,
 		message.Content,
+		message.Provider,
 		message.CreatedAt,
 	)
 	if err != nil {
@@ -445,12 +496,12 @@ func (s *SQLiteStorage) GetMessages(ctx context.Context, sessionID string, limit
 
 	if limit > 0 {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT id, session_id, role, content, created_at
+			`SELECT id, session_id, role, content, provider, created_at
 			 FROM messages WHERE session_id = ?
 			 ORDER BY created_at ASC LIMIT ?`, sessionID, limit)
 	} else {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT id, session_id, role, content, created_at
+			`SELECT id, session_id, role, content, provider, created_at
 			 FROM messages WHERE session_id = ?
 			 ORDER BY created_at ASC`, sessionID)
 	}
@@ -469,6 +520,7 @@ func (s *SQLiteStorage) GetMessages(ctx context.Context, sessionID string, limit
 			&message.SessionID,
 			&message.Role,
 			&message.Content,
+			&message.Provider,
 			&message.CreatedAt,
 		)
 		if err != nil {

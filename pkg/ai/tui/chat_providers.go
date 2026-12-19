@@ -227,12 +227,12 @@ func (m *ChatModel) usesFallbackProvider() bool {
 }
 
 // notifyProviderMismatch tells the user when the chat uses a fallback provider. The messages of
-// the session stay visible, but neither they nor a summary of them are sent to that provider.
+// the session stay visible, but only those exchanged with that provider are sent to it, and no summary.
 func (m *ChatModel) notifyProviderMismatch() {
 	if !m.usesFallbackProvider() {
 		return
 	}
-	m.addMessage(roleSystem, fmt.Sprintf("This session was using %s, which is not available. You are now using %s. The earlier messages are not sent to it.",
+	m.addMessage(roleSystem, fmt.Sprintf("This session was using %s, which is not available. You are now using %s. Earlier messages exchanged with other providers are not sent to it.",
 		m.sess.Provider, m.getCurrentProvider()))
 }
 

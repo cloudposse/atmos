@@ -191,7 +191,7 @@ func (s *SQLiteStorage) ArchiveMessages(ctx context.Context, messageIDs []int64)
 
 // GetActiveMessages retrieves non-archived messages for a session.
 func (s *SQLiteStorage) GetActiveMessages(ctx context.Context, sessionID string, limit int) ([]*Message, error) {
-	query := `SELECT id, session_id, role, content, created_at, COALESCE(archived, 0) as archived
+	query := `SELECT id, session_id, role, content, provider, created_at, COALESCE(archived, 0) as archived
 	          FROM messages
 	          WHERE session_id = ? AND COALESCE(archived, 0) = 0
 	          ORDER BY created_at ASC`
@@ -216,6 +216,7 @@ func (s *SQLiteStorage) GetActiveMessages(ctx context.Context, sessionID string,
 			&message.SessionID,
 			&message.Role,
 			&message.Content,
+			&message.Provider,
 			&message.CreatedAt,
 			&message.Archived,
 		)

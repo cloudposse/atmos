@@ -459,27 +459,8 @@ func (m *ChatModel) loadSessionMessages() error {
 	}
 
 	// Convert session messages to chat messages and populate history.
-	// Use the session's provider for historical messages.
-	sessionProvider := ""
-	if m.sess != nil {
-		sessionProvider = m.sess.Provider
-	}
-
+	m.convertSessionMessages(sessionMessages, m.sess.Provider)
 	for _, msg := range sessionMessages {
-		// Tag user and assistant messages with the session's provider, as addMessage does, so
-		// the resumed conversation is sent to the provider in full.
-		provider := ""
-		if msg.Role != roleSystem {
-			provider = sessionProvider
-		}
-
-		m.messages = append(m.messages, ChatMessage{
-			Role:     msg.Role,
-			Content:  msg.Content,
-			Time:     msg.CreatedAt,
-			Provider: provider,
-			save:     savedMessage(msg.ID),
-		})
 		// Add user messages to history for navigation
 		if msg.Role == roleUser {
 			m.messageHistory = append(m.messageHistory, msg.Content)
@@ -531,11 +512,11 @@ func (m *ChatModel) addMessage(role, content string) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			id, err := manager.SaveMessage(ctx, sessionID, role, content)
-			if err != nil {
+			stored := &session.Message{SessionID: sessionID, Role: role, Content: content, Provider: provider}
+			if err := manager.SaveMessage(ctx, stored); err != nil {
 				log.Debugf("Failed to save message to session: %v", err)
 			}
-			message.save.finish(id)
+			message.save.finish(stored.ID)
 		}()
 	}
 }

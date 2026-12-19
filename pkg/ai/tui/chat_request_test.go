@@ -884,3 +884,96 @@ func TestProviderSwitch_NoticeMentionsSummary(t *testing.T) {
 		})
 	}
 }
+
+// reopenChat resumes the session of model in a new chat whose client sends to provider.
+func reopenChat(t *testing.T, model *ChatModel, provider string) *ChatModel {
+	t.Helper()
+	sess, err := model.manager.GetSession(context.Background(), model.sess.ID)
+	require.NoError(t, err)
+	reopened, err := NewChatModel(ChatModelParams{
+		Client:      &mockAIClient{model: "test-model", maxTokens: 4096},
+		AtmosConfig: newProviderTestConfig(provider),
+		Manager:     model.manager,
+		Session:     sess,
+	})
+	require.NoError(t, err)
+	return reopened
+}
+
+// addSavedTurn adds a question and an answer to the chat and waits until both are stored.
+func addSavedTurn(model *ChatModel, question, answer string) {
+	model.addMessage(roleUser, question)
+	waitForSaves(context.Background(), model.messages)
+	model.addMessage(roleAssistant, answer)
+	waitForSaves(context.Background(), model.messages)
+}
+
+// sentContents returns the texts of the stored conversation that the chat sends to its provider.
+func sentContents(model *ChatModel) []string {
+	contents := []string{}
+	for _, msg := range model.buildFilteredMessages() {
+		contents = append(contents, msg.Content)
+	}
+	return contents
+}
+
+// TestResumedSession_MessagesKeepTheirProvider verifies a resumed session sends each provider only
+// the messages exchanged with it: the turns of a fallback provider do not go to the session's own
+// provider when that is available again, and the session's other messages do not go to the fallback.
+func TestResumedSession_MessagesKeepTheirProvider(t *testing.T) {
+	own := []string{"message 1", "message 2", "message 3", "message 4", "message 5", "message 6", "message 7", "message 8"}
+	fallback := []string{"fallback question", "fallback answer"}
+	tests := []struct {
+		name            string
+		sessionProvider string // The provider the session has when it is resumed.
+		provider        string // The provider of the chat that resumes it.
+		want            []string
+	}{
+		{"own provider is available again", "anthropic", "anthropic", own},
+		{"fallback provider again", "anthropic", testSwitchProvider, fallback},
+		{"after a switch to the other provider", testSwitchProvider, testSwitchProvider, fallback},
+		{"after a switch, with the first provider", testSwitchProvider, "anthropic", own},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			model, _, storage := newStoredChatModel(t, newProviderTestConfig(testSwitchProvider))
+			require.True(t, model.usesFallbackProvider())
+			addSavedTurn(model, fallback[0], fallback[1])
+			ctx := context.Background()
+			sess, err := storage.GetSession(ctx, model.sess.ID)
+			require.NoError(t, err)
+			sess.Provider = tt.sessionProvider
+			require.NoError(t, storage.UpdateSession(ctx, sess))
+
+			reopened := reopenChat(t, model, tt.provider)
+			assert.Equal(t, tt.want, sentContents(reopened))
+			assert.Equal(t, "fallback answer", reopened.messages[9].Content, "the whole transcript is shown")
+
+			// Selecting the session in the session list restores its messages the same way.
+			stored, err := reopened.manager.GetMessages(ctx, sess.ID, 0)
+			require.NoError(t, err)
+			reopened.sess = nil
+			_ = reopened.handleSessionSwitched(&sessionSwitchedMsg{session: sess, messages: stored, current: tt.provider, client: reopened.client})
+			if tt.provider != tt.sessionProvider {
+				return // The session list switches to the session's provider.
+			}
+			assert.Equal(t, tt.want, sentContents(reopened))
+		})
+	}
+}
+
+// TestConvertSessionMessages_WithoutProvider verifies a message that an earlier version stored
+// without a provider gets the session's, and a system message none.
+func TestConvertSessionMessages_WithoutProvider(t *testing.T) {
+	model := &ChatModel{}
+	model.convertSessionMessages([]*session.Message{
+		{ID: 1, Role: roleUser, Content: "old"},
+		{ID: 2, Role: roleAssistant, Content: "new", Provider: "openai"},
+		{ID: 3, Role: roleSystem, Content: "notice"},
+	}, "anthropic")
+
+	require.Len(t, model.messages, 3)
+	assert.Equal(t, "anthropic", model.messages[0].Provider)
+	assert.Equal(t, "openai", model.messages[1].Provider)
+	assert.Empty(t, model.messages[2].Provider)
+}

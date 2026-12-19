@@ -126,40 +126,45 @@ func (m *Manager) ListSessions(ctx context.Context) ([]*Session, error) {
 	return sessions, nil
 }
 
-// AddMessage adds a message to a session.
+// AddMessage adds a message exchanged with the session's provider to a session.
 func (m *Manager) AddMessage(ctx context.Context, sessionID, role, content string) error {
-	_, err := m.SaveMessage(ctx, sessionID, role, content)
-	return err
+	return m.SaveMessage(ctx, &Message{SessionID: sessionID, Role: role, Content: content})
 }
 
-// SaveMessage adds a message to a session and returns its storage ID.
-func (m *Manager) SaveMessage(ctx context.Context, sessionID, role, content string) (int64, error) {
+// SaveMessage adds a message to its session, and sets its storage ID and creation time. A message
+// without a provider belongs to the provider the session has now.
+func (m *Manager) SaveMessage(ctx context.Context, message *Message) error {
 	defer perf.Track(m.atmosConfig, "session.Manager.SaveMessage")()
 
 	// Verify session exists.
-	if _, err := m.storage.GetSession(ctx, sessionID); err != nil {
-		return 0, errUtils.ErrAISessionNotFound
+	session, err := m.storage.GetSession(ctx, message.SessionID)
+	if err != nil {
+		return errUtils.ErrAISessionNotFound
 	}
 
-	message := &Message{
-		SessionID: sessionID,
-		Role:      role,
-		Content:   content,
-		CreatedAt: time.Now(),
-	}
-
+	message.Provider = messageProvider(message.Role, message.Provider, session)
+	message.CreatedAt = time.Now()
 	if err := m.storage.AddMessage(ctx, message); err != nil {
-		return 0, fmt.Errorf("failed to add message: %w", err)
+		return fmt.Errorf("failed to add message: %w", err)
 	}
 
 	// Update session timestamp.
-	session, err := m.storage.GetSession(ctx, sessionID)
+	session, err = m.storage.GetSession(ctx, message.SessionID)
 	if err == nil && session != nil {
 		session.UpdatedAt = time.Now()
 		_ = m.storage.UpdateSession(ctx, session)
 	}
 
-	return message.ID, nil
+	return nil
+}
+
+// messageProvider returns the provider to store with a message of session: its own one, or the
+// session's when it has none. System messages are not exchanged with a provider.
+func messageProvider(role, provider string, session *Session) string {
+	if provider != "" || role == RoleSystem || session == nil {
+		return provider
+	}
+	return session.Provider
 }
 
 // GetMessages retrieves messages for a session.

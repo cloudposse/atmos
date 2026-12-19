@@ -24,6 +24,7 @@ type Message struct {
 	SessionID  string    `json:"session_id"`
 	Role       string    `json:"role"` // user, assistant, system
 	Content    string    `json:"content"`
+	Provider   string    `json:"provider,omitempty"` // The AI provider the message was exchanged with; empty when unknown
 	CreatedAt  time.Time `json:"created_at"`
 	Archived   bool      `json:"archived"`   // True if message has been compacted into a summary
 	IsSummary  bool      `json:"is_summary"` // True if this is a summary message (for display purposes)
