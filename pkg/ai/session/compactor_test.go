@@ -801,6 +801,40 @@ func TestCreateMessageProvider_AddedByAnotherProcess(t *testing.T) {
 	assert.Equal(t, map[string]string{"question two": "openai"}, storedProviders(t, storage, "two"))
 }
 
+// TestCreateMessageProvider_AddsTriggerWithColumn verifies an earlier version's message gets its
+// provider from the moment the column exists, also before the migration that added it has ended.
+func TestCreateMessageProvider_AddsTriggerWithColumn(t *testing.T) {
+	t.Parallel()
+
+	_, db := createOldDatabase(t)
+	storage := &SQLiteStorage{db: db}
+	require.NoError(t, storage.createMessageProvider())
+
+	_, err := db.Exec(`INSERT INTO messages (session_id, role, content, created_at) VALUES ('two', 'user', 'old version', '2026-01-01 00:00:03')`)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"question two": "openai", "old version": "openai"}, storedProviders(t, storage, "two"))
+}
+
+// TestMigrate_NewDatabaseHasProviderTrigger verifies a database that had the column from the start
+// also gives an earlier version's message its provider.
+func TestMigrate_NewDatabaseHasProviderTrigger(t *testing.T) {
+	t.Parallel()
+
+	manager := newContextTestManager(t, t.TempDir(), nil)
+	sess := createSessionWithMessages(t, manager, "new")
+	_, err := sqliteDB(t, manager).Exec(`INSERT INTO messages (session_id, role, content, created_at) VALUES (?, 'user', 'old version', '2026-01-01 00:00:03')`, sess.ID)
+	require.NoError(t, err)
+
+	messages, err := manager.GetMessages(context.Background(), sess.ID, 0)
+	require.NoError(t, err)
+	providers := make(map[string]string, len(messages))
+	for _, msg := range messages {
+		providers[msg.Content] = msg.Provider
+	}
+	require.NotEmpty(t, sess.Provider)
+	assert.Equal(t, sess.Provider, providers["old version"])
+}
+
 // TestMigrate_FailureKeepsOldDatabase verifies a failed migration is reported and changes nothing,
 // so the next start repeats it.
 func TestMigrate_FailureKeepsOldDatabase(t *testing.T) {

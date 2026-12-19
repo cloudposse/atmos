@@ -79,6 +79,8 @@ exist, the documentation is corrected instead.
   differ only in case, such as `TOKEN` and `token`, are no longer merged or upper-cased.
 - `atmos mcp export` and project-scope `atmos mcp install` warn when an exported env or header value looks like a
   secret, such as a resolved `!env` credential. The warning names the server and key, never the value.
+  References such as `${TOKEN}` are not reported, but a resolved `!env` credential of that form, such as
+  `$hunter`, is.
 - `atmos mcp test` exits with status 1 when any check fails.
 - `atmos mcp status <name...>` checks only the named servers. An unknown name is an error.
 - The per-server MCP `timeout` replaces the fixed 60s and 120s limits. It limits:
@@ -90,8 +92,9 @@ exist, the documentation is corrected instead.
   Start returns at the deadline even when an unresponsive HTTP server delays cleanup.
 - An external MCP tool call that times out is reported to the model as having an unknown outcome, not as failed
   (`pkg/mcp/client/session.go`, `bridge.go`, `pkg/ai/executor/executor.go`): the server may still
-  run it, so the model is told to check the current state before calling the tool again. When the whole request
-  is canceled, the model is not called again, so it does not get the outcome of a call that was running.
+  run it, so the model is told to check the current state before calling the tool again. The model gets this
+  outcome only when it is called again. It is not when the whole request is canceled, or when the call was in
+  the last allowed tool iteration: `atmos ai exec` then ends with an iteration-limit error.
 - Stdio MCP servers started for `atmos ai` commands keep running after tool registration. Before, they were
   stopped as soon as registration finished.
 - `atmos mcp install --yes` overwrites an existing server entry that differs, as `atmos mcp add --yes` does.
@@ -166,7 +169,8 @@ exist, the documentation is corrected instead.
     the files recorded for the session.
   - `atmos ai sessions import` stores the context only when `--context` is set (the default).
   - An import gives the session its name only when it is complete, so `--overwrite` never leaves a partial session
-    in place of the original, also when it is interrupted.
+    in place of the original, also when it is interrupted. When a failed import cannot delete its partial
+    session, the error includes the ID of that session.
 - Chat system prompt without tools (`pkg/ai/tui/chat_ai.go`): chat always sends the skill's system prompt and
   ATMOS.md, also when no tools are registered. ATMOS.md is sent once instead of twice.
 - Anthropic system messages (`pkg/ai/agent/anthropic/client.go`): system messages in the conversation history

@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -35,12 +36,21 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 	// Create and persist session. A failed or canceled import removes it again.
 	session := m.buildImportedSession(sessionName, projectPath, checkpoint)
 	if err := m.storeImportedSession(ctx, session, checkpoint, existing, opts.IncludeContext); err != nil {
-		_ = m.storage.DeleteSession(context.WithoutCancel(ctx), session.ID)
-		return nil, err
+		return nil, errors.Join(err, m.deletePartialSession(context.WithoutCancel(ctx), session.ID))
 	}
 
 	session.MessageCount = len(checkpoint.Messages)
 	return session, nil
+}
+
+// deletePartialSession deletes the session of a failed import. The error of a failed deletion names
+// the session that is left. An import that failed before it created the session leaves none.
+func (m *Manager) deletePartialSession(ctx context.Context, sessionID string) error {
+	err := m.storage.DeleteSession(ctx, sessionID)
+	if err == nil || errors.Is(err, errUtils.ErrAISessionNotFound) {
+		return nil
+	}
+	return fmt.Errorf("failed to delete the partial session %s: %w", sessionID, err)
 }
 
 // storeImportedSession stores the session with the checkpoint's messages and, when requested, its

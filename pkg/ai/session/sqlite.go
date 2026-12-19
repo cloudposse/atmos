@@ -119,6 +119,7 @@ func (s *SQLiteStorage) Migrate() error {
 	if err := s.addMessageProvider(); err != nil {
 		return fmt.Errorf("migration failed: %w", err)
 	}
+	// A database that already had the column, such as a new one, gets the trigger here.
 	if _, err := s.db.Exec(messageProviderTrigger); err != nil {
 		return fmt.Errorf("migration failed: %w", err)
 	}
@@ -146,8 +147,9 @@ func (s *SQLiteStorage) addMessageProvider() error {
 }
 
 // createMessageProvider adds the provider column to messages. The stored messages get the provider
-// their session has now: which other providers a session used was not stored. Both changes are
-// committed together, so no process sees the column without the providers of the stored messages.
+// their session has now: which other providers a session used was not stored. The column, these
+// providers and the trigger are committed together, so no process sees the column without the
+// providers of the stored messages, or adds a message to it that gets none.
 func (s *SQLiteStorage) createMessageProvider() error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -166,6 +168,9 @@ func (s *SQLiteStorage) createMessageProvider() error {
 	          SET provider = COALESCE((SELECT provider FROM sessions WHERE sessions.id = messages.session_id), '')
 	          WHERE role <> ?`, RoleSystem); err != nil {
 		return fmt.Errorf("failed to set the provider of messages: %w", err)
+	}
+	if _, err := tx.Exec(messageProviderTrigger); err != nil {
+		return fmt.Errorf("failed to create the trigger for the provider of messages: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to commit the provider of messages: %w", err)

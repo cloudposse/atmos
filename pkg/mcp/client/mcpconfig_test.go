@@ -557,6 +557,28 @@ func TestClearTextSecrets_PatternDetectedWithMaskingDisabled(t *testing.T) {
 	assert.Equal(t, []string{"gh env UPSTREAM"}, found)
 }
 
+// TestClearTextSecrets_ResolvedValueLooksLikeReference verifies a credential that `!env` resolved is
+// reported also when it has the form of a reference, and a real reference is not. Not parallel: it
+// sets environment variables.
+func TestClearTextSecrets_ResolvedValueLooksLikeReference(t *testing.T) {
+	t.Setenv("ATMOS_TEST_MCP_PASSWORD", " $hunter ")
+	t.Setenv("ATMOS_TEST_MCP_AUTHORIZATION", "Bearer ${hunter}")
+	t.Setenv("ATMOS_TEST_MCP_EMPTY", "")
+
+	found := ClearTextSecrets(&MCPJSONConfig{MCPServers: map[string]MCPJSONServer{
+		"db": {
+			Env: map[string]string{
+				"DB_PASSWORD":  "$hunter",
+				"API_TOKEN":    "${ATMOS_TEST_MCP_PASSWORD}",
+				"SECRET_EMPTY": "",
+				"GREETING":     "$hunter",
+			},
+			Headers: map[string]string{"Authorization": "Bearer ${hunter}", "Cookie": "$ATMOS_TEST_MCP_COOKIE"},
+		},
+	}})
+	assert.Equal(t, []string{"db env DB_PASSWORD", "db header Authorization"}, found)
+}
+
 func TestEnvReferencePattern(t *testing.T) {
 	t.Parallel()
 

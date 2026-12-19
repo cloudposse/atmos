@@ -202,7 +202,8 @@ func deduplicatePATH(pathStr string) string {
 
 // envReferencePattern matches a value that only references an environment variable, such as
 // `${GITHUB_TOKEN}` or `$GITHUB_TOKEN`, optionally after an auth scheme such as `Bearer`.
-// Such a value carries no secret itself, so it is never reported.
+// Such a value carries no secret itself, so it is not reported, unless it is a resolved value that
+// only has this form (see environmentValues).
 var envReferencePattern = regexp.MustCompile(`^\s*(?:[A-Za-z]+\s+)?(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})\s*$`)
 
 // sensitiveNameParts are substrings of env var and header names that usually hold credentials.
@@ -215,36 +216,52 @@ var sensitiveNameParts = []string{
 // written in clear text, as "<server> env KEY" or "<server> header Name", sorted.
 // A value looks like a secret when it matches a registered secret or a known secret
 // pattern, or when its name suggests a credential (for example API_KEY or Authorization).
-// Empty values and plain environment variable references are never reported.
+// Empty values and plain environment variable references are not reported.
 func ClearTextSecrets(config *MCPJSONConfig) []string {
 	defer perf.Track(nil, "mcp.client.ClearTextSecrets")()
 
 	if config == nil {
 		return nil
 	}
+	resolved := environmentValues()
 	var found []string
 	for name, server := range config.MCPServers {
-		found = append(found, secretEntries(name, "env", server.Env)...)
-		found = append(found, secretEntries(name, "header", server.Headers)...)
+		found = append(found, secretEntries(name, "env", server.Env, resolved)...)
+		found = append(found, secretEntries(name, "header", server.Headers, resolved)...)
 	}
 	sort.Strings(found)
 	return found
 }
 
+// environmentValues returns the values of the environment variables, trimmed as `!env` trims them.
+// The configuration does not record which values `!env` resolved. A value with the form of a
+// reference that is also the value of a variable, such as the password `$hunter`, was resolved:
+// a reference names a variable and does not hold its value.
+func environmentValues() map[string]bool {
+	values := make(map[string]bool)
+	for _, variable := range os.Environ() {
+		_, value, _ := strings.Cut(variable, "=")
+		values[strings.TrimSpace(value)] = true
+	}
+	return values
+}
+
 // secretEntries returns the entries of values that look like clear-text secrets.
-func secretEntries(server, kind string, values map[string]string) []string {
+func secretEntries(server, kind string, values map[string]string, resolved map[string]bool) []string {
 	var found []string
 	for key, value := range values {
-		if looksLikeClearTextSecret(key, value) {
+		if looksLikeClearTextSecret(key, value, resolved) {
 			found = append(found, fmt.Sprintf("%s %s %s", server, kind, key))
 		}
 	}
 	return found
 }
 
-// looksLikeClearTextSecret reports whether value, stored under key, looks like a secret.
-func looksLikeClearTextSecret(key, value string) bool {
-	if strings.TrimSpace(value) == "" || envReferencePattern.MatchString(value) {
+// looksLikeClearTextSecret reports whether value, stored under key, looks like a secret. Resolved
+// holds the values of the environment variables.
+func looksLikeClearTextSecret(key, value string, resolved map[string]bool) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || (envReferencePattern.MatchString(value) && !resolved[trimmed]) {
 		return false
 	}
 	// MatchesSecret ignores --mask=false: display masking being off must not hide a secret

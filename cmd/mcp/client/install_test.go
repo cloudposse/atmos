@@ -368,6 +368,32 @@ func TestExecuteMCPExport_ClearTextSecretStillExported(t *testing.T) {
 	assert.Contains(t, string(data), `"API_KEY": "abc123"`)
 }
 
+// TestExecuteMCPExport_WarnsForResolvedReferenceLookalike verifies export warns for a credential
+// that `!env` resolved to a value with the form of a variable reference, and not for a reference.
+func TestExecuteMCPExport_WarnsForResolvedReferenceLookalike(t *testing.T) {
+	isolateUserDirs(t)
+	t.Setenv("ATMOS_TEST_MCP_PASSWORD", "$hunter")
+	tempDir := writeMinimalAtmosYAMLForExport(t, `    demo:
+      command: demo-server
+      env:
+        DB_PASSWORD: !env ATMOS_TEST_MCP_PASSWORD
+        API_TOKEN: "${ATMOS_TEST_MCP_PASSWORD}"
+`)
+	stderr := setupCapturedUI(t)
+
+	outputPath := filepath.Join(tempDir, "exported.mcp.json")
+	require.NoError(t, executeMCPExport(newExportTestCmd(t, outputPath), nil))
+
+	data, err := os.ReadFile(outputPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"DB_PASSWORD": "$hunter"`)
+	assert.Contains(t, string(data), `"API_TOKEN": "${ATMOS_TEST_MCP_PASSWORD}"`)
+	out := stripANSI(stderr.String())
+	assert.Contains(t, out, "DB_PASSWORD")
+	assert.NotContains(t, out, "API_TOKEN")
+	assert.NotContains(t, out, "$hunter", "the warning never prints the value itself")
+}
+
 func TestWarnClearTextSecrets(t *testing.T) {
 	stderr := setupCapturedUI(t)
 

@@ -1811,6 +1811,43 @@ func TestImportSession_FailedReplacementKeepsOriginal(t *testing.T) {
 	}
 }
 
+// TestImportSession_FailedCleanupIsReported verifies the error names the partial session when the
+// storage does not let a failed import delete it, and only then.
+func TestImportSession_FailedCleanupIsReported(t *testing.T) {
+	t.Parallel()
+
+	manager := newContextTestManager(t, t.TempDir(), nil)
+	ctx := context.Background()
+	original := createSessionWithMessages(t, manager, "shared")
+	checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
+	require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
+	db := sqliteDB(t, manager)
+	overwrite := ImportOptions{Name: "shared", OverwriteExisting: true}
+
+	// No session is created, so there is nothing to clean up.
+	_, err := db.ExecContext(ctx, "CREATE TRIGGER no_create BEFORE INSERT ON sessions BEGIN SELECT RAISE(FAIL, 'create failed'); END")
+	require.NoError(t, err)
+	_, err = manager.ImportSession(ctx, checkpointPath, overwrite)
+	require.ErrorContains(t, err, "create failed")
+	assert.NotContains(t, err.Error(), "partial session")
+	_, err = db.ExecContext(ctx, "DROP TRIGGER no_create")
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(ctx, "CREATE TRIGGER no_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(FAIL, 'delete refused'); END")
+	require.NoError(t, err)
+	_, err = manager.ImportSession(ctx, checkpointPath, overwrite)
+	require.ErrorContains(t, err, "failed to replace the existing session")
+
+	sessions, listErr := manager.ListSessions(ctx)
+	require.NoError(t, listErr)
+	require.Len(t, sessions, 2)
+	partial := sessions[0]
+	if partial.ID == original.ID {
+		partial = sessions[1]
+	}
+	assert.ErrorContains(t, err, "failed to delete the partial session "+partial.ID)
+}
+
 // TestExportImport_MessageProviders verifies a checkpoint carries the provider of each message, and
 // that the messages of a checkpoint without providers get the session's.
 func TestExportImport_MessageProviders(t *testing.T) {
