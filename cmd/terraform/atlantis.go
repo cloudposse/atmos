@@ -110,7 +110,16 @@ func routeAtlantisApply(info *schema.ConfigAndStacksInfo, plan string, env *vipe
 	if revision != env.GetString("HEAD_COMMIT") {
 		return "", fmt.Errorf("%w: Atlantis checkout changed", errUtils.ErrAtlantisRepositoryConfig)
 	}
-	snapshot, err := reviewedSnapshot(guard, revision, plan, info)
+	// Flag parsing alone cannot distinguish a missing binding from an unmanaged plan.
+	config, err := cfg.InitCliConfig(*info, true)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := e.ProcessStacks(&config, *info, true, false, false, nil, nil)
+	if err != nil {
+		return "", err
+	}
+	snapshot, err := reviewedSnapshot(guard, revision, plan, &resolved)
 	if err != nil {
 		return "", err
 	}

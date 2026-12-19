@@ -165,3 +165,14 @@ func TestDropEnvOnlySelectorsForComponent(t *testing.T) {
 		assert.NoError(t, checkTerraformFlags(info))
 	})
 }
+
+func TestAtlantisProjectPrecedesEnvironmentSelectors(t *testing.T) {
+	t.Setenv("ATLANTIS_TERRAFORM_VERSION", "1.10.0")
+	t.Setenv("PULL_NUM", "7")
+	t.Setenv("ATMOS_CI_WORKER_MODE", "true")
+	setViperSelectors(t, []string{"team=infra"}, "team=infra")
+	cmd := newSelectorTestCmd("plan")
+	require.False(t, isMultiComponentInvocation(cmd, nil))
+	require.NoError(t, cmd.Flags().Set("tags", "team=infra"))
+	require.True(t, isMultiComponentInvocation(cmd, nil))
+}

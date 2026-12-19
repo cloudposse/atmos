@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/go-viper/mapstructure/v2"
-
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -107,11 +105,8 @@ func (d *discovery) addDependencies(p *schema.AtlantisProjectConfig, stack strin
 }
 
 func (paths *atlantisPaths) addFileDependencies(p *schema.AtlantisProjectConfig, section map[string]any) error {
-	var deps schema.Dependencies
-	if err := mapstructure.Decode(section, &deps); err != nil {
-		return err
-	}
-	if err := deps.Normalize(); err != nil {
+	deps, err := schema.DecodeDependencies(section)
+	if err != nil {
 		return err
 	}
 	watches := p.Autoplan.WhenModified

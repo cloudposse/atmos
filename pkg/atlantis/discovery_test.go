@@ -151,7 +151,7 @@ func TestSharedWorkflowProjectDependencies(t *testing.T) {
 func TestAtlantisNativeDependencies(t *testing.T) {
 	config := atlantisTestConfig(t)
 	deps := map[string]any{
-		"components": []any{map[string]any{"component": "vpc", "stack": "shared"}},
+		"components": []any{map[string]any{"component": "vpc", "stack": "shared", "required": "true"}},
 		"files":      []any{"policies/*.json", "config/app.yaml"},
 		"folders":    []any{"modules/shared"},
 	}
@@ -195,6 +195,7 @@ func TestResolveSelectedParallelProject(t *testing.T) {
 func TestResolveCustomProjectIdentity(t *testing.T) {
 	config := atlantisTestConfig(t)
 	config.Integrations.Atlantis.ProjectTemplates = map[string]schema.AtlantisProjectConfig{
+		"other":  {Name: "other-{stack}", Dir: "other", Workspace: "other"},
 		"custom": {Name: "infra-{stack}", Dir: "infra", Workspace: "custom"},
 	}
 	stacks := map[string]any{"dev": atlantisStack("dev", map[string]any{"app": map[string]any{}})}

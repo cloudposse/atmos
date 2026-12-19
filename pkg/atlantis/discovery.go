@@ -173,6 +173,21 @@ func (d *discovery) matchProject(info *schema.ConfigAndStacksInfo, target [2]str
 		return err
 	}
 	settings, _ := info.ComponentSettingsSection["atlantis"].(map[string]any)
+	// Generation can explicitly select any configured project template.
+	// Match identities without inferring a single global default at runtime.
+	for key := range g.projects.definitions {
+		template := g.projects.definitions[key]
+		candidate := renderProjectTemplate(&template, ctx)
+		if d.matchesIdentity(&candidate) {
+			d.sources[target] = source{file: info.Stack, section: info.ComponentSection}
+			return nil
+		}
+	}
+	_, inline := settings["project_template"].(map[string]any)
+	name, _ := settings["project_template_name"].(string)
+	if len(g.projects.definitions) > 0 && !inline && name == "" {
+		return nil
+	}
 	template, err := g.projects.resolve(settings)
 	if err != nil {
 		return err
@@ -186,14 +201,18 @@ func (d *discovery) matchProject(info *schema.ConfigAndStacksInfo, target [2]str
 			return err
 		}
 	}
+	if d.matchesIdentity(&p) {
+		d.sources[target] = source{file: info.Stack, section: info.ComponentSection}
+	}
+	return nil
+}
+
+func (d *discovery) matchesIdentity(p *schema.AtlantisProjectConfig) bool {
 	if p.Workspace == "" {
 		p.Workspace = cfg.TerraformDefaultWorkspace
 	}
 	selected := d.selection
-	if p.Name == selected.Name && path.Clean(p.Dir) == path.Clean(selected.Dir) && p.Workspace == selected.Workspace {
-		d.sources[target] = source{file: info.Stack, section: info.ComponentSection}
-	}
-	return nil
+	return p.Name == selected.Name && path.Clean(p.Dir) == path.Clean(selected.Dir) && p.Workspace == selected.Workspace
 }
 
 func (opts *Options) selected(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (bool, error) {

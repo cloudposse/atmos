@@ -102,12 +102,13 @@ func init() {
 }
 
 type session struct {
-	engine    *Engine
-	spec      script.Spec
-	ctx       context.Context
-	globals   starlark.StringDict
-	mu        sync.Mutex
-	interrupt *interruptWatch
+	engine      *Engine
+	spec        script.Spec
+	ctx         context.Context
+	globals     starlark.StringDict
+	mu          sync.Mutex
+	stopSpinner func() // guarded by mu, shared by retained output writers
+	interrupt   *interruptWatch
 
 	moduleMu sync.Mutex
 	modules  map[string]*moduleEntry

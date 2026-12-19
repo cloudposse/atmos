@@ -546,6 +546,13 @@ func sharedEndpointNetwork(ctx context.Context, runtime container.Runtime, spec 
 	if container.HasExplicitNetworkOverride(specContainerRunArgs(spec)) {
 		return ""
 	}
+	if spec.Container != nil && spec.Container.ManagedNetwork != nil {
+		name := spec.Container.ManagedNetwork.Name
+		if slices.Contains(info.Networks, name) && container.OnCurrentNetwork(ctx, runtime, name) {
+			return name
+		}
+		return ""
+	}
 	network := container.CurrentContainerNetwork(ctx, runtime)
 	if slices.Contains(info.Networks, network) {
 		return network

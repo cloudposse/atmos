@@ -74,8 +74,9 @@ func TestUISpinYieldsToConcurrentOutput(t *testing.T) {
 		out.WriteString("stopped:")
 		status.WriteString("stopped:")
 	})
-	thread.SetLocal(activeSpinnerKey, stop)
 	stdout, stderr := s.writer(thread, stdoutStream), s.writer(thread, stderrStream)
+	// Background commands can retain both writers before the spinner starts.
+	s.stopSpinner = stop
 	_, err := stdout.Write(nil)
 	require.NoError(t, err)
 	require.Empty(t, out.String())

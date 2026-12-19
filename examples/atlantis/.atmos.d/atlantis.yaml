@@ -19,7 +19,7 @@ commands:
     description: Manage Atlantis, Gitea and Floci on the local stack
     commands:
       - name: setup
-        description: Refresh the demo images while the stack is stopped
+        description: Refresh demo images before the first start or after reset (no saved demo)
         steps:
           - <<: *starlark
             viewport: &build_viewport

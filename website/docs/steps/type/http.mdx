@@ -67,7 +67,7 @@ steps:
 
   <dt>`s3_read`</dt>
   <dd>
-    Sign a direct S3 GET or HEAD with AWS Signature Version 4. For example,
+    Sign a direct S3 GET or HEAD with AWS Signature Version 4. Remote reads require HTTPS. HTTP is limited to literal loopback addresses and the Atlantis demo at `http://aws:4566` with the `FLOCI` prefix, dummy `test` keys and no session token. For example,
     `s3_read: FLOCI` selects `FLOCI_ENDPOINT` (the exact scheme and host, including
     any port, without a trailing slash), `FLOCI_REGION`, `FLOCI_ACCESS_KEY_ID`,
     `FLOCI_SECRET_ACCESS_KEY` and optionally `FLOCI_SESSION_TOKEN`. Use a dedicated

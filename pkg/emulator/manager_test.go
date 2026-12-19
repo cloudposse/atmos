@@ -149,3 +149,40 @@ func TestManagerExplicitNetworkUsesPublishedPorts(t *testing.T) {
 		assert.Equal(t, port, endpoint.Ports[4566])
 	}
 }
+
+type privateGitDriver struct{ testDriver }
+
+func (privateGitDriver) Name() string   { return "test/private-git" }
+func (privateGitDriver) Target() string { return TargetGit }
+func (privateGitDriver) Defaults() ContainerDefaults {
+	return ContainerDefaults{Image: testDriverImage, Ports: []int{3000}}
+}
+func init() { RegisterDriver(privateGitDriver{}) }
+
+func TestPrivateGitEndpointWithRetry(t *testing.T) {
+	t.Setenv("ATMOS_EMULATOR_USE_CURRENT_CONTAINER_NETWORK", "true")
+	defer stubEndpointHostDetection(t, true, "")()
+	spec := &Spec{Driver: privateGitDriver{}.Name(), Container: &schema.ContainerRunStep{ManagedNetwork: &schema.ManagedNetwork{Name: "demo"}, Ports: []schema.ContainerPort{}}}
+	for _, networks := range [][]string{{"aaa-ci", "demo"}, {"aaa-ci"}} {
+		rt := NewMockRuntime(gomock.NewController(t))
+		info := runningEmulatorInfo(0)
+		info.Ports = nil
+		info.Labels = container.InstanceLabels("dev", "emulator", "git")
+		gomock.InOrder(
+			rt.EXPECT().List(gomock.Any(), gomock.Any()).Return([]container.Info{info}, nil),
+			rt.EXPECT().Inspect(gomock.Any(), info.ID).Return(&container.Info{Networks: []string{"demo"}}, nil),
+			rt.EXPECT().Inspect(gomock.Any(), gomock.Any()).Return(&container.Info{Networks: networks}, nil),
+		)
+		m := newManagerWithRuntime(rt)
+		m.SetOperationRetry(func(_ context.Context, _ string, invoke func() error) error { return invoke() })
+		runtime, err := m.runtimeFor(t.Context())
+		require.NoError(t, err)
+		endpoint, err := m.endpoint(t.Context(), runtime, spec, "dev", "git")
+		require.NoError(t, err)
+		if len(networks) == 2 {
+			require.Equal(t, "http://git:3000", endpoint.URL("http"))
+		} else {
+			require.Empty(t, endpoint.URL("http"))
+		}
+	}
+}

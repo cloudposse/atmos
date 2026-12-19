@@ -42,6 +42,18 @@ var (
 func CurrentContainerNetwork(ctx context.Context, runtime Runtime) string {
 	defer perf.Track(nil, "container.CurrentContainerNetwork")()
 
+	return currentNetwork(ctx, runtime, "")
+}
+
+// OnCurrentNetwork checks the requested DNS-capable network even when the
+// calling container also belongs to another network listed first.
+func OnCurrentNetwork(ctx context.Context, runtime Runtime, name string) bool {
+	defer perf.Track(nil, "container.OnCurrentNetwork")()
+
+	return name != "" && currentNetwork(ctx, runtime, name) == name
+}
+
+func currentNetwork(ctx context.Context, runtime Runtime, name string) string {
 	if !PreferCurrentContainerNetwork() || runtime == nil {
 		return ""
 	}
@@ -51,6 +63,14 @@ func CurrentContainerNetwork(ctx context.Context, runtime Runtime) string {
 	}
 	info, err := runtime.Inspect(ctx, hostname)
 	if err != nil || info == nil {
+		return ""
+	}
+	if name != "" {
+		for _, network := range info.Networks {
+			if network == name {
+				return firstReachableNetwork([]string{name})
+			}
+		}
 		return ""
 	}
 	return firstReachableNetwork(info.Networks)

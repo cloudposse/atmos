@@ -129,3 +129,17 @@ func TestHTTPS3ReadRejectsUnsafeInputs(t *testing.T) {
 	follow = true
 	reject(req)
 }
+
+func TestSignedReadTransport(t *testing.T) {
+	env := map[string]string{"ACCESS_KEY_ID": "test", "SECRET_ACCESS_KEY": "test"}
+	get := func(k string) string { return env[k] }
+	for _, origin := range []string{"https://example.org", "http://127.0.0.1:4566", "http://[::1]:4566", "http://aws:4566"} {
+		require.True(t, secureS3Origin(origin, "FLOCI", get))
+	}
+	for _, origin := range []string{"http://example.org", "http://127.0.0.1.example.org", "http://aws:9999", "http://10.0.0.1"} {
+		require.False(t, secureS3Origin(origin, "FLOCI", get))
+	}
+	require.False(t, secureS3Origin("http://aws:4566", "OTHER", get))
+	env["SESSION_TOKEN"] = "synthetic"
+	require.False(t, secureS3Origin("http://aws:4566", "FLOCI", get))
+}

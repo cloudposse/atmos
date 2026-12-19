@@ -136,20 +136,12 @@ func bridgeLock(name string) (*filelock.Lock, error) {
 	return filelock.New(filepath.Join(dir, fmt.Sprintf("%x.lock", sha256.Sum256([]byte(name))))), nil
 }
 
+// The caller holds the name lock until the member has started or cleanup completes.
 func ensureBridge(ctx context.Context, driver ManagedBridgeRuntime, stack string, spec *schema.ManagedNetwork) (*managedBridge, error) {
 	args, err := bridgeCreateArgs(stack, spec)
 	if err != nil {
 		return nil, err
 	}
-	lock, err := bridgeLock(spec.Name)
-	if err != nil {
-		return nil, err
-	}
-	release, err := lock.Exclusive(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
 	ids, err := driver.bridgeCommand(ctx, networkSubcommand, "ls", "--no-trunc", "-q", "--filter", "name=^"+regexp.QuoteMeta(spec.Name)+"$")
 	if err != nil {
 		return nil, err
@@ -178,6 +170,18 @@ func releaseBridge(ctx context.Context, runtime Runtime, stack, id string) error
 		return fmt.Errorf("%w: invalid managed network identity", errUtils.ErrContainerRuntimeOperation)
 	}
 	bridge, err := inspectBridge(ctx, driver, id, stack, nil)
+	if err != nil {
+		return err
+	}
+	lock, err := bridgeLock(bridge.Name)
+	if err != nil {
+		return err
+	}
+	return lock.WithExclusive(ctx, func() error { return releaseLockedBridge(ctx, runtime, driver, stack, id) })
+}
+
+func releaseLockedBridge(ctx context.Context, runtime Runtime, driver ManagedBridgeRuntime, stack, id string) error {
+	bridge, err := inspectBridge(ctx, driver, id, stack, nil)
 	if err != nil || len(bridge.Containers) > 0 {
 		return err
 	}
@@ -195,6 +199,15 @@ func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name 
 	if !ok || HasExplicitNetworkOverride(config.RunArgs) || len(config.Networks) != 0 {
 		return nil, fmt.Errorf("%w: managed network requires Docker without a network override", errUtils.ErrContainerRuntimeOperation)
 	}
+	lock, err := bridgeLock(config.ManagedNetwork.Name)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := lock.Exclusive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	bridge, err := ensureBridge(ctx, driver, config.Stack, config.ManagedNetwork)
 	if err != nil {
 		return nil, err
@@ -206,7 +219,13 @@ func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name 
 	copyConfig.Labels[managedNetworkLabel] = bridge.ID
 	named, err := startNamedContainer(ctx, runtime, &copyConfig, name)
 	if err != nil {
-		return nil, errors.Join(err, releaseBridge(ctx, runtime, config.Stack, bridge.ID))
+		owner := bridgeOwner{stack: config.Stack, kind: config.ComponentType, component: config.Component}
+		dir, recordErr := owner.recordBridgeRelease(bridge.ID)
+		cleanupErr := releaseLockedBridge(ctx, runtime, driver, config.Stack, bridge.ID)
+		if recordErr == nil && cleanupErr == nil {
+			cleanupErr = forgetBridgeRelease(dir, bridge.ID)
+		}
+		return nil, errors.Join(err, recordErr, cleanupErr)
 	}
 	return named, nil
 }
@@ -225,23 +244,27 @@ func bridgeReleaseDir(stack, kind, component string) (string, error) {
 
 type bridgeOwner struct{ stack, kind, component string }
 
+func (owner bridgeOwner) recordBridgeRelease(id string) (string, error) {
+	if !networkIDPattern.MatchString(id) {
+		return "", errUtils.ErrContainerRuntimeOperation
+	}
+	dir, err := bridgeReleaseDir(owner.stack, owner.kind, owner.component)
+	if err != nil {
+		return "", err
+	}
+	return dir, os.MkdirAll(filepath.Join(dir, id), bridgeDirMode)
+}
+
 func (owner bridgeOwner) prepareBridgeRelease(ctx context.Context, runtime Runtime, id string) (func() error, error) {
-	stack, kind, component := owner.stack, owner.kind, owner.component
 	if id == "" {
 		return func() error { return nil }, nil
 	}
-	if !networkIDPattern.MatchString(id) {
-		return nil, errUtils.ErrContainerRuntimeOperation
-	}
-	dir, err := bridgeReleaseDir(stack, kind, component)
+	dir, err := owner.recordBridgeRelease(id)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(dir, id), bridgeDirMode); err != nil {
-		return nil, err
-	}
 	return func() error {
-		if err := releaseBridge(ctx, runtime, stack, id); err != nil {
+		if err := releaseBridge(ctx, runtime, owner.stack, id); err != nil {
 			return err
 		}
 		return forgetBridgeRelease(dir, id)

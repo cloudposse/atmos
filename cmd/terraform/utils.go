@@ -238,7 +238,8 @@ func isMultiComponentInvocation(cmd_ *cobra.Command, args []string) bool {
 		v.GetString("query") != "" {
 		return true
 	}
-	if hasComponentArgument(cmd_.Name(), args) {
+	// An Atlantis project supplies the component before environment selectors apply.
+	if atlantisStep(cmd_) || hasComponentArgument(cmd_.Name(), args) {
 		return false
 	}
 	return len(v.GetStringSlice("tags")) > 0 || len(v.GetStringSlice("labels")) > 0
@@ -1870,6 +1871,10 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 		info.ComponentFromArg = ""
 	}
 
+	// Atlantis supplies a component in PreRunE even when the generated command has no positional arguments.
+	if atlantisStep(actualCmd) {
+		applyPreResolvedComponent(&info)
+	}
 	// A component argument wins over selectors that came only from ATMOS_TAGS / ATMOS_LABELS.
 	dropEnvOnlySelectorsForComponent(actualCmd, &info, opts)
 

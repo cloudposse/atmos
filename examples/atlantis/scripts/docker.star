@@ -484,14 +484,29 @@ def _stop_service(project, service):
         if owned and (len(owned) != 1 or final not in owned):
             fail("The remaining service changed during cleanup")
     if service not in owned:
-        if not owned and final:
+        if not owned:
             members = docker_step(None, [
                 "container", "ls", "-aq", "--filter", "label=tools.atmos.managed-network=" + network["Id"],
             ])
             if members or network["Containers"] or discover(None):
                 fail("The bridge still has members")
             # Native down retries the final service's pending bridge receipt.
-            native(final, "down")
+            if final:
+                native(final, "down")
+            elif fs.exists(common.root + "ready"):
+                fail("Missing final service receipt for a saved demo")
+            else:
+                # Startup stopped before the first member. Include stopped and
+                # externally attached containers that lack Atmos labels.
+                bridge_id = network["Id"]
+                if not regex.search("^[0-9a-f]{64}$", bridge_id):
+                    fail("Invalid bridge identity")
+                if docker_step(None, ["container", "ls", "-aq", "--filter", "network=" + bridge_id]):
+                    fail("The bridge still has members")
+                current = inspect_network(project, None)
+                if current["Id"] != bridge_id or current["Containers"]:
+                    fail("The bridge changed during cleanup")
+                docker_step(None, ["network", "rm", bridge_id])
             return None
         return False
 

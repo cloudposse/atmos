@@ -63,6 +63,14 @@ func TestManagedBridgeLifecycle(t *testing.T) {
 	cfg := &NamedConfig{Stack: "local", ComponentType: "emulator", Component: "db", Image: "db", ManagedNetwork: spec}
 	f.EXPECT().List(ctx, DiscoveryFilter("local", "emulator", "db")).Return(nil, nil)
 	f.EXPECT().Create(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, c *CreateConfig) (string, error) {
+		lock, err := bridgeLock("demo")
+		require.NoError(t, err)
+		unlock, acquired, err := lock.TryExclusive()
+		if acquired {
+			unlock()
+		}
+		require.NoError(t, err)
+		require.False(t, acquired)
 		require.Equal(t, f.bridge.ID, c.Labels[managedNetworkLabel])
 		require.Equal(t, []NetworkAttachment{{Name: f.bridge.ID, Aliases: []string{"db"}}}, c.Networks)
 		return "member", nil
@@ -119,6 +127,14 @@ func TestManagedBridgeThroughDecorators(t *testing.T) {
 	f.EXPECT().List(ctx, DiscoveryFilter("local", "container", "atlantis")).Return(nil, nil)
 	f.EXPECT().Create(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, c *CreateConfig) (string, error) {
 		require.Equal(t, []NetworkAttachment{{Name: f.bridge.ID, Aliases: []string{"atlantis"}}}, c.Networks)
+		lock, err := bridgeLock("demo")
+		require.NoError(t, err)
+		unlock, acquired, err := lock.TryExclusive()
+		if acquired {
+			unlock()
+		}
+		require.NoError(t, err)
+		require.False(t, acquired)
 		require.Equal(t, f.bridge.ID, c.Labels[managedNetworkLabel])
 		return "server", nil
 	})
@@ -178,7 +194,24 @@ func TestManagedBridgeLockContention(t *testing.T) {
 	defer release()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	_, err = ensureBridge(ctx, f, "local", &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"})
+	_, err = withBridge(ctx, f, &NamedConfig{Stack: "local", ManagedNetwork: &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"}}, "member")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.False(t, f.exists)
+}
+
+func TestManagedBridgeFailedStartupReceipt(t *testing.T) {
+	ctx := t.Context()
+	f := newBridgeFixture(t)
+	cfg := &NamedConfig{Stack: "local", ComponentType: "emulator", Component: "startup-db", Image: "db", ManagedNetwork: &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"}}
+	filter := map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}
+	f.EXPECT().Create(ctx, gomock.Any()).Return("", context.Canceled)
+	f.EXPECT().List(ctx, filter).Return(nil, context.DeadlineExceeded)
+	_, err := withBridge(ctx, f, cfg, "startup-db")
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.False(t, f.removed)
+	f.EXPECT().List(ctx, DiscoveryFilter("local", "emulator", "startup-db")).Return(nil, nil)
+	f.EXPECT().List(ctx, filter).Return(nil, nil)
+	require.NoError(t, Down(ctx, f, "local", "emulator", "startup-db"))
+	require.True(t, f.removed)
 }

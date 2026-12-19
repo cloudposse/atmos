@@ -2,6 +2,7 @@ package step
 
 import (
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -24,7 +25,8 @@ func prepareS3Read(step *schema.WorkflowStep, req *httpRequest, vars *Variables)
 		return nil, errUtils.Build(errUtils.ErrHTTPStepRequestFailed).WithHint("Use a dedicated s3_read environment prefix, follow_redirects: false and output: none without a response file").Err()
 	}
 	get := func(suffix string) string { return vars.Env[prefix+"_"+suffix] }
-	if !validS3Read(req, get("ENDPOINT")) {
+	origin := get("ENDPOINT")
+	if !validS3Read(req, origin) || !secureS3Origin(origin, prefix, get) {
 		return nil, errUtils.Build(errUtils.ErrHTTPStepRequestFailed).WithHint("Use a direct GET or HEAD at the configured S3 origin without headers, body or query").Err()
 	}
 	signer := s3read.New(get("REGION"), get("ACCESS_KEY_ID"), get("SECRET_ACCESS_KEY"), get("SESSION_TOKEN"))
@@ -51,4 +53,20 @@ func validS3Origin(u *url.URL, origin string) bool {
 
 func validS3Path(u *url.URL) bool {
 	return u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.Path != "" && !strings.Contains(u.Path, "\\")
+}
+
+// Only loopback test servers and the isolated Floci fixture use plaintext.
+func secureS3Origin(origin, prefix string, get func(string) string) bool {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	addr, err := netip.ParseAddr(u.Hostname())
+	if u.Scheme == "http" && err == nil && addr.IsLoopback() {
+		return true
+	}
+	return origin == "http://aws:4566" && prefix == "FLOCI" && get("ACCESS_KEY_ID") == "test" && get("SECRET_ACCESS_KEY") == "test" && get("SESSION_TOKEN") == ""
 }

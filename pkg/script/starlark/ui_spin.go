@@ -40,8 +40,19 @@ func (s *session) uiSpin(t *starlark.Thread, b *starlark.Builtin, args starlark.
 			stop := sync.OnceFunc(activity.Stop)
 			t.SetLocal(activeSpinnerKey, stop)
 			defer t.SetLocal(activeSpinnerKey, nil)
+			s.mu.Lock()
+			if s.stopSpinner != nil {
+				s.stopSpinner()
+			}
+			s.stopSpinner = stop
 			activity.Start()
-			defer stop()
+			s.mu.Unlock()
+			defer func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				stop()
+				s.stopSpinner = nil
+			}()
 		}
 	}
 	return starlark.Call(t, callback, nil, nil)
