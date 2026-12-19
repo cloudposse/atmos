@@ -17,6 +17,7 @@ import (
 	"sync"
 	"text/template"
 	"unicode"
+	"unicode/utf8"
 
 	cockroachErrors "github.com/cockroachdb/errors"
 	"github.com/pkg/errors"
@@ -561,7 +562,8 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 			return str, nil
 		}
 		action := str[start : end+len(right)]
-		if strings.HasPrefix(inner, "-") || strings.HasSuffix(inner, "-") {
+		if (strings.HasPrefix(inner, "-") && hasTrimmableSpaceBefore(str, start)) ||
+			(strings.HasSuffix(inner, "-") && hasTrimmableSpaceAfter(str, end+len(right))) {
 			out.WriteString(action)
 		} else if rendered, err := r.renderContextString(action); err == nil {
 			out.WriteString(rendered)
@@ -573,6 +575,22 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 		pos = end + len(right)
 	}
 	return out.String(), nil
+}
+
+func hasTrimmableSpaceBefore(str string, pos int) bool {
+	if pos <= 0 {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(str[:pos])
+	return unicode.IsSpace(r)
+}
+
+func hasTrimmableSpaceAfter(str string, pos int) bool {
+	if pos >= len(str) {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(str[pos:])
+	return unicode.IsSpace(r)
 }
 
 func skipQuotedLiteral(str string, start int) int {
