@@ -9,7 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/function/starlarksource"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
 // loadStackWithImportedTemplate writes a stack manifest that imports catalog/tmpl.yaml.tmpl with the given import
@@ -73,24 +76,23 @@ func TestImportTemplateErrorPositionUnchangedWithoutReserialization(t *testing.T
 	assert.Contains(t, err.Error(), `map has no entry for key "subnet_name"`)
 }
 
-// TestImportTemplateErrorPositionNotAttributedToDroppedComment verifies that an action supplied by the import context
-// is not attributed to an identical action in a YAML comment, which the pre-pass dropped and never evaluated. The
-// position is removed instead.
+// TestImportTemplateErrorPositionNotAttributedToDroppedComment verifies that an action in the template is attributed
+// to its own line, not to an identical action in a YAML comment, which the pre-pass dropped and never evaluated.
 func TestImportTemplateErrorPositionNotAttributedToDroppedComment(t *testing.T) {
 	template := `# old: '{{ .missing }}'
 value: '{{ .payload }}'
+other: '{{ .missing }}'
 `
-	err := loadStackWithImportedTemplate(t, "      payload: '{{ .missing }}'\n", template)
+	err := loadStackWithImportedTemplate(t, "      payload: literal\n", template)
 
 	require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
 	msg := err.Error()
-	assert.Contains(t, msg, `template: catalog/tmpl.yaml.tmpl: executing`, "the position is removed")
 	assert.NotContains(t, msg, `catalog/tmpl.yaml.tmpl:1:`, "the dropped comment on line 1 is not reported")
 	assert.Contains(t, msg, `map has no entry for key "missing"`)
 }
 
-// TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv verifies that an action supplied by the import
-// context is not attributed to an identical action in auth identity env, which protection keeps out of rendering.
+// TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv verifies that an action in the template is not
+// attributed to an identical action in auth identity env, which protection keeps out of rendering.
 func TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv(t *testing.T) {
 	template := `auth:
   identities:
@@ -100,12 +102,317 @@ func TestImportTemplateErrorPositionNotAttributedToProtectedAuthEnv(t *testing.T
         env:
           TOKEN: '{{ .missing }}'
 value: '{{ .payload }}'
+other: '{{ .missing }}'
 `
-	err := loadStackWithImportedTemplate(t, "      payload: '{{ .missing }}'\n", template)
+	err := loadStackWithImportedTemplate(t, "      payload: literal\n", template)
 
 	require.ErrorIs(t, err, errUtils.ErrInvalidStackManifest)
 	msg := err.Error()
-	assert.Contains(t, msg, `template: catalog/tmpl.yaml.tmpl: executing`, "the position is removed")
 	assert.NotContains(t, msg, `catalog/tmpl.yaml.tmpl:7:`, "the protected TOKEN on line 7 is not reported")
 	assert.Contains(t, msg, `map has no entry for key "missing"`)
+}
+
+// TestImportContextValueWithTemplateIsDeferred verifies that an import context value that is itself a template
+// (referring to vars that exist only in the importing stack) is not executed against the child's narrow context.
+func TestImportContextValueWithTemplateIsDeferred(t *testing.T) {
+	template := `vars:
+  domain: '{{ .cluster_domain }}'
+`
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "catalog"), 0o755))
+	stack := "import:\n  - path: catalog/tmpl.yaml.tmpl\n    context:\n      cluster_domain: '{{ .vars.root_domain }}'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "dev.yaml"), []byte(stack), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog", "tmpl.yaml.tmpl"), []byte(template), 0o600))
+
+	res, err := ProcessYAMLConfigFile(
+		&schema.AtmosConfiguration{}, dir, filepath.Join(dir, "dev.yaml"), map[string]map[string]any{}, nil,
+		false, false, false, false, nil, nil, nil, nil, "",
+	)
+	require.NoError(t, err)
+	vars, _ := res.DeepMergedConfig["vars"].(map[string]any)
+	assert.Equal(t, "{{ .vars.root_domain }}", vars["domain"], "the value is kept for the later pass with the full context")
+}
+
+// loadImportedStackErr loads a stack that imports catalog/tmpl.yaml.tmpl and returns the result and error.
+func loadImportedStackErr(
+	t *testing.T,
+	atmosConfig *schema.AtmosConfiguration,
+	importContext, template string,
+) (*schema.StackManifestProcessingResult, error) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "catalog"), 0o755))
+	stack := "import:\n  - path: catalog/tmpl.yaml.tmpl\n    context:\n" + importContext
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "dev.yaml"), []byte(stack), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "catalog", "tmpl.yaml.tmpl"), []byte(template), 0o600))
+
+	return ProcessYAMLConfigFile(
+		atmosConfig, dir, filepath.Join(dir, "dev.yaml"), map[string]map[string]any{}, nil,
+		false, false, false, false, nil, nil, nil, nil, "",
+	)
+}
+
+// loadImportedStack loads a stack that imports catalog/tmpl.yaml.tmpl and returns the merged manifest.
+func loadImportedStack(
+	t *testing.T,
+	atmosConfig *schema.AtmosConfiguration,
+	importContext, template string,
+) *schema.StackManifestProcessingResult {
+	t.Helper()
+	res, err := loadImportedStackErr(t, atmosConfig, importContext, template)
+	require.NoError(t, err)
+	return res
+}
+
+func stackVars(t *testing.T, res *schema.StackManifestProcessingResult) map[string]any {
+	t.Helper()
+	vars, ok := res.DeepMergedConfig["vars"].(map[string]any)
+	require.True(t, ok)
+	return vars
+}
+
+// TestImportContextValueWithTemplateAndApostropheIsDeferred verifies that a deferred context value
+// which contains an apostrophe survives the YAML round-trip instead of breaking the import.
+func TestImportContextValueWithTemplateAndApostropheIsDeferred(t *testing.T) {
+	template := `vars:
+  label: '{{ .payload }}'
+`
+	importContext := "      payload: \"it's {{ .vars.root_domain }}\"\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	assert.Equal(t, "it's {{ .vars.root_domain }}", stackVars(t, res)["label"])
+}
+
+// TestImportContextValueWithTemplateResolvesWhenContextCan verifies that a nested template is
+// rendered when every key it needs is already in the import context, including an apostrophe.
+func TestImportContextValueWithTemplateResolvesWhenContextCan(t *testing.T) {
+	template := `vars:
+  label: '{{ .payload }}'
+`
+	context := "      payload: \"it's {{ .name }}\"\n      name: blue\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, context, template)
+	assert.Equal(t, "it's blue", stackVars(t, res)["label"])
+}
+
+// TestImportContextSettingsToVarsChain verifies that an import context value which is a template
+// of locals in the imported manifest still resolves, so a later vars template sees the value.
+func TestImportContextSettingsToVarsChain(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+	template := `locals:
+  stage: dev
+settings:
+  label: '{{ .payload }}'
+vars:
+  label: '{{ .settings.label | upper }}'
+`
+	res := loadImportedStack(t, atmosConfig, "      payload: '{{ .locals.stage }}'\n", template)
+	settings, ok := res.DeepMergedConfig["settings"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "dev", settings["label"])
+	assert.Equal(t, "DEV", stackVars(t, res)["label"])
+}
+
+// TestImportContextValueWithCustomDelimiters verifies that resolving and deferring context values
+// follow the configured template delimiters.
+func TestImportContextValueWithCustomDelimiters(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Delimiters = []string{"[[", "]]"}
+	template := `vars:
+  label: '[[ .payload ]]'
+  later: '[[ .deferred ]]'
+`
+	context := "      payload: \"[[ .name ]]\"\n      name: blue\n      deferred: \"it's [[ .vars.root_domain ]]\"\n"
+	res := loadImportedStack(t, atmosConfig, context, template)
+	vars := stackVars(t, res)
+	assert.Equal(t, "blue", vars["label"])
+	assert.Equal(t, "it's [[ .vars.root_domain ]]", vars["later"])
+}
+
+// TestImportContextContainerWithTemplateIsDeferred verifies that template strings nested in a map or
+// slice context value are deferred or rendered like scalar values.
+func TestImportContextContainerWithTemplateIsDeferred(t *testing.T) {
+	template := `vars: '{{ .payload }}'
+`
+	importContext := "      name: blue\n      payload:\n        domain: '{{ .vars.root_domain }}'\n" +
+		"        names:\n          - '{{ .name }}'\n        count: 2\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	vars := stackVars(t, res)
+	assert.Equal(t, "{{ .vars.root_domain }}", vars["domain"])
+	assert.Equal(t, []any{"blue"}, vars["names"])
+	assert.Equal(t, 2, vars["count"])
+}
+
+// TestImportContextValueWithIndexTemplateIsDeferred verifies that the index builtin defers like field access.
+func TestImportContextValueWithIndexTemplateIsDeferred(t *testing.T) {
+	template := `vars:
+  domain: '{{ .payload }}'
+`
+	importContext := "      payload: '{{ index . \"vars\" \"root_domain\" }}'\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	assert.Equal(t, `{{ index . "vars" "root_domain" }}`, stackVars(t, res)["domain"])
+}
+
+// TestImportContextStarlarkSourceIsNotRendered verifies that a !starlark body inside a container context
+// value is left to the YAML-aware manifest pass, which does not execute template syntax in it.
+func TestImportContextStarlarkSourceIsNotRendered(t *testing.T) {
+	template := `vars: '{{ .payload }}'
+`
+	importContext := "      name: blue\n      payload:\n        script: !starlark 'return \"{{ .name }}\"'\n" +
+		"        items:\n          - !starlark 'return \"{{ .name }}\"'\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	vars := stackVars(t, res)
+
+	script, ok := vars["script"].(string)
+	require.True(t, ok)
+	assert.Equal(t, `return "{{ .name }}"`, starlarksource.Decode(script).Code)
+
+	items, ok := vars["items"].([]any)
+	require.True(t, ok)
+	require.Len(t, items, 1)
+	item, ok := items[0].(string)
+	require.True(t, ok)
+	assert.Equal(t, `return "{{ .name }}"`, starlarksource.Decode(item).Code)
+}
+
+// TestContextTemplateUnresolvedIgnoresActionText verifies that error classification inspects
+// the template diagnostic rather than the displayed action text.
+func TestContextTemplateUnresolvedIgnoresActionText(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+
+	_, outOfRangeErr := processTmpl(atmosConfig, &tmplInput{
+		name:          "import-context-value",
+		value:         `{{ index (list "map has no entry for key") 5 }}`,
+		data:          map[string]any{},
+		ignoreMissing: false,
+	})
+	require.Error(t, outOfRangeErr)
+	assert.False(t, contextTemplateUnresolved(outOfRangeErr))
+
+	_, missingKeyErr := processTmpl(atmosConfig, &tmplInput{
+		name:          "import-context-value",
+		value:         `{{ .vars.root_domain }}`,
+		data:          map[string]any{},
+		ignoreMissing: false,
+	})
+	require.Error(t, missingKeyErr)
+	assert.True(t, contextTemplateUnresolved(missingKeyErr))
+}
+
+// TestDeferredTemplatePlaceholderPreservesLiterals verifies that literal strings are preserved
+// on both restoration paths and placeholders are scoped to the operation that created them.
+func TestDeferredTemplatePlaceholderPreservesLiterals(t *testing.T) {
+	literal := "*ATMOSDEFERTMPL7F3A9C"
+	template := `vars:
+  literal: "` + literal + `"
+  domain: '{{ .payload }}'
+`
+	importContext := "      payload: '{{ .vars.root_domain }}'\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	vars := stackVars(t, res)
+	assert.Equal(t, literal, vars["literal"])
+	assert.Equal(t, "{{ .vars.root_domain }}", vars["domain"])
+
+	// When nothing is deferred, both restoration paths return literal strings unchanged.
+	delims, err := delimiters.Parse(nil)
+	require.NoError(t, err)
+	section := map[string]any{"literal": literal}
+	processed, placeholder, err := processStructuredTemplateRefs(&schema.AtmosConfiguration{}, section, map[string]any{}, delims, "stacks/deploy.yaml")
+	require.NoError(t, err)
+	assert.Empty(t, placeholder)
+	assert.Equal(t, literal, restoreDeferredTemplateString(literal, delims, placeholder))
+	assert.Equal(t, map[string]any{"literal": literal}, restoreDeferredTemplateValue(processed, delims, placeholder))
+}
+
+// TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring verifies that when a
+// context value mixes an import-only reference with an unresolved component-scope reference,
+// the import-only reference is resolved before deferral so only the unresolved reference remains.
+func TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring(t *testing.T) {
+	template := `vars:
+  fqdn: '{{ .payload }}'
+`
+	importContext := "      prefix: blue\n      payload: '{{ .prefix }}-{{ .vars.domain }}'\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	assert.Equal(t, "blue-{{ .vars.domain }}", stackVars(t, res)["fqdn"])
+
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Delimiters = []string{"[[", "]]"}
+	customTemplate := `vars:
+  fqdn: '[[ .payload ]]'
+`
+	customContext := "      prefix: blue\n      payload: '[[ .prefix ]]-[[ .vars.domain ]]'\n"
+	customRes := loadImportedStack(t, atmosConfig, customContext, customTemplate)
+	assert.Equal(t, "blue-[[ .vars.domain ]]", stackVars(t, customRes)["fqdn"])
+
+	// Go character literals (including quotes and escaped single quotes) inside an action
+	// must not confuse the action scanner and prevent subsequent import-only refs from resolving.
+	charLitContext := "      prefix: blue\n      payload: '{{ .vars.domain }}-{{ printf \"%c%c\" ''\"'' ''\\'''' }}-{{ .prefix }}'\n"
+	charLitRes := loadImportedStack(t, &schema.AtmosConfiguration{}, charLitContext, template)
+	assert.Equal(t, "{{ .vars.domain }}-\"'-blue", stackVars(t, charLitRes)["fqdn"])
+
+	// A closing delimiter that starts with a quote character must be matched before quote scanning.
+	quoteDelimConfig := &schema.AtmosConfiguration{}
+	quoteDelimConfig.Templates.Settings.Enabled = true
+	quoteDelimConfig.Templates.Settings.Delimiters = []string{"[[", "'>"}
+	quoteDelimTemplate := "vars:\n  fqdn: \"[[ .payload '>\"\n"
+	quoteDelimContext := "      prefix: blue\n      payload: \"[[ .prefix '>-[[ .vars.domain '>\"\n"
+	quoteDelimRes := loadImportedStack(t, quoteDelimConfig, quoteDelimContext, quoteDelimTemplate)
+	assert.Equal(t, "blue-[[ .vars.domain '>", stackVars(t, quoteDelimRes)["fqdn"])
+
+	// Go template comments containing apostrophes or quotes must not confuse the action scanner.
+	commentContext := "      prefix: blue\n      payload: '{{ .vars.domain }}-{{/* don''t break */}}-{{ .prefix }}'\n"
+	commentRes := loadImportedStack(t, &schema.AtmosConfiguration{}, commentContext, template)
+	assert.Equal(t, "{{ .vars.domain }}--blue", stackVars(t, commentRes)["fqdn"])
+
+	// Trimmed actions whose trim marker has no adjacent whitespace should still resolve import-only refs,
+	// while trimmed actions adjacent to whitespace remain deferred so whitespace trimming is preserved.
+	trimNoSpaceContext := "      prefix: blue\n      payload: '{{ .vars.domain }}-{{- .prefix }}'\n"
+	trimNoSpaceRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimNoSpaceContext, template)
+	assert.Equal(t, "{{ .vars.domain }}-blue", stackVars(t, trimNoSpaceRes)["fqdn"])
+
+	trimWithSpaceContext := "      prefix: blue\n      payload: '{{ .vars.domain }} {{- .prefix }}'\n"
+	trimWithSpaceRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimWithSpaceContext, template)
+	assert.Equal(t, "{{ .vars.domain }} {{- .prefix }}", stackVars(t, trimWithSpaceRes)["fqdn"])
+
+	trimRightContext := "      prefix: blue\n      payload: '{{ .prefix -}}-{{ .vars.domain }}'\n"
+	trimRightRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimRightContext, template)
+	assert.Equal(t, "blue-{{ .vars.domain }}", stackVars(t, trimRightRes)["fqdn"])
+}
+
+// TestImportContextPartialRenderingPropagatesPolicyDenial verifies that a policy denial during
+// partial context rendering is returned immediately instead of being deferred as raw template text.
+func TestImportContextPartialRenderingPropagatesPolicyDenial(t *testing.T) {
+	templatePolicy(t, "function", "input.name == 'env'", nil)
+
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+	template := `vars:
+  secret: '{{ .payload }}'
+`
+	importContext := "      payload: '{{ .vars.domain }}-{{ env \"TOKEN\" }}'\n"
+	_, err := loadImportedStackErr(t, atmosConfig, importContext, template)
+	require.Error(t, err)
+	assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
+}
+
+// TestImportContextPartialRenderingPreservesVariableBindings verifies that a template string
+// declaring a Go template variable is preserved intact during partial context rendering so
+// dependent variable references keep their binding in the later component pass.
+func TestImportContextPartialRenderingPreservesVariableBindings(t *testing.T) {
+	template := `vars:
+  fqdn: '{{ .payload }}'
+`
+	for _, name := range []string{"$p", "$café", "$δ1"} {
+		t.Run(name, func(t *testing.T) {
+			value := `{{ ` + name + ` := "blue" }}{{ ` + name + ` }}-{{ .vars.domain }}`
+			importContext := "      payload: '" + value + "'\n"
+			res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+			assert.Equal(t, value, stackVars(t, res)["fqdn"])
+		})
+	}
 }
