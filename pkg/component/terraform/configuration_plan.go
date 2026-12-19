@@ -18,6 +18,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/component/configuration"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -259,6 +260,45 @@ func loadConfigurationPlan(path string, info *schema.ConfigAndStacksInfo) (*conf
 	if err != nil {
 		return nil, fmt.Errorf("%w: plugin plan binding cannot be read: %w", errUtils.ErrPlanVerificationFailed, err)
 	}
+	return decodeConfigurationPlan(data, info)
+}
+
+// SnapshotPlanRecord preserves the binding of a saved plan before a one-use
+// approval is consumed. Normal apply still verifies the engine and workdir.
+func SnapshotPlanRecord(source, snapshot string, info *schema.ConfigAndStacksInfo) error {
+	defer perf.Track(nil, "terraform.SnapshotPlanRecord")()
+	root, err := os.OpenRoot(filepath.Dir(source))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name := filepath.Base(source) + configurationPlanSuffix
+	stat, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) && !ownsConfigurationPlan(info) {
+		return nil
+	}
+	if err != nil || !stat.Mode().IsRegular() {
+		return errUtils.ErrPlanVerificationFailed
+	}
+	data, err := root.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	plan, err := decodeConfigurationPlan(data, info)
+	if err != nil {
+		return err
+	}
+	digest, err := fileDigest(snapshot)
+	if err != nil {
+		return err
+	}
+	if digest != plan.PlanDigest {
+		return errUtils.ErrPlanVerificationFailed
+	}
+	return writePlanBinding(snapshot+configurationPlanSuffix, data)
+}
+
+func decodeConfigurationPlan(data []byte, info *schema.ConfigAndStacksInfo) (*configurationPlan, error) {
 	var plan configurationPlan
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.UseNumber()

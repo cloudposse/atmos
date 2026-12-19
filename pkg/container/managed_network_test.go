@@ -1,0 +1,184 @@
+package container
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
+	"github.com/cloudposse/atmos/pkg/schema"
+)
+
+type bridgeFixture struct {
+	*MockRuntime
+	t       *testing.T
+	bridge  managedBridge
+	exists  bool
+	removed bool
+}
+
+func newBridgeFixture(t *testing.T) *bridgeFixture {
+	t.Helper()
+	f := &bridgeFixture{MockRuntime: NewMockRuntime(gomock.NewController(t)), t: t}
+	f.bridge.ID = strings.Repeat("a", 64)
+	f.bridge.Driver = "bridge"
+	f.bridge.Name = "demo"
+	f.bridge.Labels = map[string]string{LabelStack: "local", managedNetworkLabel: "demo"}
+	f.bridge.IPAM.Config = []struct{ Subnet string }{{"10.42.0.0/28"}}
+	return f
+}
+
+func (f *bridgeFixture) bridgeCommand(_ context.Context, args ...string) ([]byte, error) {
+	f.t.Helper()
+	require.Equal(f.t, "network", args[0])
+	switch args[1] {
+	case "ls":
+		if !f.exists {
+			return nil, nil
+		}
+	case "create":
+		require.False(f.t, f.exists)
+		require.Equal(f.t, []string{"--driver", "bridge", "--label", LabelStack + "=local", "--label", managedNetworkLabel + "=demo", "--subnet", "10.42.0.0/28", "demo"}, args[2:])
+		f.exists = true
+	case "inspect":
+		return json.Marshal(f.bridge)
+	case "rm":
+		require.Equal(f.t, []string{f.bridge.ID}, args[2:])
+		f.removed = true
+	default:
+		f.t.Fatal("unexpected network command")
+	}
+	return []byte(f.bridge.ID), nil
+}
+
+func TestManagedBridgeLifecycle(t *testing.T) {
+	t.Parallel()
+	f := newBridgeFixture(t)
+	ctx := t.Context()
+	spec := &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"}
+	cfg := &NamedConfig{Stack: "local", ComponentType: "emulator", Component: "db", Image: "db", ManagedNetwork: spec}
+	f.EXPECT().List(ctx, DiscoveryFilter("local", "emulator", "db")).Return(nil, nil)
+	f.EXPECT().Create(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, c *CreateConfig) (string, error) {
+		require.Equal(t, f.bridge.ID, c.Labels[managedNetworkLabel])
+		require.Equal(t, []NetworkAttachment{{Name: f.bridge.ID, Aliases: []string{"db"}}}, c.Networks)
+		return "member", nil
+	})
+	f.EXPECT().Start(ctx, "member").Return(nil)
+	_, err := UpWithRuntime(ctx, f, cfg)
+	require.NoError(t, err)
+	_, err = ensureBridge(ctx, f, "local", spec)
+	require.NoError(t, err)
+	filter := map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}
+	f.EXPECT().List(ctx, filter).Return([]Info{{Status: "exited"}}, nil)
+	require.NoError(t, releaseBridge(ctx, f, "local", f.bridge.ID))
+	require.False(t, f.removed)
+	labels := InstanceLabels("local", "emulator", "db")
+	labels[managedNetworkLabel] = f.bridge.ID
+	f.EXPECT().List(ctx, DiscoveryFilter("local", "emulator", "db")).Return([]Info{{ID: "member", Labels: labels, Status: "exited"}}, nil)
+	f.EXPECT().Remove(ctx, "member", true).Return(nil)
+	f.EXPECT().List(ctx, filter).Return(nil, nil)
+	require.NoError(t, Down(ctx, f, "local", "emulator", "db"))
+	require.True(t, f.removed)
+}
+
+func TestManagedBridgeRejectsForeignNetwork(t *testing.T) {
+	t.Parallel()
+	f := newBridgeFixture(t)
+	f.exists = true
+	spec := &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.1.0/28"}
+	_, err := ensureBridge(t.Context(), f, "local", spec)
+	require.Error(t, err)
+	require.Error(t, releaseBridge(t.Context(), f, "different", f.bridge.ID))
+	require.Error(t, releaseBridge(t.Context(), f, "local", strings.Repeat("b", 64)))
+	f.bridge.Containers = map[string]json.RawMessage{"peer": json.RawMessage("{}")}
+	require.NoError(t, releaseBridge(t.Context(), f, "local", f.bridge.ID))
+	require.False(t, f.removed)
+}
+
+func TestManagedBridgeThroughDecorators(t *testing.T) {
+	t.Parallel()
+	f := newBridgeFixture(t)
+	f.exists = true
+	cached := struct {
+		Runtime
+		ManagedBridgeRuntime
+	}{f, f}
+	wrapped := WithRetry(cached, func(_ context.Context, _ string, run func() error) error {
+		return run()
+	})
+	ctx := t.Context()
+	cfg := &NamedConfig{
+		Stack: "local", ComponentType: "container", Component: "atlantis", Image: "atlantis:local",
+		ManagedNetwork: &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"},
+		RunArgs:        []string{"--ip=10.42.0.10"},
+	}
+	f.EXPECT().List(ctx, DiscoveryFilter("local", "container", "atlantis")).Return(nil, nil)
+	f.EXPECT().Create(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, c *CreateConfig) (string, error) {
+		require.Equal(t, []NetworkAttachment{{Name: f.bridge.ID, Aliases: []string{"atlantis"}}}, c.Networks)
+		require.Equal(t, f.bridge.ID, c.Labels[managedNetworkLabel])
+		return "server", nil
+	})
+	f.EXPECT().Start(ctx, "server").Return(nil)
+	_, err := UpWithRuntime(ctx, wrapped, cfg)
+	require.NoError(t, err)
+}
+
+type failingBridge struct{ calls int }
+
+func (b *failingBridge) bridgeCommand(context.Context, ...string) ([]byte, error) {
+	b.calls++
+	return nil, context.Canceled
+}
+
+func TestBridgeInvalidatesWithoutRetry(t *testing.T) {
+	driver := &failingBridge{}
+	invalidations := 0
+	wrapped := ObserveBridgeErrors(driver, func() { invalidations++ })
+	_, err := wrapped.bridgeCommand(t.Context(), "network", "create")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, driver.calls)
+	require.Equal(t, 1, invalidations)
+}
+
+func TestManagedBridgeRetryByIdentity(t *testing.T) {
+	ctx := t.Context()
+	f := newBridgeFixture(t)
+	f.exists = true
+	id := f.bridge.ID
+	stack := "local"
+	component := "retry-db"
+	finish, err := bridgeOwner{stack: stack, kind: "emulator", component: component}.prepareBridgeRelease(ctx, f, id)
+	require.NoError(t, err)
+	filter := map[string]string{"label": managedNetworkLabel + "=" + id}
+	f.EXPECT().List(ctx, filter).Return(nil, context.DeadlineExceeded)
+	require.ErrorIs(t, finish(), context.DeadlineExceeded)
+	f.EXPECT().List(ctx, DiscoveryFilter(stack, "emulator", component)).Return(nil, nil).Times(3)
+	f.bridge.ID = strings.Repeat("b", 64)
+	require.NoError(t, Down(ctx, f, stack, "emulator", component))
+	require.False(t, f.removed)
+	f.bridge.ID = id
+	f.EXPECT().List(ctx, filter).Return(nil, nil)
+	require.NoError(t, Down(ctx, f, stack, "emulator", component))
+	require.True(t, f.removed)
+	f.removed = false
+	require.NoError(t, Down(ctx, f, stack, "emulator", component))
+	require.False(t, f.removed)
+}
+
+func TestManagedBridgeLockContention(t *testing.T) {
+	f := newBridgeFixture(t)
+	lock, err := bridgeLock("demo")
+	require.NoError(t, err)
+	release, err := lock.Exclusive(t.Context())
+	require.NoError(t, err)
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err = ensureBridge(ctx, f, "local", &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.False(t, f.exists)
+}

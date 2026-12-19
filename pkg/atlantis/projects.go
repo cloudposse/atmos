@@ -202,9 +202,7 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 	}
 	source := fmt.Sprintf("%s in %s (%s)", name, context.Stack, file)
 	if template != nil {
-		project := renderAtlantisTemplate(template, func(s string) string {
-			return cfg.ReplaceContextTokens(context, strings.ReplaceAll(s, "{stack}", context.Stack))
-		})
+		project := renderProjectTemplate(template, context)
 		local, _ := settings["workflow_templates"].(map[string]any)
 		workflow, ok := local[project.Workflow]
 		if !ok {
@@ -220,7 +218,7 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 	if err != nil {
 		return err
 	}
-	return g.recordProject(&project, atlantisWorkflow(name, context.Stack, args...), source)
+	return g.recordProject(&project, atlantisWorkflow(args...), source)
 }
 
 func (g *Generator) recordProject(project *schema.AtlantisProjectConfig, workflow any, source string) error {
@@ -259,9 +257,23 @@ func (g *Generator) addWorkflow(name string, workflow any, source string) error 
 
 var atlantisNameSeparator = regexp.MustCompile(`[^a-z0-9_.-]+`)
 
-func (g *Generator) defaultProject(context *schema.Context, file string, imports []string) (schema.AtlantisProjectConfig, error) {
+func renderProjectTemplate(template *schema.AtlantisProjectConfig, context *schema.Context) schema.AtlantisProjectConfig {
+	return renderAtlantisTemplate(template, func(s string) string {
+		return cfg.ReplaceContextTokens(context, strings.ReplaceAll(s, "{stack}", context.Stack))
+	})
+}
+
+func (g *Generator) defaultIdentity(context *schema.Context) (schema.AtlantisProjectConfig, error) {
 	name := atlantisNameSeparator.ReplaceAllString(strings.ToLower(context.Stack+"-"+context.Component), "-")
 	dir, err := g.paths.relativeToRepository(g.paths.commandDir)
+	if err != nil {
+		return schema.AtlantisProjectConfig{}, err
+	}
+	return schema.AtlantisProjectConfig{Name: name, Workspace: context.Workspace, Workflow: "atmos", Dir: dir}, nil
+}
+
+func (g *Generator) defaultProject(context *schema.Context, file string, imports []string) (schema.AtlantisProjectConfig, error) {
+	project, err := g.defaultIdentity(context)
 	if err != nil {
 		return schema.AtlantisProjectConfig{}, err
 	}
@@ -269,10 +281,9 @@ func (g *Generator) defaultProject(context *schema.Context, file string, imports
 	if err != nil {
 		return schema.AtlantisProjectConfig{}, err
 	}
-	return schema.AtlantisProjectConfig{
-		Name: name, Workspace: context.Workspace, Workflow: name, Dir: dir,
-		Autoplan: schema.AtlantisProjectAutoplanConfig{Enabled: true, WhenModified: patterns}, ApplyRequirements: []string{"approved"},
-	}, nil
+	project.Autoplan = schema.AtlantisProjectAutoplanConfig{Enabled: true, WhenModified: patterns}
+	project.ApplyRequirements = []string{"approved"}
+	return project, nil
 }
 
 // Built-in workflow commands run in project.dir in a different checkout. Replay
@@ -309,16 +320,16 @@ func (p *atlantisPaths) configArgument(flag, path string) (string, error) {
 	return shellescape.Quote(flag + "=" + strings.TrimSuffix(value.String(), "\n")), nil
 }
 
-func atlantisWorkflow(component, stack string, configArgs ...string) map[string]any {
-	target := shellescape.Quote(component) + " -s " + shellescape.Quote(stack)
+func atlantisWorkflow(configArgs ...string) map[string]any {
+	suffix := ""
 	if len(configArgs) > 0 {
-		target += " " + strings.Join(configArgs, " ")
+		suffix = " " + strings.Join(configArgs, " ")
 	}
 	run := func(command string) map[string]any {
 		return map[string]any{"steps": []any{map[string]any{"run": command}}}
 	}
 	return map[string]any{
-		"plan":  run("atmos terraform plan " + target + ` -input=false -out="$PLANFILE"`),
-		"apply": run("atmos terraform apply " + target + ` --planfile "$PLANFILE"`),
+		"plan":  run("atmos terraform plan" + suffix),
+		"apply": run("atmos terraform apply" + suffix),
 	}
 }

@@ -2185,6 +2185,45 @@
     },
     "AtlantisProjectConfig": {
       "properties": {
+        "depends_on": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "execution_order_group": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
         "name": {
           "anyOf": [
             {
@@ -9310,7 +9349,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Enabled controls the local per-command / final-summary resource-usage display (ui.Info). Defaults to true when unset, except in standalone Starlark scripts (interpreter mode), where the summary is shown only when explicitly set to true. Never gates the Atmos Pro exec-metadata upload — only local display."
+          "description": "Enabled shows local per-command and final resource summaries. Defaults to false. CI and Atmos Pro reporting are independent."
         }
       },
       "type": "object",
@@ -12785,6 +12824,31 @@
             }
           ],
           "description": "Expected digest of the response_file body as \u003calgorithm\u003e:\u003chex\u003e (md5, sha1, sha256, or sha512)."
+        },
+        "s3_read": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Dedicated environment prefix for signed S3 GET and HEAD requests."
+        },
+        "follow_redirects": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Follow HTTP redirects by default. Set false to check the first response."
         },
         "check": {
           "anyOf": [
@@ -18693,6 +18757,31 @@
             }
           ],
           "description": "Expected digest of the response_file body as \u003calgorithm\u003e:\u003chex\u003e (md5, sha1, sha256, or sha512)."
+        },
+        "s3_read": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Dedicated environment prefix for signed S3 GET and HEAD requests."
+        },
+        "follow_redirects": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Follow HTTP redirects by default. Set false to check the first response."
         },
         "check": {
           "anyOf": [

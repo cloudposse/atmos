@@ -335,7 +335,8 @@ func initializeAIComponents(atmosConfig *schema.AtmosConfiguration) (interface{}
 	//   - an explicit require_confirmation refuses tools that need approval, with a hint;
 	//   - yolo (ai.tools.mode: yolo or the deprecated yolo_mode) runs everything, blocked included;
 	//   - an invalid ai.tools.mode stops the server from starting.
-	permChecker, err := permission.NewFromConfig(atmosConfig,
+	permChecker, err := permission.NewFromConfig(
+		atmosConfig,
 		permission.WithNonInteractive(),
 		permission.WithDefaultMode(permission.ModeAllow),
 	)

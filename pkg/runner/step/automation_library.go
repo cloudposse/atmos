@@ -131,6 +131,9 @@ func (l *AutomationLibrary) runStep(ctx context.Context, step *schema.WorkflowSt
 	}
 	defer deadline.Stop()
 	ctx = deadline.Context()
+	if call.SpinnerActive && call.Type == "spin" {
+		ctx = WithOutputSuppressed(ctx)
+	}
 	before := maps.Clone(l.vars.Env)
 	result, err := l.execute(ctx, step)
 	l.rememberEnvironment(before)

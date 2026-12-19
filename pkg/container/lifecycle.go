@@ -9,6 +9,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 // defaultStopTimeout is the grace period given to a long-lived container to
@@ -20,6 +21,7 @@ const defaultStopTimeout = 10 * time.Second
 // instance address (<stack>/<component_type>/<component>), so all subsequent
 // lifecycle operations discover it by label rather than by local state.
 type NamedConfig struct {
+	ManagedNetwork *schema.ManagedNetwork
 	// Canonical identity — drives the runtime name and labels.
 	Stack         string
 	ComponentType string
@@ -125,6 +127,16 @@ func upWithRuntime(ctx context.Context, runtime Runtime, config *NamedConfig, na
 		return nil, err
 	}
 	if found {
+		if config.ManagedNetwork != nil {
+			driver, ok := runtime.(ManagedBridgeRuntime)
+			id := existing.Labels[managedNetworkLabel]
+			if !ok || !networkIDPattern.MatchString(id) || HasExplicitNetworkOverride(config.RunArgs) {
+				return nil, fmt.Errorf("%w: existing container lacks the requested managed network", errUtils.ErrContainerRuntimeOperation)
+			}
+			if _, err := inspectBridge(ctx, driver, id, config.Stack, config.ManagedNetwork); err != nil {
+				return nil, err
+			}
+		}
 		id := containerRef(existing)
 		logReusedNetworkMismatch(id, name, config)
 		if IsContainerRunning(existing.Status) {
@@ -136,6 +148,13 @@ func upWithRuntime(ctx context.Context, runtime Runtime, config *NamedConfig, na
 		return &Named{config: *config, runtime: runtime, containerID: id, name: name}, nil
 	}
 
+	if config.ManagedNetwork != nil {
+		return withBridge(ctx, runtime, config, name)
+	}
+	return startNamedContainer(ctx, runtime, config, name)
+}
+
+func startNamedContainer(ctx context.Context, runtime Runtime, config *NamedConfig, name string) (*Named, error) {
 	containerID, err := createNamedContainer(ctx, runtime, config, name)
 	if err != nil {
 		return nil, err
@@ -263,7 +282,7 @@ func FindInstance(ctx context.Context, runtime Runtime, stack, componentType, co
 }
 
 // Down stops and removes the long-lived container for a component instance,
-// discovered by label. It is a no-op (nil error) when no instance is found.
+// discovered by label. An absent instance may still have a pending bridge release.
 func Down(ctx context.Context, runtime Runtime, stack, componentType, component string) error {
 	defer perf.Track(nil, "container.Down")()
 
@@ -272,7 +291,7 @@ func Down(ctx context.Context, runtime Runtime, stack, componentType, component 
 		return err
 	}
 	if !found {
-		return nil
+		return retryBridgeRelease(ctx, runtime, stack, componentType, component)
 	}
 
 	id := containerRef(info)
@@ -281,10 +300,14 @@ func Down(ctx context.Context, runtime Runtime, stack, componentType, component 
 			return fmt.Errorf("%w: stop container %q: %w", errUtils.ErrContainerRuntimeOperation, id, stopErr)
 		}
 	}
+	finish, err := bridgeOwner{stack: stack, kind: componentType, component: component}.prepareBridgeRelease(ctx, runtime, info.Labels[managedNetworkLabel])
+	if err != nil {
+		return err
+	}
 	if rmErr := runtime.Remove(ctx, id, true); rmErr != nil {
 		return fmt.Errorf("%w: remove container %q: %w", errUtils.ErrContainerRuntimeOperation, id, rmErr)
 	}
-	return nil
+	return finish()
 }
 
 // ID returns the runtime container ID. In dry run it returns the generated name.

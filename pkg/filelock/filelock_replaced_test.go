@@ -124,3 +124,42 @@ func TestLockReturnsPathInspectionError(t *testing.T) {
 	require.Equal(t, path, pathErr.Path)
 	require.False(t, held.Locked())
 }
+
+// Swap the middle lock after its path check, before flock opens it.
+func TestPlanChecksHeldDescriptorBeforeNextLock(t *testing.T) {
+	for _, wait := range []bool{false, true} {
+		name := "try"
+		if wait {
+			name = "wait"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			plan, err := Prepare(dir, []string{filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")})
+			require.NoError(t, err)
+			original := newFlock
+			t.Cleanup(func() { newFlock = original })
+			var opened []string
+			newFlock = func(path string, opts ...flock.Option) *flock.Flock {
+				opened = append(opened, path)
+				if path == plan.paths[1] {
+					require.NoError(t, os.Rename(path, path+".old"))
+					require.NoError(t, os.WriteFile(path, nil, 0o600))
+				}
+				return original(path, opts...)
+			}
+			release, err := plan.Acquire(t.Context(), wait, time.Second)
+			newFlock = original
+			if release != nil {
+				release()
+			}
+			require.ErrorContains(t, err, "prepare the lock plan again")
+			require.Equal(t, plan.paths[:2], opened)
+			for _, path := range plan.paths[:2] {
+				unlock, ok, lockErr := New(path).TryExclusive()
+				require.NoError(t, lockErr)
+				require.True(t, ok)
+				unlock()
+			}
+		})
+	}
+}

@@ -175,6 +175,26 @@ Notes:
 Authenticate to each registry first (e.g. via `--identity` for cloud registries, or the runtime's own
 `docker/podman login`).
 
+### Share a dedicated Docker bridge
+
+Named services can declare the same `managed_network` under a container's
+`run` or an emulator's `container`. The first service creates the bridge.
+Peers use the component name for DNS. After the last member is removed,
+Atmos removes the empty bridge. Stopped containers still count as members.
+
+```yaml
+run:
+  managed_network:
+    name: demo-services
+    subnet: 10.243.125.0/28
+```
+
+The IPv4 subnet is optional. Choose an unused range if you specify one.
+Atmos rejects a conflicting network, a different stack's bridge or a separate
+`--network` override. Omit `managed_network` for the default stack network.
+For emulators, `container.ports: []` keeps every port private. Omitting
+`ports` uses the driver defaults.
+
 ### Health checks and restart policies
 
 `run.restart` and `run.healthcheck` are **first-class settings** that mirror Docker Compose, so you no

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,7 +126,7 @@ func TestManager_Up_GitHubJobContainerAttachesCurrentNetworkAlias(t *testing.T) 
 		runtime.EXPECT().Start(gomock.Any(), "new-id").Return(nil),
 		runtime.EXPECT().List(gomock.Any(), gomock.Any()).
 			Return([]container.Info{runningEmulatorInfo(40001)}, nil),
-		runtime.EXPECT().Inspect(gomock.Any(), "container-abc").Return(&container.Info{}, nil),
+		runtime.EXPECT().Inspect(gomock.Any(), "container-abc").Return(&container.Info{Networks: []string{"github_network_123"}}, nil),
 		runtime.EXPECT().Inspect(gomock.Any(), gomock.Any()).Return(&container.Info{Networks: []string{"github_network_123"}}, nil),
 	)
 
@@ -134,6 +135,32 @@ func TestManager_Up_GitHubJobContainerAttachesCurrentNetworkAlias(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, "dev-aws", endpoint.Host)
 	assert.Equal(t, 4566, endpoint.Ports[4566])
+}
+
+func TestManager_Up_ExplicitNetworkDoesNotFallBack(t *testing.T) {
+	t.Setenv("ATMOS_EMULATOR_USE_CURRENT_CONTAINER_NETWORK", "false")
+	for _, args := range [][]string{
+		{"--network=missing"},
+		{"--network", "missing"},
+		{"--net=missing"},
+		{"--net", "missing"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			runtime := NewMockRuntime(gomock.NewController(t))
+			rt := &fakeNetworkRuntime{Runtime: runtime}
+			runtime.EXPECT().List(gomock.Any(), gomock.Any()).Return(nil, nil)
+			runtime.EXPECT().Create(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, create *container.CreateConfig) (string, error) {
+					assert.Empty(t, create.Networks)
+					assert.Equal(t, args, create.RunArgs)
+					return "", errRuntimeBoom
+				})
+			spec := &Spec{Driver: testDriverName, Container: &schema.ContainerRunStep{RunArgs: args}}
+			_, err := newManagerWithRuntime(rt).Up(context.Background(), spec, "local", "private", nil)
+			require.ErrorIs(t, err, errRuntimeBoom)
+			assert.Empty(t, rt.ensured)
+		})
+	}
 }
 
 func TestManager_Up_UpWithRuntimeError(t *testing.T) {

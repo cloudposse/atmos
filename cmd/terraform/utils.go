@@ -187,6 +187,10 @@ func preResolveInteractiveSelection(cmd_ *cobra.Command, args []string) error {
 		return err
 	}
 
+	if err := resolveAtlantisTarget(cmd_, &info); err != nil {
+		return err
+	}
+
 	// Keep before-hooks, the native plan and after-hooks on the same registered
 	// address when the developer retries a path used for their initial trial.
 	if cmd_.Name() == "plan" && info.NeedsPathResolution && info.Stack == "" {
@@ -1956,6 +1960,14 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 			cmd: actualCmd, args: args, subCommand: subCommand,
 			beforeEvent: before, afterEvent: after,
 		}
+	}
+
+	snapshot, routeErr := routeAtlantisPlan(actualCmd, &info)
+	if routeErr != nil {
+		return routeErr
+	}
+	if snapshot != "" {
+		defer os.RemoveAll(filepath.Dir(snapshot))
 	}
 
 	// Verify the stored planfile matches current state before deploying.

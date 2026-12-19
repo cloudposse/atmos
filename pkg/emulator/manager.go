@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -131,7 +132,11 @@ func (m *Manager) Up(ctx context.Context, spec *Spec, stack, name string, env ma
 	}
 	// Join the per-stack shared network so emulators can resolve each other by
 	// component name (e.g. a GitOps controller in k3s reaching the Gitea emulator).
-	m.attachSharedNetwork(ctx, runtime, namedConfig, stack, name)
+	if spec.Container != nil && spec.Container.ManagedNetwork != nil {
+		namedConfig.ManagedNetwork = spec.Container.ManagedNetwork
+	} else {
+		m.attachSharedNetwork(ctx, runtime, namedConfig, stack, name)
+	}
 	if _, err := container.UpWithRuntime(ctx, runtime, namedConfig); err != nil {
 		return Endpoint{}, err
 	}
@@ -356,6 +361,10 @@ func mergeRunArgs(driverArgs, userArgs []string) []string {
 func (m *Manager) attachSharedNetwork(ctx context.Context, runtime container.Runtime, namedConfig *container.NamedConfig, stack, name string) {
 	defer perf.Track(nil, "emulator.Manager.attachSharedNetwork")()
 
+	// A second attachment could expose an explicitly isolated emulator to stack peers.
+	if container.HasExplicitNetworkOverride(namedConfig.RunArgs) {
+		return
+	}
 	container.AttachSharedNetwork(ctx, runtime, &namedConfig.Networks, stack, name)
 }
 
@@ -482,12 +491,12 @@ func (m *Manager) endpoint(ctx context.Context, runtime container.Runtime, spec 
 	if err != nil {
 		return Endpoint{}, err
 	}
-	if network := container.CurrentContainerNetwork(ctx, runtime); network != "" {
+	if network := sharedEndpointNetwork(ctx, runtime, spec, info); network != "" {
 		ports, ok := containerPorts(spec)
 		if ok {
 			return Endpoint{
 				Target:     target,
-				Host:       container.StackNetworkAlias(stack, name),
+				Host:       endpointAlias(spec, network, stack, name),
 				Ports:      ports,
 				NetworkIPs: info.NetworkIPs,
 				Region:     spec.Region,
@@ -522,6 +531,26 @@ func (m *Manager) endpoint(ctx context.Context, runtime container.Runtime, spec 
 		Project:    spec.Project,
 		Services:   spec.Services,
 	}, nil
+}
+
+func endpointAlias(spec *Spec, network, stack, name string) string {
+	if spec.Container != nil && spec.Container.ManagedNetwork != nil && spec.Container.ManagedNetwork.Name == network {
+		return name
+	}
+	return container.StackNetworkAlias(stack, name)
+}
+
+// Explicit networks bypass AttachSharedNetwork, so even a matching network
+// name does not guarantee Atmos installed the stack alias.
+func sharedEndpointNetwork(ctx context.Context, runtime container.Runtime, spec *Spec, info *container.Info) string {
+	if container.HasExplicitNetworkOverride(specContainerRunArgs(spec)) {
+		return ""
+	}
+	network := container.CurrentContainerNetwork(ctx, runtime)
+	if slices.Contains(info.Networks, network) {
+		return network
+	}
+	return ""
 }
 
 func mergeContainerInfo(base, overlay *container.Info) *container.Info {
@@ -576,7 +605,7 @@ func mergeContainerInfoCollections(merged, overlay *container.Info) {
 func containerPorts(spec *Spec) (map[int]int, bool) {
 	defer perf.Track(nil, "emulator.containerPorts")()
 
-	specPorts, err := spec.ContainerPorts()
+	specPorts, err := spec.servicePorts()
 	if err != nil || len(specPorts) == 0 {
 		return nil, false
 	}

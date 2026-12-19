@@ -27,7 +27,7 @@ type atlantisDemoConfig struct {
 func TestCLIAtlantisDemo(t *testing.T) {
 	ensureAtmosRunner(t)
 	projectDir := t.TempDir()
-	require.NoError(t, os.CopyFS(projectDir, os.DirFS("../examples/demo-atlantis")))
+	require.NoError(t, os.CopyFS(projectDir, os.DirFS("../examples/atlantis")))
 	runGit(t, projectDir, "init", "--quiet")
 
 	generate := func(t *testing.T, flags ...string) atlantisDemoConfig {
@@ -60,7 +60,7 @@ func TestCLIAtlantisDemo(t *testing.T) {
 	config := generate(t)
 	require.Equal(t, 3, config.Version)
 	require.Len(t, config.Projects, 2)
-	require.Len(t, config.Workflows, 2)
+	require.Len(t, config.Workflows, 1)
 	projects := make(map[string]schema.AtlantisProjectConfig)
 	for _, project := range config.Projects {
 		projects[project.Name] = project
@@ -73,16 +73,16 @@ func TestCLIAtlantisDemo(t *testing.T) {
 		require.Equal(t, []string{"approved"}, project.ApplyRequirements)
 		require.True(t, project.Autoplan.Enabled)
 		require.ElementsMatch(t, []string{
-			"components/terraform/hello/**/*", "stacks/deploy/" + stack + ".yaml", "atmos.yaml", "atlantis.yaml", "atmos.d/**/*", ".atmos.d/**/*",
+			"components/terraform/hello/**/*", "stacks/deploy/" + stack + ".yaml",
 		}, project.Autoplan.WhenModified)
 		workflow, ok := config.Workflows[project.Workflow]
 		require.True(t, ok)
 		require.Len(t, workflow.Plan.Steps, 1)
 		require.Len(t, workflow.Apply.Steps, 1)
-		require.True(t, strings.HasPrefix(workflow.Plan.Steps[0].Run, "atmos terraform plan "))
-		require.True(t, strings.HasPrefix(workflow.Apply.Steps[0].Run, "atmos terraform apply "))
+		require.Equal(t, "atmos terraform plan", workflow.Plan.Steps[0].Run)
+		require.Equal(t, "atmos terraform apply", workflow.Apply.Steps[0].Run)
 	}
-	require.NotEqual(t, projects["demo-hello"].Workflow, projects["qa-hello"].Workflow)
+	require.Equal(t, "atmos", projects["demo-hello"].Workflow)
 
 	t.Run("reviewed local plans", func(t *testing.T) {
 		terraform := RequireTerraformPath(t)
@@ -102,6 +102,7 @@ func TestCLIAtlantisDemo(t *testing.T) {
 		run := func(name string, stage atlantisDemoStage) {
 			t.Helper()
 			project := projects[name]
+			setAtlantisRunEnv(t, &project)
 			t.Setenv("PLANFILE", planPath(name))
 			step := stage.Steps[0].Run
 			cmd := exec.CommandContext(t.Context(), shell, "-c", step)
@@ -145,7 +146,7 @@ func TestCLIAtlantisDemo(t *testing.T) {
 func TestCLIAtlantisExplicitConfig(t *testing.T) {
 	ensureAtmosRunner(t)
 	repo := t.TempDir()
-	require.NoError(t, os.CopyFS(repo, os.DirFS("../examples/demo-atlantis")))
+	require.NoError(t, os.CopyFS(repo, os.DirFS("../examples/atlantis")))
 	runGit(t, repo, "init", "--quiet")
 	const base = "custom config.yaml"
 	const overlay = "ci overlay.yaml"
@@ -188,6 +189,7 @@ func TestCLIAtlantisExplicitConfig(t *testing.T) {
 		checkout := filepath.Join(t.TempDir(), "checkout")
 		runGit(t, repo, "clone", "--quiet", "--no-local", repo, checkout)
 		t.Setenv("PATH", strings.Join([]string{filepath.Dir(atmosRunner.BinaryPath()), filepath.Dir(terraform), os.Getenv("PATH")}, string(os.PathListSeparator)))
+		setAtlantisRunEnv(t, &project)
 		t.Setenv("PLANFILE", filepath.Join(t.TempDir(), "reviewed.tfplan"))
 		for _, stage := range []atlantisDemoStage{workflow.Plan, workflow.Apply} {
 			cmd := exec.CommandContext(t.Context(), shell, "-c", stage.Steps[0].Run)
@@ -196,4 +198,14 @@ func TestCLIAtlantisExplicitConfig(t *testing.T) {
 			require.NoError(t, err, "%s", out)
 		}
 	})
+}
+
+func setAtlantisRunEnv(t *testing.T, project *schema.AtlantisProjectConfig) {
+	t.Helper()
+	t.Setenv("PROJECT_NAME", project.Name)
+	t.Setenv("WORKSPACE", project.Workspace)
+	t.Setenv("REPO_REL_DIR", project.Dir)
+	t.Setenv("PULL_NUM", "1")
+	t.Setenv("ATLANTIS_TERRAFORM_VERSION", "1.10.0")
+	t.Setenv("ATMOS_ATLANTIS_APPROVAL_DIR", "")
 }
