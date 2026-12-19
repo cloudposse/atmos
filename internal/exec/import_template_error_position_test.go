@@ -381,6 +381,25 @@ func TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring(t *tes
 	trimRightContext := "      prefix: blue\n      payload: '{{ .prefix -}}-{{ .vars.domain }}'\n"
 	trimRightRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimRightContext, template)
 	assert.Equal(t, "blue-{{ .vars.domain }}", stackVars(t, trimRightRes)["fqdn"])
+
+	// Go template trimming only strips ASCII space/tab/CR/LF, not Unicode NBSP (\u00a0).
+	trimLeftNBSPContext := "      prefix: blue\n      payload: \"{{ .vars.domain }}\\u00a0{{- .prefix }}\"\n"
+	trimLeftNBSPRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimLeftNBSPContext, template)
+	assert.Equal(t, "{{ .vars.domain }}\u00a0blue", stackVars(t, trimLeftNBSPRes)["fqdn"])
+
+	trimRightNBSPContext := "      prefix: blue\n      payload: \"{{ .prefix -}}\\u00a0{{ .vars.domain }}\"\n"
+	trimRightNBSPRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimRightNBSPContext, template)
+	assert.Equal(t, "blue\u00a0{{ .vars.domain }}", stackVars(t, trimRightNBSPRes)["fqdn"])
+
+	// No-op trim markers on deferred actions must be stripped so they cannot consume
+	// whitespace produced by an adjacent rendered action in a later pass.
+	trimBoundaryLeftContext := "      prefix: \"blue \"\n      payload: '{{ .prefix -}}{{- .vars.domain }}'\n"
+	trimBoundaryLeftRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimBoundaryLeftContext, template)
+	assert.Equal(t, "blue {{ .vars.domain }}", stackVars(t, trimBoundaryLeftRes)["fqdn"])
+
+	trimBoundaryRightContext := "      suffix: \" green\"\n      payload: '{{ .vars.domain -}}{{ .suffix }}'\n"
+	trimBoundaryRightRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimBoundaryRightContext, template)
+	assert.Equal(t, "{{ .vars.domain }} green", stackVars(t, trimBoundaryRightRes)["fqdn"])
 }
 
 // TestImportContextPartialRenderingPropagatesPolicyDenial verifies that a policy denial during

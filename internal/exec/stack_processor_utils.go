@@ -17,7 +17,6 @@ import (
 	"sync"
 	"text/template"
 	"unicode"
-	"unicode/utf8"
 
 	cockroachErrors "github.com/cockroachdb/errors"
 	"github.com/pkg/errors"
@@ -557,13 +556,13 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 			out.WriteString(str[start:])
 			break
 		}
-		inner := strings.TrimSpace(str[start+len(left) : end])
-		if isTemplateControlAction(inner) {
+		body := str[start+len(left) : end]
+		if isTemplateControlAction(strings.TrimSpace(body)) {
 			return str, nil
 		}
-		action := str[start : end+len(right)]
-		if (strings.HasPrefix(inner, "-") && hasTrimmableSpaceBefore(str, start)) ||
-			(strings.HasSuffix(inner, "-") && hasTrimmableSpaceAfter(str, end+len(right))) {
+		body, trims := dropNoOpTrimMarkers(body, str[:start], str[end+len(right):])
+		action := left + body + right
+		if trims {
 			out.WriteString(action)
 		} else if rendered, err := r.renderContextString(action); err == nil {
 			out.WriteString(rendered)
@@ -577,20 +576,30 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 	return out.String(), nil
 }
 
-func hasTrimmableSpaceBefore(str string, pos int) bool {
-	if pos <= 0 {
-		return false
-	}
-	r, _ := utf8.DecodeLastRuneInString(str[:pos])
-	return unicode.IsSpace(r)
-}
+// templateTrimSpace is the whitespace Go template trim markers remove.
+const templateTrimSpace = " \t\r\n"
 
-func hasTrimmableSpaceAfter(str string, pos int) bool {
-	if pos >= len(str) {
-		return false
+// dropNoOpTrimMarkers removes the trim markers of an action body that have no whitespace to remove
+// in the original text, so a deferred action cannot later trim the output of a rendered neighbor.
+// It also reports whether a marker that does remove whitespace remains.
+func dropNoOpTrimMarkers(body, before, after string) (string, bool) {
+	trims := false
+	// A marker is a dash separated from the action by whitespace; `{{-1}}` is a number.
+	if len(body) > 1 && body[0] == '-' && strings.IndexByte(templateTrimSpace, body[1]) >= 0 {
+		if strings.TrimRight(before, templateTrimSpace) == before {
+			body = body[1:]
+		} else {
+			trims = true
+		}
 	}
-	r, _ := utf8.DecodeRuneInString(str[pos:])
-	return unicode.IsSpace(r)
+	if n := len(body); n > 1 && body[n-1] == '-' && strings.IndexByte(templateTrimSpace, body[n-2]) >= 0 {
+		if strings.TrimLeft(after, templateTrimSpace) == after {
+			body = body[:n-1]
+		} else {
+			trims = true
+		}
+	}
+	return body, trims
 }
 
 func skipQuotedLiteral(str string, start int) int {
