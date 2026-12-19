@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -21,8 +23,9 @@ type sqlExecer interface {
 
 // ImportSession stores a session with its messages and context, and deletes the session it replaces,
 // if any, in one transaction. Other processes find the whole session or none of it, and exactly one
-// session by its name, also after a failure.
-func (s *SQLiteStorage) ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replacedID string) error {
+// session by its name, also after a failure. It fails with ErrAISessionChanged when the replaced session
+// was used or deleted after it was read.
+func (s *SQLiteStorage) ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replaced *Session) error {
 	defer perf.Track(nil, "session.SQLiteStorage.ImportSession")()
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -35,13 +38,35 @@ func (s *SQLiteStorage) ImportSession(ctx context.Context, session *Session, mes
 	if err := insertImportedSession(ctx, tx, session, messages, contextItems); err != nil {
 		return err
 	}
-	if replacedID != "" {
-		if err := deleteSession(ctx, tx, replacedID); err != nil {
+	if replaced != nil {
+		// The inserts above took the write lock, so the session cannot change between the check and the deletion.
+		if err := checkUnchanged(ctx, tx, replaced); err != nil {
+			return err
+		}
+		if err := deleteSession(ctx, tx, replaced.ID); err != nil {
 			return fmt.Errorf("failed to replace the existing session: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to commit session import: %w", err)
+	}
+	return nil
+}
+
+// checkUnchanged returns ErrAISessionChanged when the stored session has another message count or update
+// time than session, or does not exist anymore.
+func checkUnchanged(ctx context.Context, tx *sql.Tx, session *Session) error {
+	var updatedAt time.Time
+	var messages int
+	err := tx.QueryRowContext(ctx,
+		`SELECT updated_at, (SELECT COUNT(*) FROM messages WHERE session_id = sessions.id) FROM sessions WHERE id = ?`,
+		session.ID).Scan(&updatedAt, &messages)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("failed to check the existing session: %w", err)
+	}
+	if err != nil || messages != session.MessageCount || !updatedAt.Equal(session.UpdatedAt) {
+		return fmt.Errorf("%w: session '%s' was used during the import, so it was not replaced; close the chats that use it and import again",
+			errUtils.ErrAISessionChanged, session.Name)
 	}
 	return nil
 }

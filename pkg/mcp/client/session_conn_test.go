@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -224,7 +226,7 @@ type blockingConn struct{ mcpsdk.Connection }
 func (blockingConn) Close() error { select {} }
 
 // TestCloseSession_GivesUpWhenCloseHangs verifies Stop is bounded even when neither the
-// graceful close nor closing the connection finishes: it reports ErrMCPServerStopTimeout.
+// graceful close nor closing the connection finishes: it reports ErrMCPServerStopUnconfirmed.
 func TestCloseSession_GivesUpWhenCloseHangs(t *testing.T) {
 	t.Parallel()
 
@@ -248,7 +250,7 @@ func TestCloseSession_GivesUpWhenCloseHangs(t *testing.T) {
 
 	started := time.Now()
 	err = closeSession(cs, blockingConn{}, 100*time.Millisecond)
-	require.ErrorIs(t, err, errUtils.ErrMCPServerStopTimeout)
+	require.ErrorIs(t, err, errUtils.ErrMCPServerStopUnconfirmed)
 	assert.Less(t, time.Since(started), 5*time.Second)
 }
 
@@ -277,46 +279,139 @@ func TestSession_StopTimeoutKeepsSession(t *testing.T) {
 	session := NewSession(&ParsedConfig{Name: "stuck"})
 	session.session, session.conn, session.status = cs, blockingConn{}, StatusRunning
 
-	require.ErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopTimeout)
+	require.ErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopUnconfirmed)
 	assert.Equal(t, StatusError, session.Status())
-	require.ErrorIs(t, session.LastError(), errUtils.ErrMCPServerStopTimeout)
+	require.ErrorIs(t, session.LastError(), errUtils.ErrMCPServerStopUnconfirmed)
 	require.ErrorIs(t, session.Ping(ctx), errUtils.ErrMCPServerNotRunning, "a session that is being stopped takes no requests")
 
-	require.ErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopTimeout, "the close is still not confirmed")
+	require.ErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopUnconfirmed, "the close is still not confirmed")
 
 	transport.closeConnection()
-	assert.NotErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopTimeout)
+	assert.NotErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopUnconfirmed)
 	assert.Equal(t, StatusStopped, session.Status())
 }
 
-// TestSession_StopReportsUnansweredHTTPClose verifies Stop reports a timeout when an HTTP server does
-// not answer the request that closes the session: the server may still own the session.
-func TestSession_StopReportsUnansweredHTTPClose(t *testing.T) {
-	t.Parallel()
-
-	mcpServer, hanging := newTestHTTPServer(t), newHangingHTTPServer(t)
+// newDeleteTestServer serves newTestMCPServer over HTTP. The function onDelete answers the requests
+// that close a session, or returns false to let the MCP server do it.
+func newDeleteTestServer(t *testing.T, onDelete func(http.ResponseWriter, *http.Request) bool) *httptest.Server {
+	t.Helper()
+	mcpServer := newTestHTTPServer(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		target := mcpServer
-		if r.Method == http.MethodDelete {
-			target = hanging
+		if r.Method == http.MethodDelete && onDelete(w, r) {
+			return
 		}
-		target.Config.Handler.ServeHTTP(w, r)
+		mcpServer.Config.Handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
+	return server
+}
 
-	session := NewSession(&ParsedConfig{Name: "unanswered", Type: "http", URL: server.URL, Timeout: 10 * time.Second})
-	// The test server closes only after the session's event stream ended.
-	t.Cleanup(func() { _ = session.Stop() })
-	require.NoError(t, session.Start(context.Background()))
-	err := session.Stop()
-	require.ErrorIs(t, err, errUtils.ErrMCPServerStopTimeout)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Equal(t, StatusError, session.Status())
+// TestSession_StopRetriesHTTPClose verifies a server that did not answer the request that closes the
+// session is not reported as stopped, that nothing replaces the session meanwhile, and that the request
+// is sent again: by Stop, by StopAll and before a new start.
+func TestSession_StopRetriesHTTPClose(t *testing.T) {
+	t.Parallel()
 
-	// The server can be started again.
-	require.NoError(t, session.Start(context.Background()))
-	assert.Equal(t, StatusRunning, session.Status())
-	assert.NoError(t, session.LastError())
+	for name, retry := range map[string]func(*Manager, *Session) error{
+		"stop":     func(_ *Manager, s *Session) error { return s.Stop() },
+		"stop all": func(m *Manager, _ *Session) error { return m.StopAll() },
+		"start":    func(_ *Manager, s *Session) error { return s.Start(context.Background()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var hang atomic.Bool
+			hang.Store(true)
+			var mu sync.Mutex
+			var deleted []string // The sessions whose deletion reached the server, in order.
+			server := newDeleteTestServer(t, func(_ http.ResponseWriter, r *http.Request) bool {
+				mu.Lock()
+				deleted = append(deleted, r.Header.Get(mcpSessionIDHeader))
+				mu.Unlock()
+				if hang.Load() {
+					<-r.Context().Done()
+					return true
+				}
+				return false
+			})
+			session := NewSession(&ParsedConfig{Name: "demo", Type: "http", URL: server.URL, Timeout: 10 * time.Second})
+			manager := &Manager{sessions: map[string]*Session{"demo": session}}
+			// The test server closes only after the session's event stream ended.
+			t.Cleanup(func() { _ = session.Stop() })
+			require.NoError(t, session.Start(context.Background()))
+
+			err := session.Stop()
+			require.ErrorIs(t, err, errUtils.ErrMCPServerStopUnconfirmed)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Equal(t, StatusError, session.Status())
+			require.ErrorIs(t, retry(manager, session), errUtils.ErrMCPServerStopUnconfirmed, "the server still does not answer")
+			assert.Equal(t, StatusError, session.Status())
+
+			hang.Store(false)
+			require.NoError(t, retry(manager, session))
+			wantStatus := StatusStopped
+			if name == "start" {
+				wantStatus = StatusRunning
+			}
+			assert.Equal(t, wantStatus, session.Status())
+
+			mu.Lock()
+			defer mu.Unlock()
+			require.Len(t, deleted, 3)
+			assert.NotEmpty(t, deleted[0])
+			assert.Equal(t, []string{deleted[0], deleted[0], deleted[0]}, deleted, "every request closes the same session")
+		})
+	}
+}
+
+// TestSession_StopChecksDeleteStatus verifies which answers to the request that closes an HTTP session
+// confirm the stop. The SDK ignores the status.
+func TestSession_StopChecksDeleteStatus(t *testing.T) {
+	t.Parallel()
+
+	for status, confirmed := range map[int]bool{
+		http.StatusOK:                  true,
+		http.StatusNoContent:           true,
+		http.StatusNotFound:            true,
+		http.StatusMethodNotAllowed:    true,
+		http.StatusUnauthorized:        false,
+		http.StatusInternalServerError: false,
+	} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+
+			server := newDeleteTestServer(t, func(w http.ResponseWriter, _ *http.Request) bool {
+				w.WriteHeader(status)
+				return true
+			})
+			session := NewSession(&ParsedConfig{Name: "demo", Type: "http", URL: server.URL, Timeout: 10 * time.Second})
+			require.NoError(t, session.Start(context.Background()))
+
+			err := session.Stop()
+			if confirmed {
+				require.NoError(t, err)
+				assert.Equal(t, StatusStopped, session.Status())
+				return
+			}
+			require.ErrorIs(t, err, errUtils.ErrMCPServerStopUnconfirmed)
+			assert.ErrorContains(t, err, fmt.Sprintf("HTTP status %d", status))
+			assert.Equal(t, StatusError, session.Status())
+		})
+	}
+}
+
+// TestHeaderRoundTripper_NoSessionToDelete verifies no DELETE request is sent to a server that did not
+// create a session, so a stateless server that rejects DELETE requests counts as stopped.
+func TestHeaderRoundTripper_NoSessionToDelete(t *testing.T) {
+	t.Parallel()
+
+	base := &recordingRoundTripper{}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, "http://mcp.invalid/mcp", nil)
+	require.NoError(t, err)
+	resp, err := (&http.Client{Transport: &headerRoundTripper{base: base}}).Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Empty(t, base.requests)
 }
 
 // TestSession_StartBoundsCredentialResolution verifies the server's timeout also limits the
@@ -483,10 +578,11 @@ func TestHeaderRoundTripper_BoundsOnlyTheClosingDelete(t *testing.T) {
 	t.Parallel()
 
 	base := &recordingRoundTripper{}
-	client := &http.Client{Transport: headerRoundTripper{headers: map[string]string{"X-Team": "platform"}, base: base}}
+	client := &http.Client{Transport: &headerRoundTripper{headers: map[string]string{"X-Team": "platform"}, base: base}}
 	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
 		req, err := http.NewRequestWithContext(context.Background(), method, "http://mcp.invalid/mcp", nil)
 		require.NoError(t, err)
+		req.Header.Set(mcpSessionIDHeader, "demo")
 		resp, err := client.Do(req)
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
@@ -510,8 +606,10 @@ func TestHTTPClient_DeleteToUnresponsiveServerReturns(t *testing.T) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, server.URL, nil)
 	require.NoError(t, err)
 
+	req.Header.Set(mcpSessionIDHeader, "demo")
+
 	started := time.Now()
-	resp, err := httpClientWithHeaders(nil).Do(req)
+	resp, err := (&http.Client{Transport: newHeaderRoundTripper(nil)}).Do(req)
 	if resp != nil {
 		_ = resp.Body.Close()
 	}

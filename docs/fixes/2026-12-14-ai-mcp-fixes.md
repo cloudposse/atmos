@@ -94,6 +94,9 @@ exist, the documentation is corrected instead.
   Start returns at the deadline even when an unresponsive HTTP server delays cleanup.
 - `atmos mcp restart` fails when the server does not confirm that it stopped (`cmd/mcp/client/restart.go`). Stopping a
   server is limited in time, and the command would otherwise report a clean restart while the server may still run.
+  An HTTP server confirms the stop when it accepts the request that closes the session, or answers that it does not
+  know the session or does not support the request (404, 405). An unconfirmed session is closed again before the
+  server is started again.
 - An external MCP tool call that times out is reported to the model as having an unknown outcome, not as failed
   (`pkg/mcp/client/session.go`, `bridge.go`, `pkg/ai/executor/executor.go`): the server may still
   run it, so the model is told to check the current state before calling the tool again. The model gets this
@@ -173,6 +176,8 @@ exist, the documentation is corrected instead.
   - `atmos ai sessions import` stores the context only when `--context` is set (the default).
   - An import stores the whole session, and deletes the one `--overwrite` replaces, in one transaction. A failed or
     interrupted import changes nothing, and a running chat never lists or opens a partial session.
+  - `--overwrite` fails when another process uses the session during the import, so a turn that is saved meanwhile
+    is not lost. A chat that keeps running cannot save to a session that was replaced, so close it first.
 - Chat system prompt without tools (`pkg/ai/tui/chat_ai.go`): chat always sends the skill's system prompt and
   ATMOS.md, also when no tools are registered. ATMOS.md is sent once instead of twice.
 - Anthropic system messages (`pkg/ai/agent/anthropic/client.go`): system messages in the conversation history

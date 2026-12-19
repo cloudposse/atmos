@@ -31,11 +31,6 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 	if err != nil {
 		return nil, err
 	}
-	replacedID := ""
-	if existing != nil {
-		replacedID = existing.ID
-	}
-
 	importer, ok := m.storage.(sessionImporter)
 	if !ok {
 		return nil, errUtils.ErrAISessionImportUnsupported
@@ -45,7 +40,7 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 	if opts.IncludeContext {
 		contextItems = importedContext(session.ID, checkpoint.Context)
 	}
-	if err := importer.ImportSession(ctx, session, importedMessages(session, checkpoint.Messages), contextItems, replacedID); err != nil {
+	if err := importer.ImportSession(ctx, session, importedMessages(session, checkpoint.Messages), contextItems, existing); err != nil {
 		return nil, err
 	}
 
@@ -55,9 +50,11 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 
 // sessionImporter is implemented by storage that stores a session with its messages and context, and
 // deletes the session it replaces, if any, in one transaction. Other processes then never see or use
-// a partial session, also when the import fails or is interrupted.
+// a partial session, also when the import fails or is interrupted. It fails with ErrAISessionChanged when
+// the replaced session is not in the given state anymore, so a turn that another process saved meanwhile
+// is not deleted unseen.
 type sessionImporter interface {
-	ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replacedID string) error
+	ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replaced *Session) error
 }
 
 // loadAndValidateCheckpoint loads and validates a checkpoint file.
@@ -90,7 +87,8 @@ func resolveImportPath(override, fallback string) string {
 
 // existingSessionToReplace returns the session an import replaces: the existing session with
 // the same name when overwrite is allowed, or nil when there is none. It fails when the name
-// is taken and overwrite is not allowed. The caller deletes the session after the import.
+// is taken and overwrite is not allowed. The caller deletes the session after the import. The
+// session has its message count, so the storage can detect a change until then.
 func (m *Manager) existingSessionToReplace(ctx context.Context, projectPath, sessionName string, overwrite bool) (*Session, error) {
 	existing, err := m.storage.GetSessionByName(ctx, projectPath, sessionName)
 	if err != nil || existing == nil {
@@ -98,6 +96,9 @@ func (m *Manager) existingSessionToReplace(ctx context.Context, projectPath, ses
 	}
 	if !overwrite {
 		return nil, fmt.Errorf("%w: session '%s' already exists in project '%s'", errUtils.ErrAISessionAlreadyExists, sessionName, projectPath)
+	}
+	if existing.MessageCount, err = m.storage.GetMessageCount(ctx, existing.ID); err != nil {
+		return nil, err
 	}
 	return existing, nil
 }

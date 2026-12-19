@@ -246,7 +246,7 @@ func newTestCobraCmdForMCPTest(t *testing.T) *cobra.Command {
 }
 
 // TestRestartServer_ReportsStop verifies `atmos mcp restart` reports success only when the server
-// confirmed that it stopped. A server that stops with an error is stopped, so it still passes.
+// confirmed that it stopped.
 func TestRestartServer_ReportsStop(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -259,11 +259,17 @@ func TestRestartServer_ReportsStop(t *testing.T) {
 			onClose: func(http.ResponseWriter, *http.Request) {
 				panic(http.ErrAbortHandler)
 			},
+			wantErr: errUtils.ErrMCPServerStopUnconfirmed,
 		},
 		{
-			name:    "stop not confirmed",
+			name:    "close rejected",
+			onClose: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
+			wantErr: errUtils.ErrMCPServerStopUnconfirmed,
+		},
+		{
+			name:    "close not answered",
 			onClose: func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
-			wantErr: errUtils.ErrMCPServerStopTimeout,
+			wantErr: errUtils.ErrMCPServerStopUnconfirmed,
 		},
 	}
 	for _, tt := range tests {

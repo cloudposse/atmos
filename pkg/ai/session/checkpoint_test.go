@@ -1853,6 +1853,99 @@ func TestImportSession_FailedReplacementKeepsOriginal(t *testing.T) {
 	assert.Equal(t, 2, messages, "no message of the import is left")
 }
 
+// afterCountStorage calls afterCount once a session was read and its messages were counted.
+type afterCountStorage struct {
+	*SQLiteStorage
+	afterCount func(sessionID string)
+}
+
+func (s *afterCountStorage) GetMessageCount(ctx context.Context, sessionID string) (int, error) {
+	count, err := s.SQLiteStorage.GetMessageCount(ctx, sessionID)
+	s.afterCount(sessionID)
+	return count, err
+}
+
+// TestImportSession_ReplacedSessionChanged verifies an import that replaces a session fails, and changes
+// nothing, when the session was used after the import selected it: the new turn would be lost.
+func TestImportSession_ReplacedSessionChanged(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	for name, tt := range map[string]struct {
+		change       func(t *testing.T, manager *Manager, sessionID string)
+		wantMessages int
+		wantReplaced bool
+	}{
+		"unchanged": {change: func(*testing.T, *Manager, string) {}, wantMessages: 2, wantReplaced: true},
+		"message saved": {
+			change: func(t *testing.T, manager *Manager, sessionID string) {
+				// The message is stored before the session's update time is.
+				require.NoError(t, manager.storage.AddMessage(ctx, &Message{SessionID: sessionID, Role: RoleUser, Content: "late", CreatedAt: time.Now()}))
+			},
+			wantMessages: 3,
+		},
+		"session updated": {
+			change: func(t *testing.T, manager *Manager, sessionID string) {
+				sess, err := manager.GetSession(ctx, sessionID)
+				require.NoError(t, err)
+				sess.Skill, sess.UpdatedAt = "other", sess.UpdatedAt.Add(time.Second)
+				require.NoError(t, manager.storage.UpdateSession(ctx, sess))
+			},
+			wantMessages: 2,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			manager := newContextTestManager(t, t.TempDir(), nil)
+			original := createSessionWithMessages(t, manager, "shared")
+			checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
+			require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
+			sqlite, ok := manager.storage.(*SQLiteStorage)
+			require.True(t, ok)
+			importing := NewManager(&afterCountStorage{SQLiteStorage: sqlite, afterCount: func(id string) { tt.change(t, manager, id) }},
+				manager.projectPath, DefaultMaxSessions, nil)
+
+			_, err := importing.ImportSession(ctx, checkpointPath, ImportOptions{Name: "shared", OverwriteExisting: true})
+			if tt.wantReplaced {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errUtils.ErrAISessionChanged)
+			}
+
+			sessions, err := manager.ListSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, sessions, 1)
+			assert.Equal(t, tt.wantReplaced, sessions[0].ID != original.ID)
+			messages, err := manager.GetMessages(ctx, sessions[0].ID, 0)
+			require.NoError(t, err)
+			assert.Len(t, messages, tt.wantMessages)
+		})
+	}
+}
+
+// TestImportSession_ReplacedSessionDeleted verifies an import fails when the session it replaces was
+// deleted after the import selected it.
+func TestImportSession_ReplacedSessionDeleted(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	manager := newContextTestManager(t, t.TempDir(), nil)
+	createSessionWithMessages(t, manager, "shared")
+	checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
+	require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
+	sqlite, ok := manager.storage.(*SQLiteStorage)
+	require.True(t, ok)
+	importing := NewManager(&afterCountStorage{SQLiteStorage: sqlite, afterCount: func(id string) { require.NoError(t, sqlite.DeleteSession(ctx, id)) }},
+		manager.projectPath, DefaultMaxSessions, nil)
+
+	_, err := importing.ImportSession(ctx, checkpointPath, ImportOptions{Name: "shared", OverwriteExisting: true})
+	require.ErrorIs(t, err, errUtils.ErrAISessionChanged)
+	sessions, err := manager.ListSessions(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, sessions, "the failed import left nothing")
+}
+
 // TestImportSession_UnsupportedStorage verifies an import fails on storage that cannot store a
 // session in one step, instead of leaving a partial one.
 func TestImportSession_UnsupportedStorage(t *testing.T) {

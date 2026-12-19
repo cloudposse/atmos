@@ -165,7 +165,7 @@ atmos ai sessions import <checkpoint-file> [flags]
   <dd>Name for the imported session. If not specified, uses the checkpoint's session name.</dd>
 
   <dt>`--overwrite`</dt>
-  <dd>Overwrite existing session with the same name. Default: `false` (will error if session exists)</dd>
+  <dd>Overwrite existing session with the same name. Default: `false` (will error if session exists). Close any `atmos ai chat` that uses the session first: it cannot save to the replaced session. The import fails without changes if the session is used while the import runs.</dd>
 
   <dt>`--context`</dt>
   <dd>Store the checkpoint's project context (ATMOS.md content, working directory, files accessed) with the imported session, so a later export with `--context` can include it. That export uses the imported ATMOS.md content only when the project has no ATMOS.md of its own. With `--context=false`, only the conversation is imported. Default: `true`</dd>

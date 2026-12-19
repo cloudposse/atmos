@@ -70,7 +70,7 @@ func restartServer(ctx context.Context, mgr *mcpclient.Manager, name string, sta
 	// Clean up — MCP servers are subprocess-based and started on-demand by AI commands.
 	// This command verifies the server can restart successfully (stop + start cycle).
 	err = mgr.Stop(name)
-	if errors.Is(err, errUtils.ErrMCPServerStopTimeout) {
+	if errors.Is(err, errUtils.ErrMCPServerStopUnconfirmed) {
 		return errUtils.Build(err).
 			WithExplanationf("MCP server `%s` started (%d tools available), but did not confirm that it stopped. It may still be running.", name, toolCount).
 			WithHint("Check for a leftover server process, or a session that is still open on an HTTP server").

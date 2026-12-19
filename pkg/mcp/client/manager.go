@@ -89,7 +89,7 @@ func (m *Manager) Stop(name string) error {
 	return session.Stop()
 }
 
-// StopAll stops all running servers.
+// StopAll stops all running servers, and those whose earlier stop was not confirmed.
 func (m *Manager) StopAll() error {
 	defer perf.Track(nil, "mcp.client.Manager.StopAll")()
 	m.mu.RLock()
@@ -97,7 +97,7 @@ func (m *Manager) StopAll() error {
 
 	var errs []error
 	for _, s := range m.sessions {
-		if s.Status() == StatusRunning {
+		if s.isOpen() {
 			if err := s.Stop(); err != nil {
 				errs = append(errs, err)
 			}
