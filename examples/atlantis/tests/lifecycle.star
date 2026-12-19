@@ -31,8 +31,12 @@ for platform, arch in [
 
 # Development builds use only the local binary and the Atlantis base image.
 dev_recipe = fs.read_file("image/Dockerfile.dev")
-if "ghcr.io/cloudposse/atmos" in dev_recipe or "COPY atmos /usr/local/bin/atmos" not in dev_recipe:
+if "ghcr.io/cloudposse/atmos" in dev_recipe:
     fail("Development builds must be independent of the Atmos release image")
+if "COPY --chmod=0755 atmos /usr/local/bin/atmos" not in dev_recipe.splitlines():
+    fail("The Atlantis user must be able to execute the local binary even with umask 077")
+if "COPY --chmod=0644 repos.yaml /repos.yaml" not in dev_recipe.splitlines():
+    fail("The Atlantis user must be able to read the demo policy even with umask 077")
 
 release_recipe = fs.read_file("image/Dockerfile")
 if "FROM ghcr.io/cloudposse/atmos:1.236.0 AS atmos" not in release_recipe:

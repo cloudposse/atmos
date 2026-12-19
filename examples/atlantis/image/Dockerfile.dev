@@ -1,6 +1,7 @@
 # The build context contains only the Linux binary and the demo policy.
 FROM ghcr.io/runatlantis/atlantis:v0.37.1
-COPY atmos /usr/local/bin/atmos
-COPY repos.yaml /repos.yaml
+# The build host may use umask 077. Atlantis runs as a non-root user.
+COPY --chmod=0755 atmos /usr/local/bin/atmos
+COPY --chmod=0644 repos.yaml /repos.yaml
 RUN ATMOS_TELEMETRY_ENABLED=false /usr/local/bin/atmos version --format json --check=false \
     | grep -Eq '"ci\.atlantis"[[:space:]]*:[[:space:]]*true'

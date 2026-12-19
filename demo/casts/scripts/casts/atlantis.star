@@ -53,18 +53,24 @@ def generate():
     # Use the head shown in the recorded plan so the approval command matches it.
     summary = checks.strip_ansi(fs.read_file(recording + "validate"))
     revision = review_revision(summary.splitlines())
+    saved = plan_digest(summary.splitlines(), "Saved plan SHA256:")
+    applied = checks.strip_ansi(fs.read_file(recording + "approve"))
+    if plan_digest(applied.splitlines(), "Applied plan SHA256:") != saved:
+        fail("The applied plan differs from the reviewed plan")
 
     startup = fs.read_file(recording + "up-command").strip()
     if startup not in ["up", "up --dev"]:
         fail("Expected the recorded Atlantis startup command")
     replay(rec, "up", ["emulator.gitea", "emulator.atlantis-aws (Floci)", "container.atlantis"], startup[2:])
-    replay(rec, "validate", [revision, "Saved plan SHA256", "Ran Plan for project: `demo-hello`"])
+    if fs.exists(recording + "resume"):
+        rec.comment("The same demo was stopped and resumed before the final review.")
+    replay(rec, "validate", [revision, "Saved plan SHA256:", saved, "Ran Plan for project: `demo-hello`"])
 
     rec.comment("Approve this revision and apply its saved plan")
     replay(
         rec,
         "approve",
-        [revision, "Applied plan SHA256:", "qa-hello: no plan, no apply"],
+        [revision, "Applied plan SHA256:", saved, "qa-hello: no plan, no apply"],
         " --revision=" + revision,
     )
 
@@ -113,15 +119,39 @@ def review_revision(lines):
         fail("Expected one Gitea PR head")
     return revisions[0].split()[-1]
 
+def plan_digest(lines, label):
+    # Markdown can wrap the entire digest onto the immediately following line.
+    if "\n".join(lines).count(label) != 1:
+        fail("Expected exactly one " + label)
+    for i, line in enumerate(lines):
+        line = line.strip(" \t")
+        if not line.startswith(label):
+            continue
+        if line == label and i + 1 < len(lines):
+            value = lines[i + 1].strip(" \t")
+        elif regex.search(r"^[ \t]+", line[len(label):]):
+            value = line[len(label):].strip(" \t")
+        else:
+            break
+        if regex.search(r"^[0-9a-f]{64}$", value):
+            return value
+        break
+    fail("Expected a full plan digest for " + label)
+
+def next_label(lines, label):
+    return [line for line in lines if line.startswith(label)][0]
+
 def validate_stack(lines, text):
     # Follow the same reviewed revision through plan, apply and cleanup.
     text = checks.strip_ansi(text)
+    saved = plan_digest(lines, "Saved plan SHA256:")
+    if plan_digest(lines, "Applied plan SHA256:") != saved:
+        fail("The applied plan differs from the reviewed plan")
+    # Compare the validated labels in order without altering the recording.
     lines = [line.strip() for line in lines]
+    saved_line = next_label(lines, "Saved plan SHA256:")
+    applied_line = next_label(lines, "Applied plan SHA256:")
     revision = review_revision(lines)
-    hashes = [line.split()[-1] for line in lines if line.startswith("Saved plan SHA256:")]
-
-    if len(hashes) != 1 or not regex.search(r"^[0-9a-f]{64}$", hashes[0]):
-        fail("Expected one saved plan digest")
 
     starts = [line for line in lines if line.startswith("> atmos atlantis up")]
     if len(starts) != 1 or starts[0] not in ["> atmos atlantis up", "> atmos atlantis up --dev"]:
@@ -139,13 +169,13 @@ def validate_stack(lines, text):
         "stacks/deploy/demo.yaml: Hello from Atlantis -> Reviewed locally",
         "Ran Plan for project: `demo-hello` dir: `.` workspace: `default`",
         '+ message = "Reviewed locally (demo)"',
-        "Saved plan SHA256: " + hashes[0],
+        saved_line,
 
         "> atmos atlantis approve --revision=" + revision,
         "Review #1 by reviewer: APPROVED " + revision,
         "PR comment: atlantis apply -p demo-hello",
         "Ran Apply for project: `demo-hello` dir: `.` workspace: `default`",
-        "Applied plan SHA256: " + hashes[0],
+        applied_line,
         "qa-hello: no plan, no apply",
 
         "> atmos atlantis down",
