@@ -18,12 +18,13 @@ import (
 )
 
 const (
-	inputPrefix     = "argon2id-v1:"
-	saltSize        = 16
-	digestSize      = 32
-	inputMemoryKiB  = 64 * 1024
-	inputIterations = 2
-	inputTempPrefix = ".ansible-input-"
+	inputPrefix       = "argon2id-v1:"
+	saltSize          = 16
+	digestSize        = 32
+	inputMemoryKiB    = 64 * 1024
+	inputIterations   = 2
+	inputTempPrefix   = ".ansible-input-"
+	inputBackupPrefix = ".ansible-previous-"
 )
 
 // A rendered input can consist entirely of a password. Even after deletion,
@@ -77,6 +78,10 @@ func restrictInput(path string) error {
 // Record the intent before replacing the output. The atomic rename consumes
 // the staging name, distinguishing an interrupted write from an installed file.
 func (g *generatedInputs) install(root, key string, data []byte) error {
+	return g.installWithPublish(root, key, data, publishInput)
+}
+
+func (g *generatedInputs) installWithPublish(root, key string, data []byte, publish func(string, string, string) error) error {
 	path := filepath.Join(root, filepath.FromSlash(key))
 	digest := inputDigest(data)
 	temp, err := stageInput(path, data, func(name string) error {
@@ -94,12 +99,73 @@ func (g *generatedInputs) install(root, key string, data []byte) error {
 	if err := g.save(root); err != nil {
 		return err
 	}
-	if err := os.Rename(temp, path); err != nil {
+	if err := publish(temp, path, g.Files[key]); err != nil {
 		return err
 	}
 	g.Files[key] = g.Pending.Digest
 	g.Pending = nil
 	return g.save(root)
+}
+
+// Preserve the exact file displaced by the update, including writes through
+// an editor's already-open handle. Install the new file only into a free name.
+func publishInput(staged, path, previous string) error {
+	if previous == "" {
+		return linkInput(staged, path)
+	}
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return linkInput(staged, path)
+	} else if err != nil {
+		return err
+	}
+	backup, err := os.MkdirTemp(filepath.Dir(path), inputBackupPrefix)
+	if err != nil {
+		return err
+	}
+	saved := filepath.Join(backup, filepath.Base(path))
+	if err := os.Rename(path, saved); err != nil {
+		return errors.Join(err, os.Remove(backup))
+	}
+	if err := checkDisplacedInput(saved, previous); err != nil {
+		return errors.Join(err, restoreDisplacedInput(saved, path))
+	}
+	if err := linkInput(staged, path); err != nil {
+		return fmt.Errorf("previous input preserved at %s: %w", saved, err)
+	}
+	return nil
+}
+
+func checkDisplacedInput(path, previous string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: displaced input is not a regular file: %s", errUtils.ErrFileOperation, path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !matchesInput(data, previous) {
+		return fmt.Errorf("%w: generated input changed during publication: %s", errUtils.ErrFileOperation, path)
+	}
+	return nil
+}
+
+func restoreDisplacedInput(saved, path string) error {
+	if err := os.Link(saved, path); err != nil {
+		return fmt.Errorf("previous input preserved at %s: %w", saved, err)
+	}
+	// Keep the displaced inode private and reachable for any open editor.
+	return nil
+}
+
+func linkInput(staged, path string) error {
+	if err := os.Link(staged, path); err != nil {
+		return err
+	}
+	return os.Remove(staged)
 }
 
 func stageInput(path string, data []byte, reserve func(string) error) (string, error) {
@@ -145,6 +211,12 @@ func (g *generatedInputs) reconcileInput(root, staged string) error {
 	data, err := os.ReadFile(staged)
 	switch {
 	case err == nil:
+		if !c.Writing && !c.Cleanup && matchesInput(data, c.Digest) && samePublishedInput(root, staged, c.Key) {
+			if err := os.Remove(staged); err != nil {
+				return err
+			}
+			break
+		}
 		if !c.Writing && !matchesInput(data, c.Digest) {
 			return fmt.Errorf("%w: modified staging file", errUtils.ErrFileOperation)
 		}
@@ -170,4 +242,12 @@ func (g *generatedInputs) reconcileInput(root, staged string) error {
 	}
 	g.Pending = nil
 	return g.save(root)
+}
+
+// A crash between linking and unlinking leaves both names on the same inode.
+func samePublishedInput(root, staged, key string) bool {
+	stage, stageErr := os.Lstat(staged)
+	destination, destinationErr := os.Lstat(filepath.Join(root, filepath.FromSlash(key)))
+	return stageErr == nil && destinationErr == nil && stage.Mode().IsRegular() &&
+		destination.Mode().IsRegular() && os.SameFile(stage, destination)
 }

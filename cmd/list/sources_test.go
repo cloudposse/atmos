@@ -1126,3 +1126,8 @@ func TestInventoryRevisionEncodedPlus(t *testing.T) {
 	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=v1.0%2Bbuild")
 	assert.Equal(t, "https://example.invalid/repo.git?ref=v1.0%2Bbuild", got, "encoded plus revision was lost")
 }
+
+func TestInventoryRevisionEncodedEquals(t *testing.T) {
+	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=release%3Dprod")
+	assert.Equal(t, "https://example.invalid/repo.git?ref=release%3Dprod", got, "encoded equals revision was lost")
+}

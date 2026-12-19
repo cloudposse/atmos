@@ -170,3 +170,58 @@ func writeWritingStageFixture(t *testing.T, root, digest string) string {
 	require.NoError(t, os.WriteFile(filepath.Join(root, generatedReceipt), []byte(body), 0o600))
 	return filepath.Join(root, temp)
 }
+
+func TestInputPublicationPreservesLateEdit(t *testing.T) {
+	root := inputFixture(t)
+	const key = "hosts.ini"
+	receipt := generatedInputs{Files: map[string]string{}}
+	err := receipt.installWithPublish(root, key, []byte("generated"), func(staged, destination, previous string) error {
+		require.NoError(t, os.WriteFile(destination, []byte("authored"), 0o600))
+		return publishInput(staged, destination, previous)
+	})
+	path := filepath.Join(root, key)
+	got, readErr := os.ReadFile(path)
+	require.NoError(t, readErr)
+	require.Equal(t, "authored", string(got), "publication replaced a late local edit")
+	require.Error(t, err)
+}
+
+func TestInputReplacementPreservesDisplacedEdit(t *testing.T) {
+	root := inputFixture(t)
+	const key = "hosts.ini"
+	receipt := generatedInputs{Files: map[string]string{}}
+	require.NoError(t, receipt.install(root, key, []byte("old")))
+	err := receipt.installWithPublish(root, key, []byte("new"), func(staged, destination, previous string) error {
+		require.NoError(t, os.WriteFile(destination, []byte("authored"), 0o600))
+		return publishInput(staged, destination, previous)
+	})
+	require.Error(t, err)
+	got, err := os.ReadFile(filepath.Join(root, key))
+	require.NoError(t, err)
+	require.Equal(t, "authored", string(got))
+	backups, err := filepath.Glob(filepath.Join(root, inputBackupPrefix+"*", key))
+	require.NoError(t, err)
+	require.Len(t, backups, 1)
+	got, err = os.ReadFile(backups[0])
+	require.NoError(t, err)
+	require.Equal(t, "authored", string(got))
+}
+
+func TestRecoverInputAfterLink(t *testing.T) {
+	root := inputFixture(t)
+	const key = "hosts.ini"
+	data := []byte("generated")
+	stage := inputTempPrefix + "linked"
+	staged := filepath.Join(root, stage)
+	require.NoError(t, os.WriteFile(staged, data, 0o600))
+	path := filepath.Join(root, key)
+	require.NoError(t, os.Link(staged, path))
+	receipt := generatedInputs{
+		Files:   map[string]string{},
+		Pending: &inputChange{Key: key, Temp: stage, Digest: inputDigest(data)},
+	}
+	require.NoError(t, receipt.save(root))
+	require.NoError(t, receipt.recoverChange(root))
+	require.NoFileExists(t, staged)
+	require.NoError(t, receipt.checkDestination(path, key))
+}
