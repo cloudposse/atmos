@@ -2,7 +2,6 @@ package config
 
 import (
 	"os"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -61,9 +60,6 @@ func TestExperimentalWarningSurvivesStaleSave(t *testing.T) {
 }
 
 func TestExperimentalWarningConcurrentClaims(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Shared cache locking is best effort on Windows")
-	}
 	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
 	var shown atomic.Int32
 	var workers sync.WaitGroup

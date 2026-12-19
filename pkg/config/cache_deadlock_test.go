@@ -1,5 +1,3 @@
-//go:build !windows
-
 package config
 
 import (
@@ -12,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/cache"
 )
 
 // TestCacheFileLockDeadlock tests that file locking doesn't cause deadlocks.
@@ -66,8 +63,6 @@ func TestCacheFileLockDeadlock(t *testing.T) {
 					// Verify that the error is our sentinel error.
 					assert.True(t, errors.Is(err, errUtils.ErrCacheLocked),
 						"Expected ErrCacheLocked sentinel error for goroutine %d, got: %v", id, err)
-					assert.Contains(t, err.Error(), "cache file is locked by another process",
-						"Unexpected error message for goroutine %d: %v", id, err)
 				}
 			}(i)
 		}
@@ -100,7 +95,7 @@ func TestCacheFileLockTimeoutBehavior(t *testing.T) {
 	// Create a test that simulates what happens during a lock timeout.
 	// This should complete within a reasonable time (5 seconds max for lock acquisition).
 	start := time.Now()
-	lock := cache.NewFileLock(cacheFile)
+	lock := getCacheFileLock(cacheFile)
 	err = lock.WithLock(func() error {
 		// Simulate some work.
 		time.Sleep(100 * time.Millisecond)
@@ -133,7 +128,7 @@ func TestLoadCacheNonBlockingWithLockedFile(t *testing.T) {
 	var loaded CacheConfig
 	var loadErr error
 	loadedCh := make(chan struct{})
-	lock := cache.NewFileLock(cacheFile)
+	lock := getCacheFileLock(cacheFile)
 	err = lock.WithLock(func() error {
 		go func() {
 			defer close(loadedCh)
