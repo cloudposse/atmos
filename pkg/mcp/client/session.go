@@ -196,6 +196,9 @@ func (s *Session) handshakeAndListTools(ctx context.Context, transport *recordin
 		return s.lastError
 	}
 	conn := transport.connection()
+	// The session is kept from here on, also when the listing fails, so that it can be closed.
+	s.session = session
+	s.conn = conn
 
 	toolsResult, err := runWithin(ctx, func() (*mcpsdk.ListToolsResult, error) {
 		return session.ListTools(ctx, nil)
@@ -205,13 +208,13 @@ func (s *Session) handshakeAndListTools(ctx context.Context, transport *recordin
 		s.lastError = fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerToolListFailed, s.name, err)
 		// Close in the background: closing an unresponsive HTTP server's session can block
 		// past the timeout that just expired, and a stuck listing holds the session open until
-		// closeSession closes the connection under it.
-		go func() { _ = closeSession(context.Background(), session, conn, stopGrace) }()
+		// closeSession closes the connection under it. Stop, or the next Start, waits for this
+		// close, and repeats a closing request that the server did not confirm.
+		closeCtx := context.WithoutCancel(ctx)
+		go func() { _ = closeSession(closeCtx, session, conn, stopGrace) }()
 		return s.lastError
 	}
 
-	s.session = session
-	s.conn = conn
 	s.tools = toolsResult.Tools
 	s.status = StatusRunning
 	s.lastError = nil

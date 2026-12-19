@@ -500,6 +500,57 @@ func TestSession_StartHonorsDeadlineWhileClosing(t *testing.T) {
 	assert.NotSame(t, earlier, session.session)
 }
 
+// TestSession_FailedListingKeepsSession verifies a server whose tool listing fails is not forgotten when it
+// does not confirm the close: Stop, StopAll and the next Start send the closing request again.
+func TestSession_FailedListingKeepsSession(t *testing.T) {
+	t.Parallel()
+
+	for name, retry := range map[string]func(*Manager, *Session) error{
+		"stop":     func(_ *Manager, s *Session) error { return s.Stop() },
+		"stop all": func(m *Manager, _ *Session) error { return m.StopAll() },
+		"start":    func(_ *Manager, s *Session) error { return s.Start(context.Background()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var broken atomic.Bool
+			broken.Store(true)
+			deleted := make(chan string, 10) // The sessions whose deletion reached the server.
+			mcpServer := newTestHTTPServer(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				if r.Method == http.MethodDelete {
+					deleted <- r.Header.Get(mcpSessionIDHeader)
+				}
+				if broken.Load() && (r.Method == http.MethodDelete || bytes.Contains(body, []byte(`"tools/list"`))) {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				mcpServer.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(server.Close)
+			session := NewSession(&ParsedConfig{Name: "demo", Type: "http", URL: server.URL, Timeout: 10 * time.Second})
+			manager := &Manager{sessions: map[string]*Session{"demo": session}}
+			t.Cleanup(func() { _ = session.Stop() })
+
+			require.ErrorIs(t, session.Start(context.Background()), errUtils.ErrMCPServerToolListFailed)
+			assert.Equal(t, StatusError, session.Status())
+			first := <-deleted
+			assert.NotEmpty(t, first)
+			require.ErrorIs(t, retry(manager, session), errUtils.ErrMCPServerStopUnconfirmed)
+
+			broken.Store(false)
+			require.NoError(t, retry(manager, session))
+			assert.Equal(t, name == "start", session.isOpen())
+			require.NotEmpty(t, deleted)
+			for range len(deleted) {
+				assert.Equal(t, first, <-deleted, "every request closes the first session")
+			}
+		})
+	}
+}
+
 // TestCloseSession_HonorsContext verifies closing a stuck session returns when the context ends, before
 // the grace periods do.
 func TestCloseSession_HonorsContext(t *testing.T) {
