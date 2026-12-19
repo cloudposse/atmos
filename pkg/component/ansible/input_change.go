@@ -261,26 +261,7 @@ func (g *generatedInputs) recoverChange(root string) error {
 
 func (g *generatedInputs) reconcileInput(root, staged string) error {
 	c := g.Pending
-	data, err := os.ReadFile(staged)
-	switch {
-	case err == nil:
-		if !c.Writing && !c.Cleanup && samePublishedInput(root, staged, c.Key) {
-			if err := os.Remove(staged); err != nil {
-				return err
-			}
-			break
-		}
-		if !c.Writing && !matchesInput(data, c.Digest) {
-			return fmt.Errorf("%w: modified staging file", errUtils.ErrFileOperation)
-		}
-		c.Cleanup = true
-		if err := g.save(root); err != nil {
-			return err
-		}
-		if err := os.Remove(staged); err != nil {
-			return err
-		}
-	case !errors.Is(err, os.ErrNotExist):
+	if err := g.reconcileStagedInput(root, staged); err != nil {
 		return err
 	}
 	if err := recoverDisplacedInput(root, c); err != nil {
@@ -290,7 +271,7 @@ func (g *generatedInputs) reconcileInput(root, staged string) error {
 		g.Pending = nil
 		return g.save(root)
 	}
-	data, err = os.ReadFile(filepath.Join(root, filepath.FromSlash(c.Key)))
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(c.Key)))
 	if err == nil && matchesInput(data, c.Digest) {
 		g.Files[c.Key] = c.Digest
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -298,6 +279,28 @@ func (g *generatedInputs) reconcileInput(root, staged string) error {
 	}
 	g.Pending = nil
 	return g.save(root)
+}
+
+func (g *generatedInputs) reconcileStagedInput(root, staged string) error {
+	c := g.Pending
+	data, err := os.ReadFile(staged)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !c.Writing && !c.Cleanup && samePublishedInput(root, staged, c.Key) {
+		return os.Remove(staged)
+	}
+	if !c.Writing && !matchesInput(data, c.Digest) {
+		return fmt.Errorf("%w: modified staging file", errUtils.ErrFileOperation)
+	}
+	c.Cleanup = true
+	if err := g.save(root); err != nil {
+		return err
+	}
+	return os.Remove(staged)
 }
 
 func recoverDisplacedInput(root string, c *inputChange) error {

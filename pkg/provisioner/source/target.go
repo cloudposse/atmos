@@ -137,21 +137,28 @@ func setCustomWorkdir(target *Target, atmosConfig *schema.AtmosConfiguration, co
 		return absErr
 	}
 	target.customWorkdir = canonical != target.Dir
-	if target.policy == terraformRuntime {
-		root := target.Dir
-		metadata, _ := componentConfig["metadata"].(map[string]any)
-		if subdir, _ := metadata["source_subdir"].(string); subdir != "" {
-			if !safeSourceRelative(filepath.ToSlash(subdir)) {
-				return errUtils.ErrSourceInvalidSpec
-			}
-			root = filepath.Join(root, subdir)
-		} else {
-			root = legacyRuntimeRoot(root, metadata)
-		}
-		target.runtimeRoot = root
-		target.runtimeDataDir = resolveRuntimeDataDir(root, atmosConfig, componentConfig)
+	if target.policy != terraformRuntime {
+		return nil
 	}
+	root, err := customRuntimeRoot(target.Dir, componentConfig)
+	if err != nil {
+		return err
+	}
+	target.runtimeRoot = root
+	target.runtimeDataDir = resolveRuntimeDataDir(root, atmosConfig, componentConfig)
 	return nil
+}
+
+func customRuntimeRoot(root string, componentConfig map[string]any) (string, error) {
+	metadata, _ := componentConfig["metadata"].(map[string]any)
+	subdir, _ := metadata["source_subdir"].(string)
+	if subdir == "" {
+		return legacyRuntimeRoot(root, metadata), nil
+	}
+	if !safeSourceRelative(filepath.ToSlash(subdir)) {
+		return "", errUtils.ErrSourceInvalidSpec
+	}
+	return filepath.Join(root, subdir), nil
 }
 
 // Legacy module hints select an existing directory within the checkout.
