@@ -79,8 +79,8 @@ exist, the documentation is corrected instead.
   differ only in case, such as `TOKEN` and `token`, are no longer merged or upper-cased.
 - `atmos mcp export` and project-scope `atmos mcp install` warn when an exported env or header value looks like a
   secret, such as a resolved `!env` credential. The warning names the server and key, never the value.
-  References such as `${TOKEN}` are not reported, but a resolved `!env` credential of that form, such as
-  `$hunter`, is.
+  References such as `${TOKEN}` are not reported, but a credential of that form that a YAML function such as
+  `!env` or `!exec` produced, such as `$hunter`, is.
 - `atmos mcp test` exits with status 1 when any check fails.
 - `atmos mcp status <name...>` checks only the named servers. An unknown name is an error.
 - The per-server MCP `timeout` replaces the fixed 60s and 120s limits. It limits:
@@ -100,8 +100,7 @@ exist, the documentation is corrected instead.
 - `atmos mcp install --yes` overwrites an existing server entry that differs, as `atmos mcp add --yes` does.
 - Chat provider switching (docs, `cli/commands/ai/chat.mdx`): switching providers starts a separate conversation
   thread for the new provider, because messages from one provider cannot be replayed to another.
-- Chat provider lists (`pkg/ai/tui/chat_provider_catalog.go`, `chat_providers.go`, `sessions.go`,
-  `pkg/ai/registry/registry.go`):
+- Chat provider lists (`pkg/ai/tui/chat_providers.go`, `sessions.go`, `pkg/ai/registry/registry.go`):
   - The provider switcher and the create-session form are built from the provider registry. They show the
     providers configured in `ai.providers`, or all registered providers when none of them is configured, so CLI
     providers, OpenRouter, DeepSeek and Z.AI are offered.
@@ -168,9 +167,8 @@ exist, the documentation is corrected instead.
   - `atmos ai sessions export --context` includes the project instructions file, the working directory and
     the files recorded for the session.
   - `atmos ai sessions import` stores the context only when `--context` is set (the default).
-  - An import gives the session its name only when it is complete, so `--overwrite` never leaves a partial session
-    in place of the original, also when it is interrupted. When a failed import cannot delete its partial
-    session, the error includes the ID of that session.
+  - An import stores the whole session, and deletes the one `--overwrite` replaces, in one transaction. A failed or
+    interrupted import changes nothing, and a running chat never lists or opens a partial session.
 - Chat system prompt without tools (`pkg/ai/tui/chat_ai.go`): chat always sends the skill's system prompt and
   ATMOS.md, also when no tools are registered. ATMOS.md is sent once instead of twice.
 - Anthropic system messages (`pkg/ai/agent/anthropic/client.go`): system messages in the conversation history

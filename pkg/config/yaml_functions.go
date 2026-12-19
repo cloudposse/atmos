@@ -221,7 +221,11 @@ func processScalarNode(node *yaml.Node, v *viper.Viper, currentPath string) erro
 		return nil
 
 	default:
-		return handleScalarFunction(node, v, currentPath)
+		if err := handleScalarFunction(node, v, currentPath); err != nil {
+			return err
+		}
+		markResolvedMCPValue(v, currentPath)
+		return nil
 	}
 }
 

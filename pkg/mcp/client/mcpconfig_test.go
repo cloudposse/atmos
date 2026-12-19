@@ -557,26 +557,24 @@ func TestClearTextSecrets_PatternDetectedWithMaskingDisabled(t *testing.T) {
 	assert.Equal(t, []string{"gh env UPSTREAM"}, found)
 }
 
-// TestClearTextSecrets_ResolvedValueLooksLikeReference verifies a credential that `!env` resolved is
-// reported also when it has the form of a reference, and a real reference is not. Not parallel: it
-// sets environment variables.
+// TestClearTextSecrets_ResolvedValueLooksLikeReference verifies a credential that a YAML function
+// produced is reported also when it has the form of a reference. The same text written in the
+// configuration is a reference and is not reported, whatever the environment holds. Not parallel: it
+// sets an environment variable.
 func TestClearTextSecrets_ResolvedValueLooksLikeReference(t *testing.T) {
-	t.Setenv("ATMOS_TEST_MCP_PASSWORD", " $hunter ")
-	t.Setenv("ATMOS_TEST_MCP_AUTHORIZATION", "Bearer ${hunter}")
-	t.Setenv("ATMOS_TEST_MCP_EMPTY", "")
-
-	found := ClearTextSecrets(&MCPJSONConfig{MCPServers: map[string]MCPJSONServer{
-		"db": {
-			Env: map[string]string{
-				"DB_PASSWORD":  "$hunter",
-				"API_TOKEN":    "${ATMOS_TEST_MCP_PASSWORD}",
-				"SECRET_EMPTY": "",
-				"GREETING":     "$hunter",
-			},
-			Headers: map[string]string{"Authorization": "Bearer ${hunter}", "Cookie": "$ATMOS_TEST_MCP_COOKIE"},
+	t.Setenv("ATMOS_TEST_MCP_VALUE", "$hunter")
+	values := map[string]string{"DB_PASSWORD": "$hunter", "API_TOKEN": "$hunter", "GREETING": "$hunter"}
+	servers := map[string]schema.MCPServerConfig{
+		"plain":    {Command: "demo", Env: values, ResolvedEnv: map[string]bool{"DB_PASSWORD": true, "GREETING": true}},
+		"identity": {Command: "demo", Identity: "dev", Env: values, ResolvedEnv: map[string]bool{"API_TOKEN": true}},
+		"remote": {
+			URL:             "https://example.com/mcp",
+			Headers:         map[string]string{"Authorization": "Bearer ${hunter}", "Cookie": "$hunter"},
+			ResolvedHeaders: map[string]bool{"Authorization": true},
 		},
-	}})
-	assert.Equal(t, []string{"db env DB_PASSWORD", "db header Authorization"}, found)
+	}
+	assert.Equal(t, []string{"identity env API_TOKEN", "plain env DB_PASSWORD", "remote header Authorization"},
+		ClearTextSecrets(GenerateMCPConfig(servers, "")))
 }
 
 func TestEnvReferencePattern(t *testing.T) {

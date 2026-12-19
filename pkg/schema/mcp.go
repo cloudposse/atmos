@@ -77,6 +77,12 @@ type MCPServerConfig struct {
 	// Used for user-scoped (global) client installs, where the client config isn't
 	// colocated with the Atmos project, so the server needs an explicit cwd.
 	Cwd string `yaml:"cwd,omitempty" json:"cwd,omitempty" mapstructure:"cwd"`
+
+	// ResolvedEnv and ResolvedHeaders name the env and header values that contain a `$` and that a
+	// YAML function such as `!env` or `!exec` produced. Such a value is not a variable reference, even
+	// when it looks like one. Set when the configuration is loaded.
+	ResolvedEnv     map[string]bool `yaml:"-" json:"-" mapstructure:"-"`
+	ResolvedHeaders map[string]bool `yaml:"-" json:"-" mapstructure:"-"`
 }
 
 // TransportType returns the configured MCP transport, inferring a default when

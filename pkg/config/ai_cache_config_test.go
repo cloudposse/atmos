@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -127,3 +128,74 @@ ai:
 
 // boolPtr returns a pointer to b.
 func boolPtr(b bool) *bool { return &b }
+
+// TestMCPResolvedValues verifies the configuration records which MCP env and header values YAML
+// functions produced, through imports and overrides, and that the values themselves are unchanged.
+func TestMCPResolvedValues(t *testing.T) {
+	setupTestAdapters()
+	t.Cleanup(ResetImportAdapterRegistry)
+	dir := t.TempDir()
+	t.Setenv("ATMOS_TEST_MCP_VALUE", "$hunter")
+	t.Setenv("ATMOS_TEST_MCP_PLAIN", "plain")
+	files := map[string]string{
+		"base.yaml": `mcp:
+  servers:
+    local:
+      command: demo
+      env:
+        INHERITED: !env ATMOS_TEST_MCP_VALUE
+        BECOMES_REFERENCE: !env ATMOS_TEST_MCP_VALUE
+        BECOMES_RESOLVED: $hunter
+        becomes_resolved: $hunter
+`,
+		"atmos.yaml": `import: [base.yaml]
+mcp:
+  servers:
+    local:
+      env:
+        BECOMES_REFERENCE: $hunter
+        BECOMES_RESOLVED: !env ATMOS_TEST_MCP_VALUE
+        FROM_EXEC: !exec echo '$hunter'
+        FROM_FILE: !include.raw secret.txt
+        LITERAL: !literal $hunter
+        PLAIN: !env ATMOS_TEST_MCP_PLAIN
+    remote:
+      url: https://example.com/mcp
+      headers:
+        Authorization: !env ATMOS_TEST_MCP_VALUE
+        Cookie: $hunter
+      description: !env ATMOS_TEST_MCP_VALUE
+lsp:
+  servers:
+    other:
+      command: demo
+      initialization_options:
+        env:
+          token: !env ATMOS_TEST_MCP_VALUE
+`,
+		"secret.txt": "$hunter",
+	}
+	for name, content := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+
+	cfg := loadConfigViaMergeConfig(t, dir)
+	servers := cfg.MCP.Servers
+	local, remote := servers["local"], servers["remote"]
+	assert.Equal(t, map[string]string{
+		"INHERITED": "$hunter", "BECOMES_REFERENCE": "$hunter", "BECOMES_RESOLVED": "$hunter", "becomes_resolved": "$hunter",
+		"FROM_EXEC": "$hunter", "FROM_FILE": "$hunter", "LITERAL": "$hunter", "PLAIN": "plain",
+	}, local.Env)
+	assert.Equal(t, map[string]bool{"INHERITED": true, "BECOMES_RESOLVED": true, "FROM_EXEC": true, "FROM_FILE": true}, local.ResolvedEnv)
+	assert.Equal(t, "$hunter", remote.Description, "only env and header values are marked")
+	assert.Len(t, remote.ResolvedHeaders, 1)
+	for name, value := range remote.Headers {
+		assert.Equal(t, "$hunter", value)
+		assert.Equal(t, strings.EqualFold(name, "Authorization"), remote.ResolvedHeaders[name], name)
+	}
+	assert.Len(t, remote.Headers, 2)
+
+	require.NotNil(t, cfg.LSP.Servers["other"])
+	assert.Equal(t, map[string]any{"env": map[string]any{"token": "$hunter"}}, cfg.LSP.Servers["other"].InitializationOptions,
+		"values outside mcp.servers are not marked")
+}

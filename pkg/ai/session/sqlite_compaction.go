@@ -19,27 +19,105 @@ type sqlExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// ReplaceSession updates session, which takes its name, and deletes the session it replaces in one
-// transaction, so other processes find exactly one of them by that name, also after a failure.
-func (s *SQLiteStorage) ReplaceSession(ctx context.Context, session *Session, replacedID string) error {
-	defer perf.Track(nil, "session.SQLiteStorage.ReplaceSession")()
+// ImportSession stores a session with its messages and context, and deletes the session it replaces,
+// if any, in one transaction. Other processes find the whole session or none of it, and exactly one
+// session by its name, also after a failure.
+func (s *SQLiteStorage) ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replacedID string) error {
+	defer perf.Track(nil, "session.SQLiteStorage.ImportSession")()
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("failed to begin session replacement: %w", err)
+		return fmt.Errorf("failed to begin session import: %w", err)
 	}
 	// A rollback after a successful commit does nothing.
 	defer func() { _ = tx.Rollback() }()
 
-	if err := updateSession(ctx, tx, session); err != nil {
+	if err := insertImportedSession(ctx, tx, session, messages, contextItems); err != nil {
 		return err
 	}
-	if err := deleteSession(ctx, tx, replacedID); err != nil {
-		return err
+	if replacedID != "" {
+		if err := deleteSession(ctx, tx, replacedID); err != nil {
+			return fmt.Errorf("failed to replace the existing session: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit session replacement: %w", err)
+		return fmt.Errorf("failed to commit session import: %w", err)
 	}
+	return nil
+}
+
+// insertImportedSession stores a session with its messages and context.
+func insertImportedSession(ctx context.Context, db sqlExecer, session *Session, messages []*Message, contextItems []*ContextItem) error {
+	if err := insertSession(ctx, db, session); err != nil {
+		return fmt.Errorf("failed to create session: %w", err)
+	}
+	for _, message := range messages {
+		if err := insertMessage(ctx, db, message); err != nil {
+			return fmt.Errorf("failed to import message: %w", err)
+		}
+	}
+	for _, item := range contextItems {
+		if err := insertContext(ctx, db, item); err != nil {
+			return fmt.Errorf("failed to import session context: %w", err)
+		}
+	}
+	return nil
+}
+
+// insertSession stores a session on the database or inside a transaction.
+func insertSession(ctx context.Context, db sqlExecer, session *Session) error {
+	metadataJSON, err := json.Marshal(session.Metadata)
+	if err != nil {
+		return fmt.Errorf("failed to marshal metadata: %w", err)
+	}
+
+	query := `INSERT INTO sessions (id, name, project_path, model, provider, skill, created_at, updated_at, metadata)
+	          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+	_, err = db.ExecContext(
+		ctx, query,
+		session.ID,
+		session.Name,
+		session.ProjectPath,
+		session.Model,
+		session.Provider,
+		session.Skill,
+		session.CreatedAt,
+		session.UpdatedAt,
+		string(metadataJSON),
+	)
+	if err != nil {
+		return fmt.Errorf("failed to insert session: %w", err)
+	}
+
+	return nil
+}
+
+// insertMessage stores a message and sets its ID, on the database or inside a transaction.
+func insertMessage(ctx context.Context, db sqlExecer, message *Message) error {
+	query := `INSERT INTO messages (session_id, role, content, provider, created_at)
+	          VALUES (?, ?, ?, ?, ?)`
+
+	result, err := db.ExecContext(
+		ctx, query,
+		message.SessionID,
+		message.Role,
+		message.Content,
+		message.Provider,
+		message.CreatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to insert message: %w", err)
+	}
+
+	// Get the inserted ID.
+	id, err := result.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("failed to get last insert ID: %w", err)
+	}
+
+	message.ID = id
+
 	return nil
 }
 
@@ -261,10 +339,15 @@ func (s *SQLiteStorage) GetActiveMessages(ctx context.Context, sessionID string,
 
 // AddContext adds a context item to a session.
 func (s *SQLiteStorage) AddContext(ctx context.Context, item *ContextItem) error {
+	return insertContext(ctx, s.db, item)
+}
+
+// insertContext stores a context item on the database or inside a transaction.
+func insertContext(ctx context.Context, db sqlExecer, item *ContextItem) error {
 	query := `INSERT INTO session_context (session_id, context_type, context_key, context_value)
 	          VALUES (?, ?, ?, ?)`
 
-	_, err := s.db.ExecContext(ctx, query,
+	_, err := db.ExecContext(ctx, query,
 		item.SessionID,
 		item.ContextType,
 		item.ContextKey,

@@ -320,6 +320,7 @@ var (
 	// AI session checkpoint/compaction errors.
 	ErrAICompactPlanNil               = errors.New("compact plan is nil")
 	ErrAICompactConflict              = errors.New("the conversation was already compacted by another process")
+	ErrAISessionImportUnsupported     = errors.New("the session storage does not support imports")
 	ErrAIUnsupportedExportFormat      = errors.New("unsupported export format")
 	ErrAICheckpointNil                = errors.New("checkpoint is nil")
 	ErrAICheckpointVersionMissing     = errors.New("checkpoint version is missing")

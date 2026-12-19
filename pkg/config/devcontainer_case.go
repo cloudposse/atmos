@@ -143,7 +143,43 @@ func restoreDevcontainerCaseValues(value any, path string) {
 	}
 }
 
-// restoreMCPEnvironmentKeys restores the typed map after configuration decoding.
+// mcpResolvedMarker marks a value that a YAML function produced, so it can be told from the same text
+// written in the configuration. The marker is part of the value: it survives merges with imports, and
+// a later source that overrides the value also removes the marker.
+const mcpResolvedMarker = "\x00atmos-mcp-resolved:"
+
+// markResolvedMCPValue marks an env or header value of an MCP server that a YAML function just set.
+// Only a value with a `$` can be taken for a variable reference, so no other value is marked.
+// The function restoreMCPEnvironmentKeys removes the marker.
+func markResolvedMCPValue(v *viper.Viper, path string) {
+	parent := strings.ToLower(path[:max(strings.LastIndex(path, "."), 0)])
+	if !strings.HasPrefix(parent, "mcp.servers.") || (!strings.HasSuffix(parent, ".env") && !strings.HasSuffix(parent, ".headers")) {
+		return
+	}
+	if value, ok := v.Get(path).(string); ok && strings.Contains(value, "$") {
+		v.Set(path, mcpResolvedMarker+value)
+	}
+}
+
+// takeResolvedMCPValues removes the marker from values and returns the names that had it.
+func takeResolvedMCPValues(values map[string]string) map[string]bool {
+	var resolved map[string]bool
+	for name, value := range values {
+		unmarked, marked := strings.CutPrefix(value, mcpResolvedMarker)
+		if !marked {
+			continue
+		}
+		if resolved == nil {
+			resolved = make(map[string]bool)
+		}
+		values[name] = unmarked
+		resolved[name] = true
+	}
+	return resolved
+}
+
+// restoreMCPEnvironmentKeys restores the typed map after configuration decoding, and records which
+// env and header values YAML functions produced.
 func restoreMCPEnvironmentKeys(servers map[string]schema.MCPServerConfig) {
 	for name := range servers {
 		server := servers[name]
@@ -159,7 +195,9 @@ func restoreMCPEnvironmentKeys(servers map[string]schema.MCPServerConfig) {
 		}
 		if len(restored) > 0 {
 			server.Env = restored
-			servers[name] = server
 		}
+		server.ResolvedEnv = takeResolvedMCPValues(server.Env)
+		server.ResolvedHeaders = takeResolvedMCPValues(server.Headers)
+		servers[name] = server
 	}
 }

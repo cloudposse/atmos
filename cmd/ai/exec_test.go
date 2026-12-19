@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -3952,6 +3953,28 @@ func TestInitializeAIToolsAndExecutor_CommandTreeToolsWork(t *testing.T) {
 	result, err = helpTool.Execute(context.Background(), map[string]interface{}{"command": "ai"})
 	require.NoError(t, err)
 	assert.True(t, result.Success)
+}
+
+// TestInitializeAIToolsAndExecutor_DescriptionNamesRegisteredTools checks that every tool the
+// description of execute_atmos_command points the model to ("use <tool>") is registered.
+func TestInitializeAIToolsAndExecutor_DescriptionNamesRegisteredTools(t *testing.T) {
+	isolateUserDirs(t)
+	t.Cleanup(func() { atmosTools.SetCommandTreeProvider(nil) })
+
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePath: t.TempDir(),
+		AI:       schema.AISettings{Tools: schema.AIToolSettings{Enabled: true}},
+	}
+	toolsResult, err := initializeAIToolsAndExecutor(atmosConfig, nil, "")
+	require.NoError(t, err)
+
+	description := atmosTools.NewExecuteAtmosCommandTool(atmosConfig).Description()
+	matches := regexp.MustCompile(`\(use ([a-z_]+)\)`).FindAllStringSubmatch(description, -1)
+	require.NotEmpty(t, matches, "description should point to dedicated tools")
+	for _, match := range matches {
+		_, err := toolsResult.Registry.Get(match[1])
+		assert.NoError(t, err, "description names unknown tool %q", match[1])
+	}
 }
 
 // isolateUserDirs points HOME and the XDG base directories at temporary directories, so a

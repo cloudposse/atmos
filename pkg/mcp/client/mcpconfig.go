@@ -32,12 +32,23 @@ type MCPJSONServer struct {
 	Env     map[string]string `json:"env,omitempty" toml:"env,omitempty"`
 	Headers map[string]string `json:"headers,omitempty" toml:"http_headers,omitempty"`
 	Cwd     string            `json:"cwd,omitempty" toml:"cwd,omitempty"`
+
+	// Names of the values that YAML functions produced (see schema.MCPServerConfig). Not exported.
+	resolvedEnv     map[string]bool
+	resolvedHeaders map[string]bool
 }
 
 // BuildMCPJSONEntry creates a .mcp.json entry for a server.
 // Servers with identity are wrapped with 'atmos auth exec' for credential injection.
 // If toolchainPATH is non-empty, it is prepended to the server's PATH env var.
 func BuildMCPJSONEntry(serverCfg *schema.MCPServerConfig, toolchainPATH string) MCPJSONServer {
+	entry := buildMCPJSONEntry(serverCfg, toolchainPATH)
+	entry.resolvedEnv = serverCfg.ResolvedEnv
+	entry.resolvedHeaders = serverCfg.ResolvedHeaders
+	return entry
+}
+
+func buildMCPJSONEntry(serverCfg *schema.MCPServerConfig, toolchainPATH string) MCPJSONServer {
 	if serverCfg.TransportType() == schema.MCPTransportHTTP {
 		return MCPJSONServer{
 			Type:    schema.MCPTransportHTTP,
@@ -202,8 +213,8 @@ func deduplicatePATH(pathStr string) string {
 
 // envReferencePattern matches a value that only references an environment variable, such as
 // `${GITHUB_TOKEN}` or `$GITHUB_TOKEN`, optionally after an auth scheme such as `Bearer`.
-// Such a value carries no secret itself, so it is not reported, unless it is a resolved value that
-// only has this form (see environmentValues).
+// Such a value carries no secret itself, so it is not reported, unless a YAML function produced it:
+// a password such as `$hunter` only has the form of a reference.
 var envReferencePattern = regexp.MustCompile(`^\s*(?:[A-Za-z]+\s+)?(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})\s*$`)
 
 // sensitiveNameParts are substrings of env var and header names that usually hold credentials.
@@ -223,34 +234,20 @@ func ClearTextSecrets(config *MCPJSONConfig) []string {
 	if config == nil {
 		return nil
 	}
-	resolved := environmentValues()
 	var found []string
 	for name, server := range config.MCPServers {
-		found = append(found, secretEntries(name, "env", server.Env, resolved)...)
-		found = append(found, secretEntries(name, "header", server.Headers, resolved)...)
+		found = append(found, secretEntries(name, "env", server.Env, server.resolvedEnv)...)
+		found = append(found, secretEntries(name, "header", server.Headers, server.resolvedHeaders)...)
 	}
 	sort.Strings(found)
 	return found
-}
-
-// environmentValues returns the values of the environment variables, trimmed as `!env` trims them.
-// The configuration does not record which values `!env` resolved. A value with the form of a
-// reference that is also the value of a variable, such as the password `$hunter`, was resolved:
-// a reference names a variable and does not hold its value.
-func environmentValues() map[string]bool {
-	values := make(map[string]bool)
-	for _, variable := range os.Environ() {
-		_, value, _ := strings.Cut(variable, "=")
-		values[strings.TrimSpace(value)] = true
-	}
-	return values
 }
 
 // secretEntries returns the entries of values that look like clear-text secrets.
 func secretEntries(server, kind string, values map[string]string, resolved map[string]bool) []string {
 	var found []string
 	for key, value := range values {
-		if looksLikeClearTextSecret(key, value, resolved) {
+		if looksLikeClearTextSecret(key, value, resolved[key]) {
 			found = append(found, fmt.Sprintf("%s %s %s", server, kind, key))
 		}
 	}
@@ -258,10 +255,9 @@ func secretEntries(server, kind string, values map[string]string, resolved map[s
 }
 
 // looksLikeClearTextSecret reports whether value, stored under key, looks like a secret. Resolved
-// holds the values of the environment variables.
-func looksLikeClearTextSecret(key, value string, resolved map[string]bool) bool {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" || (envReferencePattern.MatchString(value) && !resolved[trimmed]) {
+// reports that a YAML function produced the value, so it is not a reference.
+func looksLikeClearTextSecret(key, value string, resolved bool) bool {
+	if strings.TrimSpace(value) == "" || (!resolved && envReferencePattern.MatchString(value)) {
 		return false
 	}
 	// MatchesSecret ignores --mask=false: display masking being off must not hide a secret

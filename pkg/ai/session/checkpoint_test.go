@@ -5,18 +5,21 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	stdio "io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
+	"modernc.org/sqlite"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ansi"
@@ -1570,6 +1573,14 @@ func TestImportSession_HonorsContextOption(t *testing.T) {
 	assert.Equal(t, 2, imported.MessageCount)
 }
 
+// storeImportedContext stores the context of a checkpoint with a session, as an import does.
+func storeImportedContext(t *testing.T, manager *Manager, sessionID string, checkpointContext *CheckpointContext) {
+	t.Helper()
+	for _, item := range importedContext(sessionID, checkpointContext) {
+		require.NoError(t, manager.storage.AddContext(context.Background(), item))
+	}
+}
+
 func TestImportContext_AllFields(t *testing.T) {
 	t.Parallel()
 
@@ -1577,12 +1588,12 @@ func TestImportContext_AllFields(t *testing.T) {
 	sess := createSessionWithMessages(t, manager, "fields")
 	ctx := context.Background()
 
-	require.NoError(t, manager.importContext(ctx, sess.ID, nil))
-	require.NoError(t, manager.importContext(ctx, sess.ID, &CheckpointContext{
+	assert.Empty(t, importedContext(sess.ID, nil))
+	storeImportedContext(t, manager, sess.ID, &CheckpointContext{
 		ProjectInstructions: "rules",
 		WorkingDirectory:    "work",
 		FilesAccessed:       []string{"a.yaml", "b.yaml"},
-	}))
+	})
 
 	items, err := manager.GetContext(ctx, sess.ID)
 	require.NoError(t, err)
@@ -1669,7 +1680,7 @@ func TestExtractContext_KeepsImportedWorkingDirectory(t *testing.T) {
 	manager := newContextTestManager(t, t.TempDir(), nil)
 	ctx := context.Background()
 	imported := createSessionWithMessages(t, manager, "imported")
-	require.NoError(t, manager.importContext(ctx, imported.ID, &CheckpointContext{WorkingDirectory: "/source/project"}))
+	storeImportedContext(t, manager, imported.ID, &CheckpointContext{WorkingDirectory: "/source/project"})
 
 	extracted, err := manager.extractContext(ctx, imported.ID)
 	require.NoError(t, err)
@@ -1739,81 +1750,86 @@ func TestImportSession_FailedOverwriteKeepsOriginal(t *testing.T) {
 	assert.NotEqual(t, original.ID, replaced.ID)
 }
 
-// TestImportSession_PartialImportIsNeverUsed verifies a session being imported over another one is
-// found by its name only when it is complete, and that a canceled import is removed.
-func TestImportSession_PartialImportIsNeverUsed(t *testing.T) {
-	t.Parallel()
+// importObserver holds the function the SQL function observe_import() calls. A database trigger can so
+// run Go code while an import is in progress.
+var importObserver = func() *atomic.Pointer[func()] {
+	observer := &atomic.Pointer[func()]{}
+	sqlite.MustRegisterScalarFunction("observe_import", 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
+		if observe := observer.Load(); observe != nil {
+			(*observe)()
+		}
+		return nil, nil
+	})
+	return observer
+}()
 
-	manager := newContextTestManager(t, t.TempDir(), nil)
+// TestImportSession_PartialImportIsNeverVisible verifies another process sees only the original
+// session while an import over it writes the session, its messages and its context, and that a
+// canceled import changes nothing. Not parallel: it sets importObserver.
+func TestImportSession_PartialImportIsNeverVisible(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	projectDir := t.TempDir()
+	open := func() *Manager {
+		storage, err := NewSQLiteStorage(path)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = storage.Close() })
+		return NewManager(storage, projectDir, DefaultMaxSessions, nil)
+	}
+	manager, other := open(), open()
 	ctx := context.Background()
 	original := createSessionWithMessages(t, manager, "shared")
 	checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
-	require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
-	options := ImportOptions{Name: "shared", OverwriteExisting: true}
+	require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{IncludeContext: true}))
+	for _, event := range []string{"INSERT ON sessions", "INSERT ON messages", "INSERT ON session_context", "DELETE ON sessions"} {
+		_, err := sqliteDB(t, manager).ExecContext(ctx, "CREATE TRIGGER \"observe "+event+"\" AFTER "+event+" BEGIN SELECT observe_import(); END")
+		require.NoError(t, err)
+	}
+	options := ImportOptions{Name: "shared", IncludeContext: true, OverwriteExisting: true}
 
-	storage := manager.storage
 	importCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	found := make([]string, 0, 3)
-	manager.storage = &hookedStorage{Storage: storage, beforeAdd: func() {
-		sess, err := storage.GetSessionByName(ctx, original.ProjectPath, "shared")
-		require.NoError(t, err)
-		found = append(found, sess.ID)
-		if len(found) == 2 {
+	var seen [][]string
+	cancelAt := 3
+	observe := func() {
+		ids := []string{}
+		sessions, err := other.ListSessions(ctx)
+		assert.NoError(t, err)
+		for _, sess := range sessions {
+			ids = append(ids, sess.ID)
+		}
+		seen = append(seen, ids)
+		if len(seen) == cancelAt {
 			cancel()
 		}
-	}}
+	}
+	importObserver.Store(&observe)
+	t.Cleanup(func() { importObserver.Store(nil) })
+
 	_, err := manager.ImportSession(importCtx, checkpointPath, options)
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, []string{original.ID, original.ID}, found)
+	require.Error(t, err)
+	require.Len(t, seen, cancelAt, "the import stops when it is canceled")
 	sessions, err := manager.ListSessions(ctx)
 	require.NoError(t, err)
-	require.Len(t, sessions, 1, "the canceled import is removed")
+	require.Len(t, sessions, 1)
 	assert.Equal(t, original.ID, sessions[0].ID)
 
+	seen, cancelAt = nil, 0
 	imported, err := manager.ImportSession(ctx, checkpointPath, options)
 	require.NoError(t, err)
-	assert.Equal(t, "shared", imported.Name)
-	sess, err := manager.GetSessionByName(ctx, "shared")
-	require.NoError(t, err)
-	assert.Equal(t, imported.ID, sess.ID)
-}
-
-// TestImportSession_FailedReplacementKeepsOriginal verifies an import that cannot take its name, or
-// cannot delete the session it replaces, leaves only the original session.
-func TestImportSession_FailedReplacementKeepsOriginal(t *testing.T) {
-	t.Parallel()
-
-	for _, trigger := range []string{
-		"BEFORE UPDATE OF name ON sessions",
-		"BEFORE DELETE ON sessions WHEN OLD.id = '%s'",
-	} {
-		t.Run(trigger, func(t *testing.T) {
-			t.Parallel()
-
-			manager := newContextTestManager(t, t.TempDir(), nil)
-			ctx := context.Background()
-			original := createSessionWithMessages(t, manager, "shared")
-			checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
-			require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
-			_, err := sqliteDB(t, manager).ExecContext(ctx, "CREATE TRIGGER fail_replace "+
-				strings.ReplaceAll(trigger, "%s", original.ID)+" BEGIN SELECT RAISE(FAIL, 'replace failed'); END")
-			require.NoError(t, err)
-
-			_, err = manager.ImportSession(ctx, checkpointPath, ImportOptions{Name: "shared", OverwriteExisting: true})
-			require.ErrorContains(t, err, "replace failed")
-
-			sessions, err := manager.ListSessions(ctx)
-			require.NoError(t, err)
-			require.Len(t, sessions, 1)
-			assert.Equal(t, original.ID, sessions[0].ID)
-		})
+	require.Len(t, seen, 5, "the session, two messages, the working directory and the deletion")
+	for _, ids := range seen {
+		assert.Equal(t, []string{original.ID}, ids)
 	}
+	sessions, err = other.ListSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, imported.ID, sessions[0].ID)
+	assert.Equal(t, "shared", sessions[0].Name)
 }
 
-// TestImportSession_FailedCleanupIsReported verifies the error names the partial session when the
-// storage does not let a failed import delete it, and only then.
-func TestImportSession_FailedCleanupIsReported(t *testing.T) {
+// TestImportSession_FailedReplacementKeepsOriginal verifies an import that cannot delete the session
+// it replaces leaves only the original session.
+func TestImportSession_FailedReplacementKeepsOriginal(t *testing.T) {
 	t.Parallel()
 
 	manager := newContextTestManager(t, t.TempDir(), nil)
@@ -1822,30 +1838,35 @@ func TestImportSession_FailedCleanupIsReported(t *testing.T) {
 	checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
 	require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
 	db := sqliteDB(t, manager)
-	overwrite := ImportOptions{Name: "shared", OverwriteExisting: true}
-
-	// No session is created, so there is nothing to clean up.
-	_, err := db.ExecContext(ctx, "CREATE TRIGGER no_create BEFORE INSERT ON sessions BEGIN SELECT RAISE(FAIL, 'create failed'); END")
-	require.NoError(t, err)
-	_, err = manager.ImportSession(ctx, checkpointPath, overwrite)
-	require.ErrorContains(t, err, "create failed")
-	assert.NotContains(t, err.Error(), "partial session")
-	_, err = db.ExecContext(ctx, "DROP TRIGGER no_create")
+	_, err := db.ExecContext(ctx, "CREATE TRIGGER fail_replace BEFORE DELETE ON sessions BEGIN SELECT RAISE(FAIL, 'replace failed'); END")
 	require.NoError(t, err)
 
-	_, err = db.ExecContext(ctx, "CREATE TRIGGER no_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(FAIL, 'delete refused'); END")
-	require.NoError(t, err)
-	_, err = manager.ImportSession(ctx, checkpointPath, overwrite)
-	require.ErrorContains(t, err, "failed to replace the existing session")
+	_, err = manager.ImportSession(ctx, checkpointPath, ImportOptions{Name: "shared", OverwriteExisting: true})
+	require.ErrorContains(t, err, "replace failed")
 
-	sessions, listErr := manager.ListSessions(ctx)
-	require.NoError(t, listErr)
-	require.Len(t, sessions, 2)
-	partial := sessions[0]
-	if partial.ID == original.ID {
-		partial = sessions[1]
-	}
-	assert.ErrorContains(t, err, "failed to delete the partial session "+partial.ID)
+	sessions, err := manager.ListSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, original.ID, sessions[0].ID)
+	var messages int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM messages").Scan(&messages))
+	assert.Equal(t, 2, messages, "no message of the import is left")
+}
+
+// TestImportSession_UnsupportedStorage verifies an import fails on storage that cannot store a
+// session in one step, instead of leaving a partial one.
+func TestImportSession_UnsupportedStorage(t *testing.T) {
+	t.Parallel()
+
+	source := newContextTestManager(t, t.TempDir(), nil)
+	createSessionWithMessages(t, source, "shared")
+	checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
+	ctx := context.Background()
+	require.NoError(t, source.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
+
+	target := NewManager(&hookedStorage{Storage: source.storage}, t.TempDir(), DefaultMaxSessions, nil)
+	_, err := target.ImportSession(ctx, checkpointPath, ImportOptions{})
+	require.ErrorIs(t, err, errUtils.ErrAISessionImportUnsupported)
 }
 
 // TestExportImport_MessageProviders verifies a checkpoint carries the provider of each message, and
@@ -1897,7 +1918,7 @@ func TestExtractContext_EmptyProjectInstructions(t *testing.T) {
 	manager := newContextTestManager(t, projectDir, nil)
 	ctx := context.Background()
 	imported := createSessionWithMessages(t, manager, "imported")
-	require.NoError(t, manager.importContext(ctx, imported.ID, &CheckpointContext{ProjectInstructions: "imported"}))
+	storeImportedContext(t, manager, imported.ID, &CheckpointContext{ProjectInstructions: "imported"})
 
 	extracted, err := manager.extractContext(ctx, imported.ID)
 	require.NoError(t, err)
@@ -1907,43 +1928,4 @@ func TestExtractContext_EmptyProjectInstructions(t *testing.T) {
 	extracted, err = manager.extractContext(ctx, imported.ID)
 	require.NoError(t, err)
 	assert.Empty(t, extracted.ProjectInstructions)
-}
-
-// TestReplaceSession_IsAtomic verifies a session takes the name of the one it replaces only together
-// with its deletion.
-func TestReplaceSession_IsAtomic(t *testing.T) {
-	t.Parallel()
-
-	manager := newContextTestManager(t, t.TempDir(), nil)
-	ctx := context.Background()
-	original := createSessionWithMessages(t, manager, "shared")
-	replacement := createSessionWithMessages(t, manager, "staged")
-	storage, ok := manager.storage.(*SQLiteStorage)
-	require.True(t, ok)
-	named := *replacement
-	named.Name = "shared"
-	db := sqliteDB(t, manager)
-	stagedName := func() string {
-		sess, err := manager.GetSession(ctx, replacement.ID)
-		require.NoError(t, err)
-		return sess.Name
-	}
-
-	require.ErrorIs(t, storage.ReplaceSession(ctx, &named, "missing"), errUtils.ErrAISessionNotFound)
-	assert.Equal(t, "staged", stagedName())
-
-	_, err := db.ExecContext(ctx, "CREATE TRIGGER refuse BEFORE DELETE ON sessions BEGIN SELECT RAISE(FAIL, 'refused'); END")
-	require.NoError(t, err)
-	require.ErrorContains(t, storage.ReplaceSession(ctx, &named, original.ID), "refused")
-	assert.Equal(t, "staged", stagedName(), "a refused deletion takes the name back")
-
-	_, err = db.ExecContext(ctx, "DROP TRIGGER refuse")
-	require.NoError(t, err)
-	require.NoError(t, storage.ReplaceSession(ctx, &named, original.ID))
-	assert.Equal(t, "shared", stagedName())
-	_, err = manager.GetSession(ctx, original.ID)
-	require.Error(t, err)
-	messages, err := manager.GetMessages(ctx, original.ID, 0)
-	require.NoError(t, err)
-	assert.Empty(t, messages)
 }

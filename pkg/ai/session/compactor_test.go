@@ -1223,12 +1223,11 @@ func TestCombineConversation_SummariesOfNewMessagesComeLast(t *testing.T) {
 	assert.Equal(t, []string{"summary 1-2", "summary 3", "recent", "summary 7-8"}, messageContents(got))
 }
 
-// hookedStorage runs a hook before it reads the active messages or adds a message, to act as another
-// process at that moment.
+// hookedStorage runs a hook before it reads the active messages, to act as another process at that
+// moment.
 type hookedStorage struct {
 	Storage
 	beforeActive func()
-	beforeAdd    func()
 }
 
 func (s *hookedStorage) GetActiveMessages(ctx context.Context, sessionID string, limit int) ([]*Message, error) {
@@ -1236,13 +1235,6 @@ func (s *hookedStorage) GetActiveMessages(ctx context.Context, sessionID string,
 		s.beforeActive()
 	}
 	return s.Storage.GetActiveMessages(ctx, sessionID, limit)
-}
-
-func (s *hookedStorage) AddMessage(ctx context.Context, message *Message) error {
-	if s.beforeAdd != nil {
-		s.beforeAdd()
-	}
-	return s.Storage.AddMessage(ctx, message)
 }
 
 // TestGetMessagesWithCompaction_CompactedDuringRead verifies a message that another process saves and

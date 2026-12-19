@@ -248,31 +248,7 @@ func schemaMigrations() []string {
 
 // CreateSession creates a new session.
 func (s *SQLiteStorage) CreateSession(ctx context.Context, session *Session) error {
-	metadataJSON, err := json.Marshal(session.Metadata)
-	if err != nil {
-		return fmt.Errorf("failed to marshal metadata: %w", err)
-	}
-
-	query := `INSERT INTO sessions (id, name, project_path, model, provider, skill, created_at, updated_at, metadata)
-	          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-
-	_, err = s.db.ExecContext(
-		ctx, query,
-		session.ID,
-		session.Name,
-		session.ProjectPath,
-		session.Model,
-		session.Provider,
-		session.Skill,
-		session.CreatedAt,
-		session.UpdatedAt,
-		string(metadataJSON),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to insert session: %w", err)
-	}
-
-	return nil
+	return insertSession(ctx, s.db, session)
 }
 
 // GetSession retrieves a session by ID.
@@ -408,11 +384,6 @@ func (s *SQLiteStorage) ListSessions(ctx context.Context, projectPath string, li
 
 // UpdateSession updates an existing session.
 func (s *SQLiteStorage) UpdateSession(ctx context.Context, session *Session) error {
-	return updateSession(ctx, s.db, session)
-}
-
-// updateSession updates a session on the database or inside a transaction.
-func updateSession(ctx context.Context, db sqlExecer, session *Session) error {
 	metadataJSON, err := json.Marshal(session.Metadata)
 	if err != nil {
 		return fmt.Errorf("failed to marshal metadata: %w", err)
@@ -421,7 +392,7 @@ func updateSession(ctx context.Context, db sqlExecer, session *Session) error {
 	query := `UPDATE sessions SET name = ?, model = ?, provider = ?, skill = ?, updated_at = ?, metadata = ?
 	          WHERE id = ?`
 
-	result, err := db.ExecContext(
+	result, err := s.db.ExecContext(
 		ctx, query,
 		session.Name,
 		session.Model,
@@ -492,30 +463,7 @@ func (s *SQLiteStorage) DeleteOldSessions(ctx context.Context, olderThan time.Ti
 
 // AddMessage adds a message to a session.
 func (s *SQLiteStorage) AddMessage(ctx context.Context, message *Message) error {
-	query := `INSERT INTO messages (session_id, role, content, provider, created_at)
-	          VALUES (?, ?, ?, ?, ?)`
-
-	result, err := s.db.ExecContext(
-		ctx, query,
-		message.SessionID,
-		message.Role,
-		message.Content,
-		message.Provider,
-		message.CreatedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to insert message: %w", err)
-	}
-
-	// Get the inserted ID.
-	id, err := result.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("failed to get last insert ID: %w", err)
-	}
-
-	message.ID = id
-
-	return nil
+	return insertMessage(ctx, s.db, message)
 }
 
 // GetMessages retrieves messages for a session.

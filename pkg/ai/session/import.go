@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -26,86 +25,39 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 	sessionName := resolveImportName(opts.Name, checkpoint.Session.Name)
 	projectPath := resolveImportPath(opts.ProjectPath, m.projectPath)
 
-	// Handle existing session conflicts. An existing session is replaced only after the import
-	// fully succeeded, so a failed import leaves it intact.
+	// Handle existing session conflicts. An existing session is replaced only together with the
+	// complete import, so a failed import leaves it intact.
 	existing, err := m.existingSessionToReplace(ctx, projectPath, sessionName, opts.OverwriteExisting)
 	if err != nil {
 		return nil, err
 	}
+	replacedID := ""
+	if existing != nil {
+		replacedID = existing.ID
+	}
 
-	// Create and persist session. A failed or canceled import removes it again.
+	importer, ok := m.storage.(sessionImporter)
+	if !ok {
+		return nil, errUtils.ErrAISessionImportUnsupported
+	}
 	session := m.buildImportedSession(sessionName, projectPath, checkpoint)
-	if err := m.storeImportedSession(ctx, session, checkpoint, existing, opts.IncludeContext); err != nil {
-		return nil, errors.Join(err, m.deletePartialSession(context.WithoutCancel(ctx), session.ID))
+	var contextItems []*ContextItem
+	if opts.IncludeContext {
+		contextItems = importedContext(session.ID, checkpoint.Context)
+	}
+	if err := importer.ImportSession(ctx, session, importedMessages(session, checkpoint.Messages), contextItems, replacedID); err != nil {
+		return nil, err
 	}
 
 	session.MessageCount = len(checkpoint.Messages)
 	return session, nil
 }
 
-// deletePartialSession deletes the session of a failed import. The error of a failed deletion names
-// the session that is left. An import that failed before it created the session leaves none.
-func (m *Manager) deletePartialSession(ctx context.Context, sessionID string) error {
-	err := m.storage.DeleteSession(ctx, sessionID)
-	if err == nil || errors.Is(err, errUtils.ErrAISessionNotFound) {
-		return nil
-	}
-	return fmt.Errorf("failed to delete the partial session %s: %w", sessionID, err)
-}
-
-// storeImportedSession stores the session with the checkpoint's messages and, when requested, its
-// context, and replaces the existing session, if any. The session gets its name only when
-// it is complete: sessions are looked up by name, so a chat or an export never uses a partial one,
-// also when the import is interrupted.
-func (m *Manager) storeImportedSession(ctx context.Context, session *Session, checkpoint *Checkpoint, existing *Session, includeContext bool) error {
-	name := session.Name
-	session.Name = fmt.Sprintf("%s (importing %s)", name, session.ID)
-	if err := m.storage.CreateSession(ctx, session); err != nil {
-		return fmt.Errorf("failed to create session: %w", err)
-	}
-	if err := m.importMessages(ctx, session, checkpoint.Messages); err != nil {
-		return err
-	}
-	if includeContext {
-		if err := m.importContext(ctx, session.ID, checkpoint.Context); err != nil {
-			return err
-		}
-	}
-
-	session.Name = name
-	session.UpdatedAt = time.Now()
-	if existing != nil {
-		return m.replaceSession(ctx, session, existing.ID)
-	}
-	if err := m.storage.UpdateSession(ctx, session); err != nil {
-		return fmt.Errorf("failed to name the imported session: %w", err)
-	}
-	return nil
-}
-
-// sessionReplacer is implemented by storage that names a session and deletes the one it replaces in
-// one transaction.
-type sessionReplacer interface {
-	ReplaceSession(ctx context.Context, session *Session, replacedID string) error
-}
-
-// replaceSession gives the complete session its name and deletes the session it replaces, atomically
-// when the storage supports it. Otherwise a chat could start to use the new session before a failed
-// deletion undoes the import.
-func (m *Manager) replaceSession(ctx context.Context, session *Session, replacedID string) error {
-	if replacer, ok := m.storage.(sessionReplacer); ok {
-		if err := replacer.ReplaceSession(ctx, session, replacedID); err != nil {
-			return fmt.Errorf("failed to replace the existing session: %w", err)
-		}
-		return nil
-	}
-	if err := m.storage.UpdateSession(ctx, session); err != nil {
-		return fmt.Errorf("failed to name the imported session: %w", err)
-	}
-	if err := m.storage.DeleteSession(ctx, replacedID); err != nil {
-		return fmt.Errorf("failed to delete existing session: %w", err)
-	}
-	return nil
+// sessionImporter is implemented by storage that stores a session with its messages and context, and
+// deletes the session it replaces, if any, in one transaction. Other processes then never see or use
+// a partial session, also when the import fails or is interrupted.
+type sessionImporter interface {
+	ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replacedID string) error
 }
 
 // loadAndValidateCheckpoint loads and validates a checkpoint file.
@@ -165,23 +117,21 @@ func (m *Manager) buildImportedSession(name, projectPath string, checkpoint *Che
 	}
 }
 
-// importMessages imports checkpoint messages into storage for a session. A message without a
-// provider, from a checkpoint of an earlier version, gets the session's provider.
-func (m *Manager) importMessages(ctx context.Context, session *Session, checkpointMsgs []CheckpointMessage) error {
+// importedMessages returns the messages of a checkpoint for a session. A message without a provider,
+// from a checkpoint of an earlier version, gets the session's provider.
+func importedMessages(session *Session, checkpointMsgs []CheckpointMessage) []*Message {
+	messages := make([]*Message, 0, len(checkpointMsgs))
 	for _, checkpointMsg := range checkpointMsgs {
-		msg := &Message{
+		messages = append(messages, &Message{
 			SessionID: session.ID,
 			Role:      checkpointMsg.Role,
 			Content:   checkpointMsg.Content,
 			Provider:  messageProvider(checkpointMsg.Role, checkpointMsg.Provider, session),
 			CreatedAt: checkpointMsg.CreatedAt,
 			Archived:  checkpointMsg.Archived,
-		}
-		if err := m.storage.AddMessage(ctx, msg); err != nil {
-			return fmt.Errorf("failed to import message: %w", err)
-		}
+		})
 	}
-	return nil
+	return messages
 }
 
 // loadCheckpoint loads a checkpoint from a file.
@@ -293,8 +243,8 @@ func ValidateCheckpointFile(path string) error {
 	return validateCheckpoint(checkpoint)
 }
 
-// importContext stores the project context of a checkpoint with the imported session.
-func (m *Manager) importContext(ctx context.Context, sessionID string, checkpointContext *CheckpointContext) error {
+// importedContext returns the project context of a checkpoint for a session.
+func importedContext(sessionID string, checkpointContext *CheckpointContext) []*ContextItem {
 	if checkpointContext == nil {
 		return nil
 	}
@@ -312,9 +262,6 @@ func (m *Manager) importContext(ctx context.Context, sessionID string, checkpoin
 
 	for _, item := range items {
 		item.SessionID = sessionID
-		if err := m.storage.AddContext(ctx, item); err != nil {
-			return fmt.Errorf("failed to import session context: %w", err)
-		}
 	}
-	return nil
+	return items
 }
