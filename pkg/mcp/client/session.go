@@ -363,7 +363,9 @@ func (c cancelOnClose) Close() error {
 	return c.ReadCloser.Close()
 }
 
-// Stop gracefully shuts down the MCP server subprocess.
+// Stop gracefully shuts down the MCP server subprocess. When the close is not confirmed in time, it
+// returns ErrMCPServerStopTimeout and the session is in StatusError, not StatusStopped: the server may
+// still run. The session is kept then, so a later Stop checks it again.
 func (s *Session) Stop() error {
 	defer perf.Track(nil, "mcp.client.Session.Stop")()
 	s.mu.Lock()
@@ -376,10 +378,15 @@ func (s *Session) Stop() error {
 
 	log.Debug("Stopping MCP server", logFieldName, s.name)
 	err := closeSession(s.session, s.conn, stopGrace)
+	s.tools = nil
+	if errors.Is(err, errUtils.ErrMCPServerStopTimeout) {
+		s.status = StatusError
+		s.lastError = err
+		return err
+	}
 	s.session = nil
 	s.conn = nil
 	s.client = nil
-	s.tools = nil
 	s.status = StatusStopped
 	return err
 }
@@ -409,7 +416,14 @@ const requestGrace = time.Second
 // never waits longer than twice grace.
 func closeSession(cs *mcpsdk.ClientSession, conn mcpsdk.Connection, grace time.Duration) error {
 	done := make(chan error, 1)
-	go func() { done <- cs.Close() }()
+	go func() {
+		err := cs.Close()
+		if errors.Is(err, context.DeadlineExceeded) {
+			// An HTTP server did not answer the closing DELETE request (closeRequestTimeout).
+			err = fmt.Errorf("%w: %w", errUtils.ErrMCPServerStopTimeout, err)
+		}
+		done <- err
+	}()
 	select {
 	case err := <-done:
 		return err

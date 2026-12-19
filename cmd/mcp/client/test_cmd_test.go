@@ -2,13 +2,18 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	stdio "io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync/atomic"
 	"testing"
 
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +21,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	mcpclient "github.com/cloudposse/atmos/pkg/mcp/client"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -237,4 +243,69 @@ func newTestCobraCmdForMCPTest(t *testing.T) *cobra.Command {
 		Use:  "test <name>",
 		Args: cobra.ExactArgs(1),
 	}
+}
+
+// TestRestartServer_ReportsStop verifies `atmos mcp restart` reports success only when the server
+// confirmed that it stopped. A server that stops with an error is stopped, so it still passes.
+func TestRestartServer_ReportsStop(t *testing.T) {
+	tests := []struct {
+		name    string
+		onClose func(http.ResponseWriter, *http.Request) // Answers the request that closes the session.
+		wantErr error
+	}{
+		{name: "confirmed stop"},
+		{
+			name: "connection dropped on close",
+			onClose: func(http.ResponseWriter, *http.Request) {
+				panic(http.ErrAbortHandler)
+			},
+		},
+		{
+			name:    "stop not confirmed",
+			onClose: func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+			wantErr: errUtils.ErrMCPServerStopTimeout,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stderr := setupCapturedUI(t)
+			mcpServer := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "demo", Version: "1"}, nil)
+			handler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return mcpServer }, nil)
+			var closed atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					closed.Store(true)
+					if tt.onClose != nil {
+						tt.onClose(w, r)
+						return
+					}
+				}
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(server.Close)
+			mgr, err := mcpclient.NewManager(map[string]schema.MCPServerConfig{"demo": {Type: schema.MCPTransportHTTP, URL: server.URL}})
+			require.NoError(t, err)
+
+			err = restartServer(context.Background(), mgr, "demo")
+			output := stripANSI(stderr.String())
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.NotContains(t, output, "Restarted", "an unconfirmed stop is not a clean restart")
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, output, "Restarted MCP server")
+			assert.True(t, closed.Load(), "the server was stopped")
+		})
+	}
+}
+
+// TestRestartServer_FailedStart verifies a server that does not start is an error.
+func TestRestartServer_FailedStart(t *testing.T) {
+	stderr := setupCapturedUI(t)
+	mgr, err := mcpclient.NewManager(map[string]schema.MCPServerConfig{"demo": {Command: "nonexistent-binary-that-does-not-exist-xyz"}})
+	require.NoError(t, err)
+
+	require.ErrorIs(t, restartServer(context.Background(), mgr, "demo"), errUtils.ErrMCPServerStartFailed)
+	assert.NotContains(t, stripANSI(stderr.String()), "Restarted")
 }

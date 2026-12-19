@@ -27,9 +27,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/cmd/internal"
+	"github.com/cloudposse/atmos/cmd/internal/commandtree"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	atmosTools "github.com/cloudposse/atmos/pkg/ai/tools/atmos"
+	"github.com/cloudposse/atmos/pkg/flags"
+	"github.com/cloudposse/atmos/pkg/flags/compat"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/mcp"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -3366,4 +3370,50 @@ func requireMCPStdioReadiness(t *testing.T, stdin stdio.Writer, stdout stdio.Rea
 	require.NoError(t, json.Unmarshal(line, &response))
 	require.Equal(t, 1, response.ID)
 	require.Equal(t, "atmos-mcp-server", response.Result.ServerInfo.Name, "child must complete the real MCP initialization handshake")
+}
+
+// The fakeCommandProvider type registers a small command tree for the test binary.
+type fakeCommandProvider struct{ cmd *cobra.Command }
+
+func (p *fakeCommandProvider) GetCommand() *cobra.Command                                 { return p.cmd }
+func (p *fakeCommandProvider) GetName() string                                            { return p.cmd.Name() }
+func (p *fakeCommandProvider) GetGroup() string                                           { return "Test Group" }
+func (p *fakeCommandProvider) GetFlagsBuilder() flags.Builder                             { return nil }
+func (p *fakeCommandProvider) GetPositionalArgsBuilder() *flags.PositionalArgsBuilder     { return nil }
+func (p *fakeCommandProvider) GetCompatibilityFlags() map[string]compat.CompatibilityFlag { return nil }
+func (p *fakeCommandProvider) GetAliases() []internal.CommandAlias                        { return nil }
+func (p *fakeCommandProvider) IsExperimental() bool                                       { return false }
+
+// TestCommandTree_ProvidesRegisteredCommands verifies the server's command tools see the commands in
+// the command registry.
+func TestCommandTree_ProvidesRegisteredCommands(t *testing.T) {
+	// Start from an empty registry and leave one behind, so repeated runs (-count=2) do not
+	// fail with a duplicate registration of the fake provider.
+	internal.Reset()
+	t.Cleanup(internal.Reset)
+
+	root := &cobra.Command{Use: "commandtree-fake", Short: "Fake root"}
+	root.AddCommand(&cobra.Command{Use: "child", Short: "Fake child"})
+	require.NoError(t, internal.TryRegister(&fakeCommandProvider{cmd: root}))
+
+	nodes := commandtree.Nodes()
+	var found *atmosTools.CommandNode
+	for _, node := range nodes {
+		if node.Name == "commandtree-fake" {
+			found = node
+		}
+	}
+	require.NotNil(t, found, "the registered command is in the tree")
+	assert.Equal(t, "Test Group", found.Group)
+	require.Len(t, found.Subcommands, 1)
+	assert.Equal(t, "child", found.Subcommands[0].Name)
+
+	atmosTools.SetCommandTreeProvider(nil)
+	t.Cleanup(func() { atmosTools.SetCommandTreeProvider(nil) })
+	commandtree.Install()
+
+	tool := atmosTools.NewListCommandsTool(&schema.AtmosConfiguration{})
+	result, err := tool.Execute(context.Background(), map[string]interface{}{})
+	require.NoError(t, err)
+	assert.Contains(t, result.Output, "commandtree-fake")
 }

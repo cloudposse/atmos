@@ -92,6 +92,8 @@ exist, the documentation is corrected instead.
   - each ping.
 
   Start returns at the deadline even when an unresponsive HTTP server delays cleanup.
+- `atmos mcp restart` fails when the server does not confirm that it stopped (`cmd/mcp/client/restart.go`). Stopping a
+  server is limited in time, and the command would otherwise report a clean restart while the server may still run.
 - An external MCP tool call that times out is reported to the model as having an unknown outcome, not as failed
   (`pkg/mcp/client/session.go`, `bridge.go`, `pkg/ai/executor/executor.go`): the server may still
   run it, so the model is told to check the current state before calling the tool again. The model gets this

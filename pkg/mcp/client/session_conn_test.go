@@ -252,6 +252,73 @@ func TestCloseSession_GivesUpWhenCloseHangs(t *testing.T) {
 	assert.Less(t, time.Since(started), 5*time.Second)
 }
 
+// TestSession_StopTimeoutKeepsSession verifies a stop that was not confirmed does not report the
+// server as stopped, and that a later Stop confirms it once the close finishes.
+func TestSession_StopTimeoutKeepsSession(t *testing.T) {
+	t.Parallel()
+
+	clientTransport, peer := newRawPeer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	go func() { _ = completeHandshake(ctx, peer) }()
+	signaling := newSignalingTransport(clientTransport)
+	transport := &recordingTransport{Transport: signaling}
+	cs, err := connectWithin(ctx, mcpsdk.NewClient(&mcpsdk.Implementation{Name: "atmos-test", Version: "1"}, nil), transport)
+	require.NoError(t, err)
+	t.Cleanup(transport.closeConnection)
+
+	// A request stuck writing keeps the close waiting, and closing the connection hangs too.
+	go func() { _, _ = cs.CallTool(context.Background(), &mcpsdk.CallToolParams{Name: "anything"}) }()
+	select {
+	case <-signaling.started:
+	case <-ctx.Done():
+		t.Fatal("the tool call never started")
+	}
+	session := NewSession(&ParsedConfig{Name: "stuck"})
+	session.session, session.conn, session.status = cs, blockingConn{}, StatusRunning
+
+	require.ErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopTimeout)
+	assert.Equal(t, StatusError, session.Status())
+	require.ErrorIs(t, session.LastError(), errUtils.ErrMCPServerStopTimeout)
+	require.ErrorIs(t, session.Ping(ctx), errUtils.ErrMCPServerNotRunning, "a session that is being stopped takes no requests")
+
+	require.ErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopTimeout, "the close is still not confirmed")
+
+	transport.closeConnection()
+	assert.NotErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopTimeout)
+	assert.Equal(t, StatusStopped, session.Status())
+}
+
+// TestSession_StopReportsUnansweredHTTPClose verifies Stop reports a timeout when an HTTP server does
+// not answer the request that closes the session: the server may still own the session.
+func TestSession_StopReportsUnansweredHTTPClose(t *testing.T) {
+	t.Parallel()
+
+	mcpServer, hanging := newTestHTTPServer(t), newHangingHTTPServer(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		target := mcpServer
+		if r.Method == http.MethodDelete {
+			target = hanging
+		}
+		target.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	session := NewSession(&ParsedConfig{Name: "unanswered", Type: "http", URL: server.URL, Timeout: 10 * time.Second})
+	// The test server closes only after the session's event stream ended.
+	t.Cleanup(func() { _ = session.Stop() })
+	require.NoError(t, session.Start(context.Background()))
+	err := session.Stop()
+	require.ErrorIs(t, err, errUtils.ErrMCPServerStopTimeout)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, StatusError, session.Status())
+
+	// The server can be started again.
+	require.NoError(t, session.Start(context.Background()))
+	assert.Equal(t, StatusRunning, session.Status())
+	assert.NoError(t, session.LastError())
+}
+
 // TestSession_StartBoundsCredentialResolution verifies the server's timeout also limits the
 // start options that resolve credentials, even one that ignores its context.
 func TestSession_StartBoundsCredentialResolution(t *testing.T) {
