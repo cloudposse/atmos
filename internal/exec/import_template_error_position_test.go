@@ -369,14 +369,14 @@ func TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring(t *tes
 	assert.Equal(t, "{{ .vars.domain }}--blue", stackVars(t, commentRes)["fqdn"])
 
 	// Trimmed actions whose trim marker has no adjacent whitespace should still resolve import-only refs,
-	// while trimmed actions adjacent to whitespace remain deferred so whitespace trimming is preserved.
+	// and adjacent whitespace in the original text is trimmed.
 	trimNoSpaceContext := "      prefix: blue\n      payload: '{{ .vars.domain }}-{{- .prefix }}'\n"
 	trimNoSpaceRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimNoSpaceContext, template)
 	assert.Equal(t, "{{ .vars.domain }}-blue", stackVars(t, trimNoSpaceRes)["fqdn"])
 
 	trimWithSpaceContext := "      prefix: blue\n      payload: '{{ .vars.domain }} {{- .prefix }}'\n"
 	trimWithSpaceRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimWithSpaceContext, template)
-	assert.Equal(t, "{{ .vars.domain }} {{- .prefix }}", stackVars(t, trimWithSpaceRes)["fqdn"])
+	assert.Equal(t, "{{ .vars.domain }}blue", stackVars(t, trimWithSpaceRes)["fqdn"])
 
 	trimRightContext := "      prefix: blue\n      payload: '{{ .prefix -}}-{{ .vars.domain }}'\n"
 	trimRightRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimRightContext, template)
@@ -391,15 +391,18 @@ func TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring(t *tes
 	trimRightNBSPRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimRightNBSPContext, template)
 	assert.Equal(t, "blue\u00a0{{ .vars.domain }}", stackVars(t, trimRightNBSPRes)["fqdn"])
 
-	// No-op trim markers on deferred actions must be stripped so they cannot consume
-	// whitespace produced by an adjacent rendered action in a later pass.
-	trimBoundaryLeftContext := "      prefix: \"blue \"\n      payload: '{{ .prefix -}}{{- .vars.domain }}'\n"
-	trimBoundaryLeftRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimBoundaryLeftContext, template)
-	assert.Equal(t, "blue {{ .vars.domain }}", stackVars(t, trimBoundaryLeftRes)["fqdn"])
-
-	trimBoundaryRightContext := "      suffix: \" green\"\n      payload: '{{ .vars.domain -}}{{ .suffix }}'\n"
-	trimBoundaryRightRes := loadImportedStack(t, &schema.AtmosConfiguration{}, trimBoundaryRightContext, template)
-	assert.Equal(t, "{{ .vars.domain }} green", stackVars(t, trimBoundaryRightRes)["fqdn"])
+	// Trim markers on deferred actions are applied to the literal text and removed, so a later pass
+	// cannot consume whitespace produced by an adjacent rendered action.
+	for _, tc := range []struct{ context, expected string }{
+		{"      prefix: \"blue \"\n      payload: '{{ .prefix -}}{{- .vars.domain }}'\n", "blue {{.vars.domain }}"},
+		{"      prefix: \"blue \"\n      payload: '{{ .prefix }} {{- .vars.domain }}'\n", "blue {{.vars.domain }}"},
+		{"      suffix: \" green\"\n      payload: '{{ .vars.domain -}}{{ .suffix }}'\n", "{{ .vars.domain}} green"},
+		{"      suffix: \" green\"\n      payload: '{{ .vars.domain -}} {{ .suffix }}'\n", "{{ .vars.domain}} green"},
+		{"      prefix: blue\n      payload: '{{ .prefix }} {{- /* note */ -}} {{ .vars.domain }}'\n", "blue{{ .vars.domain }}"},
+	} {
+		tcRes := loadImportedStack(t, &schema.AtmosConfiguration{}, tc.context, template)
+		assert.Equal(t, tc.expected, stackVars(t, tcRes)["fqdn"], tc.context)
+	}
 }
 
 // TestImportContextPartialRenderingPropagatesPolicyDenial verifies that a policy denial during

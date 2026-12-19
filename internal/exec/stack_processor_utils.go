@@ -550,21 +550,25 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 			break
 		}
 		start := pos + rel
-		out.WriteString(str[pos:start])
 		end := findTemplateActionEnd(str, start+len(left), right)
 		if end < 0 {
-			out.WriteString(str[start:])
+			out.WriteString(str[pos:])
 			break
 		}
 		body := str[start+len(left) : end]
 		if isTemplateControlAction(strings.TrimSpace(body)) {
 			return str, nil
 		}
-		body, trims := dropNoOpTrimMarkers(body, str[:start], str[end+len(right):])
+		// Trim markers apply to the literal text only, so apply them now: a marker left on a
+		// deferred action would later also trim the output of a rendered neighbor.
+		body, trimBefore, trimAfter := cutTrimMarkers(body)
+		literal := str[pos:start]
+		if trimBefore {
+			literal = strings.TrimRight(literal, templateTrimSpace)
+		}
+		out.WriteString(literal)
 		action := left + body + right
-		if trims {
-			out.WriteString(action)
-		} else if rendered, err := r.renderContextString(action); err == nil {
+		if rendered, err := r.renderContextString(action); err == nil {
 			out.WriteString(rendered)
 		} else if guard.IsPolicyError(err) {
 			return "", err
@@ -572,6 +576,9 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 			out.WriteString(action)
 		}
 		pos = end + len(right)
+		if trimAfter {
+			pos = len(str) - len(strings.TrimLeft(str[pos:], templateTrimSpace))
+		}
 	}
 	return out.String(), nil
 }
@@ -579,27 +586,22 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 // templateTrimSpace is the whitespace Go template trim markers remove.
 const templateTrimSpace = " \t\r\n"
 
-// dropNoOpTrimMarkers removes the trim markers of an action body that have no whitespace to remove
-// in the original text, so a deferred action cannot later trim the output of a rendered neighbor.
-// It also reports whether a marker that does remove whitespace remains.
-func dropNoOpTrimMarkers(body, before, after string) (string, bool) {
-	trims := false
+// trimMarkerLen is the length of a trim marker: a dash and the whitespace separating it from the action.
+const trimMarkerLen = 2
+
+// cutTrimMarkers removes the trim markers from an action body and reports which sides had one.
+func cutTrimMarkers(body string) (string, bool, bool) {
 	// A marker is a dash separated from the action by whitespace; `{{-1}}` is a number.
-	if len(body) > 1 && body[0] == '-' && strings.IndexByte(templateTrimSpace, body[1]) >= 0 {
-		if strings.TrimRight(before, templateTrimSpace) == before {
-			body = body[1:]
-		} else {
-			trims = true
-		}
+	before := len(body) >= trimMarkerLen && body[0] == '-' && strings.IndexByte(templateTrimSpace, body[1]) >= 0
+	if before {
+		body = body[trimMarkerLen:]
 	}
-	if n := len(body); n > 1 && body[n-1] == '-' && strings.IndexByte(templateTrimSpace, body[n-2]) >= 0 {
-		if strings.TrimLeft(after, templateTrimSpace) == after {
-			body = body[:n-1]
-		} else {
-			trims = true
-		}
+	n := len(body)
+	after := n >= trimMarkerLen && body[n-1] == '-' && strings.IndexByte(templateTrimSpace, body[n-2]) >= 0
+	if after {
+		body = body[:n-trimMarkerLen]
 	}
-	return body, trims
+	return body, before, after
 }
 
 func skipQuotedLiteral(str string, start int) int {
