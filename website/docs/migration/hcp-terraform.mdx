@@ -41,7 +41,7 @@ see [How do I migrate an HCP Stack?](#hcp-stacks).
 
 ## 1. Start in a private directory
 
-Use an empty directory outside the original checkout. Install Terraform separately.
+Start in your original Terraform root or an empty destination directory. Atmos can scaffold the destination after approval in either case. When you use the original root, Atmos stages a copy under components/terraform and preserves the root configuration. Install Terraform separately.
 Have the applied revision available on disk and get the reviewed HCP source package for your platform.
 Keep the package outside your project. Obtain its executable SHA-256 independently from the build owner.
 
@@ -91,7 +91,7 @@ the `evaluation/` namespace. An evaluation adoption still writes state. Rehearsa
 ## 4. Match the original configuration
 
 Suppose HCP ran the payments repository from `infra/payments`. At the original root prompt,
-select that directory in the checkout of the applied revision. Name the new Atmos component `payments`.
+select that directory in the checkout of the applied revision. Name the new Atmos component `payments` and the stack `dev`.
 
 Atmos stages the Terraform files and provider dependency lock file in memory.
 It removes root `cloud` and `backend` blocks from native HCL copies and shows the adjustments.
@@ -114,7 +114,7 @@ and proposed files in the preview. No approval hash needs to be copied.
 | `components/terraform/payments/backend.tf.json` | Confirm the S3 bucket, key, region, encryption and `use_lockfile`. |
 
 Atmos checks supplied checksums and compares serial and lineage with the source when available.
-Adoption requires a matching source SHA-256 or matching serial and lineage. The latter cannot distinguish
+For current HCP Terraform workspace state, the wizard can compare the download with a read-only Terraform state pull from the initialized original directory. Keep that directory’s `.terraform/` when both the original configuration and migration destination share a folder. If Atmos cannot verify the source, it stops before rehearsal. Atmos rechecks the source revision and keeps the original downloaded bytes. Historical versions still require the source SHA-256 or matching serial and lineage. Matching serial and lineage alone cannot distinguish
 two payloads with the same pair. The review also binds the exact downloaded bytes.
 
 Approve rehearsal only after reviewing the code. Providers and data sources can execute code.
@@ -160,8 +160,8 @@ atmos migrate
 ```
 
 1. Confirm the saved organization and host. Atmos checks plugin trust, rediscovers the source and rebuilds the plan from the original files. Keep the checkout available at its original path.
-2. Review any changes. A checkpoint never grants permission to write. A resumed copy requires another rehearsal and explicit approval. A verified checkpoint offers verification only.
-3. If adoption was interrupted, preserve `.atmos/migrations` and the destination. A bucket, files, state or locks may already exist. A changed review after copying began blocks automatic recovery. Never delete state to bypass a collision.
+2. Review any changes. A checkpoint never grants permission to write. A resumed copy requires another rehearsal and explicit approval. When a verified checkpoint covers only local workspace copies without history, choose **Verify the state already exported** or **Export state to a new component and stack**. A new local export of one workspace stores state at `.atmos/states/<stack>/<component>/terraform.tfstate`. An export to the same names uses a dated subdirectory and keeps the previous state file. For a single verified local workspace, choose **Export state again to the same component and stack** to reuse the saved root, stack, and component names. If you deleted the generated component or stack files, this option can recreate them in the same project. Keep the original Terraform root, prior local state and migration records. Stop destination runs and discard old saved plans before approving. Atmos checks the prior state and any remaining generated files, backs up the files it replaces, and keeps the prior state and checkpoint.
+3. If adoption was interrupted, preserve `.atmos/migrations` and the destination. A bucket, files, state or locks may already exist. When a failed local copy left no destination files or recovery records, the wizard can ask you to start a fresh review. If any writes may have occurred, a changed review blocks automatic recovery. Never delete state to bypass a collision.
 4. Compare the recorded lock owner and reason with HCP. Stop if either differs. Coordinate manual release of your own lock with an administrator only after deciding which system may write.
 
 ## Common questions
