@@ -999,8 +999,14 @@ func TestChatModel_AutoCompactKeepsMessagesOfReplacedSession(t *testing.T) {
 // chat, so the storage order is the chat's order also when saves overlap.
 func TestAddMessage_StoredWithChatTime(t *testing.T) {
 	model, _ := newCompactChatModel(t, compactConfig(false))
+	// A last message later than the clock stands for a clock that did not move between two messages
+	// (it is coarse on Windows) or was set back.
+	last := time.Now().Add(time.Hour).Round(0)
+	model.messages[7].Time = last
 	model.addMessage(roleAssistant, "answer")
 	model.addMessage(roleUser, "question")
+	assert.True(t, model.messages[8].Time.After(last))
+	assert.True(t, model.messages[9].Time.After(model.messages[8].Time))
 	waitForSaves(context.Background(), model.messages)
 
 	stored, err := model.manager.GetMessages(context.Background(), model.sess.ID, 0)

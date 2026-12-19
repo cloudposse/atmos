@@ -482,6 +482,20 @@ func providerModel(providerConfig *schema.AIProviderConfig, client ai.Client) st
 	return ""
 }
 
+// nextMessageTime returns the time of a message added now. It is always later than the last message's,
+// because storage orders messages by time: the clock can return the same time twice (it is coarse on
+// Windows) or be set back. Storage keeps only the wall clock, so the monotonic reading is dropped.
+func (m *ChatModel) nextMessageTime() time.Time {
+	now := time.Now().Round(0)
+	if len(m.messages) == 0 {
+		return now
+	}
+	if last := m.messages[len(m.messages)-1].Time; !now.After(last) {
+		return last.Add(time.Nanosecond)
+	}
+	return now
+}
+
 func (m *ChatModel) addMessage(role, content string) {
 	// Capture the current provider for all non-system messages.
 	// This ensures complete conversation isolation when switching providers.
@@ -493,7 +507,7 @@ func (m *ChatModel) addMessage(role, content string) {
 	message := ChatMessage{
 		Role:     role,
 		Content:  content,
-		Time:     time.Now(),
+		Time:     m.nextMessageTime(),
 		Provider: provider,
 	}
 	saveMessage := m.manager != nil && m.sess != nil && role != roleSystem

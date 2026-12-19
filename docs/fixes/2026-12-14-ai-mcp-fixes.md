@@ -120,6 +120,7 @@ exist, the documentation is corrected instead.
   - Overlapping summaries stored by earlier versions no longer repeat part of the conversation. Archived
     messages that then have no summary are sent as they are.
   - Messages are stored with the time they were added to the chat, so saves that overlap keep their order.
+    Each time is later than the one before it, also when the clock is coarse (Windows) or is set back.
   - Summaries, archived messages and active messages keep the order of the conversation, including messages
     that could not be stored.
   - `use_ai_summary` stays off unless it is set, as documented: the messages are not sent to a provider to
