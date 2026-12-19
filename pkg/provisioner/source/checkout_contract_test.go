@@ -453,3 +453,49 @@ func checkNestedLocalEvidence(t *testing.T, field, subpath string) {
 		require.Error(t, forced("dev"))
 	}
 }
+
+func TestLegacyRuntimeWorkdirAlias(t *testing.T) {
+	base := t.TempDir()
+	config := &schema.AtmosConfiguration{BasePath: base}
+	section := map[string]any{
+		"atmos_component": "demo",
+		"atmos_stack":     "dev",
+		"source":          t.TempDir(),
+		"provision":       map[string]any{"workdir": map[string]any{"enabled": true}},
+	}
+	generated, err := ResolveProvisionPath(config, cfg.TerraformComponentType, "demo", section)
+	require.NoError(t, err)
+	require.True(t, generated.IsWorkdir)
+	spec := &schema.VendorComponentSource{Uri: t.TempDir()}
+	refreshWrite(t, generated.Dir, "main.tf", "# legacy source")
+	require.NoError(t, writeWorkdirMetadata(generated.Dir, "demo", "dev", spec))
+
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(generated.Dir, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	section["settings"] = map[string]any{"working_directory": alias}
+	target, err := ResolveProvisionPath(config, cfg.TerraformComponentType, "demo", section)
+	require.NoError(t, err, "same generated workdir rejected through symlink alias")
+	require.True(t, target.EnforceOwner)
+	require.Error(t, validateTargetOwner(target, "other"))
+	require.NoError(t, validateTargetOwner(target, "dev"), "same generated workdir rejected through symlink alias")
+}
+
+func TestLegacyRuntimeDistinctWorkdirRefused(t *testing.T) {
+	base := t.TempDir()
+	config := &schema.AtmosConfiguration{BasePath: base}
+	section := map[string]any{
+		"atmos_component": "demo",
+		"atmos_stack":     "dev",
+		"source":          t.TempDir(),
+		"provision":       map[string]any{"workdir": map[string]any{"enabled": true}},
+	}
+	distinct := filepath.Join(base, "distinct")
+	refreshWrite(t, distinct, "main.tf", "# another directory")
+	spec := &schema.VendorComponentSource{Uri: t.TempDir()}
+	require.NoError(t, writeWorkdirMetadata(distinct, "demo", "dev", spec))
+	section["settings"] = map[string]any{"working_directory": distinct}
+	_, err := ResolveProvisionPath(config, cfg.TerraformComponentType, "demo", section)
+	require.ErrorIs(t, err, errUtils.ErrWorkdirProvision)
+}

@@ -136,7 +136,7 @@ func setCustomWorkdir(target *Target, atmosConfig *schema.AtmosConfiguration, co
 	if absErr != nil {
 		return absErr
 	}
-	target.customWorkdir = canonical != target.Dir
+	target.customWorkdir = !sameWorkdir(canonical, target.Dir)
 	if target.policy != terraformRuntime {
 		return nil
 	}
