@@ -30,7 +30,7 @@ ai:
       api_key: !env "ANTHROPIC_API_KEY"
       max_tokens: 4096
     openai:
-      model: "gpt-4o"
+      model: "gpt-6-luna"
       api_key: !env "OPENAI_API_KEY"
       max_tokens: 4096
 ```
@@ -48,7 +48,7 @@ Each provider in the `providers` map supports the following settings:
   <dd>API key for the provider. Use the `!env` YAML function to read from an environment variable (e.g., `api_key: !env "ANTHROPIC_API_KEY"`). Not required for Ollama (local) or Bedrock (uses AWS credentials).</dd>
 
   <dt>`max_tokens`</dt>
-  <dd>Maximum tokens per response (default: `4096`; `8192` for `gemini`). OpenAI reasoning models (o3, o4-mini) use `max_completion_tokens` internally -- Atmos handles this automatically.</dd>
+  <dd>Maximum tokens per response (default: `4096`; `8192` for `gemini`). OpenAI reasoning models (o3, o4-mini, gpt-5, gpt-6) use `max_completion_tokens` internally -- Atmos handles this automatically. For these models the limit also covers the reasoning tokens, so raise it if long answers are cut off or empty.</dd>
 
   <dt>`base_url`</dt>
   <dd>Custom API endpoint. Required for Grok (`https://api.x.ai/v1`) and Azure OpenAI (`https://<resource>.openai.azure.com`). For Bedrock, set to the AWS region (e.g., `us-east-1`). Ollama defaults to `http://localhost:11434/v1`.</dd>
@@ -63,14 +63,14 @@ Each provider in the `providers` map supports the following settings:
   <dt>**Anthropic (Claude)** — `claude-sonnet-5`</dt>
   <dd>API Key authentication. Advanced reasoning, default choice.</dd>
 
-  <dt>**OpenAI (GPT)** — `gpt-4o`</dt>
-  <dd>API Key authentication. Widely available, strong general capabilities.</dd>
+  <dt>**OpenAI (GPT)** — `gpt-6-luna`</dt>
+  <dd>API Key authentication. Widely available, strong general capabilities. Requests with tools use this model without reasoning, because OpenAI's Chat Completions API requires it. OpenAI removes `gpt-4o`, `gpt-4o-mini`, `gpt-4.1` and `gpt-4.1-mini` from its API on [January 14, 2027](https://developers.openai.com/api/docs/deprecations). If `model` is set to one of them, change it before that date.</dd>
 
   <dt>**Google (Gemini)** — `gemini-3.8-flash`</dt>
   <dd>API Key authentication. Fast responses, larger context window.</dd>
 
   <dt>**GitHub Models** — `openai/gpt-4o-mini`</dt>
-  <dd>GitHub token authentication. OpenAI-compatible. Zero-secret option for CI — in GitHub Actions the built-in `GITHUB_TOKEN` works with `permissions: models: read`.</dd>
+  <dd>**Retired by GitHub on July 30, 2026**, so this provider does not work with its default endpoint anymore. GitHub token authentication. OpenAI-compatible. Zero-secret option for CI — in GitHub Actions the built-in `GITHUB_TOKEN` works with `permissions: models: read`.</dd>
 
   <dt>**xAI (Grok)** — `grok-4-latest`</dt>
   <dd>API Key authentication. OpenAI-compatible, real-time knowledge.</dd>
@@ -342,7 +342,7 @@ ai:
       max_tokens: 4096
 
     openai:
-      model: "gpt-4o"
+      model: "gpt-6-luna"
       api_key: !env "OPENAI_API_KEY"
       max_tokens: 4096
 
@@ -548,6 +548,10 @@ The `model` field must be your **deployment name** from Azure Portal, not the Op
 </Tabs>
 
 ## GitHub Models in GitHub Actions (Zero Secrets)
+
+:::warning GitHub Models is retired
+GitHub [retired GitHub Models](https://docs.github.com/en/github-models) on July 30, 2026, including its inference API. The configuration below does not work anymore. Use another provider, with its API key in a GitHub Actions secret.
+:::
 
 The `github` provider talks to [GitHub Models](https://docs.github.com/en/github-models), an OpenAI-compatible
 inference API at `https://models.github.ai/inference`. Its headline use case is CI: in GitHub Actions the

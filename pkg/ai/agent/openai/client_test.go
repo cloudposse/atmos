@@ -2,6 +2,8 @@ package openai
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/ai/agent/base"
+	"github.com/cloudposse/atmos/pkg/ai/tools"
 	"github.com/cloudposse/atmos/pkg/ai/types"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -29,7 +32,7 @@ func TestExtractConfig(t *testing.T) {
 			},
 			expectedConfig: &base.Config{
 				Enabled:   false,
-				Model:     "gpt-4o",
+				Model:     DefaultModel,
 				APIKey:    "",
 				MaxTokens: 4096,
 			},
@@ -138,7 +141,7 @@ func TestNewClient_MissingAPIKey(t *testing.T) {
 func TestDefaultConstants(t *testing.T) {
 	assert.Equal(t, "openai", ProviderName)
 	assert.Equal(t, 4096, DefaultMaxTokens)
-	assert.Equal(t, "gpt-4o", DefaultModel)
+	assert.Equal(t, "gpt-6-luna", DefaultModel)
 	assert.Equal(t, "OPENAI_API_KEY", DefaultAPIKeyEnvVar)
 }
 
@@ -834,7 +837,7 @@ func TestExtractConfig_MultipleProviders(t *testing.T) {
 func TestConstants_Consistency(t *testing.T) {
 	// Test that constants are consistent with each other.
 	assert.Equal(t, "openai", ProviderName)
-	assert.Equal(t, "gpt-4o", DefaultModel)
+	assert.Equal(t, "gpt-6-luna", DefaultModel)
 	assert.Equal(t, 4096, DefaultMaxTokens)
 	assert.Equal(t, "OPENAI_API_KEY", DefaultAPIKeyEnvVar)
 
@@ -843,4 +846,77 @@ func TestConstants_Consistency(t *testing.T) {
 	assert.NotEqual(t, "", DefaultModel)
 	assert.NotEqual(t, 0, DefaultMaxTokens)
 	assert.NotEqual(t, "", DefaultAPIKeyEnvVar)
+}
+
+// testTool is a tool without parameters.
+type testTool struct{ tools.Tool }
+
+func (testTool) Name() string                  { return "list_stacks" }
+func (testTool) Description() string           { return "Lists the stacks." }
+func (testTool) Parameters() []tools.Parameter { return nil }
+
+// TestClient_ReasoningEffort verifies requests with tools turn reasoning off for gpt-6-luna, the default
+// model, which accepts function calls in Chat Completions only that way. Other requests and models keep
+// the model's own default, because some models reject the value.
+func TestClient_ReasoningEffort(t *testing.T) {
+	ctx := context.Background()
+	messages := []types.Message{{Role: types.RoleUser, Content: "hello"}}
+	withTools := []tools.Tool{testTool{}}
+	sends := map[string]func(*Client, []tools.Tool) error{
+		"tools": func(c *Client, available []tools.Tool) error {
+			_, err := c.SendMessageWithTools(ctx, "hello", available)
+			return err
+		},
+		"tools and history": func(c *Client, available []tools.Tool) error {
+			_, err := c.SendMessageWithToolsAndHistory(ctx, messages, available)
+			return err
+		},
+		"system prompt and tools": func(c *Client, available []tools.Tool) error {
+			_, err := c.SendMessageWithSystemPromptAndTools(ctx, "system", "memory", messages, available)
+			return err
+		},
+		"message": func(c *Client, _ []tools.Tool) error {
+			_, err := c.SendMessage(ctx, "hello")
+			return err
+		},
+		"history": func(c *Client, _ []tools.Tool) error {
+			_, err := c.SendMessageWithHistory(ctx, messages)
+			return err
+		},
+	}
+	tests := []struct {
+		model, send string
+		tools       []tools.Tool
+		want        any
+	}{
+		{DefaultModel, "tools", withTools, "none"},
+		{DefaultModel, "tools and history", withTools, "none"},
+		{DefaultModel, "system prompt and tools", withTools, "none"},
+		{"gpt-6-luna-2026-10-01", "tools", withTools, "none"},
+		{DefaultModel, "tools", nil, nil},
+		{DefaultModel, "tools and history", nil, nil},
+		{DefaultModel, "message", nil, nil},
+		{DefaultModel, "history", nil, nil},
+		{"gpt-6.2-sol", "tools and history", withTools, nil},
+		{"gpt-4o", "tools", withTools, nil},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s %s %d tools", tt.model, tt.send, len(tt.tools)), func(t *testing.T) {
+			var request map[string]any
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+			}))
+			defer server.Close()
+			apiClient := openaigo.NewClient(option.WithAPIKey("test-api-key-value"), option.WithBaseURL(server.URL))
+			client := &Client{client: &apiClient, config: &base.Config{Enabled: true, Model: tt.model, MaxTokens: 128}}
+
+			require.NoError(t, sends[tt.send](client, tt.tools))
+			assert.Equal(t, tt.model, request["model"])
+			assert.Equal(t, tt.want, request["reasoning_effort"])
+			sentTools, _ := request["tools"].([]any)
+			assert.Len(t, sentTools, len(tt.tools))
+		})
+	}
 }

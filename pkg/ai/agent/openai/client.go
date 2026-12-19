@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/openai/openai-go"
@@ -22,9 +23,14 @@ const (
 	// DefaultMaxTokens is the default maximum number of tokens in AI responses.
 	DefaultMaxTokens = 4096
 	// DefaultModel is the default OpenAI model.
-	DefaultModel = "gpt-4o"
+	DefaultModel = "gpt-6-luna"
 	// DefaultAPIKeyEnvVar is the default environment variable name for the API key (used in error hints).
 	DefaultAPIKeyEnvVar = "OPENAI_API_KEY"
+
+	// The gpt-6-luna model accepts function calls in Chat Completions only with this reasoning effort. Its
+	// default effort is medium. Other models are not changed: some reject the value.
+	noReasoningModelPrefix = "gpt-6-luna"
+	noReasoningEffort      = "none"
 )
 
 // Client provides a simplified interface to the OpenAI API for Atmos.
@@ -73,6 +79,13 @@ func NewClient(atmosConfig *schema.AtmosConfiguration) (*Client, error) {
 	}, nil
 }
 
+// setToolReasoningEffort turns reasoning off in a request with tools when the model requires it.
+func setToolReasoningEffort(params *openai.ChatCompletionNewParams, model string) {
+	if len(params.Tools) > 0 && strings.HasPrefix(model, noReasoningModelPrefix) {
+		params.ReasoningEffort = noReasoningEffort
+	}
+}
+
 // SendMessage sends a message to the AI and returns the response.
 func (c *Client) SendMessage(ctx context.Context, message string) (string, error) {
 	defer perf.Track(nil, "openai.Client.SendMessage")()
@@ -119,6 +132,7 @@ func (c *Client) SendMessageWithTools(ctx context.Context, message string, avail
 		Model: c.config.Model,
 		Tools: openaiTools,
 	}
+	setToolReasoningEffort(&params, c.config.Model)
 
 	// Set the appropriate token limit parameter based on the model.
 	openaicompat.SetTokenLimit(&params, c.config.Model, c.config.MaxTokens)
@@ -185,6 +199,7 @@ func (c *Client) SendMessageWithToolsAndHistory(ctx context.Context, messages []
 		Model:    c.config.Model,
 		Tools:    openaiTools,
 	}
+	setToolReasoningEffort(&params, c.config.Model)
 
 	// Set the appropriate token limit parameter based on the model.
 	openaicompat.SetTokenLimit(&params, c.config.Model, c.config.MaxTokens)
