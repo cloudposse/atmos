@@ -259,6 +259,7 @@ var (
 	ErrAINoResponseContent          = errors.New("no content in response")
 	ErrAIResponseNotText            = errors.New("response part does not contain text")
 	ErrAINoResponseChoices          = errors.New("no response choices returned")
+	ErrAITokenLimitReached          = errors.New("the AI model reached the max_tokens limit before it answered")
 	ErrAISessionNotFound            = errors.New("AI session not found")
 	ErrAISessionAlreadyExists       = errors.New("AI session already exists")
 	ErrAIToolNotFound               = errors.New("AI tool not found")
