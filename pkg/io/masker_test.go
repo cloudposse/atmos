@@ -838,3 +838,25 @@ func TestMasker_MatchesSecret(t *testing.T) {
 		}
 	}
 }
+
+// TestGlobalMatchesSecret verifies the global MatchesSecret detects registered patterns while
+// display masking is disabled, and fails safe to false without an I/O context.
+func TestGlobalMatchesSecret(t *testing.T) {
+	resetGlobals()
+	if MatchesSecret("anything") {
+		t.Error("expected false when I/O context is not initialized")
+	}
+
+	Initialize()
+	GetContext().Masker().SetEnabled(false)
+	token := "ghp_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2"
+	if MaskString(token) != token {
+		t.Fatal("precondition: display masking is disabled")
+	}
+	if !MatchesSecret(token) {
+		t.Error("expected MatchesSecret to detect a GitHub token with masking disabled")
+	}
+	if MatchesSecret("no secret here") || MatchesSecret("") {
+		t.Error("did not expect MatchesSecret to match an unrelated or empty value")
+	}
+}

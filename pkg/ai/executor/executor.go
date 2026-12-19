@@ -355,6 +355,7 @@ func (e *Executor) executeTools(ctx context.Context, toolCalls []types.ToolCall,
 
 			if toolResult.Error != nil {
 				results[i].Error = toolResult.Error.Error()
+				results[i].OutcomeUnknown = errors.Is(toolResult.Error, errUtils.ErrMCPToolResultUnknown)
 			}
 		}
 	}
@@ -381,10 +382,14 @@ func formatToolResults(results []formatter.ToolCallResult) string {
 	var text string
 	for i, result := range results {
 		text += fmt.Sprintf("Tool %d: %s\n", i+1, result.Tool)
-		if result.Success {
+		switch {
+		case result.Success:
 			text += "Status: ✅ Success\n"
 			text += fmt.Sprintf("Result: %v\n", result.Result)
-		} else {
+		case result.OutcomeUnknown:
+			text += "Status: ❓ Outcome unknown\n"
+			text += fmt.Sprintf("Error: %s\n", result.Error)
+		default:
 			text += "Status: ❌ Failed\n"
 			text += fmt.Sprintf("Error: %s\n", result.Error)
 		}

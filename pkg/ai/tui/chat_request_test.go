@@ -773,7 +773,7 @@ func TestRepeatedSwitch_LaterChangesWait(t *testing.T) {
 
 // TestPlaceSummaries_OrdersByChatPosition verifies summaries follow the order of the chat when the
 // messages were stored in another order, so a message that is not stored keeps its place, and that
-// a summary of messages the chat does not have stays after the one stored before it.
+// a summary of messages the chat does not have stays after the summary or message stored before it.
 func TestPlaceSummaries_OrdersByChatPosition(t *testing.T) {
 	conversation := []ChatMessage{
 		{Role: roleUser, Content: "A", save: savedMessage(2)},
@@ -783,10 +783,13 @@ func TestPlaceSummaries_OrdersByChatPosition(t *testing.T) {
 	}
 	compacted := compactedHistory{
 		archived: map[int64]bool{1: true, 2: true},
-		summaries: []*session.Message{
-			{Content: "summary B", Summarizes: []int64{1}},
-			{Content: "summary of others", Summarizes: []int64{9}},
-			{Content: "summary A", Summarizes: []int64{2}},
+		combined: []*session.Message{
+			{Content: "summary B", Summarizes: []int64{1}, IsSummary: true},
+			{Content: "summary of others", Summarizes: []int64{9}, IsSummary: true},
+			{Content: "summary A", Summarizes: []int64{2}, IsSummary: true},
+			{ID: 3, Content: "C"},
+			{ID: 12, Content: "message of others"},
+			{Content: "later summary of others", Summarizes: []int64{10, 11}, IsSummary: true},
 		},
 	}
 	history := []types.Message{{Role: roleUser, Content: "unsaved"}, {Role: roleUser, Content: "C"}}
@@ -796,7 +799,7 @@ func TestPlaceSummaries_OrdersByChatPosition(t *testing.T) {
 		contents = append(contents, msg.Content)
 	}
 
-	assert.Equal(t, []string{"summary A", "unsaved", "summary B", "summary of others", "C"}, contents)
+	assert.Equal(t, []string{"summary A", "unsaved", "summary B", "summary of others", "C", "later summary of others"}, contents)
 }
 
 // TestSwitchSession_CurrentSessionKeepsLiveMessages verifies selecting the session the chat already

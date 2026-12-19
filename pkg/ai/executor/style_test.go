@@ -2,13 +2,18 @@ package executor
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ai/formatter"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	"github.com/cloudposse/atmos/pkg/ai/types"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -180,4 +185,34 @@ func TestWithProjectInstructions(t *testing.T) {
 
 	assert.Equal(t, "system", withProjectInstructions("system", ""))
 	assert.Equal(t, "system\n\nproject", withProjectInstructions("system", "project"))
+}
+
+// TestExecuteTools_UnknownOutcomeIsNotFailed verifies the model is told that the outcome of a tool
+// call without a result is unknown, while another unsuccessful call is still reported as failed.
+func TestExecuteTools_UnknownOutcomeIsNotFailed(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		err     error
+		unknown bool
+	}{
+		{fmt.Errorf("%w: %w", errUtils.ErrMCPToolResultUnknown, context.DeadlineExceeded), true},
+		{context.DeadlineExceeded, false},
+	} {
+		registry := tools.NewRegistry()
+		require.NoError(t, registry.Register(&mockTool{name: "deploy", executeFunc: func(context.Context, map[string]interface{}) (*tools.Result, error) {
+			return &tools.Result{Success: false, Error: tt.err}, nil
+		}}))
+		executor := NewExecutor(&mockClient{}, tools.NewExecutor(registry, nil, time.Minute), &schema.AtmosConfiguration{})
+
+		results, err := executor.executeTools(t.Context(), []types.ToolCall{{Name: "deploy"}}, &formatter.ExecutionResult{})
+
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+		assert.False(t, results[0].Success)
+		text := formatToolResults(results)
+		assert.Equal(t, tt.unknown, strings.Contains(text, "Status: ❓ Outcome unknown"))
+		assert.Equal(t, !tt.unknown, strings.Contains(text, "Status: ❌ Failed"))
+		assert.Contains(t, text, tt.err.Error())
+	}
 }

@@ -12,8 +12,8 @@ import (
 
 // compactedHistory is the part of a session's conversation that auto-compact archived.
 type compactedHistory struct {
-	summaries []*session.Message // The summaries, in conversation order.
-	archived  map[int64]bool     // The storage IDs of the messages that the summaries replace.
+	combined []*session.Message // The summaries and the remaining messages, in stored order.
+	archived map[int64]bool     // The storage IDs of the messages that the summaries replace.
 }
 
 // autoCompactEnabled reports whether auto-compact applies to this chat: a persisted session
@@ -63,14 +63,12 @@ func (m *ChatModel) runAutoCompact(ctx context.Context, conversation []ChatMessa
 // newCompactedHistory compares the stored messages of a session with its conversation after
 // compaction, which has summaries in place of the messages they replace.
 func newCompactedHistory(stored, combined []*session.Message) compactedHistory {
-	compacted := compactedHistory{archived: make(map[int64]bool)}
+	compacted := compactedHistory{combined: combined, archived: make(map[int64]bool)}
 	sent := make(map[int64]bool, len(combined))
 	for _, msg := range combined {
-		if msg.IsSummary {
-			compacted.summaries = append(compacted.summaries, msg)
-			continue
+		if !msg.IsSummary {
+			sent[msg.ID] = true
 		}
-		sent[msg.ID] = true
 	}
 	for _, msg := range stored {
 		if !sent[msg.ID] {
@@ -87,9 +85,10 @@ func newCompactedHistory(stored, combined []*session.Message) compactedHistory {
 // the messages around them.
 func (c *compactedHistory) merge(conversation []ChatMessage, provider string, history []aiTypes.Message) []aiTypes.Message {
 	dropped := len(filterMessages(conversation, provider, c.archived)) - len(history)
-	merged := make([]aiTypes.Message, 0, len(c.summaries)+len(history)+1)
+	summaries := placeSummaries(conversation, c.combined)
+	merged := make([]aiTypes.Message, 0, len(summaries)+len(history)+1)
 	next := 0
-	for _, placed := range placeSummaries(conversation, c.summaries) {
+	for _, placed := range summaries {
 		before := conversation[:placed.at]
 		end := max(len(filterMessages(before, provider, c.archived))-dropped, next)
 		merged = append(merged, history[next:end]...)
@@ -105,31 +104,48 @@ type placedSummary struct {
 	content string
 }
 
-// placeSummaries returns summaries, which are in stored order, in the order of their places in
-// conversation. A summary that replaces no message in the chat, because another process added and
-// compacted them, stays after the summary stored before it.
-func placeSummaries(conversation []ChatMessage, summaries []*session.Message) []placedSummary {
-	placed := make([]placedSummary, 0, len(summaries))
-	previous := 0
-	for _, summary := range summaries {
-		at := firstSummarized(conversation, summary)
-		if at < 0 {
-			at = previous
+// placeSummaries returns the summaries of combined, the conversation in stored order, in the order
+// of their places in the chat. A summary that replaces no message in the chat, because another
+// process added and compacted them, stays after the message or summary that precedes it in combined.
+func placeSummaries(conversation []ChatMessage, combined []*session.Message) []placedSummary {
+	positions := chatPositions(conversation)
+	var placed []placedSummary
+	next := 0 // The place after the last message of combined that the chat has.
+	for _, msg := range combined {
+		if !msg.IsSummary {
+			if at, ok := positions[msg.ID]; ok {
+				next = at + 1
+			}
+			continue
 		}
-		placed = append(placed, placedSummary{at: at, content: summary.Content})
-		previous = at
+		if at := firstSummarized(positions, msg); at >= 0 {
+			next = at
+		}
+		placed = append(placed, placedSummary{at: next, content: msg.Content})
 	}
 	slices.SortStableFunc(placed, func(a, b placedSummary) int { return cmp.Compare(a.at, b.at) })
 	return placed
 }
 
-// firstSummarized returns the index of the first message in conversation that summary replaces,
-// or -1 when the chat has none of them.
-func firstSummarized(conversation []ChatMessage, summary *session.Message) int {
+// chatPositions returns the index in conversation of each message that is stored, by storage ID.
+func chatPositions(conversation []ChatMessage) map[int64]int {
+	positions := make(map[int64]int, len(conversation))
 	for i := range conversation {
-		if id := conversation[i].save.storageID(); id != 0 && slices.Contains(summary.Summarizes, id) {
-			return i
+		if id := conversation[i].save.storageID(); id != 0 {
+			positions[id] = i
 		}
 	}
-	return -1
+	return positions
+}
+
+// firstSummarized returns the first position in the chat of a message that summary replaces, or -1
+// when the chat has none of them.
+func firstSummarized(positions map[int64]int, summary *session.Message) int {
+	first := -1
+	for _, id := range summary.Summarizes {
+		if at, ok := positions[id]; ok && (first < 0 || at < first) {
+			first = at
+		}
+	}
+	return first
 }

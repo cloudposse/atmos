@@ -88,9 +88,9 @@ exist, the documentation is corrected instead.
   - each ping.
 
   Start returns at the deadline even when an unresponsive HTTP server delays cleanup.
-- A tool call that times out or is canceled is reported to the model as having an unknown outcome, not as failed
-  (`pkg/mcp/client/session.go`, `bridge.go`): the server may still run it, so the model is told to check the
-  current state before calling the tool again.
+- An external MCP tool call that times out or is canceled is reported to the model as having an unknown outcome,
+  not as failed (`pkg/mcp/client/session.go`, `bridge.go`, `pkg/ai/executor/executor.go`): the server may still
+  run it, so the model is told to check the current state before calling the tool again.
 - Stdio MCP servers started for `atmos ai` commands keep running after tool registration. Before, they were
   stopped as soon as registration finished.
 - `atmos mcp install --yes` overwrites an existing server entry that differs, as `atmos mcp add --yes` does.
@@ -121,8 +121,9 @@ exist, the documentation is corrected instead.
   - Summaries, archived messages and active messages keep the order of the conversation, including messages
     that could not be stored.
   - `use_ai_summary` stays off unless it is set, as documented: the messages are not sent to a provider to
-    summarize them. When it is set, the summary is written without MCP servers: a CLI provider would
-    otherwise start all of them, and Claude Code would run their tools without asking.
+    summarize them. When it is set, Atmos passes no MCP servers to the provider that writes the summary:
+    a CLI provider would otherwise start all of them, and Claude Code would run their tools without asking.
+    A CLI provider can still load the servers in its own settings, as Gemini CLI does in trusted folders.
 - Provider of a resumed chat session (`cmd/ai/chat.go`, `pkg/ai/tui/keys.go`, `sessions.go`): a session resumed
   with `--session` or selected in the session picker continues with its own provider. Before, its history was
   sent to the provider that was active. When the session's provider is not available, the chat keeps the
@@ -134,6 +135,9 @@ exist, the documentation is corrected instead.
   the messages of the chat.
 - MCP server selection in chat (`cmd/ai/chat.go`, `pkg/ai/tui/chat_providers.go`): `atmos ai chat --mcp <servers>`
   also limits the servers of a CLI provider that the chat switches to. Before, it got all configured servers.
+- MCP servers of CLI providers (`pkg/ai/agent/codexcli`, `copilotcli`, `geminicli`): Atmos adds its MCP servers to
+  the provider's config file only while a prompt runs. Before, they were added when the client was created, so a
+  chat that switched to such a provider and never sent it a prompt left them there.
 - Providers without settings (`cmd/ai/chat.go`, `pkg/ai/tui/chat_providers.go`): a session continues with a
   provider that works without an `ai.providers` entry, such as an auto-detected CLI provider. `Ctrl+P` can
   switch to the providers it offers when `ai.providers` is empty; before, every switch failed.
@@ -141,10 +145,12 @@ exist, the documentation is corrected instead.
   twice.
 - Resumed chat history (`pkg/ai/tui/chat.go`, `sessions.go`): a resumed conversation sends the stored user
   messages as well as the assistant messages.
-- Session export and import context (`pkg/ai/session/context_items.go`, `export.go`, `import.go`):
+- Session export and import context (`pkg/ai/session/export.go`, `import.go`):
   - `atmos ai sessions export --context` includes the project instructions file, the working directory and
     the files recorded for the session.
   - `atmos ai sessions import` stores the context only when `--context` is set (the default).
+  - An import gives the session its name only when it is complete, so `--overwrite` never leaves a partial session
+    in place of the original, also when it is interrupted.
 - Chat system prompt without tools (`pkg/ai/tui/chat_ai.go`): chat always sends the skill's system prompt and
   ATMOS.md, also when no tools are registered. ATMOS.md is sent once instead of twice.
 - Anthropic system messages (`pkg/ai/agent/anthropic/client.go`): system messages in the conversation history

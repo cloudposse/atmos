@@ -176,13 +176,6 @@ func (m *Manager) GetMessages(ctx context.Context, sessionID string, limit int) 
 func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID string, limit int) ([]*Message, error) {
 	compactConfig := m.getCompactConfig()
 
-	// Load all messages. They are read before the active ones, so a message saved by another
-	// process in between is only among the active messages.
-	storedMessages, err := m.storage.GetMessages(ctx, sessionID, 0)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get messages: %w", err)
-	}
-
 	// Load active (non-archived) messages.
 	activeMessages, err := m.storage.GetActiveMessages(ctx, sessionID, 0)
 	if err != nil {
@@ -199,6 +192,14 @@ func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID strin
 	activeMessages, summaries, err = m.runCompactionIfNeeded(ctx, sessionID, activeMessages, summaries, compactConfig)
 	if err != nil {
 		return nil, err
+	}
+
+	// Load all messages, for their order and for the archived ones. They are read last, so they
+	// include every active message and every message that a summary replaces, also those that
+	// another process saved or compacted in the meantime.
+	storedMessages, err := m.storage.GetMessages(ctx, sessionID, 0)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get messages: %w", err)
 	}
 
 	// Combine summaries and active messages. Archived messages without a usable summary are
@@ -404,8 +405,8 @@ func summaryMessages(summaries []*Summary, config *CompactConfig) []*Message {
 
 // combineConversation combines summary messages, archived messages without a summary, and active
 // messages in conversation order: each one is placed by its position in stored, the stored
-// messages in conversation order, and a summary by the first message it replaces. Active
-// messages stored after stored was read, and summaries of only such messages, come last.
+// messages in conversation order, and a summary by the first message it replaces. Messages that
+// are not in stored, and summaries of only such messages, come last.
 //
 // Summaries cannot be ordered by time, because a summary is written after the recent messages
 // that the compaction kept, nor by message ID, because messages saved at the same time can get

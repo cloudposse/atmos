@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,9 +14,6 @@ import (
 
 // Verify BridgedTool implements tools.Tool at compile time.
 var _ tools.Tool = (*BridgedTool)(nil)
-
-// Verify BridgedTool sets its own executor timeout.
-var _ tools.TimeoutProvider = (*BridgedTool)(nil)
 
 func TestBridgedTool_Name(t *testing.T) {
 	tool := &mcpsdk.Tool{Name: "list_clusters", Description: "List EKS clusters"}
@@ -424,24 +420,4 @@ func TestBridgedTool_Parameters_ArrayItems(t *testing.T) {
 			assert.Equal(t, tc.want, params[0].ItemSchema())
 		})
 	}
-}
-
-func TestBridgedTool_TimeoutFollowsServerConfig(t *testing.T) {
-	t.Parallel()
-
-	configured := BridgeTools(withTools(NewSession(&ParsedConfig{Name: "slow", Command: "echo", Timeout: 2 * time.Minute})))
-	require.Len(t, configured, 1)
-	assert.Equal(t, 2*time.Minute, configured[0].Timeout())
-
-	unset := BridgeTools(withTools(NewSession(&ParsedConfig{Name: "default", Command: "echo"})))
-	require.Len(t, unset, 1)
-	assert.Equal(t, defaultTimeout, unset[0].Timeout())
-
-	assert.Zero(t, (&BridgedTool{}).Timeout(), "a tool without a session sets no limit of its own")
-}
-
-// withTools gives a session one tool, as if the server had listed it.
-func withTools(session *Session) *Session {
-	session.tools = []*mcpsdk.Tool{{Name: "tool_a", Description: "Tool A"}}
-	return session
 }

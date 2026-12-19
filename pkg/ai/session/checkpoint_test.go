@@ -1732,3 +1732,75 @@ func TestImportSession_FailedOverwriteKeepsOriginal(t *testing.T) {
 	assert.Equal(t, replaced.ID, sessions[0].ID)
 	assert.NotEqual(t, original.ID, replaced.ID)
 }
+
+// TestImportSession_PartialImportIsNeverUsed verifies a session being imported over another one is
+// found by its name only when it is complete, and that a canceled import is removed.
+func TestImportSession_PartialImportIsNeverUsed(t *testing.T) {
+	t.Parallel()
+
+	manager := newContextTestManager(t, t.TempDir(), nil)
+	ctx := context.Background()
+	original := createSessionWithMessages(t, manager, "shared")
+	checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
+	require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
+	options := ImportOptions{Name: "shared", OverwriteExisting: true}
+
+	storage := manager.storage
+	importCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	found := make([]string, 0, 3)
+	manager.storage = &hookedStorage{Storage: storage, beforeAdd: func() {
+		sess, err := storage.GetSessionByName(ctx, original.ProjectPath, "shared")
+		require.NoError(t, err)
+		found = append(found, sess.ID)
+		if len(found) == 2 {
+			cancel()
+		}
+	}}
+	_, err := manager.ImportSession(importCtx, checkpointPath, options)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, []string{original.ID, original.ID}, found)
+	sessions, err := manager.ListSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1, "the canceled import is removed")
+	assert.Equal(t, original.ID, sessions[0].ID)
+
+	imported, err := manager.ImportSession(ctx, checkpointPath, options)
+	require.NoError(t, err)
+	assert.Equal(t, "shared", imported.Name)
+	sess, err := manager.GetSessionByName(ctx, "shared")
+	require.NoError(t, err)
+	assert.Equal(t, imported.ID, sess.ID)
+}
+
+// TestImportSession_FailedReplacementKeepsOriginal verifies an import that cannot take its name, or
+// cannot delete the session it replaces, leaves only the original session.
+func TestImportSession_FailedReplacementKeepsOriginal(t *testing.T) {
+	t.Parallel()
+
+	for _, trigger := range []string{
+		"BEFORE UPDATE OF name ON sessions",
+		"BEFORE DELETE ON sessions WHEN OLD.id = '%s'",
+	} {
+		t.Run(trigger, func(t *testing.T) {
+			t.Parallel()
+
+			manager := newContextTestManager(t, t.TempDir(), nil)
+			ctx := context.Background()
+			original := createSessionWithMessages(t, manager, "shared")
+			checkpointPath := filepath.Join(t.TempDir(), "shared.yaml")
+			require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
+			_, err := sqliteDB(t, manager).ExecContext(ctx, "CREATE TRIGGER fail_replace "+
+				strings.ReplaceAll(trigger, "%s", original.ID)+" BEGIN SELECT RAISE(FAIL, 'replace failed'); END")
+			require.NoError(t, err)
+
+			_, err = manager.ImportSession(ctx, checkpointPath, ImportOptions{Name: "shared", OverwriteExisting: true})
+			require.ErrorContains(t, err, "replace failed")
+
+			sessions, err := manager.ListSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, sessions, 1)
+			assert.Equal(t, original.ID, sessions[0].ID)
+		})
+	}
+}

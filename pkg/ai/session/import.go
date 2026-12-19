@@ -32,36 +32,48 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 		return nil, err
 	}
 
-	// Create and persist session.
+	// Create and persist session. A failed or canceled import removes it again.
 	session := m.buildImportedSession(sessionName, projectPath, checkpoint)
-	if err := m.storage.CreateSession(ctx, session); err != nil {
-		return nil, fmt.Errorf("failed to create session: %w", err)
-	}
-
-	// Import messages.
-	if err := m.importMessages(ctx, session.ID, checkpoint.Messages); err != nil {
-		_ = m.storage.DeleteSession(ctx, session.ID)
+	if err := m.storeImportedSession(ctx, session, checkpoint, existing, opts.IncludeContext); err != nil {
+		_ = m.storage.DeleteSession(context.WithoutCancel(ctx), session.ID)
 		return nil, err
-	}
-
-	// Import the project context only when requested.
-	if opts.IncludeContext {
-		if err := m.importContext(ctx, session.ID, checkpoint.Context); err != nil {
-			_ = m.storage.DeleteSession(ctx, session.ID)
-			return nil, err
-		}
-	}
-
-	// Replace the existing session now that the import is complete.
-	if existing != nil {
-		if err := m.storage.DeleteSession(ctx, existing.ID); err != nil {
-			_ = m.storage.DeleteSession(ctx, session.ID)
-			return nil, fmt.Errorf("failed to delete existing session: %w", err)
-		}
 	}
 
 	session.MessageCount = len(checkpoint.Messages)
 	return session, nil
+}
+
+// storeImportedSession stores the session with the checkpoint's messages and, when requested, its
+// context, and then deletes the session it replaces, if any. The session gets its name only when
+// it is complete: sessions are looked up by name, so a chat or an export never uses a partial one,
+// also when the import is interrupted.
+func (m *Manager) storeImportedSession(ctx context.Context, session *Session, checkpoint *Checkpoint, existing *Session, includeContext bool) error {
+	name := session.Name
+	session.Name = fmt.Sprintf("%s (importing %s)", name, session.ID)
+	if err := m.storage.CreateSession(ctx, session); err != nil {
+		return fmt.Errorf("failed to create session: %w", err)
+	}
+	if err := m.importMessages(ctx, session.ID, checkpoint.Messages); err != nil {
+		return err
+	}
+	if includeContext {
+		if err := m.importContext(ctx, session.ID, checkpoint.Context); err != nil {
+			return err
+		}
+	}
+
+	session.Name = name
+	session.UpdatedAt = time.Now()
+	if err := m.storage.UpdateSession(ctx, session); err != nil {
+		return fmt.Errorf("failed to name the imported session: %w", err)
+	}
+	if existing == nil {
+		return nil
+	}
+	if err := m.storage.DeleteSession(ctx, existing.ID); err != nil {
+		return fmt.Errorf("failed to delete existing session: %w", err)
+	}
+	return nil
 }
 
 // loadAndValidateCheckpoint loads and validates a checkpoint file.
@@ -245,4 +257,30 @@ func ValidateCheckpointFile(path string) error {
 	}
 
 	return validateCheckpoint(checkpoint)
+}
+
+// importContext stores the project context of a checkpoint with the imported session.
+func (m *Manager) importContext(ctx context.Context, sessionID string, checkpointContext *CheckpointContext) error {
+	if checkpointContext == nil {
+		return nil
+	}
+
+	items := make([]*ContextItem, 0, len(checkpointContext.FilesAccessed)+2)
+	if checkpointContext.ProjectInstructions != "" {
+		items = append(items, &ContextItem{ContextType: ContextTypeATMOSMD, ContextKey: ContextKeyProjectInstructions, ContextValue: checkpointContext.ProjectInstructions})
+	}
+	if checkpointContext.WorkingDirectory != "" {
+		items = append(items, &ContextItem{ContextType: ContextTypeSetting, ContextKey: ContextKeyWorkingDirectory, ContextValue: checkpointContext.WorkingDirectory})
+	}
+	for _, file := range checkpointContext.FilesAccessed {
+		items = append(items, &ContextItem{ContextType: ContextTypeFileAccessed, ContextKey: file, ContextValue: file})
+	}
+
+	for _, item := range items {
+		item.SessionID = sessionID
+		if err := m.storage.AddContext(ctx, item); err != nil {
+			return fmt.Errorf("failed to import session context: %w", err)
+		}
+	}
+	return nil
 }
