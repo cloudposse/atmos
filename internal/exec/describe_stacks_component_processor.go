@@ -1284,7 +1284,7 @@ func applyTerraformMetadataInheritance(
 }
 
 // hasStackExplicitComponents reports whether a stack section contains any component
-// entries under built-in or dynamically registered component types.
+// entries. The caller has already validated registered and explicitly requested kinds.
 func hasStackExplicitComponents(stackSection map[string]any) bool {
 	componentsSection, ok := stackSection[cfg.ComponentsSectionName]
 	if !ok || componentsSection == nil {
@@ -1294,8 +1294,8 @@ func hasStackExplicitComponents(stackSection map[string]any) bool {
 	if !ok {
 		return false
 	}
-	for _, typeName := range componentSectionSearchOrder() {
-		if typeMap, ok := comps[typeName].(map[string]any); ok && len(typeMap) > 0 {
+	for _, section := range comps {
+		if typeMap, ok := section.(map[string]any); ok && len(typeMap) > 0 {
 			return true
 		}
 	}

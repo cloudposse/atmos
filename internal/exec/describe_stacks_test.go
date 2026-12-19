@@ -1105,9 +1105,8 @@ components:
 	}, tags, "deferred !labels output must deep-merge with the component's own vars.tags override, not be silently dropped")
 }
 
-// TestDescribeStacksExtraComponentTypes verifies the opt-in processing of additional component
-// kinds, such as custom kinds declared by custom commands: they are described only when requested
-// and requesting them never changes the built-in kinds.
+// TestDescribeStacksExtraComponentTypes checks that requesting registered kinds
+// explicitly leaves built-in components unchanged.
 func TestDescribeStacksExtraComponentTypes(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", ".")
@@ -1135,10 +1134,6 @@ components:
         type: abstract
       vars:
         flavor: plain
-  unregisteredkind:
-    probe:
-      vars:
-        flavor: plain
 `)
 	ClearFindStacksMapCache()
 	t.Cleanup(ClearFindStacksMapCache)
@@ -1156,11 +1151,8 @@ components:
 	defaults := describe(DescribeStacksErrorOptions{})
 	assert.Contains(t, defaults, "terraform")
 	assert.Contains(t, defaults, "extrakind", "registered custom kinds are described by default")
-	assert.NotContains(t, defaults, "unregisteredkind", "kinds that are not registered are described only when requested")
 
-	extra := describe(DescribeStacksErrorOptions{ExtraComponentTypes: []string{"extrakind", "unregisteredkind", "terraform", "extrakind", ""}})
-	assert.Contains(t, extra, "unregisteredkind")
-	assert.Equal(t, "unregisteredkind", extra["unregisteredkind"].(map[string]any)["probe"].(map[string]any)["component_type"])
+	extra := describe(DescribeStacksErrorOptions{ExtraComponentTypes: []string{"extrakind", "terraform", "extrakind", ""}})
 	assert.Equal(t, defaults["terraform"], extra["terraform"], "built-in kinds are unchanged and not duplicated")
 	smoke := extra["extrakind"].(map[string]any)["smoke"].(map[string]any)
 	deps := smoke["dependencies"].(map[string]any)["components"].([]any)
@@ -1168,4 +1160,22 @@ components:
 	assert.Equal(t, "mock", deps[0].(map[string]any)["component"])
 	assert.Equal(t, "extrakind", smoke["component_info"].(map[string]any)["component_type"])
 	assert.Contains(t, extra["extrakind"], "base")
+}
+
+func TestDescribeStacksExplicitUnregisteredKind(t *testing.T) {
+	config := componentKindFixture(t, `  unregisteredkind:
+    probe:
+      vars:
+        flavor: plain
+`)
+	_, err := ExecuteDescribeStacks(config, "", nil, nil, nil, false, false, false, false, nil, nil)
+	require.ErrorContains(t, err, "unregisteredkind")
+
+	options := DescribeStacksErrorOptions{ExtraComponentTypes: []string{"unregisteredkind"}}
+	result, err := ExecuteDescribeStacksWithEvalSections(config, "", nil, nil, nil, false, false, false, false, nil, nil, nil, nil, options, []string{"dependencies", "metadata", "settings"})
+	require.NoError(t, err)
+	require.Contains(t, result, "dev")
+	extra := result["dev"].(map[string]any)["components"].(map[string]any)
+	require.Contains(t, extra, "unregisteredkind")
+	assert.Equal(t, "unregisteredkind", extra["unregisteredkind"].(map[string]any)["probe"].(map[string]any)["component_type"])
 }
