@@ -457,16 +457,18 @@ func checkNestedLocalEvidence(t *testing.T, field, subpath string) {
 func TestLegacyRuntimeWorkdirAlias(t *testing.T) {
 	base := t.TempDir()
 	config := &schema.AtmosConfiguration{BasePath: base}
+	src := t.TempDir()
+	refreshWrite(t, src, "main.tf", "# refreshed source")
 	section := map[string]any{
 		"atmos_component": "demo",
 		"atmos_stack":     "dev",
-		"source":          t.TempDir(),
+		"source":          src,
 		"provision":       map[string]any{"workdir": map[string]any{"enabled": true}},
 	}
 	generated, err := ResolveProvisionPath(config, cfg.TerraformComponentType, "demo", section)
 	require.NoError(t, err)
 	require.True(t, generated.IsWorkdir)
-	spec := &schema.VendorComponentSource{Uri: t.TempDir()}
+	spec := &schema.VendorComponentSource{Uri: src}
 	refreshWrite(t, generated.Dir, "main.tf", "# legacy source")
 	require.NoError(t, writeWorkdirMetadata(generated.Dir, "demo", "dev", spec))
 
@@ -480,6 +482,20 @@ func TestLegacyRuntimeWorkdirAlias(t *testing.T) {
 	require.True(t, target.EnforceOwner)
 	require.Error(t, validateTargetOwner(target, "other"))
 	require.NoError(t, validateTargetOwner(target, "dev"), "same generated workdir rejected through symlink alias")
+
+	refreshWrite(t, generated.Dir, "local.txt", "keep local data")
+	params := &ProvisionParams{
+		AtmosConfig: config, ComponentType: cfg.TerraformComponentType,
+		Component: "demo", Stack: "dev", ComponentConfig: section, Force: true,
+	}
+	require.NoError(t, Provision(t.Context(), params), "force refresh through the accepted alias")
+	require.Equal(t, generated.Dir, target.Dir)
+	requireCheckoutBytes(t, generated.Dir, "main.tf", "# refreshed source")
+	requireCheckoutBytes(t, generated.Dir, "local.txt", "keep local data")
+	link, err := os.Readlink(alias)
+	require.NoError(t, err)
+	require.Equal(t, generated.Dir, link)
+	requireCheckoutBytes(t, alias, "main.tf", "# refreshed source")
 }
 
 func TestLegacyRuntimeDistinctWorkdirRefused(t *testing.T) {

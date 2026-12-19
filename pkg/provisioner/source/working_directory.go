@@ -44,7 +44,8 @@ func sourceWorkdirOverride(config *schema.AtmosConfiguration, section map[string
 		return "", err
 	}
 	if sameWorkdir(override, old) {
-		return override, nil
+		// Publish through the generated path, leaving the alias untouched.
+		return old, nil
 	}
 	if err := checkSourceWorkdirMigration(old, override); err != nil {
 		return "", err
