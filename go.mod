@@ -1,6 +1,6 @@
 module github.com/cloudposse/atmos
 
-go 1.26.11
+go 1.26.12
 
 require (
 	al.essio.dev/pkg/shellescape v1.6.1
@@ -417,10 +417,10 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0-rc.3 // indirect
 	go4.org/netipx v0.0.0-20231129151722-fdeea329fbba
 	gocloud.dev v0.46.0 // indirect
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
 	golang.org/x/mod v0.42.0
-	golang.org/x/net v0.62.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/time v0.16.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect
