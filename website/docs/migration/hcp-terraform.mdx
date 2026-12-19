@@ -91,15 +91,19 @@ the `evaluation/` namespace. An evaluation adoption still writes state. Rehearsa
 ## 4. Match the original configuration
 
 Suppose HCP ran the payments repository from `infra/payments`. At the original root prompt,
-select that directory in the checkout of the applied revision. Name the new Atmos component `payments` and the stack `dev`.
+browse to that directory in the checkout of the applied revision and choose **Use this directory**. To paste a path, choose **Enter a path**. The accessible prompt accepts paths directly. Name the new Atmos component `payments` and the stack `dev`.
 
 Atmos stages the Terraform files and provider dependency lock file in memory.
 It removes root `cloud` and `backend` blocks from native HCL copies and shows the adjustments.
-Your original checkout stays unchanged. Review the list of copied files carefully.
+Each selected workspace has its own root prompt. If a repository has `infra/payments` and
+`infra/network` for two workspaces, select each root separately. Use a destination project outside the original checkout when its roots are nested directories. Distinct component names
+produce sibling directories such as `components/terraform/payments` and
+`components/terraform/network`. The stack name controls which Atmos stack includes each
+component. The wizard leaves the original checkout in place. Review the list of copied files.
 Keep credentials and embedded secrets out of the source you select.
 
 Use a self-contained root. The guided copy excludes variable files, state, credentials files and other assets.
-It cannot supply HCP variable sets, external modules or missing provider credentials.
+The copy excludes local modules outside the selected root. For roots that share a sibling module through `../`, prepare self-contained roots before using the wizard. Supply the required variables and provider credentials separately.
 Symlinks and unsupported JSON backend declarations block staging. Stop if the staged inputs cannot reproduce your deployment.
 
 ## 5. Review and rehearse
@@ -203,7 +207,10 @@ Select a parent Stack and then the deployments to migrate. Selecting the parent 
 the deployment list. Choose a local or evaluation destination.
 
 A deployment description identifies instances but cannot provide a complete workspace snapshot.
-For each component instance, choose its own original root and a unique component name.
+For each component instance, choose its own original root and a unique Atmos component name.
+For example, choose `infra/network` for the network instance and `infra/api` for the API
+instance. Give both the stack name `production` to place them in one Atmos stack. Atmos
+copies each root to its own component directory and builds separate state for each component.
 Atmos asks for a provider-documented import ID for every exact address, including module paths and index keys.
 Verify each ID independently. Only use nonsecret IDs because the engine receives them as arguments.
 You must reenter them on resume.
