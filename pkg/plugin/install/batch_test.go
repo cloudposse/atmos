@@ -221,3 +221,53 @@ func TestBatchCancellationInterruptsReleaseLockWait(t *testing.T) {
 		require.NotContains(t, phases, "Resolving", "a canceled lock wait is not a cache miss")
 	})
 }
+
+func TestCachedEntryRecoversFromTemporaryLockFailure(t *testing.T) {
+	service, _, source := installFixture(t)
+	layout := filepath.Join(t.TempDir(), "layout")
+	require.NoError(t, pluginoci.Pack(source, layout, service.Descriptors))
+	request := &Request{Source: "oci://example.com/plugin", Constraint: "*", Layout: layout}
+	entry, err := service.Prepare(t.Context(), request)
+	require.NoError(t, err)
+	request.Locked = entry
+	directory, err := service.Cache.ReleaseDirectory(entry, service.Platform)
+	require.NoError(t, err)
+	lockPath := directory + ".lock"
+	require.NoError(t, os.Remove(lockPath))
+	require.NoError(t, os.Mkdir(lockPath, privateDirectoryMode))
+	_, err = service.Cache.Installed(entry, service.Platform)
+	require.ErrorIs(t, err, filelock.ErrAcquire)
+
+	// Clear the obstruction between the failed cache read and the write lock.
+	resolved := false
+	result, err := service.prepare(t.Context(), request, func(event batch.Event) {
+		if event.Phase == "Resolving" {
+			resolved = true
+			require.NoError(t, os.Remove(lockPath))
+		}
+	})
+	require.NoError(t, err)
+	require.True(t, resolved)
+	require.Equal(t, entry.IndexDigest, result.IndexDigest)
+	_, err = service.Cache.Installed(entry, service.Platform)
+	require.NoError(t, err)
+}
+
+func TestCachedEntryStopsAtReleaseLockDeadline(t *testing.T) {
+	service, release, _ := installFixture(t)
+	entry := lockedEntry(release)
+	directory, err := service.Cache.ReleaseDirectory(entry, service.Platform)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(directory, privateDirectoryMode))
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := filelock.New(directory + ".lock").Exclusive(t.Context())
+		require.NoError(t, err)
+		defer unlock()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		result, err := service.cachedEntry(ctx, &Request{Locked: entry})
+		require.Nil(t, result)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, filelock.ErrAcquire)
+	})
+}

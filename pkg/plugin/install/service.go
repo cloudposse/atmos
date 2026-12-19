@@ -172,7 +172,9 @@ func (s *Service) cachedEntry(ctx context.Context, request *Request) (*pluginloc
 	if err == nil {
 		return request.Locked, nil
 	}
-	if errors.Is(err, filelock.ErrAcquire) || errors.Is(err, errUtils.ErrPluginUnsupportedPlatform) {
+	// A transient read-lock failure can recover when Store takes the write
+	// lock. Never start resolution if the caller stopped waiting.
+	if (errors.Is(err, filelock.ErrAcquire) && ctx.Err() != nil) || errors.Is(err, errUtils.ErrPluginUnsupportedPlatform) {
 		return nil, err
 	}
 	if errors.Is(err, errUtils.ErrPluginCacheCorrupt) {
