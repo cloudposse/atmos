@@ -50,7 +50,7 @@ func (s *Service) VerifyInstalled(ctx context.Context, entry *pluginlock.Entry) 
 	if !ReleaseSignatureRequired(&s.Config.Plugins.Policy, entry.Source) {
 		return pluginlock.Verification{Signature: "unverified"}, nil
 	}
-	if _, err := s.Cache.Installed(entry, s.Platform); err != nil {
+	if _, err := s.Cache.installed(ctx, entry, s.Platform); err != nil {
 		return pluginlock.Verification{}, err
 	}
 	directory, err := s.Cache.ReleaseDirectory(entry, s.Platform)
