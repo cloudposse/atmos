@@ -13,7 +13,7 @@ import TabItem from '@theme/TabItem'
 
 <Intro>
 The `ai.providers` section configures connections to AI model providers. Atmos supports **API providers**
-(Anthropic, OpenAI, Gemini, GitHub Models, Grok, OpenRouter, DeepSeek, Z.AI, Ollama, Bedrock, Azure OpenAI) and **CLI providers** (Claude Code, OpenAI Codex, GitHub Copilot, opencode, Gemini CLI) that reuse your existing subscription.
+(Anthropic, OpenAI, Gemini, Grok, OpenRouter, DeepSeek, Z.AI, Ollama, Bedrock, Azure OpenAI) and **CLI providers** (Claude Code, OpenAI Codex, GitHub Copilot, opencode, Gemini CLI) that reuse your existing subscription.
 </Intro>
 
 <Experimental />
@@ -48,7 +48,7 @@ Each provider in the `providers` map supports the following settings:
   <dd>API key for the provider. Use the `!env` YAML function to read from an environment variable (e.g., `api_key: !env "ANTHROPIC_API_KEY"`). Not required for Ollama (local) or Bedrock (uses AWS credentials).</dd>
 
   <dt>`max_tokens`</dt>
-  <dd>Maximum tokens per response (default: `4096`; `8192` for `gemini`). OpenAI reasoning models (o3, o4-mini, gpt-5, gpt-6) use `max_completion_tokens` internally -- Atmos handles this automatically. For these models the limit also covers the reasoning tokens, so raise it if long answers are cut off or empty.</dd>
+  <dd>Maximum tokens per response (default: `4096`; `8192` for `gemini`). OpenAI reasoning models (o3, o4-mini, gpt-5, gpt-6) use `max_completion_tokens` internally -- Atmos handles this automatically. For these models the limit also covers the reasoning tokens, so raise it if answers are cut off or Atmos reports that the limit was reached.</dd>
 
   <dt>`base_url`</dt>
   <dd>Custom API endpoint. Required for Grok (`https://api.x.ai/v1`) and Azure OpenAI (`https://<resource>.openai.azure.com`). For Bedrock, set to the AWS region (e.g., `us-east-1`). Ollama defaults to `http://localhost:11434/v1`.</dd>
@@ -70,7 +70,7 @@ Each provider in the `providers` map supports the following settings:
   <dd>API Key authentication. Fast responses, larger context window.</dd>
 
   <dt>**GitHub Models** — `openai/gpt-4o-mini`</dt>
-  <dd>**Retired by GitHub on July 30, 2026**, so this provider does not work with its default endpoint anymore. GitHub token authentication. OpenAI-compatible. Zero-secret option for CI — in GitHub Actions the built-in `GITHUB_TOKEN` works with `permissions: models: read`.</dd>
+  <dd>**Retired by GitHub on July 30, 2026.** This provider does not work with its default endpoint anymore. Use another provider.</dd>
 
   <dt>**xAI (Grok)** — `grok-4-latest`</dt>
   <dd>API Key authentication. OpenAI-compatible, real-time knowledge.</dd>
@@ -351,11 +351,6 @@ ai:
       api_key: !env "GEMINI_API_KEY"
       max_tokens: 8192
 
-    github:
-      model: "openai/gpt-4o-mini"
-      api_key: !env "GITHUB_TOKEN"
-      max_tokens: 4096
-
     grok:
       model: "grok-4-latest"
       api_key: !env "XAI_API_KEY"
@@ -547,26 +542,19 @@ The `model` field must be your **deployment name** from Azure Portal, not the Op
 </TabItem>
 </Tabs>
 
-## GitHub Models in GitHub Actions (Zero Secrets)
+## AI in GitHub Actions
 
-:::warning GitHub Models is retired
-GitHub [retired GitHub Models](https://docs.github.com/en/github-models) on July 30, 2026, including its inference API. The configuration below does not work anymore. Use another provider, with its API key in a GitHub Actions secret.
-:::
-
-The `github` provider talks to [GitHub Models](https://docs.github.com/en/github-models), an OpenAI-compatible
-inference API at `https://models.github.ai/inference`. Its headline use case is CI: in GitHub Actions the
-workflow's built-in `GITHUB_TOKEN` authenticates when you grant the `models: read` permission — no API keys or
-secrets to provision. Model names use the `publisher/model-name` format (e.g., `openai/gpt-4o-mini`).
+Store the API key of your provider as a GitHub Actions secret, and pass it to Atmos as an environment variable.
 
 <File title="atmos.yaml">
 ```yaml
 ai:
   enabled: true
-  default_provider: "github"
+  default_provider: "openai"
   providers:
-    github:
-      model: "openai/gpt-4o-mini"
-      api_key: !env "GITHUB_TOKEN"
+    openai:
+      model: "gpt-6-luna"
+      api_key: !env "OPENAI_API_KEY"
 ```
 </File>
 
@@ -574,7 +562,6 @@ ai:
 ```yaml
 permissions:
   contents: read
-  models: read
 
 jobs:
   summarize:
@@ -586,14 +573,18 @@ jobs:
 
       - run: atmos ai ask "summarize the stacks in this repo"
         env:
-          # provider config: api_key: !env GITHUB_TOKEN
-          GITHUB_TOKEN: ${{ github.token }}
+          # provider config: api_key: !env OPENAI_API_KEY
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 </File>
 
-Locally, any GitHub token works (e.g., `export GITHUB_TOKEN=$(gh auth token)`). For GitHub Enterprise, override
-`base_url` to your instance's inference endpoint. Non-interactive commands like `atmos ai ask` require no TTY,
-so they run cleanly in CI logs.
+Non-interactive commands like `atmos ai ask` require no TTY, so they run cleanly in CI logs.
+
+:::warning GitHub Models is retired
+GitHub [retired GitHub Models](https://docs.github.com/en/github-models) on July 30, 2026, including its inference
+API. The `github` provider no longer works with its default endpoint, and the built-in `GITHUB_TOKEN` cannot be used
+for AI requests anymore. If your configuration uses this provider, switch to another one.
+:::
 
 ## Token Caching
 

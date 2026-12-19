@@ -31,6 +31,9 @@ const (
 	// default effort is medium. Other models are not changed: some reject the value.
 	noReasoningModelPrefix = "gpt-6-luna"
 	noReasoningEffort      = "none"
+
+	// The finish reason of a response that reached the token limit.
+	finishReasonLength = "length"
 )
 
 // Client provides a simplified interface to the OpenAI API for Atmos.
@@ -86,6 +89,34 @@ func setToolReasoningEffort(params *openai.ChatCompletionNewParams, model string
 	}
 }
 
+// checkTokenLimit returns an error when the response has no text because the model used all its output tokens.
+// Reasoning tokens count toward the limit, so a reasoning model can reach it before it writes an answer.
+func (c *Client) checkTokenLimit(response *openai.ChatCompletion) error {
+	if len(response.Choices) == 0 {
+		return errUtils.ErrAINoResponseChoices
+	}
+	choice := &response.Choices[0]
+	if choice.FinishReason != finishReasonLength || choice.Message.Content != "" {
+		return nil
+	}
+
+	return errUtils.Build(errUtils.ErrAITokenLimitReached).
+		WithContext("provider", ProviderName).
+		WithContext("model", c.config.Model).
+		WithContext("max_tokens", c.config.MaxTokens).
+		WithHint("Increase ai.providers.openai.max_tokens in atmos.yaml. Reasoning tokens count toward this limit.").
+		Err()
+}
+
+// extractText returns the text of the first choice in the response.
+func (c *Client) extractText(response *openai.ChatCompletion) (string, error) {
+	if err := c.checkTokenLimit(response); err != nil {
+		return "", err
+	}
+
+	return response.Choices[0].Message.Content, nil
+}
+
 // SendMessage sends a message to the AI and returns the response.
 func (c *Client) SendMessage(ctx context.Context, message string) (string, error) {
 	defer perf.Track(nil, "openai.Client.SendMessage")()
@@ -109,12 +140,7 @@ func (c *Client) SendMessage(ctx context.Context, message string) (string, error
 			Err()
 	}
 
-	// Extract text from response.
-	if len(response.Choices) == 0 {
-		return "", errUtils.ErrAINoResponseChoices
-	}
-
-	return response.Choices[0].Message.Content, nil
+	return c.extractText(response)
 }
 
 // SendMessageWithTools sends a message with available tools.
@@ -176,12 +202,7 @@ func (c *Client) SendMessageWithHistory(ctx context.Context, messages []types.Me
 			Err()
 	}
 
-	// Extract text from response.
-	if len(response.Choices) == 0 {
-		return "", errUtils.ErrAINoResponseChoices
-	}
-
-	return response.Choices[0].Message.Content, nil
+	return c.extractText(response)
 }
 
 // SendMessageWithToolsAndHistory sends messages with full conversation history and available tools.
@@ -213,6 +234,13 @@ func (c *Client) SendMessageWithToolsAndHistory(ctx context.Context, messages []
 			WithContext("messages_count", len(messages)).
 			WithContext("tools_count", len(availableTools)).
 			Err()
+	}
+
+	// Chat sends requests without tools here too. The model can reason in them, so the answer can be missing.
+	if len(openaiTools) == 0 {
+		if err := c.checkTokenLimit(response); err != nil {
+			return nil, err
+		}
 	}
 
 	// Parse response using shared utility.

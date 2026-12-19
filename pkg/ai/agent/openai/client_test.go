@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/agent/base"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	"github.com/cloudposse/atmos/pkg/ai/types"
@@ -918,5 +919,50 @@ func TestClient_ReasoningEffort(t *testing.T) {
 			sentTools, _ := request["tools"].([]any)
 			assert.Len(t, sentTools, len(tt.tools))
 		})
+	}
+}
+
+// TestClient_TokenLimitReached verifies a request without tools fails when the model used all its output
+// tokens, reasoning included, before it wrote an answer. An answer that is cut off is still returned.
+func TestClient_TokenLimitReached(t *testing.T) {
+	ctx := context.Background()
+	messages := []types.Message{{Role: types.RoleUser, Content: "hello"}}
+	sends := map[string]func(*Client) (string, error){
+		"message": func(c *Client) (string, error) { return c.SendMessage(ctx, "hello") },
+		"history": func(c *Client) (string, error) { return c.SendMessageWithHistory(ctx, messages) },
+		"system prompt without tools": func(c *Client) (string, error) {
+			response, err := c.SendMessageWithSystemPromptAndTools(ctx, "system", "memory", messages, nil)
+			if err != nil {
+				return "", err
+			}
+			return response.Content, nil
+		},
+	}
+	tests := []struct {
+		name, choices string
+		want          string
+		wantErr       error
+	}{
+		{"no answer at the limit", `{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"length"}`, "", errUtils.ErrAITokenLimitReached},
+		{"answer cut off at the limit", `{"index":0,"message":{"role":"assistant","content":"part"},"finish_reason":"length"}`, "part", nil},
+		{"empty answer below the limit", `{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}`, "", nil},
+		{"no choices", ``, "", errUtils.ErrAINoResponseChoices},
+	}
+	for _, tt := range tests {
+		for name, send := range sends {
+			t.Run(tt.name+" "+name, func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"choices":[%s]}`, tt.choices)
+				}))
+				defer server.Close()
+				apiClient := openaigo.NewClient(option.WithAPIKey("test-api-key-value"), option.WithBaseURL(server.URL))
+				client := &Client{client: &apiClient, config: &base.Config{Enabled: true, Model: DefaultModel, MaxTokens: 128}}
+
+				got, err := send(client)
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.Equal(t, tt.want, got)
+			})
+		}
 	}
 }
