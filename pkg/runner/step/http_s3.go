@@ -21,7 +21,7 @@ func prepareS3Read(step *schema.WorkflowStep, req *httpRequest, vars *Variables)
 	if prefix == "" {
 		return nil, nil
 	}
-	if !s3Prefix.MatchString(prefix) || prefix == "AWS" || step.FollowRedirects == nil || *step.FollowRedirects || step.Output != "none" || step.ResponseFile != "" {
+	if !validS3ReadStep(step, prefix) {
 		return nil, errUtils.Build(errUtils.ErrHTTPStepRequestFailed).WithHint("Use a dedicated s3_read environment prefix, follow_redirects: false and output: none without a response file").Err()
 	}
 	get := func(suffix string) string { return vars.Env[prefix+"_"+suffix] }
@@ -34,6 +34,12 @@ func prepareS3Read(step *schema.WorkflowStep, req *httpRequest, vars *Variables)
 		return nil, errUtils.Build(errUtils.ErrHTTPStepRequestFailed).WithHint("Set the selected S3 region and credentials").Err()
 	}
 	return signer, nil
+}
+
+func validS3ReadStep(step *schema.WorkflowStep, prefix string) bool {
+	return s3Prefix.MatchString(prefix) && prefix != "AWS" &&
+		step.FollowRedirects != nil && !*step.FollowRedirects &&
+		step.Output == "none" && step.ResponseFile == ""
 }
 
 func validS3Read(req *httpRequest, origin string) bool {
