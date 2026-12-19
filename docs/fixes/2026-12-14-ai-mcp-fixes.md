@@ -179,7 +179,9 @@ exist, the documentation is corrected instead.
   - `--overwrite` fails when another process uses the session during the import, so a turn that is saved meanwhile
     is not lost. A chat that keeps running cannot save to a session that was replaced, so close it first.
 - Chat system prompt without tools (`pkg/ai/tui/chat_ai.go`): chat always sends the skill's system prompt and
-  ATMOS.md, also when no tools are registered. ATMOS.md is sent once instead of twice.
+  ATMOS.md, also when no tools are registered. ATMOS.md is sent once instead of twice. OpenAI-compatible
+  providers and Bedrock leave out an empty tool list, as Anthropic does (`pkg/ai/agent/base/openaicompat/convert.go`,
+  `pkg/ai/agent/bedrock/client.go`).
 - Anthropic system messages (`pkg/ai/agent/anthropic/client.go`): system messages in the conversation history
   are sent in the request's `system` field instead of being dropped. An empty tool list is no longer sent.
 - `atmos ai skill update` help (`cmd/ai/skill/markdown/atmos_ai_skill_update.md`, `cmd/ai/skill/update.go`) and
@@ -212,6 +214,7 @@ exist, the documentation is corrected instead.
   - `TestNewClient_SendsConfiguredAPIVersion` and `TestResolveAPIVersion`;
   - `TestExecuteSimple_IncludesProjectInstructions` and `TestNewManager_EmptyFilePathDefaultsToAtmosMD`;
   - `TestBuildArgs_Model`;
+  - `TestConvertToolsToOpenAIFormat_Empty` and `TestSendMessageWithToolsAndHistory_ToolsField`;
   - `TestCacheConfig_OmittedFieldsKeepDefaults` and `TestAICacheSettings_BlockDefaults`;
   - `TestLoadSkills_InlineSkillRequiresDescriptionAndSystemPrompt`;
   - `TestAIToolsModeSchemaIsCaseInsensitive`;
@@ -223,7 +226,7 @@ exist, the documentation is corrected instead.
   they touch user configuration.
 - `go generate ./pkg/config/schema` regenerated `pkg/datafetcher/schema/atmos/config/1.0.json`.
 - `golangci-lint` was not run locally; CI runs it.
-- Help screengrabs regenerated for `atmos mcp` (all subcommands) and `atmos lsp start`; `atmos casts validate screengrabs cli` passed. The `atmos ai skill` subcommands have no screengrabs.
+- Help screengrabs regenerated for `atmos mcp` and `atmos lsp start`, where the help changed; `atmos casts validate screengrabs cli` passed. The `atmos ai skill` subcommands have no screengrabs.
 - `cd website && npm run build`: passed, with no new broken links or anchors.
 
 ## Follow-ups

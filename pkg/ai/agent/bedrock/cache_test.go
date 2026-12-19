@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/ai/agent/base"
+	"github.com/cloudposse/atmos/pkg/ai/tools"
 	"github.com/cloudposse/atmos/pkg/ai/types"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -149,6 +150,21 @@ func TestSendMessageWithToolsAndHistory_NoSystemField(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.NotContains(t, *requestBody, "system")
+}
+
+// TestSendMessageWithToolsAndHistory_ToolsField checks the request has a tools field only when tools are offered.
+func TestSendMessageWithToolsAndHistory_ToolsField(t *testing.T) {
+	messages := []types.Message{{Role: types.RoleUser, Content: "hi"}}
+
+	client, requestBody := newCapturingClient(t, nil, okResponse)
+	_, err := client.SendMessageWithToolsAndHistory(context.Background(), messages, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, *requestBody, "tools")
+
+	client, requestBody = newCapturingClient(t, nil, okResponse)
+	_, err = client.SendMessageWithToolsAndHistory(context.Background(), messages, []tools.Tool{&mockTool{name: "list_stacks"}})
+	require.NoError(t, err)
+	assert.Len(t, (*requestBody)["tools"], 1)
 }
 
 // TestParseBedrockResponse_CacheUsage checks cache read and creation token counts are read from the response
