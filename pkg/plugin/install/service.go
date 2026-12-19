@@ -11,6 +11,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/credentials"
 	"github.com/cloudposse/atmos/pkg/auth/registryauth"
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/keyring"
 	atmosoci "github.com/cloudposse/atmos/pkg/oci"
 	"github.com/cloudposse/atmos/pkg/oci/signature"
@@ -95,7 +96,7 @@ func (s *Service) prepare(ctx context.Context, request *Request, report progress
 	if err := pluginpolicy.Source(ctx, "install", request.Source, request.policyOptions()...); err != nil {
 		return nil, err
 	}
-	cached, err := s.cachedEntry(request)
+	cached, err := s.cachedEntry(ctx, request)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +158,7 @@ func (s *Service) prepareRelease(ctx context.Context, request *Request, release 
 	return entry, nil
 }
 
-func (s *Service) cachedEntry(request *Request) (*pluginlock.Entry, error) {
+func (s *Service) cachedEntry(ctx context.Context, request *Request) (*pluginlock.Entry, error) {
 	if request.Locked == nil {
 		return nil, nil
 	}
@@ -167,11 +168,11 @@ func (s *Service) cachedEntry(request *Request) (*pluginlock.Entry, error) {
 	if request.PinnedDigest != "" && request.PinnedDigest != request.Locked.IndexDigest {
 		return nil, errUtils.ErrOCIIntegrity
 	}
-	_, err := s.Cache.Installed(request.Locked, s.Platform)
+	_, err := s.Cache.installed(ctx, request.Locked, s.Platform)
 	if err == nil {
 		return request.Locked, nil
 	}
-	if errors.Is(err, errUtils.ErrPluginUnsupportedPlatform) {
+	if errors.Is(err, filelock.ErrAcquire) || errors.Is(err, errUtils.ErrPluginUnsupportedPlatform) {
 		return nil, err
 	}
 	if errors.Is(err, errUtils.ErrPluginCacheCorrupt) {

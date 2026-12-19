@@ -69,7 +69,10 @@ func (c *Cache) location(digest, platform string) (string, error) {
 // Installed checks locked bytes entirely offline before returning an executable directory.
 func (c *Cache) Installed(entry *pluginlock.Entry, platform string) (string, error) {
 	defer perf.Track(nil, "plugininstall.Cache.Installed")()
+	return c.installed(context.Background(), entry, platform)
+}
 
+func (c *Cache) installed(ctx context.Context, entry *pluginlock.Entry, platform string) (string, error) {
 	if _, err := c.location(entry.IndexDigest, platform); err != nil {
 		return "", err
 	}
@@ -87,7 +90,7 @@ func (c *Cache) Installed(entry *pluginlock.Entry, platform string) (string, err
 	// Avoid creating locks for absent releases. Recheck under the shared lock
 	// because a purge can remove the directory while we wait for its writer.
 	var payload string
-	err = filelock.New(directory+".lock").WithShared(context.Background(), func() error {
+	err = filelock.New(directory+".lock").WithShared(ctx, func() error {
 		var verifyErr error
 		payload, verifyErr = installedPayload(entry, platform, directory)
 		return verifyErr

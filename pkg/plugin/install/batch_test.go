@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -22,6 +23,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filelock"
 	atmosoci "github.com/cloudposse/atmos/pkg/oci"
 	pluginlock "github.com/cloudposse/atmos/pkg/plugin/lock"
 	pluginoci "github.com/cloudposse/atmos/pkg/plugin/oci"
@@ -184,4 +186,38 @@ func TestBatchValidationCancellationAndEmptyInput(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	_, err = service.Prepare(ctx, &Request{})
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestBatchCancellationInterruptsReleaseLockWait(t *testing.T) {
+	service, release, _ := installFixture(t)
+	entry := lockedEntry(release)
+	entry.Source = "oci://example.com/plugin"
+	directory, err := service.Cache.ReleaseDirectory(entry, service.Platform)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(directory, "v3"), privateDirectoryMode))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, evictionMarker), nil, evictionMode))
+	requests := map[string]*Request{"fixture": {Source: entry.Source, Locked: entry}}
+
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := filelock.New(directory + ".lock").Exclusive(t.Context())
+		require.NoError(t, err)
+		defer unlock()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		var phases []string
+		go func() {
+			_, err := service.prepareBatch(ctx, requests, func(event batch.Event) {
+				phases = append(phases, event.Phase)
+			})
+			result <- err
+		}()
+		synctest.Wait()
+		require.Empty(t, result)
+		cancel()
+		synctest.Wait()
+		require.Len(t, result, 1, "cancellation must finish before the writer unlocks")
+		require.ErrorIs(t, <-result, context.Canceled)
+		require.NotContains(t, phases, "Resolving", "a canceled lock wait is not a cache miss")
+	})
 }
