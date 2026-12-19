@@ -175,9 +175,9 @@ func TestInputPublicationPreservesLateEdit(t *testing.T) {
 	root := inputFixture(t)
 	const key = "hosts.ini"
 	receipt := generatedInputs{Files: map[string]string{}}
-	err := receipt.installWithPublish(root, key, []byte("generated"), func(staged, destination, previous string) error {
+	err := receipt.installWithPublish(root, key, []byte("generated"), func(staged, destination, previous string, backup func(string) error) error {
 		require.NoError(t, os.WriteFile(destination, []byte("authored"), 0o600))
-		return publishInput(staged, destination, previous)
+		return publishInput(staged, destination, previous, backup)
 	})
 	path := filepath.Join(root, key)
 	got, readErr := os.ReadFile(path)
@@ -191,9 +191,9 @@ func TestInputReplacementPreservesDisplacedEdit(t *testing.T) {
 	const key = "hosts.ini"
 	receipt := generatedInputs{Files: map[string]string{}}
 	require.NoError(t, receipt.install(root, key, []byte("old")))
-	err := receipt.installWithPublish(root, key, []byte("new"), func(staged, destination, previous string) error {
+	err := receipt.installWithPublish(root, key, []byte("new"), func(staged, destination, previous string, backup func(string) error) error {
 		require.NoError(t, os.WriteFile(destination, []byte("authored"), 0o600))
-		return publishInput(staged, destination, previous)
+		return publishInput(staged, destination, previous, backup)
 	})
 	require.Error(t, err)
 	got, err := os.ReadFile(filepath.Join(root, key))
@@ -224,4 +224,95 @@ func TestRecoverInputAfterLink(t *testing.T) {
 	require.NoError(t, receipt.recoverChange(root))
 	require.NoFileExists(t, staged)
 	require.NoError(t, receipt.checkDestination(path, key))
+}
+
+func TestRecoverPublishedAliasAfterLocalEdit(t *testing.T) {
+	root := inputFixture(t)
+	const key = "hosts.ini"
+	staged := filepath.Join(root, inputTempPrefix+"edited")
+	path := filepath.Join(root, key)
+	require.NoError(t, os.WriteFile(staged, []byte("original"), 0o600))
+	require.NoError(t, os.Link(staged, path))
+	receipt := generatedInputs{Files: map[string]string{}, Pending: &inputChange{
+		Key: key, Temp: filepath.Base(staged), Digest: inputDigest([]byte("original")),
+	}}
+	require.NoError(t, receipt.save(root))
+	require.NoError(t, os.WriteFile(path, []byte("authored"), 0o600))
+	require.NoError(t, receipt.recoverChange(root), "edited published alias blocked recovery")
+	require.NoFileExists(t, staged)
+	require.Error(t, receipt.checkDestination(path, key))
+}
+
+func TestRecoverDisplacedInputBeforePublication(t *testing.T) {
+	root := inputFixture(t)
+	const key = "hosts.ini"
+	stage := inputTempPrefix + "next"
+	backup := inputBackupPrefix + "saved"
+	saved := filepath.Join(root, backup, key)
+	require.NoError(t, os.Mkdir(filepath.Dir(saved), 0o700))
+	require.NoError(t, os.WriteFile(saved, []byte("previous"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, stage), []byte("next"), 0o600))
+	body := fmt.Sprintf(`{"files":{"hosts.ini":%q},"pending":{"key":"hosts.ini","temp":%q,"digest":%q,"backup":%q}}`,
+		inputDigest([]byte("previous")), stage, inputDigest([]byte("next")), backup)
+	path := filepath.Join(root, generatedReceipt)
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	receipt, err := readGeneratedInputs(path)
+	require.NoError(t, err)
+	require.NoError(t, receipt.recoverChange(root))
+	data, err := os.ReadFile(filepath.Join(root, key))
+	require.NoError(t, err, "displaced destination was not restored")
+	require.Equal(t, "previous", string(data))
+}
+
+func TestInputBackupRetentionDoesNotDeleteUncertainFiles(t *testing.T) {
+	root := inputFixture(t)
+	const key = "hosts.ini"
+	receipt := generatedInputs{Files: map[string]string{}}
+	require.NoError(t, receipt.install(root, key, []byte("initial")))
+	for i := range 4 {
+		require.NoError(t, receipt.install(root, key, []byte(fmt.Sprintf("generation-%d", i))))
+	}
+	err := receipt.install(root, key, []byte("exceeds retained limit"))
+	require.Error(t, err, "uncertain backups exceeded the retention limit")
+	backups, err := filepath.Glob(filepath.Join(root, inputBackupPrefix+"*", key))
+	require.NoError(t, err)
+	require.Len(t, backups, 4)
+	data, err := os.ReadFile(filepath.Join(root, key))
+	require.NoError(t, err)
+	require.Equal(t, "generation-3", string(data))
+	for _, backup := range backups {
+		require.FileExists(t, backup)
+	}
+	archive := filepath.Join(t.TempDir(), key)
+	require.NoError(t, os.Rename(backups[0], archive))
+	require.NoError(t, receipt.recoverChange(root))
+	require.NoError(t, receipt.install(root, key, []byte("after archival")))
+	require.FileExists(t, archive)
+}
+
+func TestInputPublicationWithUnsupportedHardLinks(t *testing.T) {
+	root := inputFixture(t)
+	staged := filepath.Join(root, inputTempPrefix+"fallback")
+	path := filepath.Join(root, "hosts.ini")
+	require.NoError(t, os.WriteFile(staged, []byte("generated"), 0o600))
+	require.NoError(t, linkInputWith(staged, path, func(string, string) error {
+		return errors.ErrUnsupported
+	}), "unsupported hard links blocked publication")
+	require.FileExists(t, path)
+	require.NoFileExists(t, staged)
+}
+
+func TestUnsupportedHardLinkFallbackKeepsAuthoredDestination(t *testing.T) {
+	root := inputFixture(t)
+	staged := filepath.Join(root, inputTempPrefix+"fallback")
+	path := filepath.Join(root, "hosts.ini")
+	require.NoError(t, os.WriteFile(staged, []byte("generated"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("authored"), 0o600))
+	require.Error(t, linkInputWith(staged, path, func(string, string) error {
+		return errors.ErrUnsupported
+	}))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "authored", string(data))
+	require.FileExists(t, staged)
 }

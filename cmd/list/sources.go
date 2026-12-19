@@ -3,9 +3,10 @@ package list
 import (
 	"fmt"
 	"net/url"
-	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -493,8 +494,31 @@ func extractSourceEntry(stackName, componentType, componentName string, componen
 	}
 }
 
-// Only expose unambiguous revision names, never arbitrary query parameters.
-var inventoryRevision = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/+=-]*$`)
+// Accept Git ref names, including one-level names and object IDs, that are
+// safe to display as a single URL query value.
+func inventoryRevision(ref string) bool {
+	if ref == "" || ref == "@" || strings.HasPrefix(ref, "-") || strings.HasSuffix(ref, ".") ||
+		strings.Contains(ref, "..") || strings.Contains(ref, "@{") || !utf8.ValidString(ref) {
+		return false
+	}
+	if strings.ContainsAny(ref, "~^:?[\\*&#;") || strings.ContainsFunc(ref, unsafeRevisionRune) {
+		return false
+	}
+	return validRevisionComponents(ref)
+}
+
+func validRevisionComponents(ref string) bool {
+	for part := range strings.SplitSeq(ref, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+
+func unsafeRevisionRune(r rune) bool {
+	return !unicode.IsGraphic(r) || unicode.IsSpace(r)
+}
 
 // Remove credentials before sorting, filtering or rendering any output format.
 func inventoryURI(raw string) string {
@@ -511,7 +535,7 @@ func inventoryURI(raw string) string {
 		return base
 	}
 	ref := values.Get("ref")
-	if !inventoryRevision.MatchString(ref) {
+	if !inventoryRevision(ref) {
 		return base
 	}
 	return base + "?ref=" + url.QueryEscape(ref)

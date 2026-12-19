@@ -2,6 +2,7 @@ package list
 
 import (
 	"errors"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -1130,4 +1131,21 @@ func TestInventoryRevisionEncodedPlus(t *testing.T) {
 func TestInventoryRevisionEncodedEquals(t *testing.T) {
 	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=release%3Dprod")
 	assert.Equal(t, "https://example.invalid/repo.git?ref=release%3Dprod", got, "encoded equals revision was lost")
+}
+
+func TestInventoryRevisionEncodedExclamation(t *testing.T) {
+	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=release%21prod")
+	assert.Equal(t, "https://example.invalid/repo.git?ref=release%21prod", got, "valid exclamation revision was lost")
+}
+
+func TestInventoryRevisionGitRefRules(t *testing.T) {
+	const origin = "https://example.invalid/repo.git"
+	for _, ref := range []string{"release,prod", "v1@build", "release%prod", "refs/tags/été", "v1.0+meta", "release=prod", "release!prod"} {
+		encoded := url.QueryEscape(ref)
+		assert.Equal(t, origin+"?ref="+encoded, inventoryURI(origin+"?token=synthetic&ref="+encoded), ref)
+	}
+	for _, ref := range []string{"a&token=synthetic", "a;token=synthetic", "a#fragment", "a?query", "a b", "a\nb", "-option", "@", "a@{b", "a..b", "a//b", "a/.hidden", "a/b.lock", "a.", "a~1", "a^", "a:b", "a[b", "a*b", "a\\b"} {
+		assert.Equal(t, origin, inventoryURI(origin+"?ref="+url.QueryEscape(ref)), ref)
+	}
+	assert.Equal(t, origin, inventoryURI(origin+"?ref=one&ref=two&token=synthetic"))
 }

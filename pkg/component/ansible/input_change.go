@@ -14,6 +14,7 @@ import (
 	"golang.org/x/crypto/argon2"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/artifact/materialize"
 	"github.com/cloudposse/atmos/pkg/provisioner/source"
 )
 
@@ -25,6 +26,7 @@ const (
 	inputIterations   = 2
 	inputTempPrefix   = ".ansible-input-"
 	inputBackupPrefix = ".ansible-previous-"
+	inputBackupLimit  = 4
 )
 
 // A rendered input can consist entirely of a password. Even after deletion,
@@ -61,6 +63,7 @@ type inputChange struct {
 	Temp    string `json:"temp"`
 	Cleanup bool   `json:"cleanup,omitempty"`
 	Writing bool   `json:"writing,omitempty"`
+	Backup  string `json:"backup,omitempty"`
 }
 
 func restrictInput(path string) error {
@@ -81,7 +84,7 @@ func (g *generatedInputs) install(root, key string, data []byte) error {
 	return g.installWithPublish(root, key, data, publishInput)
 }
 
-func (g *generatedInputs) installWithPublish(root, key string, data []byte, publish func(string, string, string) error) error {
+func (g *generatedInputs) installWithPublish(root, key string, data []byte, publish func(string, string, string, func(string) error) error) error {
 	path := filepath.Join(root, filepath.FromSlash(key))
 	digest := inputDigest(data)
 	temp, err := stageInput(path, data, func(name string) error {
@@ -99,7 +102,10 @@ func (g *generatedInputs) installWithPublish(root, key string, data []byte, publ
 	if err := g.save(root); err != nil {
 		return err
 	}
-	if err := publish(temp, path, g.Files[key]); err != nil {
+	if err := publish(temp, path, g.Files[key], func(name string) error {
+		g.Pending.Backup = name
+		return g.save(root)
+	}); err != nil {
 		return err
 	}
 	g.Files[key] = g.Pending.Digest
@@ -109,7 +115,7 @@ func (g *generatedInputs) installWithPublish(root, key string, data []byte, publ
 
 // Preserve the exact file displaced by the update, including writes through
 // an editor's already-open handle. Install the new file only into a free name.
-func publishInput(staged, path, previous string) error {
+func publishInput(staged, path, previous string, reserveBackup func(string) error) error {
 	if previous == "" {
 		return linkInput(staged, path)
 	}
@@ -118,7 +124,7 @@ func publishInput(staged, path, previous string) error {
 	} else if err != nil {
 		return err
 	}
-	backup, err := os.MkdirTemp(filepath.Dir(path), inputBackupPrefix)
+	backup, err := reserveInputBackup(path, reserveBackup)
 	if err != nil {
 		return err
 	}
@@ -133,6 +139,36 @@ func publishInput(staged, path, previous string) error {
 		return fmt.Errorf("previous input preserved at %s: %w", saved, err)
 	}
 	return nil
+}
+
+// Refuse another displacement at the limit. A match against the old digest
+// cannot tell us whether an editor still has a writable handle to a backup.
+func reserveInputBackup(path string, record func(string) error) (string, error) {
+	parent, key := filepath.Dir(path), filepath.Base(path)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return "", err
+	}
+	count := 0
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), inputBackupPrefix) {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(parent, entry.Name(), key)); !errors.Is(err, os.ErrNotExist) {
+			count++
+		}
+	}
+	if count >= inputBackupLimit {
+		return "", fmt.Errorf("%w: retained backups for %s reached their limit; inspect and archive them before retrying", errUtils.ErrFileOperation, path)
+	}
+	backup, err := os.MkdirTemp(parent, inputBackupPrefix)
+	if err != nil {
+		return "", err
+	}
+	if err := record(filepath.Base(backup)); err != nil {
+		return "", errors.Join(err, os.Remove(backup))
+	}
+	return backup, nil
 }
 
 func checkDisplacedInput(path, previous string) error {
@@ -154,7 +190,7 @@ func checkDisplacedInput(path, previous string) error {
 }
 
 func restoreDisplacedInput(saved, path string) error {
-	if err := os.Link(saved, path); err != nil {
+	if _, err := linkOrMoveInput(saved, path, os.Link); err != nil {
 		return fmt.Errorf("previous input preserved at %s: %w", saved, err)
 	}
 	// Keep the displaced inode private and reachable for any open editor.
@@ -162,10 +198,27 @@ func restoreDisplacedInput(saved, path string) error {
 }
 
 func linkInput(staged, path string) error {
-	if err := os.Link(staged, path); err != nil {
+	return linkInputWith(staged, path, os.Link)
+}
+
+func linkInputWith(staged, path string, link func(string, string) error) error {
+	linked, err := linkOrMoveInput(staged, path, link)
+	if err != nil || !linked {
 		return err
 	}
 	return os.Remove(staged)
+}
+
+func linkOrMoveInput(from, to string, link func(string, string) error) (bool, error) {
+	err := link(from, to)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return err == nil, err
+	}
+	// The fallback has the same no-clobber guarantee as a hard link.
+	if moveErr := materialize.RenameExclusive(from, to); moveErr != nil {
+		return false, errors.Join(err, moveErr)
+	}
+	return false, nil
 }
 
 func stageInput(path string, data []byte, reserve func(string) error) (string, error) {
@@ -211,7 +264,7 @@ func (g *generatedInputs) reconcileInput(root, staged string) error {
 	data, err := os.ReadFile(staged)
 	switch {
 	case err == nil:
-		if !c.Writing && !c.Cleanup && matchesInput(data, c.Digest) && samePublishedInput(root, staged, c.Key) {
+		if !c.Writing && !c.Cleanup && samePublishedInput(root, staged, c.Key) {
 			if err := os.Remove(staged); err != nil {
 				return err
 			}
@@ -230,6 +283,9 @@ func (g *generatedInputs) reconcileInput(root, staged string) error {
 	case !errors.Is(err, os.ErrNotExist):
 		return err
 	}
+	if err := recoverDisplacedInput(root, c); err != nil {
+		return err
+	}
 	if c.Cleanup || c.Writing {
 		g.Pending = nil
 		return g.save(root)
@@ -242,6 +298,36 @@ func (g *generatedInputs) reconcileInput(root, staged string) error {
 	}
 	g.Pending = nil
 	return g.save(root)
+}
+
+func recoverDisplacedInput(root string, c *inputChange) error {
+	if c.Backup == "" {
+		return nil
+	}
+	if !strings.HasPrefix(c.Backup, inputBackupPrefix) || strings.ContainsAny(c.Backup, "/\\") {
+		return fmt.Errorf("%w: invalid generated input backup name", errUtils.ErrFileOperation)
+	}
+	key := filepath.FromSlash(c.Key)
+	backup := filepath.Join(filepath.Dir(key), c.Backup, filepath.Base(key))
+	if err := source.ValidateGeneratedPaths(root, root, []string{key, backup}); err != nil {
+		return err
+	}
+	path := filepath.Join(root, key)
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	saved := filepath.Join(root, backup)
+	info, err := os.Lstat(saved)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: invalid generated input backup: %s", errUtils.ErrFileOperation, saved)
+	}
+	return restoreDisplacedInput(saved, path)
 }
 
 // A crash between linking and unlinking leaves both names on the same inode.

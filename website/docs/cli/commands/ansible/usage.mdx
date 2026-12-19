@@ -198,6 +198,20 @@ For a clean source tree, enable `provision.workdir.enabled` and start with a fre
 This separates the checkout from previous local edits. It does not sandbox Ansible or restrict which hosts it can reach.
 Shared checkouts reject malformed or unrecognized source query parameters before publishing files because Atmos cannot verify their identity on reuse.
 
+### Archive retained generated inputs
+
+When Atmos replaces a generated input, it preserves the previous file in a private
+`.ansible-previous-*` directory beside that input. After four retained backups for
+the same input, Atmos stops before displacing the current file. The current input
+and the retained copies stay in place. Backups may contain secrets.
+
+Stop pulls and playbooks that use the checkout, and close editors with these
+files open. Inspect the current input and the copies with the same filename in
+the sibling `.ansible-previous-*` directories. Move an identified older backup
+directory to a private location outside the checkout, then retry. Keep ambiguous
+copies for investigation. Do not edit the generation receipt or remove staging
+files by hand.
+
 ### Recover a legacy checkout
 
 If an older Atmos checkout has a matching source marker but no file inventory, inspect it before running
