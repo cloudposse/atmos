@@ -50,11 +50,12 @@ type Event struct {
 	// The renderer retains the highest value across transitions and retries.
 	Fraction float64
 	// Bytes marks coalescible byte-only updates. Terminal events are never dropped.
-	Bytes   bool
-	Done    bool
-	Outcome string
-	Err     error
-	Attempt int
+	Bytes       bool
+	Done        bool
+	Outcome     string
+	LiveSuccess string // Optional single-download status for interactive terminals.
+	Err         error
+	Attempt     int
 }
 
 // Observer receives events serially from Run, even when producers are concurrent.
@@ -65,6 +66,7 @@ type Renderer struct {
 	spinner                 spinner.Model
 	bar                     progress.Model
 	active                  map[int]Event
+	downloads               map[int]transfer
 	order                   []int
 	completed, total, lines int
 	live                    bool
@@ -73,6 +75,7 @@ type Renderer struct {
 	phaseSummaries          bool
 	hold                    bool
 	holdNotice              string
+	deferSuccess            bool
 	held                    []Event
 	phase                   string
 	outcomes                map[string]int
@@ -105,7 +108,8 @@ func New(total int, live bool, options ...Option) *Renderer {
 	return r
 }
 
-func supportsLiveProgress() bool {
+// SupportsLiveProgress reports whether interactive updates can be displayed.
+func SupportsLiveProgress() bool {
 	settings := viper.New()
 	settings.MustBindEnv("terminal", "TERM")
 	kind := settings.GetString("terminal")
@@ -115,13 +119,13 @@ func supportsLiveProgress() bool {
 // Run owns rendering while work emits progress. It drains events before returning.
 func Run(total int, work func(Observer) error, options ...Option) error {
 	defer perf.Track(nil, "batch.Run")()
-	r := New(total, supportsLiveProgress(), options...)
+	r := New(total, SupportsLiveProgress(), options...)
 	defer r.Clear()
 	events := make(chan Event, eventBufferSize)
 	finished := make(chan error, 1)
 	go func() {
 		err := work(func(e Event) {
-			if e.Bytes {
+			if e.Bytes && (r.downloads == nil || e.Downloaded != e.Total) {
 				select {
 				case events <- e:
 				default:
@@ -169,6 +173,7 @@ func (r *Renderer) Update(event *Event) {
 		r.Clear()
 		r.active = make(map[int]Event)
 		r.order = nil
+		clear(r.downloads)
 		r.completed, r.total = 0, e.Count
 		return
 	}
@@ -181,6 +186,9 @@ func (r *Renderer) Update(event *Event) {
 	}
 	if e.Count > 0 {
 		r.total = e.Count
+	}
+	if r.downloads != nil {
+		r.trackDownload(&e)
 	}
 	if e.Bytes {
 		if old, ok := r.active[e.ID]; ok {
@@ -345,6 +353,16 @@ func (r *Renderer) render() {
 	}
 	width, height := r.dimensions()
 	width = max(1, width-1)
+	// Keep the byte column near the plugin name even on ultrawide displays.
+	if r.downloads != nil {
+		width = min(width, defaultWidth)
+	}
+	if r.downloads != nil && r.total == 1 {
+		e := r.active[r.order[0]]
+		ui.Writef("%s\n", r.singleDownload(&e, width))
+		r.lines++
+		return
+	}
 	limit := max(0, height-3)
 	for _, id := range r.order[:min(len(r.order), limit)] {
 		e := r.active[id]
@@ -366,7 +384,9 @@ func (r *Renderer) render() {
 	if r.total == 0 {
 		summary = fmt.Sprintf("%d complete, %d active", r.completed, len(r.active))
 	}
-	if r.toolchainStyle {
+	if r.downloads != nil {
+		summary = r.downloadSummary()
+	} else if r.toolchainStyle {
 		summary = fmt.Sprintf("%s %d/%d complete, %d running", r.bar.ViewAs(float64(r.completed)/float64(max(1, r.total))), r.completed, r.total, len(r.active))
 	}
 	ui.Writef("%s\n", truncate.StringWithTail(summary, uint(width), "…"))

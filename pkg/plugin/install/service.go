@@ -11,6 +11,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/credentials"
 	"github.com/cloudposse/atmos/pkg/auth/registryauth"
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/keyring"
 	atmosoci "github.com/cloudposse/atmos/pkg/oci"
 	"github.com/cloudposse/atmos/pkg/oci/signature"
@@ -21,16 +22,19 @@ import (
 	pluginoci "github.com/cloudposse/atmos/pkg/plugin/oci"
 	pluginpolicy "github.com/cloudposse/atmos/pkg/plugin/policy"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/ui/batch"
 )
 
 // Service prepares verified installs; configuration transactions are separate.
 type Service struct {
-	Verifier    signature.Verifier
-	Config      *schema.AtmosConfiguration
-	Descriptors *extension.Registry
-	Registry    atmosoci.Registry
-	Cache       *Cache
-	Platform    string
+	// DeferSuccess lets automatic installation announce the committed lock entry.
+	DeferSuccess bool
+	Verifier     signature.Verifier
+	Config       *schema.AtmosConfiguration
+	Descriptors  *extension.Registry
+	Registry     atmosoci.Registry
+	Cache        *Cache
+	Platform     string
 }
 
 // Request selects a release or restores a previously locked one.
@@ -79,10 +83,10 @@ func NewService(config *schema.AtmosConfiguration, descriptors *extension.Regist
 func (s *Service) Prepare(ctx context.Context, request *Request) (*pluginlock.Entry, error) {
 	defer perf.Track(s.Config, "plugininstall.Service.Prepare")()
 
-	return s.prepare(ctx, request, func(string) {})
+	return s.prepare(ctx, request, func(batch.Event) {})
 }
 
-func (s *Service) prepare(ctx context.Context, request *Request, reportPhase func(string)) (*pluginlock.Entry, error) {
+func (s *Service) prepare(ctx context.Context, request *Request, report progressReporter) (*pluginlock.Entry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -92,7 +96,7 @@ func (s *Service) prepare(ctx context.Context, request *Request, reportPhase fun
 	if err := pluginpolicy.Source(ctx, "install", request.Source, request.policyOptions()...); err != nil {
 		return nil, err
 	}
-	cached, err := s.cachedEntry(request)
+	cached, err := s.cachedEntry(ctx, request)
 	if err != nil {
 		return nil, err
 	}
@@ -106,10 +110,10 @@ func (s *Service) prepare(ctx context.Context, request *Request, reportPhase fun
 		}
 		result := *cached
 		result.Verification = verification
-		reportPhase("Cached")
+		report.phase("Cached")
 		return &result, nil
 	}
-	reportPhase("Resolving")
+	report.phase("Resolving")
 	release, err := s.resolve(ctx, request)
 	if err != nil {
 		return nil, err
@@ -117,29 +121,29 @@ func (s *Service) prepare(ctx context.Context, request *Request, reportPhase fun
 	if err := checkRequestedRelease(request, release); err != nil {
 		return nil, err
 	}
-	return s.prepareRelease(ctx, request, release, reportPhase)
+	return s.prepareRelease(ctx, request, release, report.withVersion(release.Version))
 }
 
-func (s *Service) prepareRelease(ctx context.Context, request *Request, release *pluginoci.Release, reportPhase func(string)) (*pluginlock.Entry, error) {
+func (s *Service) prepareRelease(ctx context.Context, request *Request, release *pluginoci.Release, report progressReporter) (*pluginlock.Entry, error) {
 	options := append(request.policyOptions(), pluginpolicy.WithExtensions(s.Descriptors), pluginpolicy.WithDigest(release.Digest))
 	if err := pluginpolicy.Package(ctx, "install", request.Source, release.Definition, options...); err != nil {
 		return nil, err
 	}
 	evidence := &verifiedEvidence{verification: pluginlock.Verification{Signature: "unverified"}}
 	if ReleaseSignatureRequired(&s.Config.Plugins.Policy, request.Source) {
-		reportPhase("Verifying publisher")
+		report.phase("Verifying publisher")
 		var err error
 		evidence, err = s.loadEvidence(ctx, releaseEntry(request, release, nil), request.Layout, request.Layout != "")
 		if err != nil {
 			return nil, err
 		}
 	}
-	reportPhase("Downloading and verifying")
-	directory, err := s.Cache.Store(ctx, release, s.Platform, s.Descriptors)
+	report.phase("Checking cache")
+	directory, err := s.Cache.store(ctx, release, s.Platform, s.Descriptors, report)
 	if err != nil {
 		return nil, err
 	}
-	reportPhase("Validating")
+	report.phase("Validating")
 	bindings, err := s.Descriptors.Validate(directory, release.Definition.Spec.Capabilities)
 	if err != nil {
 		return nil, err
@@ -154,7 +158,7 @@ func (s *Service) prepareRelease(ctx context.Context, request *Request, release 
 	return entry, nil
 }
 
-func (s *Service) cachedEntry(request *Request) (*pluginlock.Entry, error) {
+func (s *Service) cachedEntry(ctx context.Context, request *Request) (*pluginlock.Entry, error) {
 	if request.Locked == nil {
 		return nil, nil
 	}
@@ -164,11 +168,13 @@ func (s *Service) cachedEntry(request *Request) (*pluginlock.Entry, error) {
 	if request.PinnedDigest != "" && request.PinnedDigest != request.Locked.IndexDigest {
 		return nil, errUtils.ErrOCIIntegrity
 	}
-	_, err := s.Cache.Installed(request.Locked, s.Platform)
+	_, err := s.Cache.installed(ctx, request.Locked, s.Platform)
 	if err == nil {
 		return request.Locked, nil
 	}
-	if errors.Is(err, errUtils.ErrPluginUnsupportedPlatform) {
+	// A transient read-lock failure can recover when Store takes the write
+	// lock. Never start resolution if the caller stopped waiting.
+	if (errors.Is(err, filelock.ErrAcquire) && ctx.Err() != nil) || errors.Is(err, errUtils.ErrPluginUnsupportedPlatform) {
 		return nil, err
 	}
 	if errors.Is(err, errUtils.ErrPluginCacheCorrupt) {

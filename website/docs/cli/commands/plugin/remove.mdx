@@ -19,13 +19,20 @@ import CastPlayer from '@site/src/components/CastPlayer'
 ## Usage
 
 ```shell
-atmos plugin remove <alias>
+atmos plugin remove <alias> [--purge]
 ```
 
-Removal deletes the package from `plugins.packages` in `atmos.yaml` and from the lock in one
-transaction. It refuses to remove a package whose `auth` provider or identity kinds are still
-referenced by `auth.providers` or `auth.identities`. Downloaded releases stay in the
-shared cache for other projects and for rollback.
+Removal deletes the package declaration from `atmos.yaml` and its lock entry in one transaction.
+Atmos refuses removal while an auth provider, identity, or enabled Terraform configuration provider
+uses the plugin. Disable the dependent configuration first.
+
+By default, downloaded releases stay in the shared cache. Add `--purge` to delete the locked
+release for this platform after the project changes succeed. If another alias in the project uses
+the same release, Atmos refuses the purge. Other projects sharing this cache may need to download
+the release again. A cache cleanup failure leaves the project changes in place.
+
+To keep automatic installation working, use [`atmos plugin uninstall`](uninstall.mdx) instead.
+Neither command deletes a release from the registry.
 
 When the active configuration sets `plugins.packages.<alias>.path`, `remove` refuses and says so. That
 path comes from configuration, not from a file `remove` created, so edit the profile or `atmos.yaml`
@@ -36,7 +43,9 @@ that sets it, or deactivate the profile. The error names the active profiles. Se
 
 <dl>
   <dt><code>alias</code></dt>
-  <dd>Local package alias. Remove auth references before removing a release.</dd>
+  <dd>Local package alias.</dd>
+  <dt><code>--purge</code></dt>
+  <dd>Also delete the locked release for this platform from the local cache.</dd>
 </dl>
 
 ## Examples
