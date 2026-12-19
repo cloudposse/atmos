@@ -1853,20 +1853,23 @@ func TestImportSession_FailedReplacementKeepsOriginal(t *testing.T) {
 	assert.Equal(t, 2, messages, "no message of the import is left")
 }
 
-// afterCountStorage calls afterCount once a session was read and its messages were counted.
-type afterCountStorage struct {
+// afterSnapshotStorage calls afterSnapshot once an import selected the session it replaces, to act as
+// another process at that moment.
+type afterSnapshotStorage struct {
 	*SQLiteStorage
-	afterCount func(sessionID string)
+	afterSnapshot func(sessionID string)
 }
 
-func (s *afterCountStorage) GetMessageCount(ctx context.Context, sessionID string) (int, error) {
-	count, err := s.SQLiteStorage.GetMessageCount(ctx, sessionID)
-	s.afterCount(sessionID)
-	return count, err
+func (s *afterSnapshotStorage) SnapshotSession(ctx context.Context, projectPath, name string) (*sessionSnapshot, error) {
+	snapshot, err := s.SQLiteStorage.SnapshotSession(ctx, projectPath, name)
+	if snapshot != nil {
+		s.afterSnapshot(snapshot.id)
+	}
+	return snapshot, err
 }
 
 // TestImportSession_ReplacedSessionChanged verifies an import that replaces a session fails, and changes
-// nothing, when the session was used after the import selected it: the new turn would be lost.
+// nothing, when the session was changed after the import selected it: the change would be lost.
 func TestImportSession_ReplacedSessionChanged(t *testing.T) {
 	t.Parallel()
 
@@ -1888,8 +1891,46 @@ func TestImportSession_ReplacedSessionChanged(t *testing.T) {
 			change: func(t *testing.T, manager *Manager, sessionID string) {
 				sess, err := manager.GetSession(ctx, sessionID)
 				require.NoError(t, err)
-				sess.Skill, sess.UpdatedAt = "other", sess.UpdatedAt.Add(time.Second)
-				require.NoError(t, manager.storage.UpdateSession(ctx, sess))
+				sess.UpdatedAt = sess.UpdatedAt.Add(time.Second)
+				require.NoError(t, manager.UpdateSession(ctx, sess))
+			},
+			wantMessages: 2,
+		},
+		"session renamed": {
+			change: func(t *testing.T, manager *Manager, sessionID string) {
+				// The chat stores a new name without a new update time.
+				_, err := sqliteDB(t, manager).Exec(`UPDATE sessions SET name = 'renamed' WHERE id = ?`, sessionID)
+				require.NoError(t, err)
+			},
+			wantMessages: 2,
+		},
+		"session compacted": {
+			change: func(t *testing.T, manager *Manager, sessionID string) {
+				messages, err := manager.GetMessages(ctx, sessionID, 0)
+				require.NoError(t, err)
+				require.NoError(t, sqliteStorage(t, manager).CommitCompaction(ctx, &Summary{
+					ID: "summary", SessionID: sessionID, OriginalMessageIDs: []int64{messages[0].ID}, CompactedAt: time.Now(),
+				}))
+			},
+			wantMessages: 2,
+		},
+		"summary stored": {
+			change: func(t *testing.T, manager *Manager, sessionID string) {
+				require.NoError(t, manager.storage.StoreSummary(ctx, &Summary{ID: "summary", SessionID: sessionID, CompactedAt: time.Now()}))
+			},
+			wantMessages: 2,
+		},
+		"message archived": {
+			change: func(t *testing.T, manager *Manager, sessionID string) {
+				messages, err := manager.GetMessages(ctx, sessionID, 0)
+				require.NoError(t, err)
+				require.NoError(t, manager.storage.ArchiveMessages(ctx, []int64{messages[0].ID}))
+			},
+			wantMessages: 2,
+		},
+		"context added": {
+			change: func(t *testing.T, manager *Manager, sessionID string) {
+				require.NoError(t, manager.AddContext(ctx, sessionID, "file", "stack.yaml", ""))
 			},
 			wantMessages: 2,
 		},
@@ -1903,7 +1944,7 @@ func TestImportSession_ReplacedSessionChanged(t *testing.T) {
 			require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
 			sqlite, ok := manager.storage.(*SQLiteStorage)
 			require.True(t, ok)
-			importing := NewManager(&afterCountStorage{SQLiteStorage: sqlite, afterCount: func(id string) { tt.change(t, manager, id) }},
+			importing := NewManager(&afterSnapshotStorage{SQLiteStorage: sqlite, afterSnapshot: func(id string) { tt.change(t, manager, id) }},
 				manager.projectPath, DefaultMaxSessions, nil)
 
 			_, err := importing.ImportSession(ctx, checkpointPath, ImportOptions{Name: "shared", OverwriteExisting: true})
@@ -1924,6 +1965,14 @@ func TestImportSession_ReplacedSessionChanged(t *testing.T) {
 	}
 }
 
+// sqliteStorage returns the SQLite storage of a manager.
+func sqliteStorage(t *testing.T, manager *Manager) *SQLiteStorage {
+	t.Helper()
+	storage, ok := manager.storage.(*SQLiteStorage)
+	require.True(t, ok)
+	return storage
+}
+
 // TestImportSession_ReplacedSessionDeleted verifies an import fails when the session it replaces was
 // deleted after the import selected it.
 func TestImportSession_ReplacedSessionDeleted(t *testing.T) {
@@ -1936,7 +1985,7 @@ func TestImportSession_ReplacedSessionDeleted(t *testing.T) {
 	require.NoError(t, manager.ExportSessionByName(ctx, "shared", checkpointPath, ExportOptions{}))
 	sqlite, ok := manager.storage.(*SQLiteStorage)
 	require.True(t, ok)
-	importing := NewManager(&afterCountStorage{SQLiteStorage: sqlite, afterCount: func(id string) { require.NoError(t, sqlite.DeleteSession(ctx, id)) }},
+	importing := NewManager(&afterSnapshotStorage{SQLiteStorage: sqlite, afterSnapshot: func(id string) { require.NoError(t, sqlite.DeleteSession(ctx, id)) }},
 		manager.projectPath, DefaultMaxSessions, nil)
 
 	_, err := importing.ImportSession(ctx, checkpointPath, ImportOptions{Name: "shared", OverwriteExisting: true})

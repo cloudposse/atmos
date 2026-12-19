@@ -25,15 +25,18 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 	sessionName := resolveImportName(opts.Name, checkpoint.Session.Name)
 	projectPath := resolveImportPath(opts.ProjectPath, m.projectPath)
 
-	// Handle existing session conflicts. An existing session is replaced only together with the
-	// complete import, so a failed import leaves it intact.
-	existing, err := m.existingSessionToReplace(ctx, projectPath, sessionName, opts.OverwriteExisting)
-	if err != nil {
-		return nil, err
-	}
 	importer, ok := m.storage.(sessionImporter)
 	if !ok {
 		return nil, errUtils.ErrAISessionImportUnsupported
+	}
+	// Handle existing session conflicts. An existing session is replaced only together with the
+	// complete import, so a failed import leaves it intact.
+	existing, err := importer.SnapshotSession(ctx, projectPath, sessionName)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil && !opts.OverwriteExisting {
+		return nil, fmt.Errorf("%w: session '%s' already exists in project '%s'", errUtils.ErrAISessionAlreadyExists, sessionName, projectPath)
 	}
 	session := m.buildImportedSession(sessionName, projectPath, checkpoint)
 	var contextItems []*ContextItem
@@ -48,13 +51,24 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 	return session, nil
 }
 
-// sessionImporter is implemented by storage that stores a session with its messages and context, and
-// deletes the session it replaces, if any, in one transaction. Other processes then never see or use
-// a partial session, also when the import fails or is interrupted. It fails with ErrAISessionChanged when
-// the replaced session is not in the given state anymore, so a turn that another process saved meanwhile
-// is not deleted unseen.
+// sessionSnapshot identifies a stored session and the state it had when it was read.
+type sessionSnapshot struct {
+	id    string
+	name  string
+	state string // All the stored data of the session that a change can affect, see sessionStateColumns.
+}
+
+// sessionImporter is implemented by storage that can import a session in one step.
 type sessionImporter interface {
-	ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replaced *Session) error
+	// SnapshotSession returns the session with the given name, or nil when there is none. It reads the
+	// whole state at one point in time.
+	SnapshotSession(ctx context.Context, projectPath, name string) (*sessionSnapshot, error)
+
+	// ImportSession stores a session with its messages and context, and deletes the session it replaces,
+	// if any, in one transaction. Other processes then never see or use a partial session, also when the
+	// import fails or is interrupted. It fails with ErrAISessionChanged when the replaced session is not
+	// in the given state anymore, so a change that another process made meanwhile is not deleted unseen.
+	ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replaced *sessionSnapshot) error
 }
 
 // loadAndValidateCheckpoint loads and validates a checkpoint file.
@@ -83,24 +97,6 @@ func resolveImportPath(override, fallback string) string {
 		return override
 	}
 	return fallback
-}
-
-// existingSessionToReplace returns the session an import replaces: the existing session with
-// the same name when overwrite is allowed, or nil when there is none. It fails when the name
-// is taken and overwrite is not allowed. The caller deletes the session after the import. The
-// session has its message count, so the storage can detect a change until then.
-func (m *Manager) existingSessionToReplace(ctx context.Context, projectPath, sessionName string, overwrite bool) (*Session, error) {
-	existing, err := m.storage.GetSessionByName(ctx, projectPath, sessionName)
-	if err != nil || existing == nil {
-		return nil, nil //nolint:nilerr,nilnil // If lookup fails, treat as no existing session.
-	}
-	if !overwrite {
-		return nil, fmt.Errorf("%w: session '%s' already exists in project '%s'", errUtils.ErrAISessionAlreadyExists, sessionName, projectPath)
-	}
-	if existing.MessageCount, err = m.storage.GetMessageCount(ctx, existing.ID); err != nil {
-		return nil, err
-	}
-	return existing, nil
 }
 
 // buildImportedSession creates a Session from checkpoint data.

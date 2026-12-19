@@ -24,6 +24,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -249,7 +250,7 @@ func TestCloseSession_GivesUpWhenCloseHangs(t *testing.T) {
 	}
 
 	started := time.Now()
-	err = closeSession(cs, blockingConn{}, 100*time.Millisecond)
+	err = closeSession(ctx, cs, blockingConn{}, 100*time.Millisecond)
 	require.ErrorIs(t, err, errUtils.ErrMCPServerStopUnconfirmed)
 	assert.Less(t, time.Since(started), 5*time.Second)
 }
@@ -374,6 +375,8 @@ func TestSession_StopChecksDeleteStatus(t *testing.T) {
 		http.StatusNoContent:           true,
 		http.StatusNotFound:            true,
 		http.StatusMethodNotAllowed:    true,
+		http.StatusFound:               false,
+		http.StatusTemporaryRedirect:   false, // Without a location there is nothing to follow.
 		http.StatusUnauthorized:        false,
 		http.StatusInternalServerError: false,
 	} {
@@ -396,6 +399,157 @@ func TestSession_StopChecksDeleteStatus(t *testing.T) {
 			require.ErrorIs(t, err, errUtils.ErrMCPServerStopUnconfirmed)
 			assert.ErrorContains(t, err, fmt.Sprintf("HTTP status %d", status))
 			assert.Equal(t, StatusError, session.Status())
+		})
+	}
+}
+
+// TestSession_StopFollowsRedirectedDelete verifies a redirected closing request confirms the stop only
+// when the HTTP client sends a DELETE request to the new location and the server there confirms it.
+func TestSession_StopFollowsRedirectedDelete(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		redirect  int
+		location  string
+		status    int // Answer of the new location.
+		confirmed bool
+	}{
+		"permanent redirect, deleted":  {redirect: http.StatusPermanentRedirect, location: "/moved", status: http.StatusNoContent, confirmed: true},
+		"temporary redirect, rejected": {redirect: http.StatusTemporaryRedirect, location: "/moved", status: http.StatusInternalServerError},
+		"endless redirect":             {redirect: http.StatusTemporaryRedirect, location: "/moved", status: http.StatusTemporaryRedirect},
+		"redirect to a GET request":    {redirect: http.StatusFound, location: "/moved", status: http.StatusOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var moved atomic.Int32
+			mcpServer := newTestHTTPServer(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/moved":
+					if r.Method == http.MethodDelete {
+						moved.Add(1)
+					}
+					w.Header().Set("Location", tt.location)
+					w.WriteHeader(tt.status)
+				case r.Method == http.MethodDelete:
+					w.Header().Set("Location", tt.location)
+					w.WriteHeader(tt.redirect)
+				default:
+					mcpServer.Config.Handler.ServeHTTP(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			session := NewSession(&ParsedConfig{Name: "demo", Type: "http", URL: server.URL, Timeout: 10 * time.Second})
+			require.NoError(t, session.Start(context.Background()))
+
+			err := session.Stop()
+			if tt.confirmed {
+				require.NoError(t, err)
+				assert.Equal(t, StatusStopped, session.Status())
+				assert.EqualValues(t, 1, moved.Load())
+				return
+			}
+			require.ErrorIs(t, err, errUtils.ErrMCPServerStopUnconfirmed)
+			assert.Equal(t, StatusError, session.Status())
+			require.ErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopUnconfirmed, "the request is sent again")
+		})
+	}
+}
+
+// TestSession_StartHonorsDeadlineWhileClosing verifies a start that first closes an earlier session
+// returns at the caller's deadline, keeps the earlier session, and uses the time that is left when the
+// close is confirmed.
+func TestSession_StartHonorsDeadlineWhileClosing(t *testing.T) {
+	t.Parallel()
+
+	var reject, hang atomic.Bool
+	reject.Store(true)
+	server := newDeleteTestServer(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if hang.Load() {
+			<-r.Context().Done()
+			return true
+		}
+		if reject.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return true
+		}
+		return false
+	})
+	session := NewSession(&ParsedConfig{Name: "demo", Type: "http", URL: server.URL, Timeout: 10 * time.Second})
+	t.Cleanup(func() { _ = session.Stop() })
+	require.NoError(t, session.Start(context.Background()))
+	require.ErrorIs(t, session.Stop(), errUtils.ErrMCPServerStopUnconfirmed)
+	earlier := session.session
+
+	hang.Store(true)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	err := session.Start(ctx)
+	require.ErrorIs(t, err, errUtils.ErrMCPServerStartFailed)
+	require.ErrorIs(t, err, errUtils.ErrMCPServerStopUnconfirmed)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(started), closeRequestTimeout, "the deadline of the caller is earlier than the close timeout")
+	assert.Same(t, earlier, session.session)
+
+	hang.Store(false)
+	reject.Store(false)
+	require.NoError(t, session.Start(context.Background()))
+	assert.Equal(t, StatusRunning, session.Status())
+	assert.NotSame(t, earlier, session.session)
+}
+
+// TestCloseSession_HonorsContext verifies closing a stuck session returns when the context ends, before
+// the grace periods do.
+func TestCloseSession_HonorsContext(t *testing.T) {
+	t.Parallel()
+
+	clientTransport, peer := newRawPeer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() { _ = completeHandshake(ctx, peer) }()
+	signaling := newSignalingTransport(clientTransport)
+	transport := &recordingTransport{Transport: signaling}
+	cs, err := connectWithin(ctx, mcpsdk.NewClient(&mcpsdk.Implementation{Name: "atmos-test", Version: "1"}, nil), transport)
+	require.NoError(t, err)
+	t.Cleanup(transport.closeConnection)
+	go func() { _, _ = cs.CallTool(context.Background(), &mcpsdk.CallToolParams{Name: "anything"}) }()
+	select {
+	case <-signaling.started:
+	case <-ctx.Done():
+		t.Fatal("the tool call never started")
+	}
+
+	closeCtx, cancelClose := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancelClose()
+	started := time.Now()
+	err = closeSession(closeCtx, cs, blockingConn{}, time.Minute)
+	require.ErrorIs(t, err, errUtils.ErrMCPServerStopUnconfirmed)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(started), 5*time.Second)
+}
+
+// TestManager_StopAllWarnsAboutUnconfirmedStop verifies the user learns that a server did not confirm
+// the stop: the commands that call StopAll exit and ignore its error.
+func TestManager_StopAllWarnsAboutUnconfirmedStop(t *testing.T) {
+	for status, wantWarning := range map[int]bool{http.StatusNoContent: false, http.StatusInternalServerError: true} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := newDeleteTestServer(t, func(w http.ResponseWriter, _ *http.Request) bool {
+				w.WriteHeader(status)
+				return true
+			})
+			session := NewSession(&ParsedConfig{Name: "demo", Type: "http", URL: server.URL, Timeout: 10 * time.Second})
+			manager := &Manager{sessions: map[string]*Session{"demo": session}}
+			require.NoError(t, session.Start(context.Background()))
+
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			err := manager.StopAll()
+			assert.Equal(t, wantWarning, err != nil)
+			assert.Equal(t, wantWarning, strings.Contains(logs.String(), "keep its session open"), logs.String())
+			assert.Equal(t, wantWarning, strings.Contains(logs.String(), "demo"), logs.String())
 		})
 	}
 }

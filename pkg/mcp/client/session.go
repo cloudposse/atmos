@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -119,10 +118,15 @@ func (s *Session) Start(ctx context.Context, opts ...StartOption) error {
 		return nil
 	}
 
+	// One timeout covers the whole start: closing an earlier session, credential resolution,
+	// handshake and tool listing.
+	startCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
+
 	// An earlier stop was not confirmed. Confirm it first: the new session replaces the old one, and
 	// then nothing could stop the old one anymore.
 	if s.session != nil {
-		if err := s.stopLocked(); errors.Is(err, errUtils.ErrMCPServerStopUnconfirmed) {
+		if err := s.stopLocked(startCtx); errors.Is(err, errUtils.ErrMCPServerStopUnconfirmed) {
 			return fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerStartFailed, s.name, err)
 		}
 	}
@@ -130,11 +134,8 @@ func (s *Session) Start(ctx context.Context, opts ...StartOption) error {
 	s.status = StatusStarting
 	log.Debug("Starting MCP server", logFieldName, s.name, "command", s.config.Command)
 
-	// One timeout covers the whole start: credential resolution, handshake and tool listing.
 	// runWithin bounds credential resolution even when an identity step does not honor its
 	// context.
-	startCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
-	defer cancel()
 	env, err := runWithin(startCtx, func() ([]string, error) {
 		return prepareEnv(startCtx, s.config, opts)
 	})
@@ -205,7 +206,7 @@ func (s *Session) handshakeAndListTools(ctx context.Context, transport *recordin
 		// Close in the background: closing an unresponsive HTTP server's session can block
 		// past the timeout that just expired, and a stuck listing holds the session open until
 		// closeSession closes the connection under it.
-		go func() { _ = closeSession(session, conn, stopGrace) }()
+		go func() { _ = closeSession(context.Background(), session, conn, stopGrace) }()
 		return s.lastError
 	}
 
@@ -315,119 +316,6 @@ func (s *Session) buildTransport(ctx context.Context, env []string) mcpsdk.Trans
 	return &mcpsdk.CommandTransport{Command: cmd, TerminateDuration: stdioTerminateGrace}
 }
 
-// closeRequestTimeout bounds the DELETE request that closing an HTTP session sends. The SDK
-// sends it without a deadline and cancels the session's other requests only after it returns,
-// so a server that never answers would keep the close, and every goroutine waiting on it,
-// blocked for good: the session of a failed start is closed in the background and never
-// stored, so Stop cannot reach it either.
-const closeRequestTimeout = stopGrace
-
-// mcpSessionIDHeader names the session in the requests to an HTTP server.
-const mcpSessionIDHeader = "Mcp-Session-Id"
-
-// headerRoundTripper sends the requests to an HTTP server: it adds the configured headers to every
-// request, and it bounds and checks the DELETE request that closes the session. It sets no other
-// timeout, which would cut the long-lived event stream.
-type headerRoundTripper struct {
-	headers map[string]string
-	base    http.RoundTripper
-
-	mu          sync.Mutex
-	unconfirmed *http.Request // The last DELETE request, when the server did not confirm it.
-}
-
-// newHeaderRoundTripper returns the round tripper for a server with the configured headers.
-func newHeaderRoundTripper(headers map[string]string) *headerRoundTripper {
-	return &headerRoundTripper{headers: headers, base: http.DefaultTransport}
-}
-
-// RoundTrip sends a request with the configured headers.
-func (h *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method == http.MethodDelete {
-		return h.deleteSession(req)
-	}
-	return h.base.RoundTrip(h.withHeaders(req.Context(), req))
-}
-
-// withHeaders returns a copy of req with ctx and the configured headers.
-func (h *headerRoundTripper) withHeaders(ctx context.Context, req *http.Request) *http.Request {
-	cloned := req.Clone(ctx)
-	for k, v := range h.headers {
-		cloned.Header.Set(k, v)
-	}
-	return cloned
-}
-
-// deleteSession sends the DELETE request that closes the session. The SDK reports only transport
-// errors, so a rejected request is turned into an error here. An unconfirmed request is kept for
-// retryDelete.
-func (h *headerRoundTripper) deleteSession(req *http.Request) (*http.Response, error) {
-	if req.Header.Get(mcpSessionIDHeader) == "" {
-		// The server did not create a session, so there is nothing to delete. The SDK asks anyway.
-		return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
-	}
-
-	ctx, cancel := context.WithTimeout(req.Context(), closeRequestTimeout)
-	resp, err := h.base.RoundTrip(h.withHeaders(ctx, req))
-	if err == nil && !confirmsDelete(resp.StatusCode) {
-		_ = resp.Body.Close()
-		err = fmt.Errorf("%w: it answered the closing request with HTTP status %d", errUtils.ErrMCPServerStopUnconfirmed, resp.StatusCode)
-	} else if err != nil {
-		err = fmt.Errorf("%w: %w", errUtils.ErrMCPServerStopUnconfirmed, err)
-	}
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if err != nil {
-		cancel()
-		h.unconfirmed = req
-		return nil, err
-	}
-	h.unconfirmed = nil
-	resp.Body = cancelOnClose{ReadCloser: resp.Body, cancel: cancel}
-	return resp, nil
-}
-
-// confirmsDelete reports whether status means that the server does not keep the session because of a
-// failure: it deleted the session, does not know it, or does not let clients delete sessions (405).
-// The HTTP client follows redirects.
-func confirmsDelete(status int) bool {
-	return status < http.StatusBadRequest || status == http.StatusNotFound || status == http.StatusMethodNotAllowed
-}
-
-// retryDelete sends an unconfirmed DELETE request again. It reports whether there was one. The SDK
-// sends the request only once and returns the same error from every later close.
-func (h *headerRoundTripper) retryDelete() (bool, error) {
-	if h == nil {
-		return false, nil
-	}
-	h.mu.Lock()
-	req := h.unconfirmed
-	h.mu.Unlock()
-	if req == nil {
-		return false, nil
-	}
-
-	// The SDK canceled the context of the closed session.
-	resp, err := (&http.Client{Transport: h}).Do(req.Clone(context.WithoutCancel(req.Context())))
-	if err != nil {
-		return true, err
-	}
-	return true, resp.Body.Close()
-}
-
-// cancelOnClose releases a request's timeout once its response body is closed. A body that is
-// never closed is released when the timeout expires.
-type cancelOnClose struct {
-	io.ReadCloser
-	cancel context.CancelFunc
-}
-
-func (c cancelOnClose) Close() error {
-	defer c.cancel()
-	return c.ReadCloser.Close()
-}
-
 // Stop gracefully shuts down the MCP server subprocess. When the server does not confirm the close in
 // time, it returns ErrMCPServerStopUnconfirmed and the session is in StatusError, not StatusStopped: the
 // server may still run. The session is kept then, so a later Stop or Start closes it again.
@@ -436,7 +324,7 @@ func (s *Session) Stop() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.stopLocked()
+	return s.stopLocked(context.Background())
 }
 
 // isOpen reports whether the session is connected, or was not confirmed to be closed.
@@ -447,17 +335,21 @@ func (s *Session) isOpen() bool {
 	return s.session != nil
 }
 
-// stopLocked implements Stop. The caller holds the lock.
-func (s *Session) stopLocked() error {
+// stopLocked implements Stop. The caller holds the lock. When ctx ends first, the stop is unconfirmed.
+func (s *Session) stopLocked(ctx context.Context) error {
 	if s.session == nil {
 		s.status = StatusStopped
 		return nil
 	}
 
 	log.Debug("Stopping MCP server", logFieldName, s.name)
-	retried, err := s.httpTransport.retryDelete()
+	retried, err := s.httpTransport.retryDelete(ctx)
 	if !retried {
-		err = closeSession(s.session, s.conn, stopGrace)
+		err = closeSession(ctx, s.session, s.conn, stopGrace)
+	}
+	if s.httpTransport.isUnconfirmed() && !errors.Is(err, errUtils.ErrMCPServerStopUnconfirmed) {
+		// The HTTP client gave up on a redirected request.
+		err = errors.Join(errUtils.ErrMCPServerStopUnconfirmed, err)
 	}
 	s.tools = nil
 	if errors.Is(err, errUtils.ErrMCPServerStopUnconfirmed) {
@@ -495,14 +387,15 @@ const requestGrace = time.Second
 // forever. When the graceful close does not finish within grace, the transport connection
 // is closed directly: the stuck write then fails and the session close completes. For a stdio
 // server, closing the connection closes its stdin and terminates it if it does not exit. Stop
-// never waits longer than twice grace.
-func closeSession(cs *mcpsdk.ClientSession, conn mcpsdk.Connection, grace time.Duration) error {
+// never waits longer than twice grace, or until ctx ends.
+func closeSession(ctx context.Context, cs *mcpsdk.ClientSession, conn mcpsdk.Connection, grace time.Duration) error {
 	done := make(chan error, 1)
 	go func() { done <- cs.Close() }()
 	select {
 	case err := <-done:
 		return err
 	case <-time.After(grace):
+	case <-ctx.Done():
 	}
 	if conn != nil {
 		// Closing can block too (an HTTP connection sends a DELETE request), so it runs in
@@ -514,6 +407,8 @@ func closeSession(cs *mcpsdk.ClientSession, conn mcpsdk.Connection, grace time.D
 		return err
 	case <-time.After(grace):
 		return errUtils.ErrMCPServerStopUnconfirmed
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", errUtils.ErrMCPServerStopUnconfirmed, ctx.Err())
 	}
 }
 

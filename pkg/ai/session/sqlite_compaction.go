@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -24,8 +23,8 @@ type sqlExecer interface {
 // ImportSession stores a session with its messages and context, and deletes the session it replaces,
 // if any, in one transaction. Other processes find the whole session or none of it, and exactly one
 // session by its name, also after a failure. It fails with ErrAISessionChanged when the replaced session
-// was used or deleted after it was read.
-func (s *SQLiteStorage) ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replaced *Session) error {
+// was changed or deleted after its snapshot was taken.
+func (s *SQLiteStorage) ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replaced *sessionSnapshot) error {
 	defer perf.Track(nil, "session.SQLiteStorage.ImportSession")()
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -43,7 +42,7 @@ func (s *SQLiteStorage) ImportSession(ctx context.Context, session *Session, mes
 		if err := checkUnchanged(ctx, tx, replaced); err != nil {
 			return err
 		}
-		if err := deleteSession(ctx, tx, replaced.ID); err != nil {
+		if err := deleteSession(ctx, tx, replaced.id); err != nil {
 			return fmt.Errorf("failed to replace the existing session: %w", err)
 		}
 	}
@@ -53,20 +52,43 @@ func (s *SQLiteStorage) ImportSession(ctx context.Context, session *Session, mes
 	return nil
 }
 
-// checkUnchanged returns ErrAISessionChanged when the stored session has another message count or update
-// time than session, or does not exist anymore.
-func checkUnchanged(ctx context.Context, tx *sql.Tx, session *Session) error {
-	var updatedAt time.Time
-	var messages int
-	err := tx.QueryRowContext(ctx,
-		`SELECT updated_at, (SELECT COUNT(*) FROM messages WHERE session_id = sessions.id) FROM sessions WHERE id = ?`,
-		session.ID).Scan(&updatedAt, &messages)
+// sessionStateColumns selects the state of a session as one value. It covers everything that a chat or
+// another command can change: the fields of the session, its messages and which of them are archived, its
+// summaries and its context. The update time alone does not show a rename or a compaction.
+const sessionStateColumns = `json_array(name, model, provider, skill, updated_at, metadata,
+	(SELECT json_array(COUNT(*), MAX(id), SUM(COALESCE(archived, 0))) FROM messages WHERE session_id = sessions.id),
+	(SELECT json_group_array(id) FROM message_summaries WHERE session_id = sessions.id),
+	(SELECT json_group_array(json_array(context_type, context_key, context_value)) FROM session_context WHERE session_id = sessions.id))`
+
+// SnapshotSession returns the session with the given name and its state, or nil when there is none. One
+// statement reads everything, so no change of another process falls between two reads.
+func (s *SQLiteStorage) SnapshotSession(ctx context.Context, projectPath, name string) (*sessionSnapshot, error) {
+	defer perf.Track(nil, "session.SQLiteStorage.SnapshotSession")()
+
+	snapshot := &sessionSnapshot{name: name}
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, `+sessionStateColumns+` FROM sessions WHERE project_path = ? AND name = ? ORDER BY updated_at DESC LIMIT 1`,
+		projectPath, name).Scan(&snapshot.id, &snapshot.state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil //nolint:nilnil // No session has the name.
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to query session: %w", err)
+	}
+	return snapshot, nil
+}
+
+// checkUnchanged returns ErrAISessionChanged when the session does not have the state of the snapshot
+// anymore, or does not exist.
+func checkUnchanged(ctx context.Context, tx *sql.Tx, snapshot *sessionSnapshot) error {
+	var state string
+	err := tx.QueryRowContext(ctx, `SELECT `+sessionStateColumns+` FROM sessions WHERE id = ?`, snapshot.id).Scan(&state)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("failed to check the existing session: %w", err)
 	}
-	if err != nil || messages != session.MessageCount || !updatedAt.Equal(session.UpdatedAt) {
+	if err != nil || state != snapshot.state {
 		return fmt.Errorf("%w: session '%s' was used during the import, so it was not replaced; close the chats that use it and import again",
-			errUtils.ErrAISessionChanged, session.Name)
+			errUtils.ErrAISessionChanged, snapshot.name)
 	}
 	return nil
 }

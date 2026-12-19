@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -89,7 +90,9 @@ func (m *Manager) Stop(name string) error {
 	return session.Stop()
 }
 
-// StopAll stops all running servers, and those whose earlier stop was not confirmed.
+// StopAll stops all running servers, and those whose earlier stop was not confirmed. It logs a warning
+// for each server that does not confirm the stop: commands call StopAll when they exit and cannot act
+// on its error, and no later command can close that session.
 func (m *Manager) StopAll() error {
 	defer perf.Track(nil, "mcp.client.Manager.StopAll")()
 	m.mu.RLock()
@@ -98,7 +101,11 @@ func (m *Manager) StopAll() error {
 	var errs []error
 	for _, s := range m.sessions {
 		if s.isOpen() {
-			if err := s.Stop(); err != nil {
+			err := s.Stop()
+			if errors.Is(err, errUtils.ErrMCPServerStopUnconfirmed) {
+				log.Warn("The MCP server may still run or keep its session open", logFieldName, s.name, "error", err)
+			}
+			if err != nil {
 				errs = append(errs, err)
 			}
 		}
