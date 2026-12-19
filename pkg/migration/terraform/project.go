@@ -93,7 +93,11 @@ func standardLayout(b []byte) bool {
 	if yaml.Unmarshal(b, &cfg) != nil {
 		return false
 	}
-	return filepath.Clean(cfg.Base) == "." && filepath.ToSlash(filepath.Clean(cfg.Components.Terraform.Path)) == "components/terraform" && !cfg.Components.Terraform.Auto && filepath.Clean(cfg.Stacks.Path) == stackDirectory && cfg.Stacks.Template == "{{ .vars.stage }}" && len(cfg.Stacks.Included) == 1 && cfg.Stacks.Included[0] == "deploy/**/*"
+	return filepath.Clean(cfg.Base) == "." && filepath.ToSlash(filepath.Clean(cfg.Components.Terraform.Path)) == "components/terraform" && !cfg.Components.Terraform.Auto && filepath.Clean(cfg.Stacks.Path) == stackDirectory && supportedStackNaming(cfg.Stacks.Template) && len(cfg.Stacks.Included) == 1 && cfg.Stacks.Included[0] == "deploy/**/*"
+}
+
+func supportedStackNaming(template string) bool {
+	return template == "" || template == "{{ .vars.stage }}"
 }
 
 func inferBackend(raw []byte, d *Destination) error {

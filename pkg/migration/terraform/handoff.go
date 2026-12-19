@@ -38,7 +38,7 @@ func (p *Plan) Rehearse(ctx context.Context, r *Run) error {
 	return p.recheck(ctx, r)
 }
 
-var ErrIdentity = errors.New("snapshot identity unverifiable, require matching source SHA-256 or independent serial and lineage")
+var ErrIdentity = errors.New("could not verify the source state snapshot")
 
 type ownership struct {
 	Reason string `json:"reason"`
@@ -49,16 +49,25 @@ func (p *Plan) authorize(r *Run) error {
 	if p.Destination.Backend == azureBackend && !r.VerifyOnly && p.AccountChanges != azureProtection {
 		return ErrChanged
 	}
-	for j := range p.Targets {
-		t := &p.Targets[j]
-		if t.State != nil && t.Identity != "source-sha256" && t.Identity != "serial-and-lineage" {
-			return ErrIdentity
-		}
+	if err := p.CheckSnapshotIdentity(); err != nil {
+		return err
 	}
 	if p.MetadataOnly {
 		return ErrChanged
 	}
 	return p.authorizeFinal(r)
+}
+
+// CheckSnapshotIdentity checks that each reviewed snapshot has independent identity evidence.
+func (p *Plan) CheckSnapshotIdentity() error {
+	defer perf.Track(nil, "terraform.Plan.CheckSnapshotIdentity")()
+	for j := range p.Targets {
+		t := &p.Targets[j]
+		if t.State != nil && t.Identity != "source-sha256" && t.Identity != "serial-and-lineage" && t.Identity != corroboratedCurrentState {
+			return ErrIdentity
+		}
+	}
+	return nil
 }
 
 func (p *Plan) authorizeFinal(r *Run) error {

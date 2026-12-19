@@ -16,6 +16,7 @@ import (
 	"github.com/muesli/termenv"
 
 	"github.com/cloudposse/atmos/cmd/migrate"
+	errUtils "github.com/cloudposse/atmos/errors"
 	core "github.com/cloudposse/atmos/pkg/migration"
 	"github.com/cloudposse/atmos/pkg/ui"
 
@@ -80,14 +81,17 @@ func checkWizard(t *testing.T, dir string, executable []byte) {
 		require.Error(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()))
 		require.NoFileExists(t, filepath.Join(home, ".config", "atmos", "migration.json"))
 	}
-	w, out := prompts(t, base, path, "app.terraform.io", fmt.Sprintf("%x", sha256.Sum256(executable)), "y", "1", "2", "0", "0", "1", "1", src, "payments", "n")
+	w, out := prompts(t, base, path, "app.terraform.io", fmt.Sprintf("%x", sha256.Sum256(executable)), "y", "1", "2", "0", "0", "1", "1", src, "payments", "dev", "n")
 	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migrate.ErrPaused, out.String())
 	require.Contains(t, out.String(), "Run reviewed configuration")
+	require.Contains(t, out.String(), "Saved source inventory for acme")
+	require.Contains(t, out.String(), "Prepared the file and state preview.")
 	require.NotContains(t, out.String(), "synthetic-read-token")
 	require.NoFileExists(t, filepath.Join(base, "atmos.yaml"))
 	w, out = prompts(t, base, "y", "n")
 	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migrate.ErrPaused, out.String())
 	require.Contains(t, out.String(), "No saved approval")
+	require.Contains(t, out.String(), "stacks/deploy/dev.yaml")
 	require.Contains(t, out.String(), "Run reviewed configuration")
 	w, out = prompts(t, base, "n")
 	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migrate.ErrPaused)
@@ -102,10 +106,106 @@ func checkWizard(t *testing.T, dir string, executable []byte) {
 		w, out = prompts(t, base, "y", "y", "y")
 		require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
 		require.Contains(t, out.String(), "1 zero-change plan")
-		w, out = prompts(t, base, "y", "y")
+		require.Contains(t, out.String(), "→ .atmos/states/dev/payments/terraform.tfstate")
+		require.Contains(t, out.String(), "atmos terraform plan payments -s dev")
+		w, out = prompts(t, base, "y", "1", "y")
 		require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
 		require.Contains(t, out.String(), "fresh readback and isolated engine plan only")
+		priorState, err := filepath.Glob(filepath.Join(base, ".atmos", "states", "dev", "payments", "terraform.tfstate"))
+		require.NoError(t, err)
+		require.Len(t, priorState, 1)
+		originalState, err := os.ReadFile(priorState[0])
+		require.NoError(t, err)
+		w, out = prompts(t, base, "y", "2", src, "payments-next", "dev-next", "y", "y")
+		require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
+		require.Contains(t, out.String(), "1 zero-change plan")
+		require.FileExists(t, filepath.Join(base, "stacks", "deploy", "dev.yaml"))
+		require.FileExists(t, filepath.Join(base, "stacks", "deploy", "dev-next.yaml"))
+		archived, err := filepath.Glob(filepath.Join(base, ".atmos", "migrations", "guided", "evaluation-*.json"))
+		require.NoError(t, err)
+		require.Len(t, archived, 1)
+		unchanged, err := os.ReadFile(priorState[0])
+		require.NoError(t, err)
+		require.Equal(t, originalState, unchanged)
+		newState, err := filepath.Glob(filepath.Join(base, ".atmos", "states", "dev-next", "payments-next", "terraform.tfstate"))
+		require.NoError(t, err)
+		require.Len(t, newState, 1)
+		w, out = prompts(t, base, "y", "3", "n")
+		require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migrate.ErrPaused, out.String())
+		require.Contains(t, out.String(), "Update the generated stack and backend files when you export state again")
+		w, out = prompts(t, base, "y", "3", "y", "y", "y")
+		require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
+		require.Contains(t, out.String(), "Update the generated stack and backend files when you export state again")
+		require.Contains(t, out.String(), "1 zero-change plan")
+		stateAfter, err := os.ReadFile(newState[0])
+		require.NoError(t, err)
+		require.Equal(t, originalState, stateAfter)
+		w, out = prompts(t, base, "y", "1", "y")
+		require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
+		require.Contains(t, out.String(), "fresh readback and isolated engine plan only")
+		checkDeletedEvaluation(t, base)
 	}
+}
+
+func checkDeletedEvaluation(t *testing.T, base string) {
+	t.Helper()
+	component := filepath.Join(base, "components", "terraform", "payments-next")
+	stack := filepath.Join(base, "stacks", "deploy", "dev-next.yaml")
+	// A user removes the generated configuration but leaves the verified checkpoint and state.
+	require.NoError(t, os.RemoveAll(component))
+	require.NoError(t, os.Remove(stack))
+	w, out := prompts(t, base, "y", "1", "y")
+	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migration.ErrCollision, out.String())
+
+	w, out = prompts(t, base, "y", "3", "n")
+	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migrate.ErrPaused, out.String())
+	require.Contains(t, out.String(), "Restore the missing stack or component configuration when exporting state again")
+	require.Contains(t, out.String(), "components/terraform/payments-next")
+	require.Contains(t, out.String(), "stacks/deploy/dev-next.yaml")
+	require.Contains(t, out.String(), "Atmos keeps the previous state file")
+	require.NoDirExists(t, component)
+	require.NoFileExists(t, stack)
+
+	w, out = prompts(t, base, "y", "3", "y", "y", "n")
+	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migrate.ErrPaused, out.String())
+	require.Contains(t, out.String(), "Rehearsal passed.")
+	require.Contains(t, out.String(), "Write state and configuration?")
+	require.NotContains(t, out.String(), "create storage if needed")
+	require.NoDirExists(t, component)
+	require.NoFileExists(t, stack)
+	saved, err := migration.LoadSession(base)
+	require.NoError(t, err)
+	require.Equal(t, "verified", saved.Phase)
+
+	w, out = prompts(t, base, "y", "3", "y", "y", "y")
+	require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
+	require.Contains(t, out.String(), "1 zero-change plan")
+	require.FileExists(t, filepath.Join(component, "main.tf"))
+	require.FileExists(t, filepath.Join(component, "backend.tf.json"))
+	require.FileExists(t, stack)
+
+	w, out = prompts(t, base, "y", "1", "y")
+	require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
+	require.Contains(t, out.String(), "fresh readback and isolated engine plan only")
+
+	// Also recover when only the stack was removed, keeping a backup of the old backend.
+	backend := filepath.Join(component, "backend.tf.json")
+	prior, err := os.ReadFile(backend)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(stack))
+	w, out = prompts(t, base, "y", "3", "y", "y", "y")
+	require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
+	require.FileExists(t, stack)
+	savedBackends, err := filepath.Glob(filepath.Join(base, ".atmos", "migrations", "guided", "replacement-*", "components", "terraform", "payments-next", "backend.tf.json"))
+	require.NoError(t, err)
+	require.Len(t, savedBackends, 2)
+	var restoredBackend bool
+	for _, path := range savedBackends {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		restoredBackend = restoredBackend || bytes.Equal(data, prior)
+	}
+	require.True(t, restoredBackend, "previous backend should be present in the recovery backups")
 }
 
 func seedLocal(t *testing.T, src string) []byte {
@@ -158,12 +258,14 @@ func TestGuidedReviewBoundaries(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, "2 plans", migrationCount(2, "plan"))
 	src := t.TempDir()
-	w, out = prompts(t, base, src, "app", "item-123")
+	require.NoError(t, os.WriteFile(filepath.Join(src, "main.tf"), []byte("terraform {}"), 0o600))
+	w, out = prompts(t, base, src, "app", "dev", "item-123")
 	w.session = &migration.Session{}
 	target := migration.Target{Selection: adoption.Selection{ID: "std"}, Addresses: []string{"example.app"}, Adjustments: []string{"backend removed"}}
 	m, err := w.mapping(&target)
 	require.NoError(t, err)
 	require.Equal(t, []migration.Import{{Address: "example.app", ID: "item-123"}}, m.Imports)
+	require.Equal(t, "dev", m.Stack)
 	w.preview(&migration.Plan{Destination: migration.Destination{Backend: "s3"}, Targets: []migration.Target{target}})
 	require.Contains(t, out.String(), "backend removed")
 	require.NotContains(t, out.String(), "item-123")
@@ -171,7 +273,7 @@ func TestGuidedReviewBoundaries(t *testing.T) {
 	require.ErrorIs(t, w.input("Required", new(string)), migrate.ErrPaused)
 	require.Contains(t, out.String(), "Required")
 	w, _ = prompts(t, base, filepath.Join(base, "missing"))
-	require.ErrorIs(t, w.original(&m), migration.ErrInputs)
+	require.ErrorIs(t, w.original(&m, ""), migration.ErrInputs)
 }
 
 func TestInvalidMigrationOptions(t *testing.T) {
@@ -301,7 +403,7 @@ func TestMissingWizardInput(t *testing.T) {
 	w.session = &migration.Session{}
 	w.cmd.SetIn(strings.NewReader("\n"))
 	_, err = w.mapping(&migration.Target{})
-	require.ErrorIs(t, err, migrate.ErrPaused)
+	require.ErrorIs(t, err, migration.ErrInputs)
 	w.session.Originals = []migration.Original{{Unit: "deployment", Directory: "app"}}
 	w.cmd.SetIn(strings.NewReader("\n"))
 	_, err = w.mapping(&migration.Target{Selection: adoption.Selection{ID: "deployment"}, Addresses: []string{"example.app"}})
@@ -366,4 +468,190 @@ func TestThemedProgress(t *testing.T) {
 	require.NotEqual(t, strings.Split(lines[0], "rehears")[0], strings.Split(lines[1], "rehears")[0])
 	require.Equal(t, "rehearsed", r.Status["key"])
 	require.Empty(t, out.String())
+}
+
+func TestUnverifiableSnapshotStopsBeforeAdoptionPrompt(t *testing.T) {
+	base := t.TempDir()
+	w, out := prompts(t, base)
+	p := &migration.Plan{Targets: []migration.Target{{State: &adoption.StateVersion{ID: "sv"}, Identity: "unverifiable"}}}
+	require.ErrorIs(t, w.adopt(p, &migration.Run{}), migration.ErrIdentity)
+	require.NotContains(t, out.String(), "Provision")
+	require.NoDirExists(t, filepath.Join(base, ".atmos"))
+}
+
+func TestStaleLocalCopyCanStartFreshReview(t *testing.T) {
+	base := t.TempDir()
+	w, out := prompts(t, base, "y")
+	w.session = &migration.Session{Observed: "old", Phase: "copying", Destination: migration.Destination{Backend: "local"}}
+	require.NoError(t, w.session.Save(base))
+	require.NoError(t, w.checkpoint(&migration.Plan{Digest: "fresh"}))
+	require.Contains(t, out.String(), "Start a fresh review")
+	require.Equal(t, "review", w.session.Phase)
+	require.Equal(t, "fresh", w.session.Observed)
+
+	w, out = prompts(t, base, "y")
+	w.session = &migration.Session{Observed: "old", Phase: "copying", Destination: migration.Destination{Backend: "local"}}
+	require.NoError(t, os.WriteFile(filepath.Join(base, ".atmos", "migrations", "guided", "receipt-test"), nil, 0o600))
+	require.ErrorIs(t, w.checkpoint(&migration.Plan{Digest: "fresh"}), migration.ErrChanged)
+	require.NotContains(t, out.String(), "Start a fresh review")
+	require.Equal(t, "old", w.session.Observed)
+}
+
+func TestGuidedProgressPreservesAccessibleOutput(t *testing.T) {
+	w, out := prompts(t, t.TempDir())
+	run := &migration.Run{}
+	err := runGuidedProgress(w.cmd, run, "Rehearsing migration", func(ctx context.Context, run *migration.Run) error {
+		require.Equal(t, w.cmd.Context(), ctx)
+		run.Progress("ws", "key", "rehearsing")
+		run.Progress("ws", "key", "rehearsed")
+		return migration.ErrVerify
+	}, nil)
+	require.ErrorIs(t, err, migration.ErrVerify)
+	require.Equal(t, "ws key rehearsing\nws key rehearsed\n", out.String())
+	require.Equal(t, "rehearsed", run.Status["key"])
+}
+
+func TestWriteProgressNamesDestination(t *testing.T) {
+	require.Equal(t, "Writing state to `.atmos/states/dev.tfstate`", writeProgressLabel(&migration.Destination{Backend: "local"}, ".atmos/states/dev.tfstate"))
+	require.Equal(t, "Writing state to `s3://states/dev.tfstate`", writeProgressLabel(&migration.Destination{Backend: "s3", Bucket: "states"}, "dev.tfstate"))
+	require.Equal(t, "Writing state to `account/states/dev.tfstate`", writeProgressLabel(&migration.Destination{Backend: azureDestination, Account: "account", Container: "states"}, "dev.tfstate"))
+}
+
+func TestGuidedDiscoveryShowsActionableGaps(t *testing.T) {
+	require.False(t, showDiscoveryGap("visibility-unverified"))
+	require.False(t, showDiscoveryGap("stacks-disabled-or-hidden"))
+	require.False(t, showDiscoveryGap("external-readers-unverified"))
+	require.False(t, showDiscoveryGap("variable-precedence-unverified"))
+	require.True(t, showDiscoveryGap("workspaces-access-denied"))
+	require.True(t, showDiscoveryGap("invalid-metadata"))
+}
+
+func TestVerifiedDestinationCollisionExplainsRetry(t *testing.T) {
+	w, _ := prompts(t, t.TempDir())
+	w.session = &migration.Session{Phase: "verified"}
+	collision := fmt.Errorf("%w: generated file %q differs from this plan", migration.ErrCollision, "stacks/deploy/dev.yaml")
+	err := w.destinationError(collision)
+	require.ErrorIs(t, err, migration.ErrCollision)
+	require.ErrorContains(t, err, "stacks/deploy/dev.yaml")
+	require.NotContains(t, err.Error(), "separate empty destination directory")
+	require.Equal(t, []string{"Run `atmos migrate` and choose **Export state to a new component and stack** if available. Use a separate empty destination directory for other migration types."}, errUtils.AllHints(err))
+	rendered := errUtils.Format(err, errUtils.DefaultFormatterConfig())
+	require.Contains(t, rendered, "This destination was already verified.")
+	require.Contains(t, rendered, "Export state to a new component and stack")
+}
+
+func TestOriginalDirectoryDefaultsAndValidates(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Chdir(base)
+	require.NoError(t, os.WriteFile("main.tf", []byte("terraform {}"), 0o600))
+	w, out := prompts(t, base, "")
+	got, err := w.originalDirectory()
+	require.NoError(t, err)
+	require.Equal(t, base, got)
+	require.Contains(t, out.String(), "Enter uses the current directory")
+	require.NoError(t, os.Mkdir("empty", 0o700))
+	w, out = prompts(t, base, "missing", "empty", ".")
+	got, err = w.originalDirectory()
+	require.NoError(t, err)
+	require.Equal(t, base, got)
+	require.Contains(t, out.String(), `directory is unavailable: "missing"`)
+	require.Contains(t, out.String(), `directory has no .tf or .tf.json files: "empty"`)
+}
+
+func TestReviewUsesCompactPlainOutput(t *testing.T) {
+	w, out := prompts(t, t.TempDir())
+	w.preview(&migration.Plan{
+		Organization: "acme",
+		Endpoint:     "https://app.terraform.io",
+		Destination:  migration.Destination{Backend: "local", Engine: "tofu"},
+		Files:        map[string]string{"components/terraform/payments/backend.tf.json": "{}"},
+		Targets: []migration.Target{{
+			Selection:   adoption.Selection{Name: "payments", ID: "ws-a", Revision: "sv-a"},
+			Key:         ".atmos/states/payments/terraform.tfstate",
+			CopyFiles:   []string{"cloud.tf", "main.tf"},
+			Adjustments: []string{"cloud.tf line 2: remove cloud from copy"},
+		}},
+	})
+	require.Contains(t, out.String(), "Source acme on app.terraform.io.\nDestination local. Verify with tofu.")
+	require.Contains(t, out.String(), "payments → .atmos/states/payments/terraform.tfstate")
+	require.Contains(t, out.String(), "Files to copy\n├── cloud.tf\n└── main.tf")
+	require.Contains(t, out.String(), "Omit the cloud block from the copy of cloud.tf.\nFiles to generate\n\ncomponents/terraform/payments/backend.tf.json")
+	require.NotContains(t, out.String(), "line 2")
+	require.NotContains(t, out.String(), "`")
+}
+
+func TestNamedLocalStateKeepsLegacySessionPath(t *testing.T) {
+	w, _ := prompts(t, t.TempDir())
+	prior := &migration.Session{
+		Phase:       "verified",
+		Workspaces:  []string{"ws-a"},
+		Originals:   []migration.Original{{Unit: "ws-a", Directory: "payments", Stack: "dev"}},
+		Destination: migration.Destination{Backend: "local", KeyTemplate: "evaluation/previous/{id}/terraform.tfstate"},
+	}
+	w.session = prior
+	w.restore()
+	w.nameLocalState()
+	require.Equal(t, "evaluation/previous/{id}/terraform.tfstate", w.options.dest.KeyTemplate)
+
+	w.previousEvaluation = prior
+	refreshed := *prior
+	w.session = &refreshed
+	w.nameLocalState()
+	require.Regexp(t, `^dev/payments/\d{8}T\d{6}\.\d{9}Z/terraform\.tfstate$`, w.options.dest.KeyTemplate)
+	require.Equal(t, w.options.dest.KeyTemplate, refreshed.Destination.KeyTemplate)
+	require.Equal(t, "evaluation/previous/{id}/terraform.tfstate", prior.Destination.KeyTemplate)
+}
+
+func TestWorkspaceNamesDefaultFromConfigurationAndSource(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "payments")
+	require.NoError(t, os.Mkdir(root, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.tf"), []byte("terraform {}"), 0o600))
+
+	for _, tc := range []struct {
+		workspace string
+		stack     string
+	}{
+		{workspace: "payments-prod", stack: "payments-prod"},
+		{workspace: "invalid name", stack: "payments"},
+	} {
+		w, _ := prompts(t, base, root, "", "")
+		w.session = &migration.Session{}
+		target := migration.Target{Selection: adoption.Selection{Kind: "workspaces", ID: "ws-payments", Name: tc.workspace}}
+		m, err := w.mapping(&target)
+		require.NoError(t, err)
+		require.Equal(t, "payments", m.Directory)
+		require.Equal(t, tc.stack, m.Stack)
+	}
+}
+
+func TestSourceStatusLabelsWorkspaceAndStackComponent(t *testing.T) {
+	w, out := prompts(t, t.TempDir())
+	w.session = &migration.Session{Originals: []migration.Original{
+		{Unit: "ws-a", Directory: "payments"},
+		{Unit: "dp-b", Directory: "network", Component: "vpc"},
+	}}
+	workspace := migration.Target{Selection: adoption.Selection{Kind: "workspaces", ID: "ws-a", Name: "payments-prod"}}
+	deployment := migration.Target{Selection: adoption.Selection{Kind: "stack-deployments", ID: "dp-b", Name: "production"}, Component: "vpc"}
+	for _, target := range []*migration.Target{&workspace, &deployment} {
+		_, err := w.mapping(target)
+		require.NoError(t, err)
+	}
+	require.Contains(t, out.String(), "Source workspace payments-prod\n")
+	require.Contains(t, out.String(), "Source deployment production, component vpc\n")
+}
+
+func TestGuidedExportStopsBeforeRehearsalWithoutSourceIdentity(t *testing.T) {
+	w, out := prompts(t, t.TempDir())
+	w.session = &migration.Session{}
+	plan := &migration.Plan{
+		Source:   core.Source{Package: "cloudposse/hcp"},
+		Endpoint: "https://app.terraform.io",
+		Targets:  []migration.Target{{State: &adoption.StateVersion{ID: "sv-dev"}, Identity: "unverifiable"}},
+	}
+	err := w.review(plan, nil)
+	require.ErrorIs(t, err, migration.ErrIdentity)
+	require.Contains(t, errUtils.AllHints(err)[0], "original Terraform directory already initialized")
+	require.NotContains(t, out.String(), "Run reviewed configuration")
 }

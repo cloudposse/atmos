@@ -24,6 +24,7 @@ const (
 )
 
 type migrationFlags struct {
+	originals             []migration.Original
 	expectedPin           string
 	lockSource            bool
 	host                  string
@@ -170,6 +171,9 @@ func (o *migrationFlags) execute(cmd *cobra.Command, cfg *schema.AtmosConfigurat
 	if cmd.Name() == "rehearse" {
 		return o.report(cmd, plan, run, plan.Rehearse(cmd.Context(), run))
 	}
+	if err := plan.CheckSnapshotIdentity(); err != nil {
+		return o.report(cmd, plan, run, err)
+	}
 	store, err := o.dest.OpenStore(cmd.Context(), base, cfg)
 	if err != nil {
 		return o.report(cmd, plan, run, err)
@@ -188,28 +192,36 @@ func (o *migrationFlags) fetch(cmd *cobra.Command, cfg *schema.AtmosConfiguratio
 		if source.Source != i.Source {
 			continue
 		}
-		if !o.acceptsPin(source) {
-			return nil, bootstrap.ErrMigrationTrust
-		}
-		if err = source.SelectHost(o.host); err != nil {
-			return nil, err
-		}
-		if strings.HasPrefix(i.Endpoint, "https://") && i.Endpoint != "https://"+source.Host() {
-			return nil, migration.ErrChanged
-		}
-		var input io.Reader
-		if o.stdin {
-			input = cmd.InOrStdin()
-		}
-		token, err := source.ReadGrant(input, migration.Login)
-		if err != nil {
-			return nil, err
-		}
-		return func(ctx context.Context, q *adoption.Request) (*adoption.Evidence, error) {
-			return migration.Evidence(ctx, cfg, source, token, q)
-		}, nil
+		return o.fetchFromSource(cmd, cfg, i.Endpoint, source)
 	}
 	return nil, migrate.ErrUnknownSource
+}
+
+func (o *migrationFlags) fetchFromSource(cmd *cobra.Command, cfg *schema.AtmosConfiguration, endpoint string, source *bootstrap.MigrationSource) (migration.Fetch, error) {
+	if !o.acceptsPin(source) {
+		return nil, bootstrap.ErrMigrationTrust
+	}
+	if err := source.SelectHost(o.host); err != nil {
+		return nil, err
+	}
+	if strings.HasPrefix(endpoint, "https://") && endpoint != "https://"+source.Host() {
+		return nil, migration.ErrChanged
+	}
+	var input io.Reader
+	if o.stdin {
+		input = cmd.InOrStdin()
+	}
+	token, err := source.ReadGrant(input, migration.Login)
+	if err != nil {
+		return nil, err
+	}
+	var fetch migration.Fetch = func(ctx context.Context, q *adoption.Request) (*adoption.Evidence, error) {
+		return migration.Evidence(ctx, cfg, source, token, q)
+	}
+	if source.Package == "cloudposse/hcp" && source.Host() == "app.terraform.io" {
+		fetch = migration.CorroborateCurrentState(fetch, token, func() []migration.Original { return o.originals })
+	}
+	return fetch, nil
 }
 
 func (o *migrationFlags) choose(cmd *cobra.Command, i *migration.Inventory) error {

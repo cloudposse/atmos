@@ -143,3 +143,33 @@ func TestReceiptScope(t *testing.T) {
 		require.NotEqual(t, before, p.receipt(&target))
 	}
 }
+
+func TestGeneratedStackNameAndIndent(t *testing.T) {
+	const key = ".atmos/states/adopt-abc/terraform.tfstate"
+	p := Plan{Destination: Destination{Backend: "local", Engine: "tofu"}, Files: map[string]string{}, Targets: []Target{
+		{Name: "adopt-abc", Directory: "payments", Stack: "dev", Key: key},
+		{Name: "adopt-def", Directory: "network", Stack: "dev", Key: ".atmos/states/adopt-def/terraform.tfstate"},
+	}}
+	require.NoError(t, p.render())
+	stack := p.Files["stacks/deploy/dev.yaml"]
+	require.Contains(t, stack, "components:\n  terraform:\n    network:\n")
+	require.Contains(t, stack, "      command: tofu\n")
+	require.Contains(t, stack, "    payments:\n")
+	require.NotContains(t, p.Files, "stacks/deploy/payments.yaml")
+	require.Contains(t, stack, "name: dev\n")
+	require.NotContains(t, stack, "stage:")
+	require.NotContains(t, scaffold, "name_template:")
+	require.NotContains(t, p.Files, "stacks/deploy/adopt-abc.yaml")
+	require.Equal(t, key, p.Targets[0].Key)
+}
+
+func TestGeneratedFileCollisionIdentifiesPath(t *testing.T) {
+	base := t.TempDir()
+	const name = "stacks/deploy/dev.yaml"
+	require.NoError(t, createFile(base, name, []byte("private file contents")))
+	p := Plan{Files: map[string]string{name: "name: dev\n"}}
+	err := p.checkFiles(base, false)
+	require.ErrorIs(t, err, ErrCollision)
+	require.ErrorContains(t, err, name)
+	require.NotContains(t, err.Error(), "private file contents")
+}

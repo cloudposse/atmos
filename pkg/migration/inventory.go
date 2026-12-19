@@ -104,8 +104,15 @@ func (i *Inventory) normalizeUnits() error {
 	return nil
 }
 
+func validUnitName(kind, name string) bool {
+	if kind == "projects" {
+		return protocol.ValidProjectDisplayName(name)
+	}
+	return ValidID(name)
+}
+
 func validUnit(u *protocol.Unit) bool {
-	return validWorkspaceMetadata(u) && validConfiguration(u.Configuration) && ValidID(u.ID) && ValidID(u.Kind) && ValidID(u.Name) &&
+	return validWorkspaceMetadata(u) && validConfiguration(u.Configuration) && ValidID(u.ID) && ValidID(u.Kind) && validUnitName(u.Kind, u.Name) &&
 		(u.Parent == "" || ValidID(u.Parent)) && (u.Revision == "" || ValidID(u.Revision))
 }
 

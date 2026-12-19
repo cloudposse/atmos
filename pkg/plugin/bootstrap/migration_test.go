@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
 	"github.com/cloudposse/atmos/pkg/plugin/extension"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -28,6 +29,12 @@ func TestMigrationManifest(t *testing.T) {
 }
 
 func TestMigrationSourceCollision(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	homedir.Reset()
+	t.Cleanup(homedir.Reset)
+
 	dir, err := filepath.Abs("../../../plugins/hcp")
 	require.NoError(t, err)
 	cfg := &schema.AtmosConfiguration{BasePath: t.TempDir()}

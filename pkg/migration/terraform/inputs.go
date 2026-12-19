@@ -26,6 +26,7 @@ type Mapping struct {
 	Unit      string   `json:"unit"`
 	Component string   `json:"component,omitempty"`
 	Directory string   `json:"directory"`
+	Stack     string   `json:"stack,omitempty"`
 	Imports   []Import `json:"imports,omitempty"`
 }
 
@@ -60,7 +61,7 @@ func (p *Plan) bindInputs(inputs []Mapping) error {
 	for i := range inputs {
 		m := &inputs[i]
 		dir := strings.ToLower(m.Directory)
-		if !core.ValidProject(m.Directory) || used[dir] {
+		if !core.ValidProject(m.Directory) || used[dir] || (m.Stack != "" && !core.ValidProject(m.Stack)) {
 			return ErrInputs
 		}
 		target, err := p.findTarget(m)
@@ -72,6 +73,11 @@ func (p *Plan) bindInputs(inputs []Mapping) error {
 		}
 		used[dir] = true
 	}
+	p.setDefaultMethods()
+	return nil
+}
+
+func (p *Plan) setDefaultMethods() {
 	for j := range p.Targets {
 		t := &p.Targets[j]
 		if t.Method == archiveMethod {
@@ -83,7 +89,6 @@ func (p *Plan) bindInputs(inputs []Mapping) error {
 			t.Method = missingMethod
 		}
 	}
-	return nil
 }
 
 func (p *Plan) findTarget(m *Mapping) (*Target, error) {
@@ -109,6 +114,7 @@ func (t *Target) bind(m *Mapping) error {
 		return ErrInputs
 	}
 	t.Directory = m.Directory
+	t.Stack = m.Stack
 	if t.Component == "" {
 		return nil
 	}

@@ -25,15 +25,18 @@ const terraformDir = "terraform"
 type Original struct {
 	Path      string
 	Directory string
+	Stack     string `json:",omitempty"`
 	Unit      string
 	Component string
 }
 
 type stagedRoot struct {
-	path      string
-	rawDigest string
-	files     map[string][]byte
-	edits     []string
+	path          string
+	rawDigest     string
+	sharedRoot    bool
+	runtimePrefix string
+	files         map[string][]byte
+	edits         []string
 }
 
 // BindOriginals keeps copies in memory until Execute publishes the approved files.
@@ -44,19 +47,20 @@ func (p *Plan) BindOriginals(base string, originals []Original) error {
 	}
 	p.staged = map[string]*stagedRoot{}
 	for _, o := range originals {
-		if !p.matchesOriginal(base, o) || p.staged[o.Directory] != nil {
+		if !p.matchesOriginal(base, &o) || p.staged[o.Directory] != nil {
 			return ErrInputs
 		}
-		root, err := stageOriginal(o.Path)
+		root, err := stageOriginal(o.Path, sameOriginalRoot(base, o.Path))
 		if err != nil {
 			return err
 		}
+		root.runtimePrefix = o.Directory + "-" + stackName(o.Stack, o.Directory)
 		p.staged[o.Directory] = root
 	}
 	return p.BindProject(base)
 }
 
-func stageOriginal(path string) (*stagedRoot, error) {
+func stageOriginal(path string, sharedRoot bool) (*stagedRoot, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errConfiguration
 	}
@@ -69,14 +73,17 @@ func stageOriginal(path string) (*stagedRoot, error) {
 		return nil, errConfiguration
 	}
 	defer root.Close()
-	return readOriginal(root, path)
+	return readOriginal(root, path, sharedRoot)
 }
 
-func readOriginal(root *os.Root, path string) (*stagedRoot, error) {
-	s := &stagedRoot{path: path, files: map[string][]byte{}}
+func readOriginal(root *os.Root, path string, sharedRoot bool) (*stagedRoot, error) {
+	s := &stagedRoot{path: path, sharedRoot: sharedRoot, files: map[string][]byte{}}
 	originals := map[string]string{}
 	limit := protocol.MaxSize
 	err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
+		if skipGeneratedOriginalDirectory(sharedRoot, name, d, walkErr) {
+			return fs.SkipDir
+		}
 		copyFile, skip := sourceFile(name, d, walkErr)
 		if !copyFile {
 			return skip
@@ -101,6 +108,10 @@ func readOriginal(root *os.Root, path string) (*stagedRoot, error) {
 	return s, nil
 }
 
+func skipGeneratedOriginalDirectory(sharedRoot bool, name string, d fs.DirEntry, err error) bool {
+	return sharedRoot && err == nil && d.IsDir() && name == "components/terraform"
+}
+
 func (s *stagedRoot) add(name string, b []byte) error {
 	if !strings.Contains(name, "/") && strings.HasSuffix(name, ".tf") {
 		file, d := hclsyntax.ParseConfig(b, name, hcl.InitialPos)
@@ -120,7 +131,7 @@ func (s *stagedRoot) add(name string, b []byte) error {
 }
 
 func (s *stagedRoot) check(base, dir string, require bool) error {
-	now, err := stageOriginal(s.path)
+	now, err := stageOriginal(s.path, s.sharedRoot)
 	if err != nil || now.rawDigest != s.rawDigest {
 		return ErrChanged
 	}
@@ -135,7 +146,10 @@ func (s *stagedRoot) check(base, dir string, require bool) error {
 	if err != nil {
 		return ErrCollision
 	}
-	return s.checkCopy(dest, require)
+	if err := s.checkCopy(dest, require); err != nil {
+		return fmt.Errorf("%w: staged component %q", err, filepath.ToSlash(rel))
+	}
+	return nil
 }
 
 func (s *stagedRoot) checkCopy(dest string, require bool) error {
@@ -145,9 +159,9 @@ func (s *stagedRoot) checkCopy(dest string, require bool) error {
 			return ErrCollision
 		}
 		if d.IsDir() {
-			return nil
+			return skipComponentRuntimeDirectory(name)
 		}
-		if name == "backend.tf.json" {
+		if s.isGeneratedRuntimeFile(name) {
 			return nil
 		}
 		if err := s.matchFile(dest, name, d); err != nil {
@@ -160,6 +174,23 @@ func (s *stagedRoot) checkCopy(dest string, require bool) error {
 		return ErrCollision
 	}
 	return nil
+}
+
+func skipComponentRuntimeDirectory(name string) error {
+	if name == ".terraform" {
+		return fs.SkipDir
+	}
+	return nil
+}
+
+func (s *stagedRoot) isGeneratedRuntimeFile(name string) bool {
+	if name == "backend.tf.json" {
+		return true
+	}
+	if s.runtimePrefix == "" {
+		return false
+	}
+	return name == s.runtimePrefix+".planfile" || name == s.runtimePrefix+".terraform.tfvars.json"
 }
 
 func (p *Plan) publishOriginals(base string) error {
@@ -183,11 +214,20 @@ func (p *Plan) publishOriginals(base string) error {
 	return nil
 }
 
-func (p *Plan) matchesOriginal(base string, o Original) bool {
+func (p *Plan) matchesOriginal(base string, o *Original) bool {
 	return separateRoot(base, o) && p.hasMapping(o)
 }
 
-func separateRoot(base string, o Original) bool {
+func sameOriginalRoot(base, path string) bool {
+	resolved, err := filepath.Abs(base)
+	if err != nil {
+		return false
+	}
+	resolved, err = filepath.EvalSymlinks(resolved)
+	return err == nil && resolved == path
+}
+
+func separateRoot(base string, o *Original) bool {
 	project, err := filepath.Abs(base)
 	if err != nil || !core.ValidProject(o.Directory) {
 		return false
@@ -196,7 +236,11 @@ func separateRoot(base string, o Original) bool {
 	if err != nil {
 		return false
 	}
-	// Never publish into or below a selected checkout.
+	// An exact shared root reserves the generated component tree. Reject
+	// other overlaps, where a selected checkout could intersect a write path.
+	if project == o.Path {
+		return true
+	}
 	rel, err := filepath.Rel(o.Path, project)
 	if err != nil || filepath.IsLocal(rel) {
 		return false
@@ -206,7 +250,7 @@ func separateRoot(base string, o Original) bool {
 	return err == nil && !filepath.IsLocal(rel)
 }
 
-func (p *Plan) hasMapping(o Original) bool {
+func (p *Plan) hasMapping(o *Original) bool {
 	for j := range p.Targets {
 		t := &p.Targets[j]
 		if t.Directory == o.Directory && t.Selection.ID == o.Unit && t.Component == o.Component {

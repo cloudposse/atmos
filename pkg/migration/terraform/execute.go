@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -46,19 +47,41 @@ type Run struct {
 }
 
 func (p *Plan) checkFiles(base string, require bool) error {
-	for name, want := range p.Files {
-		if err := safePath(base, name); err != nil {
+	for _, name := range slices.Sorted(maps.Keys(p.Files)) {
+		if err := p.checkGeneratedFile(base, name, require); err != nil {
 			return err
-		}
-		data, err := os.ReadFile(filepath.Join(base, name))
-		if errors.Is(err, os.ErrNotExist) && !require {
-			continue
-		}
-		if err != nil || string(data) != want {
-			return ErrCollision
 		}
 	}
 	return p.sameConfigurations(base, require)
+}
+
+func (p *Plan) checkGeneratedFile(base, name string, require bool) error {
+	if err := safePath(base, name); err != nil {
+		return fmt.Errorf("%w: unsafe generated file path %q", err, name)
+	}
+	data, err := os.ReadFile(filepath.Join(base, name))
+	if !require && p.replacement != nil {
+		if prior, ok := p.replacement.files[name]; ok {
+			return checkReviewedFile(name, prior, data, err)
+		}
+	}
+	if errors.Is(err, os.ErrNotExist) && !require {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%w: cannot read generated file %q", ErrCollision, name)
+	}
+	if string(data) != p.Files[name] {
+		return fmt.Errorf("%w: generated file %q differs from this plan", ErrCollision, name)
+	}
+	return nil
+}
+
+func checkReviewedFile(name string, prior, current []byte, err error) error {
+	if (err == nil || errors.Is(err, os.ErrNotExist)) && unchangedGeneratedFile(prior, current) {
+		return nil
+	}
+	return fmt.Errorf("%w: generated file %q changed after review", ErrCollision, name)
 }
 
 func safePath(base, name string) error {
@@ -111,6 +134,11 @@ func (p *Plan) publish(base string) error {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Files)) {
+		if p.replacement != nil {
+			if _, replace := p.replacement.files[name]; replace {
+				continue
+			}
+		}
 		content := []byte(p.Files[name])
 		if got, err := os.ReadFile(filepath.Join(base, name)); err == nil && bytes.Equal(got, content) {
 			continue
@@ -234,9 +262,27 @@ func (p *Plan) install(ctx context.Context, r *Run, prepared map[string][]byte) 
 	if err := p.checkFiles(r.Base, false); err != nil {
 		return err
 	}
-	if err := p.publish(r.Base); err != nil {
+	if p.replacement == nil {
+		if err := p.publish(r.Base); err != nil {
+			return err
+		}
+	}
+	if err := p.installTargets(ctx, r, prepared); err != nil {
 		return err
 	}
+	if p.replacement != nil {
+		if err := p.confirmDestinations(ctx, r); err != nil {
+			return err
+		}
+		if err := p.recheck(ctx, r); err != nil {
+			return err
+		}
+		return p.publishReplacement(r.Base)
+	}
+	return nil
+}
+
+func (p *Plan) installTargets(ctx context.Context, r *Run, prepared map[string][]byte) error {
 	for j := range p.Targets {
 		t := &p.Targets[j]
 		r.progress(t, "committing")

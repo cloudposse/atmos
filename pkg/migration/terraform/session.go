@@ -1,6 +1,7 @@
 package terraform
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os"
@@ -61,4 +62,63 @@ func (s *Session) Save(base string) error {
 		return err
 	}
 	return saveReceipt(base, sessionPath, data)
+}
+
+// CanRestartLocalCopy permits new review only when the previous local copy
+// left neither destination files nor records that could require recovery.
+func (s *Session) CanRestartLocalCopy(base string) bool {
+	defer perf.Track(nil, "migration.Session.CanRestartLocalCopy")()
+	if s.Phase != "copying" || s.Destination.Backend != localBackend || s.Destination.Final {
+		return false
+	}
+	for _, name := range []string{"atmos.yaml", "components", "stacks", ".atmos/states", ".atmos/migrations/adoption.lock"} {
+		if _, err := os.Lstat(filepath.Join(base, name)); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return hasOnlyGuidedReviewFiles(base)
+}
+
+func hasOnlyGuidedReviewFiles(base string) bool {
+	if safePath(base, sessionPath) != nil {
+		return false
+	}
+	entries, err := os.ReadDir(filepath.Dir(filepath.Join(base, sessionPath)))
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || (entry.Name() != "session.json" && entry.Name() != "inventory.json") {
+			return false
+		}
+	}
+	return true
+}
+
+// CanStartLocalEvaluation allows a separate state generation for completed local workspace copies.
+func (s *Session) CanStartLocalEvaluation() bool {
+	defer perf.Track(nil, "migration.Session.CanStartLocalEvaluation")()
+	return s.Phase == "verified" && s.Destination.Backend == localBackend && !s.Destination.Final &&
+		!s.Destination.History && len(s.Workspaces) > 0 && len(s.Stacks) == 0 && len(s.Deployments) == 0
+}
+
+// NewLocalEvaluation retains the source selection and uses a create-only state namespace.
+func (s *Session) NewLocalEvaluation() *Session {
+	defer perf.Track(nil, "migration.Session.NewLocalEvaluation")()
+	next := *s
+	next.Originals = nil
+	next.Observed = ""
+	next.Phase = "review"
+	next.Destination.KeyTemplate = "evaluation/" + rand.Text() + "/{id}/terraform.tfstate"
+	return &next
+}
+
+// ArchiveEvaluation retains a protected prior checkpoint before a new one is saved.
+func (s *Session) ArchiveEvaluation(base string) error {
+	defer perf.Track(nil, "migration.Session.ArchiveEvaluation")()
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	return saveReceipt(base, filepath.Join(filepath.Dir(sessionPath), "evaluation-"+digest(data)+".json"), data)
 }

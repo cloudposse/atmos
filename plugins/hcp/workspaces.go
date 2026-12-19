@@ -153,7 +153,11 @@ func (r *reader) snapshot(ctx context.Context, id string, versions map[string]ad
 	if err != nil || versions != nil && versions[id] != meta {
 		return errScope
 	}
-	snapshot, err := r.get(ctx, row.Attributes.Snapshot, false)
+	// HCP can return an authenticated API URL that redirects to signed
+	// storage. Only the exact source endpoint for this revision gets the token.
+	snapshotURL := row.Attributes.Snapshot
+	authorized := snapshotURL == r.endpoint+"/api/state-versions/"+id+"/hosted_state"
+	snapshot, err := r.get(ctx, snapshotURL, authorized)
 	if err != nil {
 		return err
 	}

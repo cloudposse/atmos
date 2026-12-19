@@ -45,13 +45,13 @@ func fixture(w http.ResponseWriter, r *http.Request) {
 			}
 			_, _ = w.Write(b)
 		case "/signed/description":
-			fmt.Fprint(w, `{"format_version":"1","resource_instances":[{"component_instance_address":"component.network","provider_name":"registry.terraform.io/hashicorp/time","address":"module.child.time_static.stamp[0]","values":{"id":"DO-NOT-INFER"}},{"component_instance_address":"component.app","provider_name":"registry.terraform.io/hashicorp/random","address":"random_id.two[\"blue\"]"}]}`)
+			fmt.Fprint(w, `{"format_version":"1","resource_instances":[{"component_instance_address":"component.network","provider_name":"registry.terraform.io/hashicorp/time","address":"module.child[\"prod\"].module.clock.time_static.stamp[\"private\"]","values":{"id":"DO-NOT-INFER"}},{"component_instance_address":"component.network","provider_name":"registry.terraform.io/hashicorp/time","address":"module.child[\"dev\"].module.clock.time_static.stamp[\"private\"]","values":{"id":"DO-NOT-INFER"}},{"component_instance_address":"component.app","provider_name":"registry.terraform.io/hashicorp/random","address":"random_id.two[\"blue\"]"}]}`)
 		default:
 			http.Error(w, "unknown", http.StatusNotFound)
 		}
 		return
 	}
-	if workspaceFixture(w, r) {
+	if hostedStateFixture(w, r) || workspaceFixture(w, r) {
 		return
 	}
 	if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer synthetic-read-token" {
@@ -72,7 +72,7 @@ func fixture(w http.ResponseWriter, r *http.Request) {
 	case "/api/v2/organizations":
 		data = `{"id":"org-1","type":"organizations","attributes":{"name":"acme"}}`
 	case "/api/v2/organizations/acme/projects":
-		data = `{"id":"prj-1","type":"projects","attributes":{"name":"default"}}`
+		data = `{"id":"prj-1","type":"projects","attributes":{"name":"Default Project"}}`
 	case "/api/v2/organizations/acme/workspaces":
 		total = 2
 		if r.URL.Query().Get("page[number]") == "1" {
@@ -111,7 +111,7 @@ func TestAssessment(t *testing.T) {
 			t.Fatal("sensitive response leaked")
 		}
 	}
-	for _, want := range []string{"example/network", "infra/dev", "1.9.8", "remote", "location-withheld", "ws-a", "ws-z", "sv-1", "std-api", "metadata-only", "stack-deployments-access-denied", "stack-states-access-denied"} {
+	for _, want := range []string{"Default Project", "example/network", "infra/dev", "1.9.8", "remote", "location-withheld", "ws-a", "ws-z", "sv-1", "std-api", "metadata-only", "stack-deployments-access-denied", "stack-states-access-denied"} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("missing %s", want)
 		}
@@ -238,11 +238,29 @@ func versionFixture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	attrs["status"] = "finalized"
-	attrs["hosted-state-download-url"] = "http://" + r.Host + "/signed/" + name
+	attrs["hosted-state-download-url"] = "http://" + r.Host + "/api/state-versions/" + id + "/hosted_state"
 	row, _ := json.Marshal(map[string]any{"id": id, "attributes": attrs, "relationships": map[string]any{"workspace": map[string]any{"data": map[string]string{"id": "ws-z", "type": "workspaces"}}}})
 	if list {
 		fmt.Fprintf(w, `{"data":[%s],"meta":{"pagination":{"current-page":%d,"next-page":%s,"total-pages":2}}}`, row, current, next)
 		return
 	}
 	fmt.Fprintf(w, `{"data":%s}`, row)
+}
+
+func hostedStateFixture(w http.ResponseWriter, r *http.Request) bool {
+	var file string
+	switch r.URL.Path {
+	case "/api/state-versions/sv-1/hosted_state":
+		file = "snapshot"
+	case "/api/state-versions/sv-0/hosted_state":
+		file = "older"
+	default:
+		return false
+	}
+	if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer synthetic-read-token" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return true
+	}
+	http.Redirect(w, r, "http://"+r.Host+"/signed/"+file, http.StatusFound)
+	return true
 }

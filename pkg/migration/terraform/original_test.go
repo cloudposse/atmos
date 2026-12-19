@@ -42,7 +42,7 @@ func TestReviewedOriginal(t *testing.T) {
 	require.Equal(t, raw, saved)
 	require.ErrorIs(t, p.BindOriginals(base, append(inputs, Original{Unit: "other", Directory: "second", Path: src})), ErrInputs)
 	require.NoError(t, os.Symlink(original, filepath.Join(src, "linked.tf")))
-	_, err = stageOriginal(src)
+	_, err = stageOriginal(src, false)
 	require.ErrorIs(t, err, errConfiguration)
 }
 
@@ -67,8 +67,8 @@ func TestGuidedSessionBoundaries(t *testing.T) {
 func TestGuidedRootOverlap(t *testing.T) {
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	for _, path := range []string{project, filepath.Dir(project), filepath.Join(project, "components"), filepath.Join(project, "components", "terraform", "sibling")} {
-		require.False(t, separateRoot(project, Original{Path: path, Directory: "target"}))
+	for _, path := range []string{filepath.Dir(project), filepath.Join(project, "components"), filepath.Join(project, "components", "terraform", "sibling")} {
+		require.False(t, separateRoot(project, &Original{Path: path, Directory: "target"}))
 	}
 }
 
@@ -80,13 +80,38 @@ func TestNestedModuleSource(t *testing.T) {
 	require.NoError(t, createFile(dir, "modules/b/main.tf", []byte("terraform {}")))
 	file := filepath.Join(dir, "modules", "a", "main.tf")
 	require.NoError(t, createFile(dir, "modules/a/main.tf", []byte(`module "b" { source = "../b" }`)))
-	_, err = stageOriginal(dir)
+	_, err = stageOriginal(dir, false)
 	require.NoError(t, err)
 	_, _, err = configuration(base, "root")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(file, []byte(`module "outside" { source = "../../../outside" }`), privateFile))
-	_, err = stageOriginal(dir)
+	_, err = stageOriginal(dir, false)
 	require.ErrorIs(t, err, errConfiguration)
 	_, _, err = configuration(base, "root")
 	require.ErrorIs(t, err, errConfiguration)
+}
+
+func TestGuidedSharedRootKeepsOriginalAndResumes(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	root := filepath.Join(base, "main.tf")
+	original := []byte("terraform {}")
+	require.NoError(t, os.WriteFile(root, original, privateFile))
+	inputs := []Original{{Path: base, Directory: "payments", Unit: "ws"}}
+	preview := func() *Plan {
+		p := &Plan{Files: map[string]string{}, Targets: []Target{{Directory: "payments", Selection: adoption.Selection{ID: "ws"}}}}
+		require.NoError(t, p.BindOriginals(base, inputs))
+		return p
+	}
+	p := preview()
+	require.NoDirExists(t, filepath.Join(base, "components"))
+	require.NoError(t, p.publish(base))
+	require.NoError(t, p.checkFiles(base, true))
+	require.Equal(t, p.Digest, preview().Digest)
+	got, err := os.ReadFile(root)
+	require.NoError(t, err)
+	require.Equal(t, original, got)
+	copyPath := filepath.Join(base, "components", "terraform", "payments", "main.tf")
+	require.NoError(t, os.WriteFile(copyPath, []byte("changed"), privateFile))
+	require.ErrorIs(t, p.checkFiles(base, true), ErrCollision)
 }

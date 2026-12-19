@@ -1,16 +1,20 @@
 package terraform
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
-	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 
 	"github.com/cloudposse/atmos/cmd/migrate"
+	errUtils "github.com/cloudposse/atmos/errors"
 	core "github.com/cloudposse/atmos/pkg/migration"
 	migration "github.com/cloudposse/atmos/pkg/migration/terraform"
 	"github.com/cloudposse/atmos/pkg/plugin/bootstrap"
@@ -19,12 +23,16 @@ import (
 
 const guidedProject = "guided"
 
+const phaseVerified = "verified"
+
 type wizard struct {
-	cmd     *cobra.Command
-	cfg     *schema.AtmosConfiguration
-	base    string
-	session *migration.Session
-	options migrationFlags
+	cmd                *cobra.Command
+	cfg                *schema.AtmosConfiguration
+	base               string
+	session            *migration.Session
+	options            migrationFlags
+	previousEvaluation *migration.Session
+	replaceEvaluation  bool
 }
 
 // Adapter registers the Terraform and OpenTofu workflow.
@@ -43,7 +51,7 @@ func resume(base string) (*migrate.Checkpoint, error) {
 }
 
 func (w *wizard) note(format string, args ...any) {
-	_, _ = fmt.Fprintf(w.cmd.ErrOrStderr(), format+"\n", args...)
+	migrate.GuidedNotice(w.cmd, migrate.GuidedInfo, format, args...)
 }
 
 func (w *wizard) input(title string, value *string) error {
@@ -88,16 +96,8 @@ func guide(cmd *cobra.Command, cfg *schema.AtmosConfiguration, source *bootstrap
 }
 
 func (w *wizard) assess(inv *migration.Inventory, fresh bool) error {
-	var err error
-	if fresh {
-		if err = w.settings(inv); err != nil {
-			return err
-		}
-	} else {
-		w.restore()
-		if err = w.options.dest.CheckExisting(w.base); err != nil {
-			return err
-		}
+	if err := w.configureAssessment(inv, fresh); err != nil {
+		return err
 	}
 	w.options.expectedPin = w.session.Pin
 	fetch, err := w.options.fetch(w.cmd, w.cfg, inv)
@@ -106,9 +106,55 @@ func (w *wizard) assess(inv *migration.Inventory, fresh bool) error {
 	}
 	plan, err := w.prepare(inv, fetch)
 	if err != nil {
-		return err
+		return w.destinationError(err)
 	}
 	return w.review(plan, fetch)
+}
+
+func (w *wizard) configureAssessment(inv *migration.Inventory, fresh bool) error {
+	if fresh {
+		return w.settings(inv)
+	}
+	if err := w.chooseVerifiedAction(); err != nil {
+		return err
+	}
+	w.restore()
+	return w.options.dest.CheckExisting(w.base)
+}
+
+func (w *wizard) destinationError(err error) error {
+	if !errors.Is(err, migration.ErrCollision) {
+		return err
+	}
+	if w.replaceEvaluation {
+		return errUtils.Build(err).
+			WithHint("Keep the prior state and migration records. To leave the conflicting files in place, run `atmos migrate`, choose **Export state to a new component and stack**, and use different component and stack names.").
+			Err()
+	}
+	if w.session.Phase == phaseVerified {
+		if w.session.CanStartLocalEvaluation() && len(w.session.Originals) == 1 {
+			return errUtils.Build(err).
+				WithExplanation("This destination was already verified.").
+				WithHint("Run `atmos migrate` and choose **Export state again to the same component and stack** to recreate missing files, or **Export state to a new component and stack** to use different names.").
+				Err()
+		}
+		return errUtils.Build(err).
+			WithExplanation("This destination was already verified.").
+			WithHint("Run `atmos migrate` and choose **Export state to a new component and stack** if available. Use a separate empty destination directory for other migration types.").
+			Err()
+	}
+	return errUtils.Build(err).
+		WithHint("Review the destination files and recovery records, or choose a separate empty destination directory.").
+		Err()
+}
+
+func showDiscoveryGap(code string) bool {
+	switch code {
+	case "external-readers-unverified", "variable-precedence-unverified", "visibility-unverified", "stacks-disabled-or-hidden":
+		return false
+	default:
+		return true
+	}
 }
 
 func (w *wizard) discover(s *bootstrap.MigrationSource) (*migration.Inventory, error) {
@@ -133,9 +179,15 @@ func (w *wizard) discover(s *bootstrap.MigrationSource) (*migration.Inventory, e
 		return nil, err
 	}
 	for _, gap := range inv.Gaps {
-		w.note("Visibility gap %q in %q", gap.Code, gap.Scope)
+		if showDiscoveryGap(gap.Code) {
+			migrate.GuidedNotice(w.cmd, migrate.GuidedWarning, "Visibility gap %q in %q", gap.Code, gap.Scope)
+		}
 	}
-	return (*migration.Inventory)(inv), core.Save(w.base, guidedProject, inv)
+	if err = core.Save(w.base, guidedProject, inv); err != nil {
+		return nil, err
+	}
+	migrate.GuidedNotice(w.cmd, migrate.GuidedSuccess, "Saved source inventory for `%s`.", w.session.Organization)
+	return (*migration.Inventory)(inv), nil
 }
 
 func (w *wizard) settings(i *migration.Inventory) error {
@@ -155,6 +207,39 @@ func (w *wizard) settings(i *migration.Inventory) error {
 	w.session.Workspaces = o.filter.Workspaces.IDs
 	w.session.Stacks = o.filter.Stacks.IDs
 	w.session.Deployments = o.filter.Deployments.IDs
+	return nil
+}
+
+func (w *wizard) chooseVerifiedAction() error {
+	if !w.session.CanStartLocalEvaluation() {
+		return nil
+	}
+	const verify, newCopy, replace = "verify", "new", "replace"
+	action := verify
+	options := []huh.Option[string]{
+		huh.NewOption("Verify the state already exported", verify),
+		huh.NewOption("Export state to a new component and stack", newCopy),
+	}
+	if len(w.session.Originals) == 1 {
+		options = append(options, huh.NewOption("Export state again to the same component and stack", replace))
+	}
+	field := huh.NewSelect[string]().Title("Terraform state export").Options(options...).Value(&action)
+	if err := migrate.Ask(w.cmd, field); err != nil {
+		return err
+	}
+	if action == verify {
+		return nil
+	}
+	w.previousEvaluation = w.session
+	w.session = w.session.NewLocalEvaluation()
+	w.replaceEvaluation = action == replace
+	if w.replaceEvaluation {
+		w.session.Originals = slices.Clone(w.previousEvaluation.Originals)
+		w.note("Reusing the saved Terraform root, component name, and stack name.")
+	} else {
+		w.note("Choose component and stack names. Reusing the previous names requires approval to replace the generated files.")
+	}
+
 	return nil
 }
 
@@ -188,26 +273,86 @@ func (w *wizard) prepare(i *migration.Inventory, fetch migration.Fetch) (*migrat
 		}
 		o.filter.Inputs = append(o.filter.Inputs, mapping)
 	}
+	o.originals = w.session.Originals
+	w.nameLocalState()
 	plan, err := i.Preview(w.cmd.Context(), guidedProject, &o.filter, &o.dest, fetch)
 	if err != nil {
 		return nil, err
 	}
-	if err = plan.BindOriginals(w.base, w.session.Originals); err != nil {
+	if err = w.bindReviewedOriginals(plan); err != nil {
 		return nil, err
 	}
+	migrate.GuidedNotice(w.cmd, migrate.GuidedSuccess, "Prepared the file and state preview.")
 	return plan, nil
+}
+
+func (w *wizard) nameLocalState() {
+	s := w.session
+	if s.Destination.Backend != "local" || s.Destination.History ||
+		len(s.Workspaces) != 1 || len(s.Stacks)+len(s.Deployments) > 0 || len(s.Originals) != 1 {
+		return
+	}
+	if w.previousEvaluation == nil && (s.Phase != "" || s.Destination.KeyTemplate != "") {
+		return
+	}
+	directory := localStateDirectory(&s.Originals[0])
+	if w.refreshesLocalState(directory) {
+		directory += "/" + time.Now().UTC().Format("20060102T150405.000000000Z")
+	}
+	s.Destination.KeyTemplate = directory + "/terraform.tfstate"
+	w.options.dest.KeyTemplate = s.Destination.KeyTemplate
+}
+
+func (w *wizard) refreshesLocalState(directory string) bool {
+	prior := w.previousEvaluation
+	return prior != nil && len(prior.Originals) == 1 && localStateDirectory(&prior.Originals[0]) == directory
+}
+
+func localStateDirectory(o *migration.Original) string {
+	return cmp.Or(o.Stack, o.Directory) + "/" + o.Directory
+}
+
+func (w *wizard) bindReviewedOriginals(plan *migration.Plan) error {
+	if !w.replaceEvaluation {
+		err := plan.BindOriginals(w.base, w.session.Originals)
+		if w.previousEvaluation == nil || !errors.Is(err, migration.ErrCollision) {
+			return err
+		}
+	}
+	if err := plan.ReviewLocalReplacement(w.base, w.previousEvaluation); err != nil {
+		return fmt.Errorf("%w: Atmos could not verify the previous local export", err)
+	}
+	if err := plan.BindOriginals(w.base, w.session.Originals); err != nil {
+		return err
+	}
+	migrate.GuidedNotice(w.cmd, migrate.GuidedWarning, "Stop any runs using the current local state before exporting again. Discard saved plans that use the previous state.")
+	if plan.RestoresGeneratedFiles() {
+		o := w.session.Originals[0]
+		stack := o.Stack
+		if stack == "" {
+			stack = o.Directory
+		}
+		w.note("After you approve the export, Atmos restores missing Terraform configuration under `components/terraform/%s` and the stack file at `stacks/deploy/%s.yaml` as needed.", o.Directory, stack)
+		w.note("The stack and backend configuration will point to the newly exported local state. Atmos keeps the previous state file.")
+		return w.confirm("Restore the missing stack or component configuration when exporting state again?")
+	}
+	return w.confirm("Update the generated stack and backend files when you export state again? Atmos keeps the previous state.")
 }
 
 func (w *wizard) mapping(t *migration.Target) (migration.Mapping, error) {
 	m := migration.Mapping{Unit: t.Selection.ID, Component: t.Component}
-	w.note("Source %q (%s) component %q, revision %s", t.Selection.Name, m.Unit, m.Component, t.Selection.Revision)
-	for _, saved := range w.session.Originals {
-		if saved.Unit == m.Unit && saved.Component == m.Component {
-			m.Directory = saved.Directory
-		}
+	if m.Component == "" {
+		w.note("Source workspace `%s`", t.Selection.Name)
+	} else {
+		w.note("Source deployment `%s`, component `%s`", t.Selection.Name, m.Component)
 	}
+	w.useSavedMapping(&m)
 	if m.Directory == "" {
-		if err := w.original(&m); err != nil {
+		var stackDefault string
+		if t.Selection.Kind == "workspaces" && core.ValidProject(t.Selection.Name) {
+			stackDefault = t.Selection.Name
+		}
+		if err := w.original(&m, stackDefault); err != nil {
 			return m, err
 		}
 	}
@@ -222,106 +367,13 @@ func (w *wizard) mapping(t *migration.Target) (migration.Mapping, error) {
 	return m, nil
 }
 
-func (w *wizard) review(p *migration.Plan, fetch migration.Fetch) error {
-	w.note("Review files and destinations. Only Terraform source and provider lock files are copied. Use a self-contained root without embedded secrets.")
-	for _, o := range w.session.Originals {
-		w.note("%q -> components/terraform/%s", o.Path, o.Directory)
-	}
-	w.preview(p)
-	var err error
-	if err = w.checkpoint(p); err != nil {
-		return err
-	}
-	if w.session.Phase == "verified" {
-		if err = w.confirm("Run a fresh readback and isolated engine plan only?"); err != nil {
-			return err
-		}
-		return w.verify(p, fetch)
-	}
-	return w.rehearse(p, fetch)
-}
-
-func (w *wizard) checkpoint(p *migration.Plan) error {
-	if w.session.Observed != "" && w.session.Observed != p.Digest {
-		w.note("The source, destination, import inputs or configuration changed. Prior review is invalid.")
-		if w.session.Phase == "copying" || w.session.Phase == "verified" {
-			return migration.ErrChanged
+func (w *wizard) useSavedMapping(m *migration.Mapping) {
+	for _, saved := range w.session.Originals {
+		if saved.Unit == m.Unit && saved.Component == m.Component {
+			m.Directory = saved.Directory
+			m.Stack = saved.Stack
 		}
 	}
-
-	w.session.Observed = p.Digest
-	if w.session.Phase == "" {
-		w.session.Phase = "review"
-	}
-	return w.session.Save(w.base)
-}
-
-func (w *wizard) rehearse(p *migration.Plan, fetch migration.Fetch) error {
-	var err error
-	if err = w.confirm("Run reviewed configuration and providers in isolated rehearsal?"); err != nil {
-		return err
-	}
-	run := &migration.Run{Base: w.base, Fetch: fetch, Approve: p.Digest}
-	progressReporter(w.cmd, run)
-	if err = p.Rehearse(w.cmd.Context(), run); err != nil {
-		return err
-	}
-	w.note("Rehearsal passed for %d configurations. No destination opened.", p.ConfiguredCount())
-	return w.adopt(p, run)
-}
-
-func (w *wizard) adopt(p *migration.Plan, run *migration.Run) error {
-	w.note("Adoption creates component copies, project files and state. Cloud backends may be provisioned. Existing unrelated state is never replaced.")
-	if p.Destination.Final {
-		w.note("Freeze all writers now. Acquired source locks remain after success or failure. Compare the protected owner and reason before manual recovery.")
-		if err := w.confirm("Acquire and retain source locks for this final copy?"); err != nil {
-			return err
-		}
-		run.LockSource = true
-	}
-	if err := w.confirm("Provision missing storage and adopt these reviewed destinations now?"); err != nil {
-		return err
-	}
-	w.session.Phase = "copying"
-	if err := w.session.Save(w.base); err != nil {
-		return err
-	}
-	if err := p.Destination.CheckExisting(w.base); err != nil {
-		return err
-	}
-	store, err := p.Destination.OpenStore(w.cmd.Context(), w.base, w.cfg)
-	if err != nil {
-		return err
-	}
-	run.Store = store
-	if err = p.Execute(w.cmd.Context(), run); err != nil {
-		return err
-	}
-	return w.verify(p, run.Fetch)
-}
-
-func (w *wizard) verify(p *migration.Plan, fetch migration.Fetch) error {
-	if err := p.Destination.CheckExisting(w.base); err != nil {
-		return err
-	}
-	store, err := p.Destination.OpenStore(w.cmd.Context(), w.base, w.cfg)
-	if err != nil {
-		return err
-	}
-	run := &migration.Run{Base: w.base, Fetch: fetch, Approve: p.Digest, VerifyOnly: true, Store: store}
-	progressReporter(w.cmd, run)
-	if err = p.Execute(w.cmd.Context(), run); err != nil {
-		return err
-	}
-	w.session.Phase = "verified"
-	if err = w.session.Save(w.base); err != nil {
-		return err
-	}
-	w.note("Verified %s and %s. No cutover. Review readers, variables, policies and writer ownership.", migrationCount(len(p.Targets), "fresh state readback"), migrationCount(p.ConfiguredCount(), "zero-change plan"))
-	if p.Destination.Final {
-		w.note("Source locks retained. Compare owner and reason in .atmos/migrations/guided with the source before manual recovery.")
-	}
-	return nil
 }
 
 func (w *wizard) organization(s *bootstrap.MigrationSource, catalogue *core.Inventory) error {
@@ -357,61 +409,89 @@ func (w *wizard) s3() error {
 	return migrate.Ask(w.cmd, huh.NewConfirm().Title("Final S3 keys with retained source locks? Choose No for evaluation keys.").Value(&o.dest.Final))
 }
 
-func (w *wizard) original(m *migration.Mapping) error {
-	var path string
-	if err := w.input("Original Terraform root directory", &path); err != nil {
-		return err
-	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return migration.ErrInputs
-	}
-	path, err = filepath.Abs(resolved)
+func (w *wizard) original(m *migration.Mapping, stackDefault string) error {
+	path, err := w.originalDirectory()
 	if err != nil {
 		return err
 	}
 	m.Directory = filepath.Base(path)
-	if err = w.input("New Atmos component name", &m.Directory); err != nil {
+	if err = w.input("Atmos component name (Terraform configuration)", &m.Directory); err != nil {
 		return err
 	}
-	w.session.Originals = append(w.session.Originals, migration.Original{Path: path, Directory: m.Directory, Unit: m.Unit, Component: m.Component})
+	m.Stack = cmp.Or(stackDefault, m.Directory)
+	if err := w.input("Atmos stack name (deployment)", &m.Stack); err != nil {
+		return err
+	}
+	w.session.Originals = append(w.session.Originals, migration.Original{Path: path, Directory: m.Directory, Stack: m.Stack, Unit: m.Unit, Component: m.Component})
 	return nil
 }
 
-func (w *wizard) preview(p *migration.Plan) {
-	d := p.Destination
-	w.note("\nReview %s on %s using %s. Destination %s.", p.Organization, p.Endpoint, d.Engine, d.Backend)
-	if p.AccountChanges != "" {
-		w.note("Storage account %q. %s", d.Account, p.AccountChanges)
+func (w *wizard) originalDirectory() (string, error) {
+	defaultPath, title := "", "Original Terraform root directory"
+	if hasTerraformRoot(".") {
+		defaultPath = "."
+		title += " (Enter uses the current directory)"
 	}
-	if d.Backend == "s3" {
-		w.note("Bucket %q in %q, account %q, profile %q, final copy %t.", d.Bucket, d.Region, d.ExpectedAccount, d.Profile, d.Final)
+	var path string
+	resolve := func(value string) (string, error) {
+		return resolveOriginalDirectory(strings.TrimSpace(value), defaultPath)
 	}
-	for j := range p.Targets {
-		t := &p.Targets[j]
-		w.note("\n%s (%s), version %s → %s", t.Selection.Name, t.Selection.ID, t.Selection.Revision, t.Key)
-		w.note("  %s, source SHA-256 %s", t.Method, t.Fingerprint)
-		if t.State != nil {
-			w.note("  Identity %s, serial %d, lineage %q", t.Identity, t.State.Serial, t.State.Lineage)
-		}
-		for _, name := range t.CopyFiles {
-			w.note("  Copy %q", name)
-		}
-		for _, edit := range t.Adjustments {
-			w.note("  %q", edit)
-		}
-		for _, addr := range t.Addresses {
-			w.note("  Import %q", addr)
-		}
+	field := huh.NewInput().Title(title).Value(&path).Validate(func(value string) error {
+		_, err := resolve(value)
+		return err
+	})
+	if err := migrate.Ask(w.cmd, field); err != nil {
+		return "", err
 	}
-	for _, name := range slices.Sorted(maps.Keys(p.Files)) {
-		w.note("\n%s\n%s", name, p.Files[name])
+	resolved, err := resolve(path)
+	if err != nil {
+		return "", errors.Join(migration.ErrInputs, err)
 	}
+	return resolved, nil
 }
 
-func migrationCount(n int, label string) string {
-	if n != 1 {
-		label += "s"
+var (
+	errOriginalRequired      = errors.New("enter the original Terraform root directory")
+	errOriginalUnavailable   = errors.New("directory is unavailable")
+	errOriginalNotDirectory  = errors.New("path is not a directory")
+	errOriginalMissingConfig = errors.New("directory has no .tf or .tf.json files")
+)
+
+func resolveOriginalDirectory(value, defaultPath string) (string, error) {
+	const pathError = "%w: %q"
+	if value == "" {
+		value = defaultPath
 	}
-	return fmt.Sprintf("%d %s", n, label)
+	if value == "" {
+		return "", errOriginalRequired
+	}
+	resolved, err := filepath.EvalSymlinks(value)
+	if err != nil {
+		return "", fmt.Errorf(pathError, errOriginalUnavailable, value)
+	}
+	path, err := filepath.Abs(resolved)
+	if err != nil {
+		return "", fmt.Errorf(pathError, errOriginalUnavailable, value)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf(pathError, errOriginalNotDirectory, value)
+	}
+	if !hasTerraformRoot(path) {
+		return "", fmt.Errorf(pathError, errOriginalMissingConfig, value)
+	}
+	return path, nil
+}
+
+func hasTerraformRoot(path string) bool {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && (strings.HasSuffix(entry.Name(), ".tf") || strings.HasSuffix(entry.Name(), ".tf.json")) {
+			return true
+		}
+	}
+	return false
 }

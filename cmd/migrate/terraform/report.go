@@ -1,6 +1,7 @@
 package terraform
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -9,7 +10,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cloudposse/atmos/internal/tui/templates/term"
 	migration "github.com/cloudposse/atmos/pkg/migration/terraform"
+	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/ui/spinner"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
 )
 
@@ -127,6 +131,56 @@ func progressReporter(cmd *cobra.Command, r *migration.Run) {
 			stage = style.Render(stage)
 		}
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s %s %s\n", id, key, stage)
+	}
+}
+
+func runGuidedProgress(cmd *cobra.Command, run *migration.Run, label string, operation func(context.Context, *migration.Run) error, writePlan *migration.Plan) error {
+	accessible, _ := cmd.Flags().GetBool("accessible")
+	if accessible || !term.IsTTYSupportForStdout() {
+		progressReporter(cmd, run)
+		return operation(cmd.Context(), run)
+	}
+	ctx, cancel := context.WithCancel(cmd.Context())
+	defer cancel()
+	initial := label
+	if writePlan != nil && len(writePlan.Targets) == 1 {
+		initial = writeProgressLabel(&writePlan.Destination, writePlan.Targets[0].Key)
+	}
+	progress := spinner.New(initial)
+	progress.SetInterruptHandler(cancel)
+	progress.Start()
+	defer progress.Stop()
+	run.Status = map[string]string{}
+	run.Progress = func(id, key, stage string) {
+		run.Status[key] = stage
+		if writePlan != nil {
+			progress.Update(guidedProgressMessage(writeProgressLabel(&writePlan.Destination, key), stage))
+			return
+		}
+		progress.Update(guidedProgressMessage(fmt.Sprintf("%s · `%s`", label, id), stage))
+	}
+	if err := operation(ctx, run); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func guidedProgressMessage(label, stage string) string {
+	return ui.FormatInline(label) + " " + theme.GetCurrentStyles().Muted.Render("("+stage+")")
+}
+
+func writeProgressLabel(d *migration.Destination, key string) string {
+	return "Writing state to `" + stateLocation(d, key) + "`"
+}
+
+func stateLocation(d *migration.Destination, key string) string {
+	switch d.Backend {
+	case "s3":
+		return fmt.Sprintf("s3://%s/%s", d.Bucket, key)
+	case azureDestination:
+		return fmt.Sprintf("%s/%s/%s", d.Account, d.Container, key)
+	default:
+		return key
 	}
 }
 

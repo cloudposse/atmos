@@ -163,7 +163,8 @@ func checkGuidedCLI(t *testing.T, cfg *schema.AtmosConfiguration) {
 	plan, err := runAssessment(t, cfg, append([]string{"plan"}, flags...)...)
 	require.NoError(t, err)
 	require.Contains(t, plan, "needs-reviewed-imports")
-	require.Contains(t, plan, "module.child.time_static.stamp[0]")
+	require.Contains(t, plan, `module.child[\"prod\"].module.clock.time_static.stamp[\"private\"]`)
+	require.Contains(t, plan, `module.child[\"dev\"].module.clock.time_static.stamp[\"private\"]`)
 	require.Contains(t, plan, "random_id.two")
 	for _, private := range []string{"synthetic-read-token", "signed-secret", "DO-NOT-INFER", "BAUG", "ws-z"} {
 		require.NotContains(t, plan, private)

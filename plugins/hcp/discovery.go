@@ -201,6 +201,13 @@ func (a *assessment) unit(r *resource, kind, parent string) protocol.Unit {
 	return u
 }
 
+func validUnitDisplayName(u *protocol.Unit) bool {
+	if u.Kind == "projects" {
+		return protocol.ValidProjectDisplayName(u.Name)
+	}
+	return validPath.MatchString(u.Name)
+}
+
 func (a *assessment) appendUnits(data []resource, kind, parent string) {
 	for index := range data {
 		r := &data[index]
@@ -213,7 +220,7 @@ func (a *assessment) appendUnits(data []resource, kind, parent string) {
 			a.gap(u.ID, "invalid-status")
 			continue
 		}
-		if !validPath.MatchString(u.Name) || !validPath.MatchString(u.Parent) || u.Revision != "" && !validPath.MatchString(u.Revision) {
+		if !validUnitDisplayName(&u) || !validPath.MatchString(u.Parent) || u.Revision != "" && !validPath.MatchString(u.Revision) {
 			a.gap(u.ID, "invalid-metadata")
 			continue
 		}

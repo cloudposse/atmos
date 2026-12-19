@@ -94,7 +94,7 @@ func (s *terminalCase) journey(t *testing.T) {
 	} else {
 		args = append(args, "2", "payments-"+s.engine, "us-east-1", "000000000000", engine, "", "y")
 	}
-	args = append(args, s.source, "payments", "y", "n")
+	args = append(args, s.source, "payments", "dev", "y", "n")
 	if s.endpoint != "" {
 		args = append(args, "n")
 	}
@@ -114,8 +114,8 @@ func (s *terminalCase) journey(t *testing.T) {
 	if s.endpoint != "" {
 		approve = append(approve, "y")
 	}
-	require.Contains(t, s.run(t, true, approve...), "Verified 1 fresh state readback and 1 zero-change plan.")
-	require.Contains(t, s.run(t, true, "y", "y"), "fresh readback and isolated engine plan only")
+	require.Contains(t, s.run(t, true, approve...), "Verified 1 state copy and 1 zero-change plan.")
+	require.Contains(t, s.run(t, true, verifiedAnswers(s.endpoint)...), "fresh readback and isolated engine plan only")
 	checkpoint, err := migration.LoadSession(s.base)
 	require.NoError(t, err)
 	require.Equal(t, "verified", checkpoint.Phase)
@@ -125,7 +125,11 @@ func (s *terminalCase) journey(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(copied), "organization")
 	writePrivate(t, original, append(before, '\n'))
-	require.Contains(t, s.run(t, false, "y"), migration.ErrCollision.Error())
+	answers := []string{"y"}
+	if s.endpoint == "" {
+		answers = append(answers, "1")
+	}
+	require.Contains(t, s.run(t, false, answers...), migration.ErrCollision.Error())
 	if s.endpoint != "" {
 		require.FileExists(t, filepath.Join(s.plugin, "source-lock"))
 	}
@@ -179,4 +183,11 @@ func (s *terminalCase) checkTrust(t *testing.T) {
 	require.Contains(t, out, "requires a matching user-trusted source")
 	require.NotContains(t, out, "Discovering visible")
 	writePrivate(t, policy, original)
+}
+
+func verifiedAnswers(endpoint string) []string {
+	if endpoint == "" {
+		return []string{"y", "1", "y"}
+	}
+	return []string{"y", "y"}
 }

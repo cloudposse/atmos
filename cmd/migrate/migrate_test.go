@@ -135,3 +135,20 @@ func TestDiscoveryHostOverride(t *testing.T) {
 	_, err = migration.Load(cfg.BasePath, guidedProject)
 	require.NoError(t, err)
 }
+
+func TestGuidedConfigurationUsesCurrentDirectoryBelowInheritedProject(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	child := filepath.Join(parent, "fresh")
+	require.NoError(t, os.Mkdir(child, 0o700))
+	t.Chdir(child)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
+	t.Setenv("ATMOS_BASE_PATH", "")
+	cfg := &schema.AtmosConfiguration{BasePathConfigDir: parent}
+	cmd := NewCommand(cfg)
+	got := guidedConfiguration(cmd, cfg)
+	require.Equal(t, child, got.BasePathConfigDir)
+	require.Equal(t, parent, cfg.BasePathConfigDir)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", parent)
+	require.Same(t, cfg, guidedConfiguration(cmd, cfg))
+}

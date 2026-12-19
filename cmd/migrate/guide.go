@@ -2,15 +2,18 @@ package migrate
 
 import (
 	"errors"
-	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/charmbracelet/huh"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"golang.org/x/term"
 
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/migration"
 	"github.com/cloudposse/atmos/pkg/plugin/bootstrap"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -67,7 +70,7 @@ func guidedMigration(parent *cobra.Command, cfg *schema.AtmosConfiguration, adap
 }
 
 func (w *Guide) note(format string, args ...any) {
-	_, _ = fmt.Fprintf(w.cmd.ErrOrStderr(), format+"\n", args...)
+	GuidedNotice(w.cmd, GuidedInfo, format, args...)
 }
 
 func (w *Guide) input(title string, value *string) error {
@@ -93,7 +96,9 @@ func (w *Guide) confirm(title string) error {
 
 // RunGuide selects a trusted source before asking for any adoption settings.
 func RunGuide(cmd *cobra.Command, cfg *schema.AtmosConfiguration, adapters ...Adapter) error {
+	cfg = guidedConfiguration(cmd, cfg)
 	w := NewGuide(cmd, cfg, nil)
+	w.note("Migration destination directory %q", filesystem.DisplayPath(w.base))
 	if err := w.resume(adapters); err != nil {
 		return err
 	}
@@ -120,6 +125,37 @@ func RunGuide(cmd *cobra.Command, cfg *schema.AtmosConfiguration, adapters ...Ad
 	}
 	d := migrationDiscovery{cmd: cmd, cfg: cfg, source: source}
 	return d.run(scope, guidedProject)
+}
+
+// A config inherited from a parent repository must not choose the write
+// destination for an otherwise fresh directory.
+func guidedConfiguration(cmd *cobra.Command, cfg *schema.AtmosConfiguration) *schema.AtmosConfiguration {
+	if cmd.Flags().Changed("config-dir") || cmd.Flags().Changed("base-path") || hasExplicitMigrationEnvironment() {
+		return cfg
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return cfg
+	}
+	parent := bootstrap.ProjectDirectory(cfg)
+	rel, err := filepath.Rel(parent, cwd)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return cfg
+	}
+	local := *cfg
+	local.BasePath = cwd
+	local.BasePathConfigDir = cwd
+	return &local
+}
+
+func hasExplicitMigrationEnvironment() bool {
+	env := viper.New()
+	for _, key := range []string{"ATMOS_CLI_CONFIG_PATH", "ATMOS_BASE_PATH"} {
+		if env.BindEnv(key, key) == nil && env.GetString(key) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (adapters registry) lookup(name string) *Adapter {
@@ -216,7 +252,7 @@ func (w *Guide) Setup() (*bootstrap.MigrationSource, error) {
 	if err = w.input("Independently verified executable SHA-256", &hash); err != nil {
 		return nil, err
 	}
-	w.note("Trust %q at %q. SHA-256 %q", source.Name, path, hash)
+	w.note("Trust %q at %q. SHA-256 %q", source.Name, filesystem.DisplayPath(path), hash)
 	if host != "" {
 		w.note("Grant login for %q only.", host)
 	}
@@ -236,7 +272,14 @@ func (w *Guide) pinned(source *bootstrap.MigrationSource) bool {
 
 func Ask(cmd *cobra.Command, field huh.Field) error {
 	accessible, _ := cmd.Flags().GetBool("accessible")
+	alignMigrationConfirm(field)
 	return huh.NewForm(huh.NewGroup(field)).WithAccessible(accessible).WithInput(cmd.InOrStdin()).WithOutput(cmd.ErrOrStderr()).RunWithContext(cmd.Context())
+}
+
+func alignMigrationConfirm(field huh.Field) {
+	if confirm, ok := field.(*huh.Confirm); ok {
+		confirm.WithButtonAlignment(lipgloss.Left)
+	}
 }
 
 func Options(i *migration.Inventory, kind string, parents []string) []huh.Option[string] {

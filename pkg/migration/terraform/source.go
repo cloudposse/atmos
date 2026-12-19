@@ -53,7 +53,7 @@ func Evidence(ctx context.Context, cfg *schema.AtmosConfiguration, source *boots
 		return nil, err
 	}
 	var result protocol.Evidence
-	if migration.DecodeEvidence(raw, &result) != nil || result.Revision != q.Selection.Revision {
+	if migration.DecodeEvidence(raw, &result) != nil || result.Revision != q.Selection.Revision || result.Identity == corroboratedCurrentState {
 		return nil, bootstrap.ErrDiscovery
 	}
 	return &result, nil

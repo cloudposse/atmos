@@ -71,7 +71,7 @@ func TestReviewedConfigurationBoundaries(t *testing.T) {
 	_, _, err = configuration(base, "app")
 	require.Error(t, err)
 	for _, path := range []string{"relative", filepath.Join(base, "missing"), filepath.Join(base, dir, "main.tf")} {
-		_, err = stageOriginal(path)
+		_, err = stageOriginal(path, false)
 		require.Error(t, err)
 	}
 	require.ErrorIs(t, p.BindOriginals(base, []Original{{Unit: "wrong", Directory: "app", Path: base}}), ErrInputs)

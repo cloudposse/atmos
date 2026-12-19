@@ -1,6 +1,7 @@
 package terraform
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -65,6 +66,8 @@ type Plan struct {
 	AccountChanges string `json:"account_changes,omitempty"`
 	baseline       string
 	staged         map[string]*stagedRoot
+	replacement    *localReplacement
+	Replaces       map[string]string `json:"replaces,omitempty"`
 	Failed         []string          `json:"failed,omitempty"`
 	NoState        []string          `json:"no_state,omitempty"`
 	MetadataOnly   bool              `json:"metadata_only,omitempty"`
@@ -93,6 +96,7 @@ type Target struct {
 	Fingerprint         string                 `json:"source_digest"`
 	Addresses           []string               `json:"addresses"`
 	Directory           string                 `json:"directory,omitempty"`
+	Stack               string                 `json:"stack,omitempty"`
 	ConfigurationDigest string                 `json:"configuration_digest,omitempty"`
 	ImportDigest        string                 `json:"import_digest,omitempty"`
 	Method              string                 `json:"method"`
@@ -214,6 +218,8 @@ func (p *Plan) render() error {
 		p.AccountChanges = azureProtection
 	}
 	owners := map[string]bool{}
+	stacks := map[string]map[string]any{}
+	names := map[string]string{}
 	for j := range p.Targets {
 		t := &p.Targets[j]
 		if err := p.reserve(t, owners); err != nil {
@@ -222,22 +228,56 @@ func (p *Plan) render() error {
 		if t.Directory == "" {
 			continue
 		}
-		config := p.Destination.settings(t.BackendKey)
-		prefix := "components/terraform/" + t.Directory + "/"
-
-		b, err := json.MarshalIndent(map[string]any{"terraform": map[string]any{"backend": map[string]any{p.Destination.Backend: config}}}, "", "  ")
-		if err != nil {
+		if err := p.addRenderedComponent(t, stacks, names); err != nil {
 			return err
 		}
-		p.Files[prefix+"backend.tf.json"] = string(b) + "\n"
-		component := map[string]any{"metadata": map[string]any{"terraform_workspace": t.Workspace}, "backend_type": p.Destination.Backend, "backend": map[string]any{p.Destination.Backend: config}, "provision": map[string]any{"backend": map[string]bool{"enabled": p.Destination.Backend != localBackend}}}
-		stack := map[string]any{"vars": map[string]string{"stage": t.Name}, "components": map[string]any{"terraform": map[string]any{t.Directory: component}}}
-		raw, err := yaml.Marshal(stack)
-		if err != nil {
-			return err
-		}
-		p.Files["stacks/deploy/"+t.Name+".yaml"] = string(raw)
 	}
+	for name, components := range stacks {
+		if err := p.renderStack(name, components); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Plan) addRenderedComponent(t *Target, stacks map[string]map[string]any, names map[string]string) error {
+	name := cmp.Or(t.Stack, t.Directory)
+	folded := strings.ToLower(name)
+	if prior := names[folded]; prior != "" && prior != name {
+		return ErrCollision
+	}
+	names[folded] = name
+	if stacks[name] == nil {
+		stacks[name] = map[string]any{}
+	}
+	component, err := p.renderComponent(t)
+	if err != nil {
+		return err
+	}
+	stacks[name][t.Directory] = component
+	return nil
+}
+
+func (p *Plan) renderComponent(t *Target) (map[string]any, error) {
+	config := p.Destination.settings(t.BackendKey)
+	prefix := "components/terraform/" + t.Directory + "/"
+	b, err := json.MarshalIndent(map[string]any{"terraform": map[string]any{"backend": map[string]any{p.Destination.Backend: config}}}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	p.Files[prefix+"backend.tf.json"] = string(b) + "\n"
+	return map[string]any{"command": p.Destination.Engine, "metadata": map[string]any{"terraform_workspace": t.Workspace}, "backend_type": p.Destination.Backend, "backend": map[string]any{p.Destination.Backend: config}, "provision": map[string]any{"backend": map[string]bool{"enabled": p.Destination.Backend != localBackend}}}, nil
+}
+
+func (p *Plan) renderStack(name string, components map[string]any) error {
+	stack := map[string]any{"name": name, "components": map[string]any{"terraform": components}}
+	var raw bytes.Buffer
+	encoder := yaml.NewEncoder(&raw)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(stack); err != nil {
+		return err
+	}
+	p.Files["stacks/deploy/"+name+".yaml"] = raw.String()
 	return nil
 }
 
@@ -249,7 +289,6 @@ components:
 stacks:
   base_path: stacks
   included_paths: ["deploy/**/*"]
-  name_template: "{{ .vars.stage }}"
 `
 
 // BindProject includes the baseline in approval and rejects unmanaged collisions.

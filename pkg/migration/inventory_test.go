@@ -92,3 +92,9 @@ func TestEvidenceEnvelope(t *testing.T) {
 	require.ErrorIs(t, DecodeEvidence([]byte(`{"unknown":true}`), &struct{}{}), ErrInvalid)
 	require.ErrorIs(t, DecodeEvidence(make([]byte, protocol.MaxEvidenceSize+1), &got), ErrInvalid)
 }
+
+func TestProjectDisplayName(t *testing.T) {
+	require.True(t, validUnitName("projects", "Default Project"))
+	require.False(t, validUnitName("projects", "project\nforged output"))
+	require.False(t, validUnitName("workspaces", "invalid workspace"))
+}

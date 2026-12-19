@@ -77,10 +77,12 @@ func external(t *testing.T, bin, dir string, args ...string) []byte {
 }
 
 const (
-	stampAddress = "module.child.time_static.stamp[0]"
-	keyedAddress = `random_id.two["blue"]`
-	stampID      = "2022-02-02T01:02:03Z"
-	randomRoot   = `terraform {
+	stampAddress    = `module.child["prod"].module.clock.time_static.stamp["private"]`
+	devStampAddress = `module.child["dev"].module.clock.time_static.stamp["private"]`
+	devStampID      = "2023-03-03T01:02:03Z"
+	keyedAddress    = `random_id.two["blue"]`
+	stampID         = "2022-02-02T01:02:03Z"
+	randomRoot      = `terraform {
  required_providers {
   random = { source = "registry.terraform.io/hashicorp/random", version = "3.7.2" }
  }
@@ -95,10 +97,11 @@ resource "random_id" "two" {
   time = { source = "registry.terraform.io/hashicorp/time", version = "0.13.1" }
  }
 }
+variable "timestamp" { type = string }
 resource "time_static" "stamp" {
- count = 1
+ for_each = { private = var.timestamp }
  triggers = {}
- rfc3339 = "2022-02-02T01:02:03Z"
+ rfc3339 = each.value
 }
 `
 )
@@ -110,9 +113,22 @@ func original(t *testing.T, dir string, random, clock bool) {
 		root = randomRoot
 	}
 	if clock {
-		root += `module "child" { source = "./child" }
+		root += `module "child" {
+ source = "./child"
+ for_each = {
+  prod = "2022-02-02T01:02:03Z"
+  dev = "2023-03-03T01:02:03Z"
+ }
+ timestamp = each.value
+}
 `
-		writePrivate(t, filepath.Join(dir, "child", "main.tf"), []byte(clockModule))
+		writePrivate(t, filepath.Join(dir, "child", "main.tf"), []byte(`variable "timestamp" { type = string }
+module "clock" {
+ source = "./clock"
+ timestamp = var.timestamp
+}
+`))
+		writePrivate(t, filepath.Join(dir, "child", "clock", "main.tf"), []byte(clockModule))
 	}
 	writePrivate(t, filepath.Join(dir, "main.tf"), []byte(root))
 }
@@ -125,6 +141,7 @@ func seed(t *testing.T, root, bin string) {
 	external(t, bin, dir, "import", keyedAddress, "BwgJ")
 	writePrivate(t, filepath.Join(root, "older"), external(t, bin, dir, "state", "pull"))
 	external(t, bin, dir, "import", stampAddress, stampID)
+	external(t, bin, dir, "import", devStampAddress, devStampID)
 	writePrivate(t, filepath.Join(root, "snapshot"), external(t, bin, dir, "state", "pull"))
 	for _, file := range []string{"snapshot", "older"} {
 		raw, err := os.ReadFile(filepath.Join(root, file))
@@ -148,7 +165,7 @@ func originals(t *testing.T, base string) []migration.Mapping {
 	original(t, filepath.Join(dir, "app"), true, false)
 	return []migration.Mapping{
 		{Unit: "ws-z", Directory: "workspace"},
-		{Unit: "std-api", Component: "component.network", Directory: "network", Imports: []migration.Import{{Address: stampAddress, ID: stampID}}},
+		{Unit: "std-api", Component: "component.network", Directory: "network", Imports: []migration.Import{{Address: stampAddress, ID: stampID}, {Address: devStampAddress, ID: devStampID}}},
 		{Unit: "std-api", Component: "component.app", Directory: "app", Imports: []migration.Import{{Address: keyedAddress, ID: "BAUG"}}},
 	}
 }
@@ -364,8 +381,8 @@ func freshRead(t *testing.T, base, endpoint string, d *migration.Destination, ta
 	got := map[string]string{}
 	view.Values.Root.collect(got)
 	expected := map[string]map[string]string{
-		"workspace": {keyedAddress: "BwgJ", stampAddress: stampID},
-		"network":   {stampAddress: stampID},
+		"workspace": {keyedAddress: "BwgJ", stampAddress: stampID, devStampAddress: devStampID},
+		"network":   {stampAddress: stampID, devStampAddress: devStampID},
 		"app":       {keyedAddress: "BAUG"},
 	}
 	require.Equal(t, expected[target.Directory], got)
@@ -624,6 +641,14 @@ func localRetry(t *testing.T, root, bin string) {
 		r.Approve = narrow.Digest
 		require.NoError(t, narrow.Execute(ctx, r))
 	}
+	for i := range p.Targets {
+		target := &p.Targets[i]
+		if target.Directory != "" {
+			freshRead(t, base, "", &dest, target)
+		}
+	}
+	sharedRootAdoption(t, report, fetch, bin)
+	rejectUnverifiableWorkspace(t, root, report, fetch, bin)
 	largeSnapshot(t, root, report, fetch, bin)
 }
 
@@ -662,4 +687,68 @@ func fixtureLoginPath(t *testing.T, home string) string {
 		return filepath.Join(home, "terraform.d", "credentials.tfrc.json")
 	}
 	return filepath.Join(home, ".terraform.d", "credentials.tfrc.json")
+}
+
+func sharedRootAdoption(t *testing.T, report *core.Inventory, fetch migration.Fetch, bin string) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	original(t, base, true, true)
+	require.NoError(t, core.Save(base, "demo", report))
+	originalPath := filepath.Join(base, "main.tf")
+	before, err := os.ReadFile(originalPath)
+	require.NoError(t, err)
+	dest := migration.Destination{Backend: "local", Engine: bin}
+	selection := migration.Selection{Workspaces: migration.Filter{IDs: []string{"ws-z"}}, Inputs: []migration.Mapping{{Unit: "ws-z", Directory: "workspace"}}}
+	preview := func() *migration.Plan {
+		p, err := (*migration.Inventory)(report).Preview(t.Context(), "demo", &selection, &dest, fetch)
+		require.NoError(t, err)
+		require.NoError(t, p.BindOriginals(base, []migration.Original{{Path: base, Directory: "workspace", Unit: "ws-z"}}))
+		return p
+	}
+	p := preview()
+	require.NoFileExists(t, filepath.Join(base, "atmos.yaml"))
+	require.NoDirExists(t, filepath.Join(base, "components"))
+	store, err := dest.OpenStore(t.Context(), base, &schema.AtmosConfiguration{})
+	require.NoError(t, err)
+	run := &migration.Run{Base: base, Fetch: fetch, Store: store, Approve: p.Digest}
+	migration.UseMirror(run, os.Getenv("TF_CLI_CONFIG_FILE"))
+	require.NoError(t, p.Rehearse(t.Context(), run))
+	require.NoError(t, p.Execute(t.Context(), run))
+	resumed := preview()
+	require.Equal(t, p.Digest, resumed.Digest)
+	run.VerifyOnly = true
+	require.NoError(t, resumed.Execute(t.Context(), run))
+	freshRead(t, base, "", &dest, &resumed.Targets[0])
+	after, err := os.ReadFile(originalPath)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
+func rejectUnverifiableWorkspace(t *testing.T, root string, report *core.Inventory, fetch migration.Fetch, bin string) {
+	t.Helper()
+	path := filepath.Join(root, "snapshot.meta")
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	defer writePrivate(t, path, before)
+	var attrs map[string]any
+	require.NoError(t, json.Unmarshal(before, &attrs))
+	delete(attrs, "sha256")
+	delete(attrs, "md5")
+	delete(attrs, "lineage")
+	metadata, err := json.Marshal(attrs)
+	require.NoError(t, err)
+	writePrivate(t, path, metadata)
+	sel := migration.Selection{Workspaces: migration.Filter{IDs: []string{"ws-z"}}}
+	dest := migration.Destination{Backend: "local", Engine: bin}
+	p, err := (*migration.Inventory)(report).Preview(t.Context(), "demo", &sel, &dest, fetch)
+	require.NoError(t, err)
+	require.Len(t, p.Targets, 1)
+	require.Equal(t, "unverifiable", p.Targets[0].Identity)
+	base := t.TempDir()
+	store, err := dest.OpenStore(t.Context(), base, &schema.AtmosConfiguration{})
+	require.NoError(t, err)
+	require.ErrorIs(t, p.Execute(t.Context(), &migration.Run{Base: base, Approve: p.Digest, Fetch: fetch, Store: store}), migration.ErrIdentity)
+	require.NoFileExists(t, filepath.Join(base, p.Targets[0].Key))
+	require.NoFileExists(t, filepath.Join(base, "atmos.yaml"))
 }

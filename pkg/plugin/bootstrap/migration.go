@@ -268,18 +268,9 @@ func (s *MigrationSource) invoke(ctx context.Context, atmos *schema.AtmosConfigu
 		out.limit = protocol.MaxEvidenceSize
 	}
 	err = handle.Invoke(ctx, bridge.Invocation{Namespace: s.Package + ":" + protocol.Capability}, func(ctx context.Context, inv *pluginv1.Invocation) error {
-		req := &pluginv1.CommandRequest{
-			Invocation: inv,
-			Name:       s.Name,
-			Arguments:  []string{org},
-			Settings:   &structpb.Struct{Fields: map[string]*structpb.Value{"read_token": structpb.NewStringValue(token), "credential_host": structpb.NewStringValue(s.pin.Host)}},
-		}
-		if request != nil {
-			raw, err := json.Marshal(request)
-			if err != nil {
-				return err
-			}
-			req.Settings.Fields["selection"] = structpb.NewStringValue(string(raw))
+		req, err := s.commandRequest(inv, org, token, request)
+		if err != nil {
+			return err
 		}
 		return handle.Command(ctx, req, &out, io.Discard)
 	})
@@ -287,6 +278,23 @@ func (s *MigrationSource) invoke(ctx context.Context, atmos *schema.AtmosConfigu
 		return nil, ErrDiscovery
 	}
 	return out.Bytes(), nil
+}
+
+func (s *MigrationSource) commandRequest(inv *pluginv1.Invocation, org, token string, request any) (*pluginv1.CommandRequest, error) {
+	req := &pluginv1.CommandRequest{
+		Invocation: inv,
+		Name:       s.Name,
+		Arguments:  []string{org},
+		Settings:   &structpb.Struct{Fields: map[string]*structpb.Value{"read_token": structpb.NewStringValue(token), "credential_host": structpb.NewStringValue(s.pin.Host)}},
+	}
+	if request != nil {
+		raw, err := json.Marshal(request)
+		if err != nil {
+			return nil, err
+		}
+		req.Settings.Fields["selection"] = structpb.NewStringValue(string(raw))
+	}
+	return req, nil
 }
 
 // EvidenceRequest binds an adapter-specific payload to its discovery scope.

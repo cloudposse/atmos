@@ -273,3 +273,40 @@ func TestDirectArchiveRead(t *testing.T) {
 		}
 	}
 }
+
+func TestHostedStateAuthenticatesBeforeSignedRedirect(t *testing.T) {
+	const payload = `{"serial":1,"lineage":"abc"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/state-versions/sv-1":
+			fmt.Fprintf(w, `{"data":{"id":"sv-1","attributes":{"serial":1,"lineage":"abc","status":"finalized","hosted-state-download-url":"http://%s/api/state-versions/sv-1/hosted_state"}}}`, r.Host)
+		case "/api/state-versions/sv-1/hosted_state":
+			if r.Header.Get("Authorization") != "Bearer synthetic-token" {
+				t.Error("source token missing")
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			http.Redirect(w, r, "http://"+r.Host+"/signed", http.StatusFound)
+		case "/signed":
+			if r.Header.Get("Authorization") != "" {
+				t.Error("source token reached signed download")
+			}
+			fmt.Fprint(w, payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := server.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	r := reader{endpoint: server.URL, token: "synthetic-token", client: client}
+	q := workspaceRequest()
+	q.IncludeSnapshot = true
+	var got adoption.Evidence
+	if err := r.workspace(t.Context(), &q, &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got.Snapshot) != payload {
+		t.Fatal("snapshot bytes changed")
+	}
+}
