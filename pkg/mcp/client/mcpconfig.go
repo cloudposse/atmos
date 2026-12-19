@@ -203,7 +203,7 @@ func deduplicatePATH(pathStr string) string {
 // envReferencePattern matches a value that only references an environment variable, such as
 // `${GITHUB_TOKEN}` or `$GITHUB_TOKEN`, optionally after an auth scheme such as `Bearer`.
 // Such a value carries no secret itself, so it is never reported.
-var envReferencePattern = regexp.MustCompile(`^\s*(?:[A-Za-z]+\s+)?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\s*$`)
+var envReferencePattern = regexp.MustCompile(`^\s*(?:[A-Za-z]+\s+)?(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})\s*$`)
 
 // sensitiveNameParts are substrings of env var and header names that usually hold credentials.
 var sensitiveNameParts = []string{

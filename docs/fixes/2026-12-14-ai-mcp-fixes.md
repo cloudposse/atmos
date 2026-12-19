@@ -88,9 +88,10 @@ exist, the documentation is corrected instead.
   - each ping.
 
   Start returns at the deadline even when an unresponsive HTTP server delays cleanup.
-- An external MCP tool call that times out or is canceled is reported to the model as having an unknown outcome,
-  not as failed (`pkg/mcp/client/session.go`, `bridge.go`, `pkg/ai/executor/executor.go`): the server may still
-  run it, so the model is told to check the current state before calling the tool again.
+- An external MCP tool call that times out is reported to the model as having an unknown outcome, not as failed
+  (`pkg/mcp/client/session.go`, `bridge.go`, `pkg/ai/executor/executor.go`): the server may still
+  run it, so the model is told to check the current state before calling the tool again. When the whole request
+  is canceled, the model is not called again, so it does not get the outcome of a call that was running.
 - Stdio MCP servers started for `atmos ai` commands keep running after tool registration. Before, they were
   stopped as soon as registration finished.
 - `atmos mcp install --yes` overwrites an existing server entry that differs, as `atmos mcp add --yes` does.
@@ -118,6 +119,7 @@ exist, the documentation is corrected instead.
     (`pkg/ai/session/manager.go`).
   - Overlapping summaries stored by earlier versions no longer repeat part of the conversation. Archived
     messages that then have no summary are sent as they are.
+  - Messages are stored with the time they were added to the chat, so saves that overlap keep their order.
   - Summaries, archived messages and active messages keep the order of the conversation, including messages
     that could not be stored.
   - `use_ai_summary` stays off unless it is set, as documented: the messages are not sent to a provider to
@@ -131,12 +133,14 @@ exist, the documentation is corrected instead.
   does not get or write a summary of them either.
 - Provider of each session message (`pkg/ai/session/sqlite.go`, `manager.go`, `pkg/ai/tui/chat.go`, `sessions.go`,
   `cmd/ai/session_helpers.go`): the session database stores the provider each message was exchanged with, and a
-  resumed chat sends a provider only its own messages.
+  resumed chat sends a provider only its own messages. Auto-compact summaries cover the whole session, so they
+  can still include content from other providers' messages.
   - Before, all messages of a resumed session were taken for messages of the session's provider. The turns of a
     provider that stood in for an unavailable one were later sent to the session's own provider, and after a
     provider switch the earlier provider's messages were sent to the new one.
   - Existing databases get the new column when they are opened. Their messages are assigned to the provider
-    their session has then, because the actual one was not stored.
+    their session has then, because the actual one was not stored. The same applies to a message that an earlier
+    version adds later, at the moment it is added.
   - `atmos ai ask` and `atmos ai exec` store the provider they used. They still send the whole session.
   - Session exports include the provider of each message. Messages of earlier exports get the session's provider.
 - Provider and session changes during a chat request (`pkg/ai/tui/sessions.go`): a change that finishes while a
@@ -147,7 +151,8 @@ exist, the documentation is corrected instead.
   also limits the servers of a CLI provider that the chat switches to. Before, it got all configured servers.
 - MCP servers of CLI providers (`pkg/ai/agent/codexcli`, `copilotcli`, `geminicli`): Atmos adds its MCP servers to
   the provider's config file only while a prompt runs. Before, they were added when the client was created, so a
-  chat that switched to such a provider and never sent it a prompt left them there.
+  chat that switched to such a provider and never sent it a prompt left them there. They can still stay there
+  when Atmos is stopped during a prompt or cannot restore the file.
 - Providers without settings (`cmd/ai/chat.go`, `pkg/ai/tui/chat_providers.go`): a session continues with a
   provider that works without an `ai.providers` entry, such as an auto-detected CLI provider. `Ctrl+P` can
   switch to the providers it offers when `ai.providers` is empty; before, every switch failed.

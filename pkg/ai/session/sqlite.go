@@ -119,8 +119,22 @@ func (s *SQLiteStorage) Migrate() error {
 	if err := s.addMessageProvider(); err != nil {
 		return fmt.Errorf("migration failed: %w", err)
 	}
+	if _, err := s.db.Exec(messageProviderTrigger); err != nil {
+		return fmt.Errorf("migration failed: %w", err)
+	}
 	return nil
 }
+
+// messageProviderTrigger sets the provider of a message that an earlier version adds to a database
+// with the provider column. That version does not store it, so the message gets the provider its
+// session has at that moment, and a later provider switch does not change whose message it is.
+const messageProviderTrigger = `CREATE TRIGGER IF NOT EXISTS set_message_provider AFTER INSERT ON messages
+	WHEN NEW.provider = '' AND NEW.role <> 'system'
+	BEGIN
+		UPDATE messages
+		SET provider = COALESCE((SELECT provider FROM sessions WHERE id = NEW.session_id), '')
+		WHERE id = NEW.id;
+	END`
 
 // addMessageProvider adds the provider of messages to a database that an earlier version created.
 func (s *SQLiteStorage) addMessageProvider() error {
@@ -389,6 +403,11 @@ func (s *SQLiteStorage) ListSessions(ctx context.Context, projectPath string, li
 
 // UpdateSession updates an existing session.
 func (s *SQLiteStorage) UpdateSession(ctx context.Context, session *Session) error {
+	return updateSession(ctx, s.db, session)
+}
+
+// updateSession updates a session on the database or inside a transaction.
+func updateSession(ctx context.Context, db sqlExecer, session *Session) error {
 	metadataJSON, err := json.Marshal(session.Metadata)
 	if err != nil {
 		return fmt.Errorf("failed to marshal metadata: %w", err)
@@ -397,7 +416,7 @@ func (s *SQLiteStorage) UpdateSession(ctx context.Context, session *Session) err
 	query := `UPDATE sessions SET name = ?, model = ?, provider = ?, skill = ?, updated_at = ?, metadata = ?
 	          WHERE id = ?`
 
-	result, err := s.db.ExecContext(
+	result, err := db.ExecContext(
 		ctx, query,
 		session.Name,
 		session.Model,
@@ -425,9 +444,14 @@ func (s *SQLiteStorage) UpdateSession(ctx context.Context, session *Session) err
 
 // DeleteSession deletes a session.
 func (s *SQLiteStorage) DeleteSession(ctx context.Context, id string) error {
+	return deleteSession(ctx, s.db, id)
+}
+
+// deleteSession deletes a session on the database or inside a transaction.
+func deleteSession(ctx context.Context, db sqlExecer, id string) error {
 	query := `DELETE FROM sessions WHERE id = ?`
 
-	result, err := s.db.ExecContext(ctx, query, id)
+	result, err := db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete session: %w", err)
 	}

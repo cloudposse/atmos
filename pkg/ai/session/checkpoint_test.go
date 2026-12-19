@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ansi"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -1531,7 +1532,9 @@ func TestExportSession_ContextUsesConfiguredInstructionsFile(t *testing.T) {
 	atmosConfig.AI.Instructions.FilePath = filepath.Join("docs", "AI.md")
 	manager := newContextTestManager(t, projectDir, atmosConfig)
 
-	assert.Equal(t, "custom file", manager.loadProjectInstructions(context.Background()))
+	content, found := manager.loadProjectInstructions(context.Background())
+	assert.True(t, found)
+	assert.Equal(t, "custom file", content)
 }
 
 func TestImportSession_HonorsContextOption(t *testing.T) {
@@ -1690,7 +1693,9 @@ func TestLoadProjectInstructions_UnreadableFileIsSkipped(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(projectDir, "ATMOS.md"), 0o755))
 	manager := newContextTestManager(t, projectDir, nil)
 
-	assert.Empty(t, manager.loadProjectInstructions(context.Background()))
+	content, found := manager.loadProjectInstructions(context.Background())
+	assert.Empty(t, content)
+	assert.False(t, found)
 }
 
 // TestImportSession_FailedOverwriteKeepsOriginal verifies an import that replaces an existing
@@ -1844,4 +1849,64 @@ func TestExportImport_MessageProviders(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestExtractContext_EmptyProjectInstructions verifies an empty ATMOS.md of the project overrides the
+// instructions imported with a session, and that a project without the file uses them.
+func TestExtractContext_EmptyProjectInstructions(t *testing.T) {
+	t.Parallel()
+
+	projectDir := t.TempDir()
+	manager := newContextTestManager(t, projectDir, nil)
+	ctx := context.Background()
+	imported := createSessionWithMessages(t, manager, "imported")
+	require.NoError(t, manager.importContext(ctx, imported.ID, &CheckpointContext{ProjectInstructions: "imported"}))
+
+	extracted, err := manager.extractContext(ctx, imported.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "imported", extracted.ProjectInstructions)
+
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "ATMOS.md"), nil, 0o600))
+	extracted, err = manager.extractContext(ctx, imported.ID)
+	require.NoError(t, err)
+	assert.Empty(t, extracted.ProjectInstructions)
+}
+
+// TestReplaceSession_IsAtomic verifies a session takes the name of the one it replaces only together
+// with its deletion.
+func TestReplaceSession_IsAtomic(t *testing.T) {
+	t.Parallel()
+
+	manager := newContextTestManager(t, t.TempDir(), nil)
+	ctx := context.Background()
+	original := createSessionWithMessages(t, manager, "shared")
+	replacement := createSessionWithMessages(t, manager, "staged")
+	storage, ok := manager.storage.(*SQLiteStorage)
+	require.True(t, ok)
+	named := *replacement
+	named.Name = "shared"
+	db := sqliteDB(t, manager)
+	stagedName := func() string {
+		sess, err := manager.GetSession(ctx, replacement.ID)
+		require.NoError(t, err)
+		return sess.Name
+	}
+
+	require.ErrorIs(t, storage.ReplaceSession(ctx, &named, "missing"), errUtils.ErrAISessionNotFound)
+	assert.Equal(t, "staged", stagedName())
+
+	_, err := db.ExecContext(ctx, "CREATE TRIGGER refuse BEFORE DELETE ON sessions BEGIN SELECT RAISE(FAIL, 'refused'); END")
+	require.NoError(t, err)
+	require.ErrorContains(t, storage.ReplaceSession(ctx, &named, original.ID), "refused")
+	assert.Equal(t, "staged", stagedName(), "a refused deletion takes the name back")
+
+	_, err = db.ExecContext(ctx, "DROP TRIGGER refuse")
+	require.NoError(t, err)
+	require.NoError(t, storage.ReplaceSession(ctx, &named, original.ID))
+	assert.Equal(t, "shared", stagedName())
+	_, err = manager.GetSession(ctx, original.ID)
+	require.Error(t, err)
+	messages, err := manager.GetMessages(ctx, original.ID, 0)
+	require.NoError(t, err)
+	assert.Empty(t, messages)
 }

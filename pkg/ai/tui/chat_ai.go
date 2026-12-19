@@ -82,24 +82,30 @@ func (m *ChatModel) buildFilteredMessages() []aiTypes.Message {
 func filterMessages(conversation []ChatMessage, currentProvider string, archived map[int64]bool) []ChatMessage {
 	messages := make([]ChatMessage, 0, len(conversation))
 	for _, msg := range conversation {
-		// Skip system messages (UI-only notifications).
-		if msg.Role == roleSystem {
-			continue
-		}
-
-		// Skip the conversation messages that were compacted into a summary.
-		if archived[msg.save.storageID()] {
-			continue
-		}
-
-		// Include only messages from the current provider session.
-		// This provides complete conversation isolation when switching providers.
-		if msg.Provider == currentProvider {
+		if inHistory(&msg, currentProvider, archived) {
 			messages = append(messages, msg)
 		}
 	}
 
 	return messages
+}
+
+// inHistory reports whether a message of the conversation belongs to the history for the current
+// provider.
+func inHistory(msg *ChatMessage, currentProvider string, archived map[int64]bool) bool {
+	// Skip system messages (UI-only notifications).
+	if msg.Role == roleSystem {
+		return false
+	}
+
+	// Skip the conversation messages that were compacted into a summary.
+	if archived[msg.save.storageID()] {
+		return false
+	}
+
+	// Include only messages from the current provider session.
+	// This provides complete conversation isolation when switching providers.
+	return msg.Provider == currentProvider
 }
 
 // historyMessages converts chat messages to the messages of a provider request.

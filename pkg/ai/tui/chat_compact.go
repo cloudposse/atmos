@@ -30,14 +30,12 @@ func (m *ChatModel) autoCompactEnabled() bool {
 // and the storage IDs of the archived messages they replace. The compaction progress is shown
 // through the session manager's status callback.
 //
-// Archived messages are identified by storage ID, not by position or text: messages are saved
-// asynchronously, so storage order can differ from the chat's order, a message whose save
-// failed is not stored at all, and two messages can have the same text. Every stored message
-// is read before compaction runs; a stored message that is no longer active afterwards is
-// archived. A message saved in between is never counted as archived, and a message that never
-// reached storage is always sent. When the session cannot be read completely, including after
-// a compaction whose reload failed, compaction is skipped for the turn and the full in-memory
-// history is sent.
+// Archived messages are identified by storage ID, not by position or text: a message whose save
+// failed is not stored at all, and two messages can have the same text. Only the messages that a
+// returned summary replaces are left out of the request: a message that never reached storage, or
+// that another process deleted, is always sent. When the session cannot be read completely,
+// including after a compaction whose reload failed, compaction is skipped for the turn and the
+// full in-memory history is sent.
 //
 // The conversation's messages that are still being saved are waited for first: a message that is
 // stored, and can be compacted, before its storage ID is known would be sent with its summary.
@@ -47,32 +45,23 @@ func (m *ChatModel) runAutoCompact(ctx context.Context, conversation []ChatMessa
 	}
 	waitForSaves(ctx, conversation)
 
-	stored, err := m.manager.GetMessages(ctx, m.sess.ID, 0)
-	if err != nil {
-		log.Debugf("Auto-compact skipped: %v", err)
-		return compactedHistory{}
-	}
 	combined, err := m.manager.GetMessagesWithCompaction(ctx, m.sess.ID, 0)
 	if err != nil {
 		log.Debugf("Auto-compact skipped: %v", err)
 		return compactedHistory{}
 	}
-	return newCompactedHistory(stored, combined)
+	return newCompactedHistory(combined)
 }
 
-// newCompactedHistory compares the stored messages of a session with its conversation after
+// newCompactedHistory returns the compacted history of a session from its conversation after
 // compaction, which has summaries in place of the messages they replace.
-func newCompactedHistory(stored, combined []*session.Message) compactedHistory {
+func newCompactedHistory(combined []*session.Message) compactedHistory {
 	compacted := compactedHistory{combined: combined, archived: make(map[int64]bool)}
-	sent := make(map[int64]bool, len(combined))
 	for _, msg := range combined {
-		if !msg.IsSummary {
-			sent[msg.ID] = true
-		}
-	}
-	for _, msg := range stored {
-		if !sent[msg.ID] {
-			compacted.archived[msg.ID] = true
+		if msg.IsSummary {
+			for _, id := range msg.Summarizes {
+				compacted.archived[id] = true
+			}
 		}
 	}
 	return compacted
@@ -84,18 +73,31 @@ func newCompactedHistory(stored, combined []*session.Message) compactedHistory {
 // another order than the chat's. Summaries are always sent, also when the history limits dropped
 // the messages around them.
 func (c *compactedHistory) merge(conversation []ChatMessage, provider string, history []aiTypes.Message) []aiTypes.Message {
-	dropped := len(filterMessages(conversation, provider, c.archived)) - len(history)
+	retained := retainedCounts(conversation, provider, c.archived)
+	dropped := retained[len(conversation)] - len(history)
 	summaries := placeSummaries(conversation, c.combined)
 	merged := make([]aiTypes.Message, 0, len(summaries)+len(history)+1)
 	next := 0
 	for _, placed := range summaries {
-		before := conversation[:placed.at]
-		end := max(len(filterMessages(before, provider, c.archived))-dropped, next)
+		end := max(retained[placed.at]-dropped, next)
 		merged = append(merged, history[next:end]...)
 		merged = append(merged, aiTypes.Message{Role: aiTypes.RoleUser, Content: placed.content})
 		next = end
 	}
 	return append(merged, history[next:]...)
+}
+
+// retainedCounts returns, for each index of conversation and for its end, how many messages before it
+// belong to the history for provider.
+func retainedCounts(conversation []ChatMessage, provider string, archived map[int64]bool) []int {
+	counts := make([]int, len(conversation)+1)
+	for i := range conversation {
+		counts[i+1] = counts[i]
+		if inHistory(&conversation[i], provider, archived) {
+			counts[i+1]++
+		}
+	}
+	return counts
 }
 
 // placedSummary is a summary with its place in the chat.

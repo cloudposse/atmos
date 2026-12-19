@@ -563,7 +563,7 @@ func TestEnvReferencePattern(t *testing.T) {
 	for _, value := range []string{"${TOKEN}", "$TOKEN", "Bearer ${TOKEN}", " ${A_B} "} {
 		assert.True(t, envReferencePattern.MatchString(value), value)
 	}
-	for _, value := range []string{"abc", "Bearer abc", "${TOKEN}-suffix", "prefix${TOKEN}"} {
+	for _, value := range []string{"abc", "Bearer abc", "${TOKEN}-suffix", "prefix${TOKEN}", "${TOKEN", "$TOKEN}", "Bearer ${TOKEN"} {
 		assert.False(t, envReferencePattern.MatchString(value), value)
 	}
 }

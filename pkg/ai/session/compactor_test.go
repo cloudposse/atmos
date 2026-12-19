@@ -779,7 +779,12 @@ func TestMigrate_OldMessagesGetSessionProvider(t *testing.T) {
 
 	_, err = db.Exec(`INSERT INTO messages (session_id, role, content, created_at) VALUES ('two', 'user', 'old version', '2026-01-01 00:00:03')`)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"question two": "openai", "old version": ""}, storedProviders(t, storage, "two"))
+	sess, err = storage.GetSession(ctx, "two")
+	require.NoError(t, err)
+	sess.Provider = "gemini"
+	require.NoError(t, storage.UpdateSession(ctx, sess))
+	assert.Equal(t, map[string]string{"question two": "openai", "old version": "openai"}, storedProviders(t, storage, "two"),
+		"an earlier version's message gets the provider its session had when it was added")
 }
 
 // TestCreateMessageProvider_AddedByAnotherProcess verifies losing the race to add the column is no
@@ -841,6 +846,26 @@ func TestSaveMessage_Provider(t *testing.T) {
 	assert.Equal(t, "anthropic", providers["message 1"])
 	assert.Equal(t, "openai", providers["fallback"])
 	assert.Empty(t, providers["notice"])
+}
+
+// TestSaveMessage_KeepsCreationTime verifies messages are read in the order of their creation times,
+// also when they are saved in another order.
+func TestSaveMessage_KeepsCreationTime(t *testing.T) {
+	t.Parallel()
+
+	manager, _, messages := newCommitTestSession(t)
+	ctx := context.Background()
+	answered := time.Now()
+	question := &Message{SessionID: messages[0].SessionID, Role: RoleUser, Content: "question", CreatedAt: answered.Add(time.Second)}
+	answer := &Message{SessionID: messages[0].SessionID, Role: RoleAssistant, Content: "earlier answer", CreatedAt: answered}
+	require.NoError(t, manager.SaveMessage(ctx, question))
+	require.NoError(t, manager.SaveMessage(ctx, answer))
+
+	stored, err := manager.GetMessages(ctx, question.SessionID, 0)
+	require.NoError(t, err)
+	require.Len(t, stored, 8)
+	assert.Equal(t, "earlier answer", stored[6].Content)
+	assert.Equal(t, "question", stored[7].Content)
 }
 
 // TestCommitCompaction_RejectsOverlap verifies a compaction planned from an outdated view of the

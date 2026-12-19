@@ -506,13 +506,14 @@ func (m *ChatModel) addMessage(role, content string) {
 	// IMPORTANT: This runs asynchronously to prevent UI freezes during database writes.
 	// Database operations can take 3-5 seconds depending on disk speed and load.
 	if saveMessage {
-		// Capture values before goroutine to avoid race conditions.
+		// Capture values before goroutine to avoid race conditions. The message is stored with the time
+		// it was added to the chat, so messages whose saves overlap keep their order.
 		manager := m.manager
 		sessionID := m.sess.ID
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			stored := &session.Message{SessionID: sessionID, Role: role, Content: content, Provider: provider}
+			stored := &session.Message{SessionID: sessionID, Role: role, Content: content, Provider: provider, CreatedAt: message.Time}
 			if err := manager.SaveMessage(ctx, stored); err != nil {
 				log.Debugf("Failed to save message to session: %v", err)
 			}

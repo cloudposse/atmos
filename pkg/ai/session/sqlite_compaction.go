@@ -19,6 +19,30 @@ type sqlExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+// ReplaceSession updates session, which takes its name, and deletes the session it replaces in one
+// transaction, so other processes find exactly one of them by that name, also after a failure.
+func (s *SQLiteStorage) ReplaceSession(ctx context.Context, session *Session, replacedID string) error {
+	defer perf.Track(nil, "session.SQLiteStorage.ReplaceSession")()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin session replacement: %w", err)
+	}
+	// A rollback after a successful commit does nothing.
+	defer func() { _ = tx.Rollback() }()
+
+	if err := updateSession(ctx, tx, session); err != nil {
+		return err
+	}
+	if err := deleteSession(ctx, tx, replacedID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit session replacement: %w", err)
+	}
+	return nil
+}
+
 // CommitCompaction archives the messages a summary replaces and stores the summary in one
 // transaction. Several processes can compact the same session (a chat and an `atmos ai ask`
 // with the same --session), each from its own view of the conversation: the transaction is

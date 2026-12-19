@@ -316,12 +316,11 @@ func (m *Manager) extractContext(ctx context.Context, sessionID string) (*Checkp
 		return nil, fmt.Errorf("failed to read session context: %w", err)
 	}
 
-	checkpointContext := &CheckpointContext{
-		ProjectInstructions: m.loadProjectInstructions(ctx),
-	}
+	projectInstructions, found := m.loadProjectInstructions(ctx)
+	checkpointContext := &CheckpointContext{ProjectInstructions: projectInstructions}
 	for _, item := range items {
 		switch {
-		case item.ContextType == ContextTypeATMOSMD && checkpointContext.ProjectInstructions == "":
+		case item.ContextType == ContextTypeATMOSMD && !found:
 			checkpointContext.ProjectInstructions = item.ContextValue
 		case item.ContextType == ContextTypeSetting && item.ContextKey == ContextKeyWorkingDirectory:
 			checkpointContext.WorkingDirectory = item.ContextValue
@@ -341,8 +340,9 @@ func (m *Manager) extractContext(ctx context.Context, sessionID string) (*Checkp
 }
 
 // loadProjectInstructions returns the content of the project's ATMOS.md (the file configured
-// in ai.instructions.file, ATMOS.md by default), or "" when there is none.
-func (m *Manager) loadProjectInstructions(ctx context.Context) string {
+// in ai.instructions.file, ATMOS.md by default), and whether there is one that can be read. An empty
+// file is found too: the project has no instructions then.
+func (m *Manager) loadProjectInstructions(ctx context.Context) (string, bool) {
 	filePath := instructions.DefaultConfig().FilePath
 	if m.atmosConfig != nil && m.atmosConfig.AI.Instructions.FilePath != "" {
 		filePath = m.atmosConfig.AI.Instructions.FilePath
@@ -352,10 +352,10 @@ func (m *Manager) loadProjectInstructions(ctx context.Context) string {
 	loaded, err := manager.Load(ctx)
 	if err != nil {
 		log.Debugf("Failed to load project instructions for export: %v", err)
-		return ""
+		return "", false
 	}
 	if loaded == nil {
-		return ""
+		return "", false
 	}
-	return loaded.Content
+	return loaded.Content, true
 }

@@ -131,8 +131,10 @@ func (m *Manager) AddMessage(ctx context.Context, sessionID, role, content strin
 	return m.SaveMessage(ctx, &Message{SessionID: sessionID, Role: role, Content: content})
 }
 
-// SaveMessage adds a message to its session, and sets its storage ID and creation time. A message
-// without a provider belongs to the provider the session has now.
+// SaveMessage adds a message to its session and sets its storage ID. A message without a creation
+// time gets the current one, and one without a provider belongs to the provider the session has now.
+// Messages are read in the order of their creation times: set them when messages are saved
+// concurrently.
 func (m *Manager) SaveMessage(ctx context.Context, message *Message) error {
 	defer perf.Track(m.atmosConfig, "session.Manager.SaveMessage")()
 
@@ -143,7 +145,9 @@ func (m *Manager) SaveMessage(ctx context.Context, message *Message) error {
 	}
 
 	message.Provider = messageProvider(message.Role, message.Provider, session)
-	message.CreatedAt = time.Now()
+	if message.CreatedAt.IsZero() {
+		message.CreatedAt = time.Now()
+	}
 	if err := m.storage.AddMessage(ctx, message); err != nil {
 		return fmt.Errorf("failed to add message: %w", err)
 	}

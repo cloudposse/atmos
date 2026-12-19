@@ -44,7 +44,7 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 }
 
 // storeImportedSession stores the session with the checkpoint's messages and, when requested, its
-// context, and then deletes the session it replaces, if any. The session gets its name only when
+// context, and replaces the existing session, if any. The session gets its name only when
 // it is complete: sessions are looked up by name, so a chat or an export never uses a partial one,
 // also when the import is interrupted.
 func (m *Manager) storeImportedSession(ctx context.Context, session *Session, checkpoint *Checkpoint, existing *Session, includeContext bool) error {
@@ -64,13 +64,35 @@ func (m *Manager) storeImportedSession(ctx context.Context, session *Session, ch
 
 	session.Name = name
 	session.UpdatedAt = time.Now()
+	if existing != nil {
+		return m.replaceSession(ctx, session, existing.ID)
+	}
 	if err := m.storage.UpdateSession(ctx, session); err != nil {
 		return fmt.Errorf("failed to name the imported session: %w", err)
 	}
-	if existing == nil {
+	return nil
+}
+
+// sessionReplacer is implemented by storage that names a session and deletes the one it replaces in
+// one transaction.
+type sessionReplacer interface {
+	ReplaceSession(ctx context.Context, session *Session, replacedID string) error
+}
+
+// replaceSession gives the complete session its name and deletes the session it replaces, atomically
+// when the storage supports it. Otherwise a chat could start to use the new session before a failed
+// deletion undoes the import.
+func (m *Manager) replaceSession(ctx context.Context, session *Session, replacedID string) error {
+	if replacer, ok := m.storage.(sessionReplacer); ok {
+		if err := replacer.ReplaceSession(ctx, session, replacedID); err != nil {
+			return fmt.Errorf("failed to replace the existing session: %w", err)
+		}
 		return nil
 	}
-	if err := m.storage.DeleteSession(ctx, existing.ID); err != nil {
+	if err := m.storage.UpdateSession(ctx, session); err != nil {
+		return fmt.Errorf("failed to name the imported session: %w", err)
+	}
+	if err := m.storage.DeleteSession(ctx, replacedID); err != nil {
 		return fmt.Errorf("failed to delete existing session: %w", err)
 	}
 	return nil

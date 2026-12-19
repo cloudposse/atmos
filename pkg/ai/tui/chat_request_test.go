@@ -977,3 +977,37 @@ func TestConvertSessionMessages_WithoutProvider(t *testing.T) {
 	assert.Equal(t, "openai", model.messages[1].Provider)
 	assert.Empty(t, model.messages[2].Provider)
 }
+
+// TestChatModel_AutoCompactKeepsMessagesOfReplacedSession verifies the chat sends its whole
+// conversation when another process deleted the session: no summary replaces those messages.
+func TestChatModel_AutoCompactKeepsMessagesOfReplacedSession(t *testing.T) {
+	archived := newCompactedHistory([]*session.Message{{ID: 1}, {ID: -1, IsSummary: true, Summarizes: []int64{2, 3}}, {ID: 4}}).archived
+	assert.Equal(t, map[int64]bool{2: true, 3: true}, archived)
+
+	model, calls, storage := newStoredChatModel(t, compactConfig(true))
+	require.NoError(t, storage.DeleteSession(context.Background(), model.sess.ID))
+
+	_ = model.getAIResponseWithContext("hello", context.Background())()
+
+	contents := requestContents(t, calls)
+	require.Len(t, contents, 9)
+	assert.Equal(t, "message 1", contents[0])
+	assert.Equal(t, "hello", contents[8])
+}
+
+// TestAddMessage_StoredWithChatTime verifies a message is stored with the time it was added to the
+// chat, so the storage order is the chat's order also when saves overlap.
+func TestAddMessage_StoredWithChatTime(t *testing.T) {
+	model, _ := newCompactChatModel(t, compactConfig(false))
+	model.addMessage(roleAssistant, "answer")
+	model.addMessage(roleUser, "question")
+	waitForSaves(context.Background(), model.messages)
+
+	stored, err := model.manager.GetMessages(context.Background(), model.sess.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, stored, 10)
+	for i, want := range model.messages[8:] {
+		assert.Equal(t, want.Content, stored[8+i].Content)
+		assert.True(t, want.Time.Equal(stored[8+i].CreatedAt))
+	}
+}
