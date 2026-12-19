@@ -171,14 +171,17 @@ func (w *wizard) verify(p *migration.Plan, fetch migration.Fetch) error {
 }
 
 func (w *wizard) verificationSummary(p *migration.Plan) {
-	migrate.GuidedNotice(w.cmd, migrate.GuidedSuccess, "Verified %s and %s.", migrationCount(len(p.Targets), "state copy"), migrationCount(p.ConfiguredCount(), "zero-change plan"))
+	migrate.GuidedNotice(w.cmd, migrate.GuidedSuccess, "Verified %s and %s.", migrationCount(len(p.Targets), "state copy", "state copies"), migrationCount(p.ConfiguredCount(), "zero-change plan", "zero-change plans"))
 	for i := range p.Targets {
 		target := &p.Targets[i]
-		w.note("State for `%s` → `%s`", target.Selection.Name, stateLocation(&p.Destination, target.Key))
-		if target.Directory != "" {
-			stack := cmp.Or(target.Stack, target.Directory)
-			w.note("From the destination project, run `atmos terraform plan %s -s %s`.", target.Directory, stack)
+		location := stateLocation(&p.Destination, target.Key)
+		if target.Directory == "" {
+			w.note("State for `%s` → `%s`", target.Selection.Name, location)
+			continue
 		}
+		stack := cmp.Or(target.Stack, target.Directory)
+		w.note("`%s` in stack `%s` → `%s`", target.Directory, stack, location)
+		w.note("From the destination project, run `atmos terraform plan %s -s %s`.", target.Directory, stack)
 	}
 	if p.Destination.Final {
 		migrate.GuidedNotice(w.cmd, migrate.GuidedWarning, "Source locks retained. Compare owner and reason in .atmos/migrations/guided with the source before manual recovery.")
@@ -230,9 +233,9 @@ func (w *wizard) previewAdjustment(edit string) {
 	w.note("Planned edit: %s", edit)
 }
 
-func migrationCount(n int, label string) string {
-	if n != 1 {
-		label += "s"
+func migrationCount(n int, singular, plural string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, singular)
 	}
-	return fmt.Sprintf("%d %s", n, label)
+	return fmt.Sprintf("%d %s", n, plural)
 }

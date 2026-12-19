@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -424,74 +423,4 @@ func (w *wizard) original(m *migration.Mapping, stackDefault string) error {
 	}
 	w.session.Originals = append(w.session.Originals, migration.Original{Path: path, Directory: m.Directory, Stack: m.Stack, Unit: m.Unit, Component: m.Component})
 	return nil
-}
-
-func (w *wizard) originalDirectory() (string, error) {
-	defaultPath, title := "", "Original Terraform root directory"
-	if hasTerraformRoot(".") {
-		defaultPath = "."
-		title += " (Enter uses the current directory)"
-	}
-	var path string
-	resolve := func(value string) (string, error) {
-		return resolveOriginalDirectory(strings.TrimSpace(value), defaultPath)
-	}
-	field := huh.NewInput().Title(title).Value(&path).Validate(func(value string) error {
-		_, err := resolve(value)
-		return err
-	})
-	if err := migrate.Ask(w.cmd, field); err != nil {
-		return "", err
-	}
-	resolved, err := resolve(path)
-	if err != nil {
-		return "", errors.Join(migration.ErrInputs, err)
-	}
-	return resolved, nil
-}
-
-var (
-	errOriginalRequired      = errors.New("enter the original Terraform root directory")
-	errOriginalUnavailable   = errors.New("directory is unavailable")
-	errOriginalNotDirectory  = errors.New("path is not a directory")
-	errOriginalMissingConfig = errors.New("directory has no .tf or .tf.json files")
-)
-
-func resolveOriginalDirectory(value, defaultPath string) (string, error) {
-	const pathError = "%w: %q"
-	if value == "" {
-		value = defaultPath
-	}
-	if value == "" {
-		return "", errOriginalRequired
-	}
-	resolved, err := filepath.EvalSymlinks(value)
-	if err != nil {
-		return "", fmt.Errorf(pathError, errOriginalUnavailable, value)
-	}
-	path, err := filepath.Abs(resolved)
-	if err != nil {
-		return "", fmt.Errorf(pathError, errOriginalUnavailable, value)
-	}
-	info, err := os.Stat(path)
-	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf(pathError, errOriginalNotDirectory, value)
-	}
-	if !hasTerraformRoot(path) {
-		return "", fmt.Errorf(pathError, errOriginalMissingConfig, value)
-	}
-	return path, nil
-}
-
-func hasTerraformRoot(path string) bool {
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		if entry.Type().IsRegular() && (strings.HasSuffix(entry.Name(), ".tf") || strings.HasSuffix(entry.Name(), ".tf.json")) {
-			return true
-		}
-	}
-	return false
 }

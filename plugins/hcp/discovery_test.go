@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 func fixture(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/signed/") && r.Header.Get("Authorization") == "" {
 		switch r.URL.Path {
-		case "/signed/snapshot", "/signed/older":
+		case "/signed/snapshot", "/signed/older", "/signed/snapshot-a":
 			b, err := os.ReadFile(strings.TrimPrefix(r.URL.Path, "/signed/"))
 			if err != nil {
 				http.Error(w, "fixture unavailable", http.StatusNotFound)
@@ -66,7 +66,7 @@ func fixture(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/api/v2/workspaces/ws-z/runs":
 		data = `{"type":"runs","id":"run-1","attributes":{"status":"applied"}}`
-	case "/api/v2/state-versions", "/api/v2/state-versions/sv-0", "/api/v2/state-versions/sv-1":
+	case "/api/v2/state-versions", "/api/v2/state-versions/sv-0", "/api/v2/state-versions/sv-1", "/api/v2/state-versions/sv-a":
 		versionFixture(w, r)
 		return
 	case "/api/v2/organizations":
@@ -80,7 +80,11 @@ func fixture(w http.ResponseWriter, r *http.Request) {
 			data = `{"id":"ws-z","type":"workspaces","attributes":{"name":"z","tag-names":["dev","infra"],"locked":false,"terraform-version":"1.9.8","execution-mode":"remote","vcs-repo":{"identifier":"example/network"},"working-directory":"infra/dev","sensitive":"secret-value"},"relationships":{"current-state-version":{"data":{"id":"sv-1"}}}}`
 		} else {
 			current = 2
-			data = `{"id":"ws-a","type":"workspaces","attributes":{"name":"a","vcs-repo":{"identifier":"https://private-secret@example.com"}},"relationships":{"current-state-version":{"data":null}}}`
+			stateRef := "null"
+			if _, err := os.Stat("snapshot-a.meta"); err == nil {
+				stateRef = `{"id":"sv-a"}`
+			}
+			data = fmt.Sprintf(`{"id":"ws-a","type":"workspaces","attributes":{"name":"a","vcs-repo":{"identifier":"https://private-secret@example.com"}},"relationships":{"current-state-version":{"data":%s}}}`, stateRef)
 		}
 	case "/api/v2/organizations/acme/stacks":
 		data = `{"id":"st-dev","type":"stacks","attributes":{"name":"dev"}},{"id":"st-hidden","type":"stacks","attributes":{"name":"hidden"}}`
@@ -227,6 +231,10 @@ func versionFixture(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, "sv-0") || r.URL.Query().Get("page[number]") == "2" {
 		id, name, current, next = "sv-0", "older", 2, "null"
 	}
+	workspace := "ws-z"
+	if strings.HasSuffix(r.URL.Path, "/sv-a") {
+		id, name, workspace = "sv-a", "snapshot-a", "ws-a"
+	}
 	metadata, err := os.ReadFile(name + ".meta")
 	if err != nil {
 		http.Error(w, "no fixture", http.StatusNotFound)
@@ -239,7 +247,7 @@ func versionFixture(w http.ResponseWriter, r *http.Request) {
 	}
 	attrs["status"] = "finalized"
 	attrs["hosted-state-download-url"] = "http://" + r.Host + "/api/state-versions/" + id + "/hosted_state"
-	row, _ := json.Marshal(map[string]any{"id": id, "attributes": attrs, "relationships": map[string]any{"workspace": map[string]any{"data": map[string]string{"id": "ws-z", "type": "workspaces"}}}})
+	row, _ := json.Marshal(map[string]any{"id": id, "attributes": attrs, "relationships": map[string]any{"workspace": map[string]any{"data": map[string]string{"id": workspace, "type": "workspaces"}}}})
 	if list {
 		fmt.Fprintf(w, `{"data":[%s],"meta":{"pagination":{"current-page":%d,"next-page":%s,"total-pages":2}}}`, row, current, next)
 		return
@@ -254,6 +262,8 @@ func hostedStateFixture(w http.ResponseWriter, r *http.Request) bool {
 		file = "snapshot"
 	case "/api/state-versions/sv-0/hosted_state":
 		file = "older"
+	case "/api/state-versions/sv-a/hosted_state":
+		file = "snapshot-a"
 	default:
 		return false
 	}

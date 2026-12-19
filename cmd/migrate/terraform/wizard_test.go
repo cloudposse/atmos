@@ -256,7 +256,7 @@ func TestGuidedReviewBoundaries(t *testing.T) {
 	require.ErrorIs(t, w.organization(nil, &core.Inventory{}), migrate.ErrMigrationScope)
 	_, err := migrate.NewGuide(w.cmd, w.cfg, &migrate.Checkpoint{}).PickSource(nil)
 	require.Error(t, err)
-	require.Equal(t, "2 plans", migrationCount(2, "plan"))
+	require.Equal(t, "2 plans", migrationCount(2, "plan", "plans"))
 	src := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(src, "main.tf"), []byte("terraform {}"), 0o600))
 	w, out = prompts(t, base, src, "app", "dev", "item-123")
