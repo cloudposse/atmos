@@ -927,15 +927,23 @@ func TestClient_ReasoningEffort(t *testing.T) {
 func TestClient_TokenLimitReached(t *testing.T) {
 	ctx := context.Background()
 	messages := []types.Message{{Role: types.RoleUser, Content: "hello"}}
+	content := func(response *types.Response, err error) (string, error) {
+		if err != nil {
+			return "", err
+		}
+		return response.Content, nil
+	}
 	sends := map[string]func(*Client) (string, error){
 		"message": func(c *Client) (string, error) { return c.SendMessage(ctx, "hello") },
 		"history": func(c *Client) (string, error) { return c.SendMessageWithHistory(ctx, messages) },
-		"system prompt without tools": func(c *Client) (string, error) {
-			response, err := c.SendMessageWithSystemPromptAndTools(ctx, "system", "memory", messages, nil)
-			if err != nil {
-				return "", err
-			}
-			return response.Content, nil
+		"tools, none offered": func(c *Client) (string, error) {
+			return content(c.SendMessageWithTools(ctx, "hello", nil))
+		},
+		"tools and history, none offered": func(c *Client) (string, error) {
+			return content(c.SendMessageWithToolsAndHistory(ctx, messages, nil))
+		},
+		"system prompt and tools, none offered": func(c *Client) (string, error) {
+			return content(c.SendMessageWithSystemPromptAndTools(ctx, "system", "memory", messages, nil))
 		},
 	}
 	tests := []struct {

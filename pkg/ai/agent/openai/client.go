@@ -117,6 +117,19 @@ func (c *Client) extractText(response *openai.ChatCompletion) (string, error) {
 	return response.Choices[0].Message.Content, nil
 }
 
+// parseResponse parses a response to a request that can offer tools. Without tools the model can reason, so
+// the answer can be missing.
+func (c *Client) parseResponse(response *openai.ChatCompletion, hasTools bool) (*types.Response, error) {
+	if !hasTools {
+		if err := c.checkTokenLimit(response); err != nil {
+			return nil, err
+		}
+	}
+
+	// Parse response using shared utility.
+	return openaicompat.ParseOpenAIResponse(response)
+}
+
 // SendMessage sends a message to the AI and returns the response.
 func (c *Client) SendMessage(ctx context.Context, message string) (string, error) {
 	defer perf.Track(nil, "openai.Client.SendMessage")()
@@ -173,8 +186,7 @@ func (c *Client) SendMessageWithTools(ctx context.Context, message string, avail
 			Err()
 	}
 
-	// Parse response using shared utility.
-	return openaicompat.ParseOpenAIResponse(response)
+	return c.parseResponse(response, len(openaiTools) > 0)
 }
 
 // SendMessageWithHistory sends messages with full conversation history.
@@ -236,15 +248,7 @@ func (c *Client) SendMessageWithToolsAndHistory(ctx context.Context, messages []
 			Err()
 	}
 
-	// Chat sends requests without tools here too. The model can reason in them, so the answer can be missing.
-	if len(openaiTools) == 0 {
-		if err := c.checkTokenLimit(response); err != nil {
-			return nil, err
-		}
-	}
-
-	// Parse response using shared utility.
-	return openaicompat.ParseOpenAIResponse(response)
+	return c.parseResponse(response, len(openaiTools) > 0)
 }
 
 // SendMessageWithSystemPromptAndTools sends messages with system prompt, conversation history, and available tools.
