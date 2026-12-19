@@ -177,8 +177,9 @@ func TestLoadSkills_MarketplaceAndCustom(t *testing.T) {
 		AI: schema.AISettings{
 			Skills: map[string]*schema.AISkillConfig{
 				"custom-skill": {
-					DisplayName: "Custom",
-					Description: "From config",
+					DisplayName:  "Custom",
+					Description:  "From config",
+					SystemPrompt: "You are a custom skill",
 				},
 			},
 		},
@@ -266,19 +267,22 @@ func TestLoadSkills_RegistryIntegrity(t *testing.T) {
 		AI: schema.AISettings{
 			Skills: map[string]*schema.AISkillConfig{
 				"skill-1": {
-					DisplayName: "Skill 1",
-					Description: "First skill",
-					Category:    "test",
+					DisplayName:  "Skill 1",
+					Description:  "First skill",
+					SystemPrompt: "You are skill 1",
+					Category:     "test",
 				},
 				"skill-2": {
-					DisplayName: "Skill 2",
-					Description: "Second skill",
-					Category:    "test",
+					DisplayName:  "Skill 2",
+					Description:  "Second skill",
+					SystemPrompt: "You are skill 2",
+					Category:     "test",
 				},
 				"skill-3": {
-					DisplayName: "Skill 3",
-					Description: "Third skill",
-					Category:    "test",
+					DisplayName:  "Skill 3",
+					Description:  "Third skill",
+					SystemPrompt: "You are skill 3",
+					Category:     "test",
 				},
 			},
 		},
@@ -312,8 +316,9 @@ func TestLoadSkills_NilSkillConfig(t *testing.T) {
 		AI: schema.AISettings{
 			Skills: map[string]*schema.AISkillConfig{
 				"valid-skill": {
-					DisplayName: "Valid Skill",
-					Description: "This should work",
+					DisplayName:  "Valid Skill",
+					Description:  "This should work",
+					SystemPrompt: "You are a valid skill",
 				},
 			},
 		},
@@ -337,4 +342,36 @@ func TestLoadSkills_NilLoader(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, registry)
 	assert.Equal(t, 0, registry.Count())
+}
+
+func TestLoadSkills_InlineSkillRequiresDescriptionAndSystemPrompt(t *testing.T) {
+	t.Parallel()
+
+	atmosConfig := &schema.AtmosConfiguration{
+		AI: schema.AISettings{
+			Skills: map[string]*schema.AISkillConfig{
+				"complete":          {Description: "Reviews stacks", SystemPrompt: "You review stacks."},
+				"no-description":    {SystemPrompt: "You review stacks."},
+				"no-system-prompt":  {Description: "Reviews stacks"},
+				"blank-fields-only": {Description: "  ", SystemPrompt: "\n"},
+			},
+		},
+	}
+
+	registry, err := LoadSkills(atmosConfig)
+	require.NoError(t, err)
+
+	assert.True(t, registry.Has("complete"))
+	assert.False(t, registry.Has("no-description"))
+	assert.False(t, registry.Has("no-system-prompt"))
+	assert.False(t, registry.Has("blank-fields-only"))
+}
+
+func TestMissingInlineFields(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, missingInlineFields(&schema.AISkillConfig{Description: "d", SystemPrompt: "p"}))
+	assert.Equal(t, []string{"description"}, missingInlineFields(&schema.AISkillConfig{SystemPrompt: "p"}))
+	assert.Equal(t, []string{"system_prompt"}, missingInlineFields(&schema.AISkillConfig{Description: "d"}))
+	assert.Equal(t, []string{"description", "system_prompt"}, missingInlineFields(&schema.AISkillConfig{}))
 }

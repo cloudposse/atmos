@@ -49,7 +49,7 @@ atmos ai chat [flags]
 
 <dl>
   <dt>`--session <name>`</dt>
-  <dd>Start or resume a named session. If the session doesn't exist, it will be created. If it exists, the conversation history will be loaded.</dd>
+  <dd>Start or resume a named session. If the session doesn't exist, it will be created. If it exists, the conversation history and the session's skill will be loaded, and the chat continues with the session's AI provider, even if `ai.default_provider` has changed. If that provider is not available, the chat uses the configured provider, which receives only the messages exchanged with it, and no summary. When the session's own provider is available again, it does not receive the messages exchanged with the other provider, but an [auto-compact](/cli/configuration/ai/sessions#auto-compact-configuration) summary can include their content.</dd>
 
   <dt>`--mcp <servers>`</dt>
   <dd>MCP servers to use (comma-separated). Starts only the specified servers instead of all configured servers. Can be repeated: `--mcp aws-iam --mcp aws-billing`. Use [`atmos mcp list`](/cli/commands/mcp/list) to see available server names. Environment variable: `ATMOS_AI_MCP`</dd>
@@ -223,10 +223,15 @@ Session List
 **Session Picker Controls:**
 - `↑`/`↓` or `j`/`k` - Navigate sessions
 - `Enter` - Switch to selected session
+- `f` - Filter sessions by provider (cycles through the configured providers)
+- `n` - Create a new session
+- `r` - Rename the selected session
+- `d` - Delete the selected session
 - `Esc` or `q` - Return to current chat
 - `Ctrl+C` - Quit application
 
-This allows you to seamlessly switch between different conversation topics without restarting the chat.
+This allows you to seamlessly switch between different conversation topics without restarting the chat. Switching to
+a session also restores the skill that session was using.
 
 ### Provider Switching
 
@@ -236,11 +241,12 @@ While chatting, press `Ctrl+P` to switch between configured AI providers:
 Provider Selection
 ↑/↓: Navigate | Enter: Select | Esc/q: Back | Ctrl+C: Quit
 
-→ Anthropic Claude - Industry-leading reasoning and coding
-  OpenAI GPT - Most popular, widely adopted models
-  Google Gemini - Strong multimodal capabilities
-  xAI Grok - Real-time data access
-  Ollama - Local models for privacy and offline use
+▶ anthropic (current)
+    Anthropic (Claude) - Industry-leading reasoning and coding
+  openai
+    OpenAI (GPT) - Most popular, widely adopted models
+  claude-code
+    Claude Code - Local Claude Code CLI with your subscription
 ```
 
 **Provider Switching Controls:**
@@ -250,9 +256,17 @@ Provider Selection
 - `Ctrl+C` - Quit application
 
 When you switch providers:
-- **Message history is preserved** - Continue your conversation with a different AI
+- **Each provider has its own conversation** - The new provider only sees messages exchanged with it, not the
+  earlier messages from other providers. Tool calls and responses differ between providers, so their messages
+  cannot be replayed to another provider. Switch back to continue where you left off with that provider.
+  The session stores the provider of each message, so this also applies when you resume it later.
+  One exception: when [auto-compact](/cli/configuration/ai/sessions#auto-compact-configuration) has summarized
+  older messages, the summary covers the whole session and is sent to the new provider before its own messages.
+  The summary includes content from other providers' messages: without `use_ai_summary` it contains excerpts of
+  them, and with `use_ai_summary: true` the original messages being compacted, from every provider, are sent to
+  the provider that is active when compaction runs, so it can write the summary.
+- **The transcript stays on screen** - Earlier messages remain visible, labeled with the provider that answered.
 - **Session is updated** - The new provider is saved to your session
-- **Seamless transition** - No need to restart the chat or lose context
 
 **Example Use Case:**
 ```
@@ -261,9 +275,11 @@ Claude: [Detailed technical explanation...]
 
 [Press Ctrl+P, switch to GPT-4]
 
-You: Can you give me a simpler explanation?
+You: Explain the difference between Terraform and Helmfile in simpler terms
 GPT-4: [Alternative explanation with different perspective...]
 ```
+
+Because the new provider starts its own conversation, restate the question instead of referring to an earlier answer.
 
 This feature is useful for:
 - Comparing responses from different AI models
@@ -271,7 +287,10 @@ This feature is useful for:
 - Switching to local models (Ollama) for privacy-sensitive questions
 - Trying different providers to find the best fit for your workflow
 
-**Note:** Only providers configured in your `atmos.yaml` will appear in the provider picker.
+**Note:** The provider picker lists the providers configured under `ai.providers` in your `atmos.yaml`, including
+CLI providers such as `claude-code` and API providers such as `openrouter`, `deepseek`, and `zai`. When no provider
+is configured there, it lists every provider Atmos supports. The `f` filter in the session picker cycles through the
+same providers, plus any other provider used by a listed session.
 
 ## Common Use Cases
 

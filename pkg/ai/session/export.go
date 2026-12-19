@@ -12,7 +12,18 @@ import (
 	"gopkg.in/yaml.v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ai/instructions"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/ui"
+)
+
+const (
+	// ContextKeyProjectInstructions is the context key of the stored project instructions.
+	ContextKeyProjectInstructions = "ATMOS.md"
+	// ContextKeyWorkingDirectory is the context key of the stored working directory.
+	ContextKeyWorkingDirectory = "working_directory"
+	// ContextTypeFileAccessed is the context type of a file accessed during the session.
+	ContextTypeFileAccessed = "file_accessed"
 )
 
 // ExportSession exports a session to a checkpoint file.
@@ -30,7 +41,10 @@ func (m *Manager) ExportSession(ctx context.Context, sessionID string, outputPat
 	}
 
 	// Build checkpoint.
-	checkpoint := m.buildCheckpoint(session, messages, opts)
+	checkpoint, err := m.buildCheckpoint(ctx, session, messages, opts)
+	if err != nil {
+		return err
+	}
 
 	// Determine format from file extension if not specified.
 	format := opts.Format
@@ -62,8 +76,9 @@ func (m *Manager) ExportSessionByName(ctx context.Context, sessionName string, o
 	return m.ExportSession(ctx, session.ID, outputPath, opts)
 }
 
-// buildCheckpoint builds a checkpoint from a session and messages.
-func (m *Manager) buildCheckpoint(session *Session, messages []*Message, opts ExportOptions) *Checkpoint {
+// buildCheckpoint builds a checkpoint from a session and messages. It fails only when the
+// project context was requested and the session's stored context cannot be read.
+func (m *Manager) buildCheckpoint(ctx context.Context, session *Session, messages []*Message, opts ExportOptions) (*Checkpoint, error) {
 	warnIfCheckpointMayNotReimport(session, messages)
 
 	checkpoint := &Checkpoint{
@@ -90,11 +105,33 @@ func (m *Manager) buildCheckpoint(session *Session, messages []*Message, opts Ex
 	}
 
 	// Convert messages.
+	addCheckpointMessages(checkpoint, messages)
+
+	// Add context if requested.
+	if opts.IncludeContext {
+		checkpointContext, err := m.extractContext(ctx, session.ID)
+		if err != nil {
+			return nil, err
+		}
+		checkpoint.Context = checkpointContext
+	}
+
+	// Get current user for exported_by field.
+	if currentUser, err := user.Current(); err == nil {
+		checkpoint.ExportedBy = currentUser.Username
+	}
+
+	return checkpoint, nil
+}
+
+// addCheckpointMessages converts messages into the checkpoint and counts them by role.
+func addCheckpointMessages(checkpoint *Checkpoint, messages []*Message) {
 	var userCount, assistantCount int
 	for _, msg := range messages {
 		checkpoint.Messages = append(checkpoint.Messages, CheckpointMessage{
 			Role:      msg.Role,
 			Content:   msg.Content,
+			Provider:  msg.Provider,
 			CreatedAt: msg.CreatedAt,
 			Archived:  msg.Archived,
 		})
@@ -110,18 +147,6 @@ func (m *Manager) buildCheckpoint(session *Session, messages []*Message, opts Ex
 
 	checkpoint.Statistics.UserMessages = userCount
 	checkpoint.Statistics.AssistantMessages = assistantCount
-
-	// Add context if requested.
-	if opts.IncludeContext {
-		checkpoint.Context = m.extractContext()
-	}
-
-	// Get current user for exported_by field.
-	if currentUser, err := user.Current(); err == nil {
-		checkpoint.ExportedBy = currentUser.Username
-	}
-
-	return checkpoint
 }
 
 // warnIfCheckpointMayNotReimport warns (without blocking the export) when a
@@ -142,21 +167,6 @@ func warnIfCheckpointMayNotReimport(session *Session, messages []*Message) {
 	case len(messages) == 0:
 		ui.Warning(fmt.Sprintf("session %q has no messages; the exported checkpoint will not be re-importable", session.Name))
 	}
-}
-
-// extractContext extracts project context for the checkpoint.
-func (m *Manager) extractContext() *CheckpointContext {
-	context := &CheckpointContext{}
-
-	// TODO: Load ATMOS.md content from memory manager when memory is enabled.
-	// For now, this is a placeholder for future enhancement.
-
-	// Get working directory.
-	if wd, err := os.Getwd(); err == nil {
-		context.WorkingDirectory = wd
-	}
-
-	return context
 }
 
 // exportJSON exports checkpoint as JSON.
@@ -292,4 +302,60 @@ func detectFormatFromPath(path string) string {
 
 	// Default to JSON.
 	return "json"
+}
+
+// extractContext extracts project context for the checkpoint: the project instructions
+// (ATMOS.md), the working directory and the files recorded for the session. When the project
+// has no ATMOS.md, the instructions stored with the session (for example, from an imported
+// checkpoint) are used. A working directory stored with the session (from an imported
+// checkpoint) is kept; otherwise the current directory is used. A failure to read the stored
+// context is returned, so an export never silently drops it.
+func (m *Manager) extractContext(ctx context.Context, sessionID string) (*CheckpointContext, error) {
+	items, err := m.storage.GetContext(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read session context: %w", err)
+	}
+
+	projectInstructions, found := m.loadProjectInstructions(ctx)
+	checkpointContext := &CheckpointContext{ProjectInstructions: projectInstructions}
+	for _, item := range items {
+		switch {
+		case item.ContextType == ContextTypeATMOSMD && !found:
+			checkpointContext.ProjectInstructions = item.ContextValue
+		case item.ContextType == ContextTypeSetting && item.ContextKey == ContextKeyWorkingDirectory:
+			checkpointContext.WorkingDirectory = item.ContextValue
+		case item.ContextType == ContextTypeFileAccessed:
+			checkpointContext.FilesAccessed = append(checkpointContext.FilesAccessed, item.ContextValue)
+		}
+	}
+
+	// Get working directory.
+	if checkpointContext.WorkingDirectory == "" {
+		if wd, err := os.Getwd(); err == nil {
+			checkpointContext.WorkingDirectory = wd
+		}
+	}
+
+	return checkpointContext, nil
+}
+
+// loadProjectInstructions returns the content of the project's ATMOS.md (the file configured
+// in ai.instructions.file, ATMOS.md by default), and whether there is one that can be read. An empty
+// file is found too: the project has no instructions then.
+func (m *Manager) loadProjectInstructions(ctx context.Context) (string, bool) {
+	filePath := instructions.DefaultConfig().FilePath
+	if m.atmosConfig != nil && m.atmosConfig.AI.Instructions.FilePath != "" {
+		filePath = m.atmosConfig.AI.Instructions.FilePath
+	}
+
+	manager := instructions.NewManager(m.projectPath, &instructions.Config{Enabled: true, FilePath: filePath})
+	loaded, err := manager.Load(ctx)
+	if err != nil {
+		log.Debugf("Failed to load project instructions for export: %v", err)
+		return "", false
+	}
+	if loaded == nil {
+		return "", false
+	}
+	return loaded.Content, true
 }

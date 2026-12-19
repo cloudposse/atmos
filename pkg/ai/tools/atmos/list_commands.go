@@ -50,12 +50,11 @@ import (
 // cmd/internal.ListProviders() to obtain the live *cobra.Command tree and
 // wrapping each top-level command with NewCommandNodeFromCobra, then
 // calling SetCommandTreeProvider with the result -- must happen from a
-// package rooted at cmd/ (e.g. cmd/mcp/server/start.go, before it calls
-// atmosTools.RegisterTools). That call is intentionally NOT added by this
-// change: per this task's scope, central tool registration/wiring is
-// handled by a separate follow-up task. Until SetCommandTreeProvider is
-// called, both tools return errUtils.ErrAICommandTreeNotConfigured instead of
-// panicking or silently returning an empty tree.
+// package rooted at cmd/. The MCP server and the AI chat, ask, and exec
+// commands call cmd/internal/commandtree.Install before
+// atmosTools.RegisterTools. Until SetCommandTreeProvider is called, both
+// tools return errUtils.ErrAICommandTreeNotConfigured instead of panicking
+// or silently returning an empty tree.
 type CommandNode struct {
 	// Name is the command's own name, e.g. "pull" (cmd.Name(), the first
 	// word of Use).
@@ -104,7 +103,7 @@ var (
 
 // SetCommandTreeProvider registers the function these tools use to obtain
 // the live Atmos CLI command tree. It must be called once during host
-// process startup (typically from cmd/mcp/server, wrapping
+// process startup (cmd/internal/commandtree.Install does it, wrapping
 // cmd/internal.ListProviders() + NewCommandNodeFromCobra) before
 // atmos_list_commands / atmos_command_help are executed. Passing nil clears
 // the provider; this is primarily useful for tests, which should always

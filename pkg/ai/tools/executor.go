@@ -68,7 +68,7 @@ func (e *Executor) Execute(ctx context.Context, toolName string, params map[stri
 	}
 
 	// Create timeout context.
-	execCtx, cancel := context.WithTimeout(ctx, e.timeout)
+	execCtx, cancel := context.WithTimeout(ctx, e.timeoutFor(tool))
 	defer cancel()
 
 	// Execute tool.
@@ -84,6 +84,15 @@ func (e *Executor) Execute(ctx context.Context, toolName string, params map[stri
 	maskResult(result)
 
 	return result, nil
+}
+
+// timeoutFor returns the execution time limit for a tool: its own limit when it provides a
+// positive one (see TimeoutProvider), otherwise the executor's.
+func (e *Executor) timeoutFor(tool Tool) time.Duration {
+	if provider, ok := tool.(TimeoutProvider); ok && provider.Timeout() > 0 {
+		return provider.Timeout()
+	}
+	return e.timeout
 }
 
 // DisplayName returns a human-readable name for a tool.

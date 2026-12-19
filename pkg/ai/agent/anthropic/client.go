@@ -108,24 +108,12 @@ func extractCacheConfig(atmosConfig *schema.AtmosConfiguration) *cacheConfig {
 }
 
 // applyCacheSettings applies explicit cache settings from the provider configuration.
+// Each omitted setting keeps its default (true); an explicit value overrides only itself,
+// and `enabled: false` turns caching off entirely.
 func applyCacheSettings(cache *cacheConfig, settings *schema.AICacheSettings) {
-	// User explicitly disabled caching.
-	if !settings.IsEnabled() {
-		cache.enabled = false
-		cache.cacheSystemPrompt = false
-		cache.cacheProjectInstructions = false
-		return
-	}
-
-	// Explicitly enabled - use fine-grained settings.
-	cache.cacheSystemPrompt = settings.CacheSystemPrompt
-	cache.cacheProjectInstructions = settings.CacheProjectInstructions
-
-	// If no fine-grained settings provided, default both to true.
-	if !cache.cacheSystemPrompt && !cache.cacheProjectInstructions {
-		cache.cacheSystemPrompt = true
-		cache.cacheProjectInstructions = true
-	}
+	cache.enabled = settings.IsEnabled()
+	cache.cacheSystemPrompt = settings.CachesSystemPrompt()
+	cache.cacheProjectInstructions = settings.CachesProjectInstructions()
 }
 
 // SendMessage sends a message to the AI and returns the response.
@@ -191,14 +179,17 @@ func (c *SimpleClient) SendMessageWithTools(ctx context.Context, message string,
 func (c *SimpleClient) SendMessageWithHistory(ctx context.Context, messages []types.Message) (string, error) {
 	defer perf.Track(nil, "anthropic.SimpleClient.SendMessageWithHistory")()
 
-	// Convert messages to Anthropic format.
-	anthropicMessages := convertMessagesToAnthropicFormat(messages)
-
-	response, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
+	// Convert messages to Anthropic format. System messages go to the system field.
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.config.Model),
 		MaxTokens: int64(c.config.MaxTokens),
-		Messages:  anthropicMessages,
-	})
+		Messages:  convertMessagesToAnthropicFormat(messages),
+	}
+	if systemBlocks := systemBlocksFromMessages(messages); len(systemBlocks) > 0 {
+		params.System = systemBlocks
+	}
+
+	response, err := c.client.Messages.New(ctx, params)
 	if err != nil {
 		return "", errUtils.Build(errUtils.ErrAISendMessage).
 			WithCause(err).
@@ -223,19 +214,21 @@ func (c *SimpleClient) SendMessageWithHistory(ctx context.Context, messages []ty
 func (c *SimpleClient) SendMessageWithToolsAndHistory(ctx context.Context, messages []types.Message, availableTools []tools.Tool) (*types.Response, error) {
 	defer perf.Track(nil, "anthropic.SimpleClient.SendMessageWithToolsAndHistory")()
 
-	// Convert messages to Anthropic format.
-	anthropicMessages := convertMessagesToAnthropicFormat(messages)
-
-	// Convert tools to Anthropic format.
-	anthropicTools := convertToolsToAnthropicFormat(availableTools)
-
-	// Send message with tools and history.
-	response, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
+	// Convert messages and tools to Anthropic format. System messages go to the system field.
+	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.config.Model),
 		MaxTokens: int64(c.config.MaxTokens),
-		Messages:  anthropicMessages,
-		Tools:     anthropicTools,
-	})
+		Messages:  convertMessagesToAnthropicFormat(messages),
+	}
+	if len(availableTools) > 0 {
+		params.Tools = convertToolsToAnthropicFormat(availableTools)
+	}
+	if systemBlocks := systemBlocksFromMessages(messages); len(systemBlocks) > 0 {
+		params.System = systemBlocks
+	}
+
+	// Send message with tools and history.
+	response, err := c.client.Messages.New(ctx, params)
 	if err != nil {
 		return nil, errUtils.Build(errUtils.ErrAISendMessage).
 			WithCause(err).
@@ -263,12 +256,25 @@ func convertMessagesToAnthropicFormat(messages []types.Message) []anthropic.Mess
 			anthropicMessages = append(anthropicMessages,
 				anthropic.NewAssistantMessage(anthropic.NewTextBlock(msg.Content)))
 			// Note: Anthropic doesn't support system messages in the Messages array.
-			// System messages should be passed via the System parameter in MessageNewParams.
-			// For now, we skip system messages in the conversation history.
+			// System messages are passed via the System parameter in MessageNewParams
+			// (see systemBlocksFromMessages), so they are skipped here.
 		}
 	}
 
 	return anthropicMessages
+}
+
+// systemBlocksFromMessages returns the content of the system messages in the history as
+// system text blocks, in order. Anthropic takes system content in the request's system
+// field, so instructions such as ATMOS.md sent as system messages are not lost.
+func systemBlocksFromMessages(messages []types.Message) []anthropic.TextBlockParam {
+	var blocks []anthropic.TextBlockParam
+	for _, msg := range messages {
+		if msg.Role == types.RoleSystem && msg.Content != "" {
+			blocks = append(blocks, anthropic.TextBlockParam{Text: msg.Content})
+		}
+	}
+	return blocks
 }
 
 // convertToolsToAnthropicFormat converts our Tool interface to Anthropic's ToolUnionParam.
@@ -414,9 +420,6 @@ func (c *SimpleClient) SendMessageWithSystemPromptAndTools(
 	// Convert messages to Anthropic format.
 	anthropicMessages := convertMessagesToAnthropicFormat(messages)
 
-	// Convert tools to Anthropic format.
-	anthropicTools := convertToolsToAnthropicFormat(availableTools)
-
 	// Build system prompts with cache control.
 	var systemPrompts []anthropic.TextBlockParam
 
@@ -430,12 +433,17 @@ func (c *SimpleClient) SendMessageWithSystemPromptAndTools(
 		systemPrompts = append(systemPrompts, c.buildSystemPrompt(atmosMemory, c.cache.cacheProjectInstructions))
 	}
 
-	// Build request params.
+	// Add system messages from the history after the prompts above.
+	systemPrompts = append(systemPrompts, systemBlocksFromMessages(messages)...)
+
+	// Build request params. Tools are omitted when none are offered.
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.config.Model),
 		MaxTokens: int64(c.config.MaxTokens),
 		Messages:  anthropicMessages,
-		Tools:     anthropicTools,
+	}
+	if len(availableTools) > 0 {
+		params.Tools = convertToolsToAnthropicFormat(availableTools)
 	}
 
 	// Add system prompts if any.

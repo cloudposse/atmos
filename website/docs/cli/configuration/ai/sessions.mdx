@@ -158,6 +158,8 @@ Supported time units for `--older-than`: `h` (hours), `d` (days), `w` (weeks), `
 
 Auto-compact summarizes older messages instead of dropping them, allowing sessions to continue indefinitely without losing context. When a session reaches its trigger threshold, the oldest messages are summarized into a concise summary that preserves infrastructure decisions and technical details.
 
+Auto-compact runs before each request in `atmos ai chat` sessions and when `atmos ai ask` or `atmos ai exec` resume a session with `--session`. In chat, the summary replaces the compacted messages in what is sent to the AI provider; the chat transcript on screen keeps the original messages. A summary covers the whole session, so after a provider switch it is sent to the active provider. When a session is resumed and its provider is not available, the chat uses another provider and auto-compact does not run, so that provider receives no summary of the session. Messages exchanged with that provider are part of the session, so a later summary covers them too.
+
 <File title="atmos.yaml">
 ```yaml
 ai:
@@ -191,7 +193,7 @@ ai:
   <dd>Number of most recent messages to never compact (default: `10`). Ensures immediate context is always available verbatim.</dd>
 
   <dt>`auto_compact.use_ai_summary`</dt>
-  <dd>Use AI to generate intelligent summaries that preserve infrastructure decisions and technical details (default: `false`). If `false`, uses simple concatenation. Set it to `true` explicitly to get AI-generated summaries.</dd>
+  <dd>Use AI to generate intelligent summaries that preserve infrastructure decisions and technical details (default: `false`). If `false`, uses simple concatenation, so the summary contains excerpts of the original messages. Set it to `true` explicitly to get AI-generated summaries. When `true`, the original messages being compacted, including messages exchanged with other providers, are sent to the provider that is active when compaction runs.</dd>
 
   <dt>`auto_compact.show_summary_markers`</dt>
   <dd>Display visual markers `[SUMMARY: Messages 1-20]` around summaries (default: `false`). Enable for debugging.</dd>
@@ -244,7 +246,11 @@ ai:
 
 ## Session Storage
 
-Sessions are stored locally in a SQLite database at `<project-root>/.atmos/sessions/sessions.db`. Each session stores messages, AI responses, metadata (name, timestamps, model, provider), and context references. No API keys or credentials are stored.
+Sessions are stored locally in a SQLite database at `<project-root>/.atmos/sessions/sessions.db`. Each session stores messages, AI responses, the AI provider of each message, metadata (name, timestamps, model, provider), and context references. No API keys or credentials are stored.
+
+In `atmos ai chat`, a provider receives the messages exchanged with it, not those exchanged with other providers. [Auto-compact](#auto-compact-configuration) summaries cover the whole session, so they can include content from other providers' messages. `atmos ai ask` and `atmos ai exec` continue the whole session: with `--session`, they send all its messages to the configured provider, with summaries in place of the messages that were compacted.
+
+Earlier Atmos versions did not store the provider of each message. The first time Atmos opens a database from an earlier version, it assigns the stored messages to the provider that their session has then.
 
 ### Backup and Restore
 

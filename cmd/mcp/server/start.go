@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/cloudposse/atmos/cmd/internal"
+	"github.com/cloudposse/atmos/cmd/internal/commandtree"
 	"github.com/cloudposse/atmos/cmd/mcp/mcpcmd"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
@@ -164,10 +165,9 @@ func setupMCPServer() (*mcp.Server, error) {
 			Err()
 	}
 
-	// Check if AI is enabled.
-	if !atmosConfig.AI.Enabled {
-		return nil, errUtils.ErrAINotEnabled
-	}
+	// `mcp.enabled` is the MCP server's own, sufficient opt-in. `ai.enabled` and
+	// `ai.tools.enabled` govern Atmos's own AI assistant (`atmos ai chat`/`ask`/`exec`),
+	// not the tools this server exposes to external MCP clients.
 
 	// Initialize tool registry and executor.
 	registryRaw, executorRaw, err := initializeAIComponents(&atmosConfig)
@@ -302,24 +302,13 @@ func initializeAIComponents(atmosConfig *schema.AtmosConfiguration) (interface{}
 
 	// atmos_list_commands/atmos_command_help snapshot the Cobra command tree lazily via this
 	// injected provider, since pkg/ai/tools/atmos cannot import cmd/internal directly (Go's
-	// internal-package visibility rule restricts it to importers rooted at cmd/). This is the
-	// one place in the cmd/ tree wired to do that lookup.
-	atmosTools.SetCommandTreeProvider(func() []*atmosTools.CommandNode {
-		var roots []*atmosTools.CommandNode
-		for group, providers := range internal.ListProviders() {
-			for _, provider := range providers {
-				if cmd := provider.GetCommand(); cmd != nil {
-					roots = append(roots, atmosTools.NewCommandNodeFromCobra(cmd, group))
-				}
-			}
-		}
-		return roots
-	})
+	// internal-package visibility rule restricts it to importers rooted at cmd/).
+	commandtree.Install()
 
-	// Delegate to the shared registration factory. Errors are surfaced as
-	// warnings rather than fatals to preserve the previous hand-rolled
-	// behavior — a single tool failing to register should not prevent the
-	// MCP server from starting with the rest.
+	// Delegate to the shared registration factory. A registration error is surfaced
+	// as a single warning rather than a fatal error, so the MCP server still starts.
+	// Registration stops at the first error, so the tools registered before it are
+	// served and the tools after it are not.
 	if err := atmosTools.RegisterTools(registry, atmosConfig, nil); err != nil {
 		ui.Warningf("Failed to register one or more AI tools: %v", err)
 	}

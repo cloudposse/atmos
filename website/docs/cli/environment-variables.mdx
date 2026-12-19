@@ -740,24 +740,11 @@ backends, the toolchain installer, and the aqua-registry client).
     - Example: `ATMOS_AI=true ATMOS_SKILL=atmos-terraform,atmos-stacks atmos terraform plan vpc -s prod`
   </dd>
 
-  <dt>`ANTHROPIC_API_KEY` / `ATMOS_ANTHROPIC_API_KEY`</dt>
+  <dt>Provider API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, ...)</dt>
   <dd>
-    API key for the Anthropic Claude AI provider.
-  </dd>
-
-  <dt>`OPENAI_API_KEY` / `ATMOS_OPENAI_API_KEY`</dt>
-  <dd>
-    API key for the OpenAI GPT AI provider.
-  </dd>
-
-  <dt>`GEMINI_API_KEY` / `ATMOS_GEMINI_API_KEY`</dt>
-  <dd>
-    API key for the Google Gemini AI provider.
-  </dd>
-
-  <dt>`XAI_API_KEY` / `ATMOS_XAI_API_KEY`</dt>
-  <dd>
-    API key for the xAI Grok AI provider.
+    Atmos does not read provider API keys from the environment on its own. Reference the variable from the
+    provider's `api_key` setting with the `!env` YAML function, for example `api_key: !env "ANTHROPIC_API_KEY"`.
+    Any variable name works. See [AI Providers](/cli/configuration/ai/providers).
   </dd>
 
   <dt>`ATMOS_AI_SEND_CONTEXT`</dt>
