@@ -80,7 +80,9 @@ exist, the documentation is corrected instead.
 - `atmos mcp export` and project-scope `atmos mcp install` warn when an exported env or header value looks like a
   secret, such as a resolved `!env` credential. The warning names the server and key, never the value.
   References such as `${TOKEN}` are not reported, but a credential of that form that a YAML function such as
-  `!env` or `!exec` produced, such as `$hunter`, is.
+  `!env` or `!exec` produced, such as `$hunter`, is. This also covers a map that `!exec` returns for `env`,
+  `headers`, or a whole server. Variable names in such a map now keep their case: `DB_PASSWORD` used to reach the
+  server as `db_password`.
 - `atmos mcp test` exits with status 1 when any check fails.
 - `atmos mcp status <name...>` checks only the named servers. An unknown name is an error.
 - The per-server MCP `timeout` replaces the fixed 60s and 120s limits. It limits:

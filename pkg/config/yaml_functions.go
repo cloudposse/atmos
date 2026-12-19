@@ -318,7 +318,7 @@ func handleExec(node *yaml.Node, v *viper.Viper, currentPath string) error {
 	}
 	if execValue != nil {
 		// Set the value in Viper .
-		v.Set(currentPath, execValue)
+		v.Set(currentPath, prepareResolvedMap(execValue, currentPath))
 	} else {
 		log.Debug(emptyValueWarning, functionKey, strFunc)
 	}

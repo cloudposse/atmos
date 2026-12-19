@@ -199,3 +199,87 @@ lsp:
 	assert.Equal(t, map[string]any{"env": map[string]any{"token": "$hunter"}}, cfg.LSP.Servers["other"].InitializationOptions,
 		"values outside mcp.servers are not marked")
 }
+
+// TestMCPResolvedValues_FromMaps verifies that names keep their case and values are recorded as
+// resolved when `!exec` returns a map, at every level that can hold env or header values.
+func TestMCPResolvedValues_FromMaps(t *testing.T) {
+	const env = `{"DB_PASSWORD":"$hunter","db_password":"$other","Plain":"plain","PORT":5432}`
+	wantEnv := map[string]string{"DB_PASSWORD": "$hunter", "db_password": "$other", "Plain": "plain", "PORT": "5432"}
+	wantResolved := map[string]bool{"DB_PASSWORD": true, "db_password": true}
+	base := "mcp:\n  servers:\n    demo:\n      command: demo\n"
+	tests := map[string]string{
+		"env":     base + "      env: !exec echo '" + env + "'\n",
+		"server":  "mcp:\n  servers:\n    demo: !exec echo '{\"command\":\"demo\",\"env\":" + env + "}'\n",
+		"servers": "mcp:\n  servers: !exec echo '{\"demo\":{\"command\":\"demo\",\"env\":" + env + "}}'\n",
+		"mcp":     "mcp: !exec echo '{\"servers\":{\"demo\":{\"command\":\"demo\",\"env\":" + env + "}}}'\n",
+	}
+	for name, content := range tests {
+		t.Run(name, func(t *testing.T) {
+			server := loadMCPServers(t, map[string]string{"atmos.yaml": content})["demo"]
+			assert.Equal(t, "demo", server.Command)
+			assert.Equal(t, wantEnv, server.Env)
+			assert.Equal(t, wantResolved, server.ResolvedEnv)
+		})
+	}
+
+	t.Run("headers", func(t *testing.T) {
+		server := loadMCPServers(t, map[string]string{
+			"atmos.yaml": `mcp:
+  servers:
+    demo:
+      url: https://example.com/mcp
+      headers: !exec echo '{"Authorization":"$hunter","Accept":"text"}'
+`,
+		})["demo"]
+		assert.Len(t, server.Headers, 2)
+		assert.Len(t, server.ResolvedHeaders, 1)
+		for name, value := range server.Headers {
+			isAuth := strings.EqualFold(name, "Authorization")
+			assert.Equal(t, map[bool]string{true: "$hunter", false: "text"}[isAuth], value, name)
+			assert.Equal(t, isAuth, server.ResolvedHeaders[name], name)
+		}
+	})
+
+	t.Run("over imported env", func(t *testing.T) {
+		server := loadMCPServers(t, map[string]string{
+			"base.yaml":  base + "      env:\n        TOKEN: imported\n",
+			"atmos.yaml": "import: [base.yaml]\nmcp:\n  servers:\n    demo:\n      env: !exec echo '" + env + "'\n",
+		})["demo"]
+		for name, value := range wantEnv {
+			assert.Equal(t, value, server.Env[name], name)
+		}
+		assert.Equal(t, wantResolved, server.ResolvedEnv)
+	})
+
+	t.Run("included references stay references", func(t *testing.T) {
+		server := loadMCPServers(t, map[string]string{
+			"atmos.yaml": base + "      env: !include env.yaml\n",
+			"env.yaml":   "DB_PASSWORD: $DB_PASSWORD\n",
+		})["demo"]
+		assert.Equal(t, map[string]string{"DB_PASSWORD": "$DB_PASSWORD"}, server.Env)
+		assert.Empty(t, server.ResolvedEnv, "the file holds configuration text, so this is a reference")
+	})
+
+	t.Run("server named env", func(t *testing.T) {
+		server := loadMCPServers(t, map[string]string{
+			"atmos.yaml": `mcp:
+  servers:
+    env: !exec echo '{"command":"$hunter","description":"demo"}'
+`,
+		})["env"]
+		assert.Equal(t, "$hunter", server.Command, "fields of a server named env are not env values")
+		assert.Equal(t, "demo", server.Description)
+	})
+}
+
+// loadMCPServers writes files to a temporary directory and returns the MCP servers that atmos.yaml configures.
+func loadMCPServers(t *testing.T, files map[string]string) map[string]schema.MCPServerConfig {
+	t.Helper()
+	setupTestAdapters()
+	t.Cleanup(ResetImportAdapterRegistry)
+	dir := t.TempDir()
+	for name, content := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	return loadConfigViaMergeConfig(t, dir).MCP.Servers
+}
