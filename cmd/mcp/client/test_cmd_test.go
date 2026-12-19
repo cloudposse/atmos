@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
@@ -20,6 +22,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	iolib "github.com/cloudposse/atmos/pkg/io"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	mcpclient "github.com/cloudposse/atmos/pkg/mcp/client"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -302,6 +305,44 @@ func TestRestartServer_ReportsStop(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, output, "Restarted MCP server")
 			assert.True(t, closed.Load(), "the server was stopped")
+		})
+	}
+}
+
+// TestRestartServer_FailedListingStopsServer verifies `atmos mcp restart` closes a server that connected but
+// did not list its tools before the command ends, and warns when the server does not confirm the close.
+func TestRestartServer_FailedListingStopsServer(t *testing.T) {
+	for status, wantWarning := range map[int]bool{http.StatusNoContent: false, http.StatusInternalServerError: true} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			setupCapturedUI(t)
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			mcpServer := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "demo", Version: "1"}, nil)
+			handler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return mcpServer }, nil)
+			var closed atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := stdio.ReadAll(r.Body)
+				switch {
+				case r.Method == http.MethodDelete:
+					// The command must wait for a server that takes a moment to close the session.
+					time.Sleep(200 * time.Millisecond)
+					closed.Store(true)
+					w.WriteHeader(status)
+				case bytes.Contains(body, []byte(`"tools/list"`)):
+					w.WriteHeader(http.StatusInternalServerError)
+				default:
+					r.Body = stdio.NopCloser(bytes.NewReader(body))
+					handler.ServeHTTP(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			mgr, err := mcpclient.NewManager(map[string]schema.MCPServerConfig{"demo": {Type: schema.MCPTransportHTTP, URL: server.URL}})
+			require.NoError(t, err)
+
+			require.ErrorIs(t, restartServer(context.Background(), mgr, "demo"), errUtils.ErrMCPServerToolListFailed)
+			assert.True(t, closed.Load(), "the session was closed before the command ended")
+			assert.Equal(t, wantWarning, strings.Contains(logs.String(), "keep its session open"), logs.String())
 		})
 	}
 }

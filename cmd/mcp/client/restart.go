@@ -58,6 +58,9 @@ func restartServer(ctx context.Context, mgr *mcpclient.Manager, name string, sta
 	_ = mgr.Stop(name)
 
 	if err := mgr.Start(ctx, name, startOpts...); err != nil {
+		// The server can be connected although its start failed. StopAll waits until it is closed, and logs
+		// a warning when the server does not confirm that.
+		_ = mgr.StopAll()
 		return err
 	}
 

@@ -97,8 +97,11 @@ exist, the documentation is corrected instead.
   An HTTP server confirms the stop when it accepts the request that closes the session, or answers that it does not
   know the session or does not support the request (404, 405). A redirect confirms nothing until the new location
   answers the same request. An unconfirmed session is closed again before the server is started again, within the
-  start timeout. This includes a session whose tool listing failed during the start. Commands that stop their servers when they exit, such as `atmos ai ask`, log a warning when a server
-  does not confirm the stop.
+  start timeout. This includes a session whose tool listing failed during the start: `atmos mcp restart` closes
+  it before it returns the start error. Commands that stop their servers when they exit, such as `atmos ai ask`,
+  log a warning when a server does not confirm the stop. `atmos mcp restart` logs it too when the start failed.
+- An invalid `ai.tools.mode` is reported before any MCP server is started (`cmd/ai/init.go`). The servers were
+  started first, and the failed command did not stop them.
 - An external MCP tool call that times out is reported to the model as having an unknown outcome, not as failed
   (`pkg/mcp/client/session.go`, `bridge.go`, `pkg/ai/executor/executor.go`): the server may still
   run it, so the model is told to check the current state before calling the tool again. The model gets this
@@ -179,9 +182,9 @@ exist, the documentation is corrected instead.
   - An import stores the whole session, and deletes the one `--overwrite` replaces, in one transaction. A failed or
     interrupted import changes nothing, and a running chat never lists or opens a partial session.
   - `--overwrite` reads the state of the existing session (its messages, name, settings, summaries and context) at one
-    point in time, after it loaded the checkpoint. The import fails when another process changed the session after that
-    moment. Earlier changes are part of the session that is replaced, and a chat that keeps running cannot save to a
-    replaced session, so close the chat before the import.
+    point in time, after it loaded and checked the checkpoint. The import fails when another process changed the session
+    after that moment. Earlier changes are part of the session that is replaced, and a chat that keeps running cannot
+    save to a replaced session, so close the chat before the import.
 - Chat system prompt without tools (`pkg/ai/tui/chat_ai.go`): chat always sends the skill's system prompt and
   ATMOS.md, also when no tools are registered. ATMOS.md is sent once instead of twice. OpenAI-compatible
   providers and Bedrock leave out an empty tool list, as Anthropic does (`pkg/ai/agent/base/openaicompat/convert.go`,

@@ -38,6 +38,13 @@ func initializeAIToolsAndExecutor(atmosConfig *schema.AtmosConfiguration, mcpSer
 
 	log.Debug("Initializing AI tools")
 
+	// Create permission checker (mode, allow/restrict/block lists, cached prompter). It comes first, because the
+	// caller gets no manager to stop the MCP servers with when it fails.
+	permChecker, err := permission.NewFromConfig(atmosConfig)
+	if err != nil {
+		return nil, err
+	}
+
 	// Create tool registry.
 	registry := tools.NewRegistry()
 
@@ -60,12 +67,6 @@ func initializeAIToolsAndExecutor(atmosConfig *schema.AtmosConfiguration, mcpSer
 
 	ui.Info(fmt.Sprintf("AI tools initialized: %d total", registry.Count()))
 	ui.Info(fmt.Sprintf("AI provider: %s", atmosConfig.AI.DefaultProvider))
-
-	// Create permission checker (mode, allow/restrict/block lists, cached prompter).
-	permChecker, err := permission.NewFromConfig(atmosConfig)
-	if err != nil {
-		return nil, err
-	}
 
 	// Create tool executor.
 	executor := tools.NewExecutor(registry, permChecker, tools.DefaultTimeout)

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -3953,6 +3954,39 @@ func TestInitializeAIToolsAndExecutor_CommandTreeToolsWork(t *testing.T) {
 	result, err = helpTool.Execute(context.Background(), map[string]interface{}{"command": "ai"})
 	require.NoError(t, err)
 	assert.True(t, result.Success)
+}
+
+// TestInitializeAIToolsAndExecutor_InvalidModeStartsNoServer checks that an invalid ai.tools.mode fails before
+// any MCP server is started, because the caller gets no manager to stop the servers with.
+func TestInitializeAIToolsAndExecutor_InvalidModeStartsNoServer(t *testing.T) {
+	isolateUserDirs(t)
+	t.Cleanup(func() { atmosTools.SetCommandTreeProvider(nil) })
+
+	for mode, wantContact := range map[string]bool{"": true, "not-a-mode": false} {
+		t.Run("mode "+mode, func(t *testing.T) {
+			var contacted atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				contacted.Store(true)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			t.Cleanup(server.Close)
+			atmosConfig := &schema.AtmosConfiguration{
+				BasePath: t.TempDir(),
+				AI:       schema.AISettings{Tools: schema.AIToolSettings{Enabled: true, Mode: mode}},
+				MCP: schema.MCPSettings{Servers: map[string]schema.MCPServerConfig{
+					"demo": {Type: schema.MCPTransportHTTP, URL: server.URL},
+				}},
+			}
+
+			_, err := initializeAIToolsAndExecutor(atmosConfig, nil, "")
+			if wantContact {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errUtils.ErrAIToolsInvalidMode)
+			}
+			assert.Equal(t, wantContact, contacted.Load())
+		})
+	}
 }
 
 // TestInitializeAIToolsAndExecutor_DescriptionNamesRegisteredTools checks that every tool the
