@@ -268,7 +268,10 @@ func TestQualityBenchmarkTimeoutStillPublishes(t *testing.T) {
 		wantReady bool
 		// stallPublish hangs the first label write of a finished report instead of the report itself.
 		stallPublish bool
+		// stallRelease also hangs the shared release data, which the fallback needs for one of its gates.
+		stallRelease bool
 	}{
+		{name: "release data stalls too", stallRelease: true, want: qualityBenchmarkTimeout + "\n" + qualityBenchmarkError, wantNot: reported},
 		{name: "publishing the report stalls", stallPublish: true, want: qualityBenchmarkTimeout + "\n" + qualityBenchmarkError, wantNot: "benchmark execution failure"},
 		{name: "no report yet", want: qualityBenchmarkTimeout + "\n" + qualityBenchmarkError, wantNot: reported},
 		{name: "same run was reported", published: &run, want: reported, wantNot: qualityBenchmarkError, wantReady: true},
@@ -283,7 +286,9 @@ func TestQualityBenchmarkTimeoutStillPublishes(t *testing.T) {
 			getter := qualityPublishGetter(t, "create", &pr, &run, &reads)
 			fake := &githubtest.FakeAPI{T: t}
 			client := &runAPI{qualityGraphAPI: &qualityGraphAPI{FakeAPI: fake, t: t, scenario: "valid"}}
-			q := qualityClient{ctx: context.Background(), api: client, repo: githubtest.Repo, prTimeout: 2 * time.Second}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			q := qualityClient{ctx: ctx, api: client, repo: githubtest.Repo, prTimeout: 2 * time.Second}
 			lookups, existing := 0, ""
 			fake.Get = func(path string, response any) error {
 				switch {
@@ -323,6 +328,11 @@ func TestQualityBenchmarkTimeoutStillPublishes(t *testing.T) {
 			t.Setenv("GITHUB_STEP_SUMMARY", "")
 			// The PR lookup of the benchmark report never answers. The fallback does not use it.
 			client.slow = benchmarkPRs
+			if tc.stallRelease {
+				released := releaseEvidencePR()
+				pr.Labels, pr.Milestone = released.Labels, released.Milestone
+				client.stall = func(_, path string) bool { return strings.Contains(path, "/milestones?") }
+			}
 			if tc.stallPublish {
 				// A benchmark that did not succeed is reported without a history search.
 				run.Conclusion = "failure"

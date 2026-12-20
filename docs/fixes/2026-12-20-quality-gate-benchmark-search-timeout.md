@@ -37,11 +37,12 @@ already states.
 - A report that failed, or whose search stopped early, does not replace a report that another reporter published for the
   same benchmark run and attempt in the meantime (`quality_publish.go`). This works only for a report that is visible in
   the last read before the write.
-- A PR waits for the release data that all PRs of a run share only until its own deadline (`quality_release.go`). The
-  load goes on for the PRs behind it. Before, a stalled load could use the fallback's time and the time of the run.
+- A PR stops waiting for the release data that all PRs of a run share before its own deadline, so it can still publish
+  its other gates (`quality_release.go`). The load goes on for the PRs behind it. Before, a stalled load could use the
+  fallback's time and the time of the run.
 - A reporter that changed the label and then finds that another reporter changed the report puts back the label of that
   report (`quality_publish.go`). It does so only for a valid report of the PR revision it evaluated.
-- Both reserves are at most a quarter of the remaining time (`githubapi.ReserveContext`).
+- Each reserve is at most a quarter of the remaining time (`githubapi.ReserveContext`).
 - The gates, the benchmark criteria, and the three-minute and twenty-minute limits are unchanged.
 
 A search that stops early can miss an older compatible snapshot, so the report can compare with fewer than ten, or
@@ -69,9 +70,9 @@ them too now that it can publish after a timeout:
 
 - New tests fail without the fix: a search that runs out of time keeps the snapshot it found and leaves the caller time,
   a canceled search is still an error, a benchmark report that never answers or cannot be published still lets the
-  other gates publish, a stalled load of release data holds a PR only until its deadline, a newer report keeps its
-  label, and neither a failed nor a partial report replaces a complete one. The test client now rejects requests after
-  their deadline, as the real one does.
+  other gates publish, a stalled load of release data does not keep a PR from publishing, a newer report keeps
+  its label, and neither a failed nor a partial report replaces a complete one. The test client now rejects requests
+  after their deadline, as the real one does.
 - `go test -tags=mage -race` passes for `magefiles/bench`, `magefiles/qualitygate` and `magefiles/internal`. All
   changed lines of code are covered.
 - A read-only replay of the benchmark report for #3898 against the GitHub API, with the time a scheduled run gives

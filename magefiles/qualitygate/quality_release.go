@@ -29,9 +29,11 @@ type releaseLoad struct {
 	done chan struct{}
 }
 
-// wait starts the load if needed and waits for it no longer than ctx allows. The load itself uses the run
-// context, so it goes on for the PRs behind one whose deadline ended.
+// wait starts the load if needed and waits for it until shortly before ctx ends, so the caller can still publish
+// its other gates. The load itself uses the run context, so it goes on for the PRs behind one that stopped waiting.
 func (l *releaseLoad) wait(ctx, run context.Context, load func()) error {
+	ctx, cancel := githubapi.ReserveContext(ctx, qualityPublishReserve)
+	defer cancel()
 	l.once.Do(func() {
 		l.done = make(chan struct{})
 		go func() {
