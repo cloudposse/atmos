@@ -295,3 +295,51 @@ func TestResolveExplicitProjectTemplate(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveInteractiveDefaultProjectTemplate(t *testing.T) {
+	config := atlantisTestConfig(t)
+	config.Integrations.Atlantis.ProjectTemplates = map[string]schema.AtlantisProjectConfig{
+		"plain":  {Name: "{component}", Dir: ".", Workspace: "default", Workflow: "atmos"},
+		"prefix": {Name: "prefix-{component}", Dir: ".", Workspace: "default", Workflow: "atmos"},
+	}
+	config.Integrations.Atlantis.WorkflowTemplates = map[string]any{"atmos": map[string]any{
+		"plan":  map[string]any{"steps": []any{map[string]any{"run": "atmos terraform plan"}}},
+		"apply": map[string]any{"steps": []any{map[string]any{"run": "atmos terraform apply"}}},
+	}}
+	stacks := map[string]any{"dev": atlantisStack("dev", map[string]any{
+		"app":        map[string]any{},
+		"prefix-app": map[string]any{},
+		"local": map[string]any{"settings": map[string]any{"atlantis": map[string]any{
+			"project_template": map[string]any{"name": "local-override", "dir": ".", "workspace": "default", "workflow": "atmos"},
+		}}},
+	})}
+	options := &atlantis.Options{Templates: atlantis.TemplateOptions{
+		Choose: func(kind string, names []string) (string, error) {
+			require.Equal(t, "project", kind)
+			require.Contains(t, names, "prefix")
+			return "prefix", nil
+		},
+	}}
+	out, err := atlantis.Generate(config, "", options, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	require.Len(t, out.Projects, 3)
+	for _, action := range []string{"plan", "apply"} {
+		workflow, ok := out.Workflows["atmos"].(map[string]any)
+		require.True(t, ok)
+		stage, ok := workflow[action].(map[string]any)
+		require.True(t, ok)
+		steps, ok := stage["steps"].([]any)
+		require.True(t, ok)
+		require.Len(t, steps, 2)
+		assert.Equal(t, map[string]any{"env": map[string]any{
+			"name": atlantis.DefaultProjectTemplateEnv, "value": "prefix",
+		}}, steps[0])
+	}
+	for project, expected := range map[string]string{"prefix-app": "app", "local-override": "local"} {
+		selected := atlantis.Project{Name: project, Dir: ".", Workspace: "default", DefaultTemplate: "prefix"}
+		component, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+		require.NoError(t, err)
+		assert.Equal(t, expected, component)
+		assert.Equal(t, "dev", stack)
+	}
+}

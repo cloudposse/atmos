@@ -50,11 +50,14 @@ func Generate(config *schema.AtmosConfiguration, outputPath string, opts *Option
 	if err := d.linkProjects(); err != nil {
 		return nil, err
 	}
+	if err := d.generator.bindInferredProjectTemplate(); err != nil {
+		return nil, err
+	}
 	return d.generator.RepoConfig(), nil
 }
 
 // Project identifies the Atlantis run step within its repository.
-type Project struct{ Name, Dir, Workspace, Template string }
+type Project struct{ Name, Dir, Workspace, Template, DefaultTemplate string }
 
 // ResolveProject uses the original deployment keys because normalized names are not reversible.
 func ResolveProject(config *schema.AtmosConfiguration, stacks map[string]any, resolver naming.Resolver, selected Project) (componentName, stack string, err error) {
@@ -85,6 +88,9 @@ func discover(config *schema.AtmosConfiguration, outputPath string, stacks map[s
 	gen, err := NewGenerator(config, outputPath, opts.Templates)
 	if err != nil {
 		return nil, err
+	}
+	if selection != nil {
+		gen.projects.inferred = selection.DefaultTemplate
 	}
 	d := discovery{
 		selection: selection,
@@ -202,13 +208,13 @@ func (d *discovery) matchProject(info *schema.ConfigAndStacksInfo, target [2]str
 }
 
 func (d *discovery) skipDefaultLookup(inline bool, name string) bool {
-	return d.selection.Template == "" && len(d.generator.projects.definitions) > 0 && !inline && name == ""
+	return d.selection.Template == "" && d.selection.DefaultTemplate == "" && len(d.generator.projects.definitions) > 0 && !inline && name == ""
 }
 
 func (d *discovery) matchesConfiguredTemplate(ctx *schema.Context, settings map[string]any) bool {
 	_, inline := settings["project_template"].(map[string]any)
 	name, _ := settings["project_template_name"].(string)
-	if d.selection.Template != "" || inline || name != "" {
+	if d.selection.Template != "" || d.selection.DefaultTemplate != "" || inline || name != "" {
 		return false
 	}
 	// Generation can explicitly select any configured project template.

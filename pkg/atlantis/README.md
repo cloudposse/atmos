@@ -18,6 +18,10 @@ When generating with `--project-template`, Atmos adds
 For workflows defined only on the Atlantis server, set that environment variable
 in both stages to the same template name used at generation. Leave it unset for
 workflows that use component or default template selection.
+An interactive default choice uses `ATMOS_ATLANTIS_DEFAULT_PROJECT_TEMPLATE`
+instead. Server-defined workflows can set it in the same stages. Component
+templates still take precedence over this default.
+
 
 
 __NOTE:__ All paths, `--file-template` in the `atmos terraform generate varfiles` command, and in the `atlantis` config in `atmos.yaml`,

@@ -210,7 +210,7 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 			workflow = g.config.Integrations.Atlantis.WorkflowTemplates[project.Workflow]
 		}
 		if g.projects.selected != "" {
-			workflow, err = g.workflowWithProjectSelection(project.Workflow, workflow)
+			workflow, err = workflowWithProjectSelection(project.Workflow, workflow, ProjectTemplateEnv, g.projects.selected)
 			if err != nil {
 				return err
 			}
@@ -231,7 +231,25 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 // ProjectTemplateEnv carries an explicit generator selection into Atlantis steps.
 const ProjectTemplateEnv = "ATMOS_ATLANTIS_PROJECT_TEMPLATE"
 
-func (g *Generator) workflowWithProjectSelection(name string, workflow any) (any, error) {
+// DefaultProjectTemplateEnv carries a shared interactive choice without
+// overriding the component's own template.
+const DefaultProjectTemplateEnv = "ATMOS_ATLANTIS_DEFAULT_PROJECT_TEMPLATE"
+
+func (g *Generator) bindInferredProjectTemplate() error {
+	if g.projects.selected != "" || g.projects.inferred == "" || len(g.projects.definitions) < 2 {
+		return nil
+	}
+	for name, workflow := range g.output.Workflows {
+		updated, err := workflowWithProjectSelection(name, workflow, DefaultProjectTemplateEnv, g.projects.inferred)
+		if err != nil {
+			return err
+		}
+		g.output.Workflows[name] = updated
+	}
+	return nil
+}
+
+func workflowWithProjectSelection(name string, workflow any, variable, template string) (any, error) {
 	if workflow == nil {
 		// Server-side workflow definitions can supply ProjectTemplateEnv themselves.
 		return nil, nil
@@ -243,7 +261,7 @@ func (g *Generator) workflowWithProjectSelection(name string, workflow any) (any
 	result := maps.Clone(definition)
 	for _, action := range []string{"plan", "apply"} {
 		if stage, exists := definition[action]; exists {
-			updated, err := workflowStageWithProjectSelection(stage, g.projects.selected)
+			updated, err := workflowStageWithProjectSelection(stage, variable, template)
 			if err != nil {
 				return nil, fmt.Errorf("workflow %q %s: %w", name, action, err)
 			}
@@ -253,7 +271,7 @@ func (g *Generator) workflowWithProjectSelection(name string, workflow any) (any
 	return result, nil
 }
 
-func workflowStageWithProjectSelection(stage any, template string) (map[string]any, error) {
+func workflowStageWithProjectSelection(stage any, variable, template string) (map[string]any, error) {
 	definition, ok := stage.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("%w: workflow stage must be a mapping", errUtils.ErrAtlantisRepositoryConfig)
@@ -262,7 +280,7 @@ func workflowStageWithProjectSelection(stage any, template string) (map[string]a
 	if !ok {
 		return nil, fmt.Errorf("%w: workflow stage steps must be a list", errUtils.ErrAtlantisRepositoryConfig)
 	}
-	selection := map[string]any{"env": map[string]any{"name": ProjectTemplateEnv, "value": template}}
+	selection := map[string]any{"env": map[string]any{"name": variable, "value": template}}
 	result := maps.Clone(definition)
 	result["steps"] = append([]any{selection}, steps...)
 	return result, nil

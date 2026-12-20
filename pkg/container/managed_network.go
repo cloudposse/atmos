@@ -169,7 +169,7 @@ func bridgeLock(name string) (*filelock.Lock, error) {
 }
 
 // The caller holds the name lock until the member has started or cleanup completes.
-func ensureBridge(ctx context.Context, driver ManagedBridgeRuntime, stack string, spec *schema.ManagedNetwork) (*managedBridge, error) {
+func ensureBridge(ctx context.Context, driver ManagedBridgeRuntime, stack string, spec *schema.ManagedNetwork, recordCreated func(string) error) (*managedBridge, error) {
 	args, err := bridgeCreateArgs(stack, spec)
 	if err != nil {
 		return nil, err
@@ -178,7 +178,8 @@ func ensureBridge(ctx context.Context, driver ManagedBridgeRuntime, stack string
 	if err != nil {
 		return nil, err
 	}
-	if len(strings.TrimSpace(string(ids))) == 0 {
+	created := len(strings.TrimSpace(string(ids))) == 0
+	if created {
 		ids, err = driver.bridgeCommand(ctx, args...)
 		if err != nil {
 			return nil, err
@@ -187,6 +188,11 @@ func ensureBridge(ctx context.Context, driver ManagedBridgeRuntime, stack string
 	id := strings.TrimSpace(string(ids))
 	if !networkIDPattern.MatchString(id) {
 		return nil, fmt.Errorf("%w: ambiguous managed network", errUtils.ErrContainerRuntimeOperation)
+	}
+	if created && recordCreated != nil {
+		if err := recordCreated(id); err != nil {
+			return nil, fmt.Errorf("record cleanup for newly created bridge %s: %w", id, err)
+		}
 	}
 	return inspectBridge(ctx, driver, id, stack, spec)
 }
@@ -252,7 +258,13 @@ func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name 
 		return nil, err
 	}
 	defer unlock()
-	bridge, err := ensureBridge(ctx, driver, config.Stack, config.ManagedNetwork)
+	owner := bridgeOwner{stack: config.Stack, kind: config.ComponentType, component: config.Component}
+	var createdReceipt string
+	bridge, err := ensureBridge(ctx, driver, config.Stack, config.ManagedNetwork, func(id string) error {
+		var recordErr error
+		createdReceipt, recordErr = owner.recordBridgeRelease(id)
+		return recordErr
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +275,6 @@ func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name 
 	copyConfig.Labels[managedNetworkLabel] = bridge.ID
 	named, err := startNamedContainer(ctx, runtime, &copyConfig, name)
 	if err != nil {
-		owner := bridgeOwner{stack: config.Stack, kind: config.ComponentType, component: config.Component}
 		dir, recordErr := owner.recordBridgeRelease(bridge.ID)
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedStartCleanupTimeout)
 		defer cancel()
@@ -272,6 +283,11 @@ func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name 
 			cleanupErr = forgetBridgeRelease(dir, bridge.ID)
 		}
 		return nil, errors.Join(err, recordErr, cleanupErr)
+	}
+	if createdReceipt != "" {
+		if err := forgetBridgeRelease(createdReceipt, bridge.ID); err != nil {
+			return nil, err
+		}
 	}
 	return named, nil
 }

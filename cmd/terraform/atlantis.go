@@ -37,10 +37,11 @@ func atlantisStep(cmd *cobra.Command) bool {
 
 func atlantisProjectFromEnv(env *viper.Viper) atlantis.Project {
 	return atlantis.Project{
-		Name:      env.GetString("PROJECT_NAME"),
-		Dir:       env.GetString("REPO_REL_DIR"),
-		Workspace: env.GetString("WORKSPACE"),
-		Template:  env.GetString(atlantis.ProjectTemplateEnv),
+		Name:            env.GetString("PROJECT_NAME"),
+		Dir:             env.GetString("REPO_REL_DIR"),
+		Workspace:       env.GetString("WORKSPACE"),
+		Template:        env.GetString(atlantis.ProjectTemplateEnv),
+		DefaultTemplate: env.GetString(atlantis.DefaultProjectTemplateEnv),
 	}
 }
 

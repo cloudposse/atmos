@@ -16,10 +16,11 @@ import (
 
 type bridgeFixture struct {
 	*MockRuntime
-	t       *testing.T
-	bridge  managedBridge
-	exists  bool
-	removed bool
+	t          *testing.T
+	bridge     managedBridge
+	exists     bool
+	removed    bool
+	inspectErr error
 }
 
 func newBridgeFixture(t *testing.T) *bridgeFixture {
@@ -46,6 +47,9 @@ func (f *bridgeFixture) bridgeCommand(_ context.Context, args ...string) ([]byte
 		require.Equal(f.t, []string{"--driver", "bridge", "--label", LabelStack + "=local", "--label", managedNetworkLabel + "=demo", "--subnet", "10.42.0.0/28", "demo"}, args[2:])
 		f.exists = true
 	case "inspect":
+		if f.inspectErr != nil {
+			return nil, f.inspectErr
+		}
 		if f.removed {
 			return nil, errors.New("network not found")
 		}
@@ -83,7 +87,7 @@ func TestManagedBridgeLifecycle(t *testing.T) {
 	f.EXPECT().Start(ctx, "member").Return(nil)
 	_, err := UpWithRuntime(ctx, f, cfg)
 	require.NoError(t, err)
-	_, err = ensureBridge(ctx, f, "local", spec)
+	_, err = ensureBridge(ctx, f, "local", spec, nil)
 	require.NoError(t, err)
 	filter := map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}
 	f.EXPECT().List(ctx, filter).Return([]Info{{Status: "exited"}}, nil)
@@ -103,7 +107,7 @@ func TestManagedBridgeRejectsForeignNetwork(t *testing.T) {
 	f := newBridgeFixture(t)
 	f.exists = true
 	spec := &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.1.0/28"}
-	_, err := ensureBridge(t.Context(), f, "local", spec)
+	_, err := ensureBridge(t.Context(), f, "local", spec, nil)
 	require.Error(t, err)
 	require.Error(t, releaseBridge(t.Context(), f, "different", f.bridge.ID))
 	require.Error(t, releaseBridge(t.Context(), f, "local", strings.Repeat("b", 64)))
@@ -256,4 +260,21 @@ func TestManagedBridgeReleaseAfterPeerDeletion(t *testing.T) {
 	require.NoError(t, releaseBridge(ctx, f, "local", f.bridge.ID))
 	require.True(t, f.removed)
 	require.NoError(t, releaseBridge(ctx, f, "local", f.bridge.ID))
+}
+
+func TestManagedBridgeRecordsCreationBeforeInspection(t *testing.T) {
+	f := newBridgeFixture(t)
+	ctx := t.Context()
+	cfg := &NamedConfig{Stack: "local", ComponentType: "emulator", Component: "inspection-db", Image: "db", ManagedNetwork: &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"}}
+	f.inspectErr = context.Canceled
+	_, err := withBridge(ctx, f, cfg, "inspection-db")
+	require.ErrorIs(t, err, context.Canceled)
+	require.True(t, f.exists)
+	require.False(t, f.removed)
+
+	f.inspectErr = nil
+	f.EXPECT().List(ctx, DiscoveryFilter("local", "emulator", "inspection-db")).Return(nil, nil)
+	f.EXPECT().List(ctx, map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}).Return(nil, nil)
+	require.NoError(t, Down(ctx, f, "local", "emulator", "inspection-db"))
+	require.True(t, f.removed)
 }

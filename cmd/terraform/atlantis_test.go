@@ -114,11 +114,13 @@ func TestAtlantisProjectTemplateFromEnv(t *testing.T) {
 	t.Setenv("REPO_REL_DIR", "infra")
 	t.Setenv("WORKSPACE", "custom")
 	t.Setenv("ATMOS_ATLANTIS_PROJECT_TEMPLATE", "infra")
+	t.Setenv("ATMOS_ATLANTIS_DEFAULT_PROJECT_TEMPLATE", "default-infra")
 	selected := atlantisProjectFromEnv(atlantisEnv())
 	require.Equal(t, "infra-dev", selected.Name)
 	require.Equal(t, "infra", selected.Dir)
 	require.Equal(t, "custom", selected.Workspace)
 	require.Equal(t, "infra", selected.Template)
+	require.Equal(t, "default-infra", selected.DefaultTemplate)
 
 	t.Setenv("ATMOS_ATLANTIS_PROJECT_TEMPLATE", "")
 	require.Empty(t, atlantisProjectFromEnv(atlantisEnv()).Template)
