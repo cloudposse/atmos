@@ -258,12 +258,20 @@ func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name 
 		return nil, err
 	}
 	defer unlock()
+	return startBridgeMember(ctx, runtime, driver, config, name)
+}
+
+// The caller holds the bridge name lock until startup or cleanup completes.
+func startBridgeMember(ctx context.Context, runtime Runtime, driver ManagedBridgeRuntime, config *NamedConfig, name string) (*Named, error) {
 	owner := bridgeOwner{stack: config.Stack, kind: config.ComponentType, component: config.Component}
 	var createdReceipt string
 	bridge, err := ensureBridge(ctx, driver, config.Stack, config.ManagedNetwork, func(id string) error {
 		var recordErr error
 		createdReceipt, recordErr = owner.recordBridgeRelease(id)
-		return recordErr
+		if recordErr != nil {
+			return errors.Join(recordErr, cleanupFailedBridge(ctx, runtime, driver, config.Stack, id))
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -276,9 +284,7 @@ func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name 
 	named, err := startNamedContainer(ctx, runtime, &copyConfig, name)
 	if err != nil {
 		dir, recordErr := owner.recordBridgeRelease(bridge.ID)
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedStartCleanupTimeout)
-		defer cancel()
-		cleanupErr := releaseLockedBridge(cleanupCtx, runtime, driver, config.Stack, bridge.ID)
+		cleanupErr := cleanupFailedBridge(ctx, runtime, driver, config.Stack, bridge.ID)
 		if recordErr == nil && cleanupErr == nil {
 			cleanupErr = forgetBridgeRelease(dir, bridge.ID)
 		}
@@ -290,6 +296,12 @@ func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name 
 		}
 	}
 	return named, nil
+}
+
+func cleanupFailedBridge(ctx context.Context, runtime Runtime, driver ManagedBridgeRuntime, stack, id string) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedStartCleanupTimeout)
+	defer cancel()
+	return releaseLockedBridge(cleanupCtx, runtime, driver, stack, id)
 }
 
 // Keep the exact network ID across the gap between deleting the member and

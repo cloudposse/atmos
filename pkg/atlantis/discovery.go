@@ -60,9 +60,12 @@ func Generate(config *schema.AtmosConfiguration, outputPath string, opts *Option
 type Project struct{ Name, Dir, Workspace, Template, DefaultTemplate string }
 
 // ResolveProject uses the original deployment keys because normalized names are not reversible.
-func ResolveProject(config *schema.AtmosConfiguration, stacks map[string]any, resolver naming.Resolver, selected Project) (componentName, stack string, err error) {
+func ResolveProject(config *schema.AtmosConfiguration, stacks map[string]any, resolver naming.Resolver, selected *Project) (componentName, stack string, err error) {
 	defer perf.Track(config, "atlantis.ResolveProject")()
-	d, err := discover(config, config.Integrations.Atlantis.Path, stacks, resolver, discoveryFilter{project: &selected, options: &Options{Templates: TemplateOptions{ProjectTemplate: selected.Template}}})
+	if selected == nil {
+		return "", "", fmt.Errorf("%w: missing Atlantis project identity", errUtils.ErrAtlantisRepositoryConfig)
+	}
+	d, err := discover(config, config.Integrations.Atlantis.Path, stacks, resolver, discoveryFilter{project: selected, options: &Options{Templates: TemplateOptions{ProjectTemplate: selected.Template}}})
 	if err != nil {
 		return "", "", err
 	}

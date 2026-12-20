@@ -58,7 +58,7 @@ func resolveAtlantisTarget(cmd *cobra.Command, info *schema.ConfigAndStacksInfo)
 		return err
 	}
 	selected := atlantisProjectFromEnv(atlantisEnv())
-	component, stack, err := atlantis.ResolveProject(&config, stacks, e.NamingResolver(), selected)
+	component, stack, err := atlantis.ResolveProject(&config, stacks, e.NamingResolver(), &selected)
 	if err != nil {
 		return err
 	}

@@ -138,12 +138,12 @@ func TestSharedWorkflowProjectDependencies(t *testing.T) {
 			"stacks/common.yaml", "stacks/catalog/" + stage + ".yaml", "stacks/deploy/" + stage + ".yaml",
 		}, p.Autoplan.WhenModified)
 		selected := atlantis.Project{Name: p.Name, Dir: p.Dir, Workspace: p.Workspace}
-		component, logical, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+		component, logical, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, &selected)
 		require.NoError(t, err)
 		assert.Equal(t, "hello", component)
 		assert.Equal(t, stage, logical)
 		selected.Workspace = "wrong"
-		_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+		_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, &selected)
 		require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 	}
 }
@@ -184,7 +184,7 @@ func TestResolveSelectedParallelProject(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, out.Projects, 1)
 	p := out.Projects[0]
-	name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, atlantis.Project{
+	name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, &atlantis.Project{
 		Name: p.Name, Dir: p.Dir, Workspace: p.Workspace,
 	})
 	require.NoError(t, err)
@@ -200,12 +200,12 @@ func TestResolveCustomProjectIdentity(t *testing.T) {
 	}
 	stacks := map[string]any{"dev": atlantisStack("dev", map[string]any{"app": map[string]any{}})}
 	selected := atlantis.Project{Name: "infra-dev", Dir: "infra", Workspace: "custom"}
-	name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+	name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, &selected)
 	require.NoError(t, err)
 	assert.Equal(t, "app", name)
 	assert.Equal(t, "dev", stack)
 	selected.Dir = "elsewhere"
-	_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+	_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, &selected)
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 }
 
@@ -220,7 +220,7 @@ func TestResolveInlineProjectTemplateTakesPrecedence(t *testing.T) {
 			"project_template": map[string]any{"name": "app-{stack}", "dir": "infra", "workspace": "custom"},
 		}}},
 	})}
-	name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, atlantis.Project{
+	name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, &atlantis.Project{
 		Name: "infra-dev", Dir: "infra", Workspace: "custom",
 	})
 	require.NoError(t, err)
@@ -285,12 +285,12 @@ func TestResolveExplicitProjectTemplate(t *testing.T) {
 				assert.Equal(t, map[string]any{"run": "atmos terraform " + action}, steps[1])
 			}
 			selected := atlantis.Project{Name: project.Name, Dir: project.Dir, Workspace: project.Workspace, Template: "infra"}
-			name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+			name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, &selected)
 			require.NoError(t, err)
 			assert.Equal(t, "app", name)
 			assert.Equal(t, "dev", stack)
 			selected.Template = ""
-			_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+			_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, &selected)
 			require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 		})
 	}
@@ -337,7 +337,7 @@ func TestResolveInteractiveDefaultProjectTemplate(t *testing.T) {
 	}
 	for project, expected := range map[string]string{"prefix-app": "app", "local-override": "local"} {
 		selected := atlantis.Project{Name: project, Dir: ".", Workspace: "default", DefaultTemplate: "prefix"}
-		component, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+		component, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, &selected)
 		require.NoError(t, err)
 		assert.Equal(t, expected, component)
 		assert.Equal(t, "dev", stack)

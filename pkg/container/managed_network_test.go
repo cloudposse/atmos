@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -276,5 +278,32 @@ func TestManagedBridgeRecordsCreationBeforeInspection(t *testing.T) {
 	f.EXPECT().List(ctx, DiscoveryFilter("local", "emulator", "inspection-db")).Return(nil, nil)
 	f.EXPECT().List(ctx, map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}).Return(nil, nil)
 	require.NoError(t, Down(ctx, f, "local", "emulator", "inspection-db"))
+	require.True(t, f.removed)
+}
+
+func TestManagedBridgeCleansUpWhenReceiptWriteFails(t *testing.T) {
+	f := newBridgeFixture(t)
+	ctx := t.Context()
+	component := filepath.Base(t.TempDir()) + "-receipt-blocked"
+	cfg := &NamedConfig{
+		Stack: "local", ComponentType: "emulator", Component: component, Image: "db",
+		ManagedNetwork: &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"},
+	}
+	dir, err := bridgeReleaseDir(cfg.Stack, cfg.ComponentType, cfg.Component)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(dir), bridgeDirMode))
+	blocker, err := os.OpenFile(dir, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.Remove(dir)) })
+	require.NoError(t, blocker.Close())
+	f.EXPECT().List(gomock.Any(), map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}).
+		DoAndReturn(func(cleanupCtx context.Context, _ map[string]string) ([]Info, error) {
+			require.NoError(t, cleanupCtx.Err())
+			_, bounded := cleanupCtx.Deadline()
+			require.True(t, bounded)
+			return nil, nil
+		})
+	_, err = withBridge(ctx, f, cfg, component)
+	require.ErrorContains(t, err, "record cleanup")
 	require.True(t, f.removed)
 }
