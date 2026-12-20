@@ -132,8 +132,13 @@ The command uses standard Unix exit codes for automation:
   <dd>AI error (API failure, invalid response, configuration error).</dd>
 
   <dt>`2`</dt>
-  <dd>Tool execution error.</dd>
+  <dd>Tool error: the AI was still calling tools when it reached the tool-call limit ([`max_tool_iterations`](/cli/configuration/ai), default `25`).</dd>
 </dl>
+
+A failed tool call does not end the run. Atmos sends the error back to the AI, which can
+correct the call or try another tool. This includes a call to a tool that does not exist:
+the AI gets the names of the available tools. When the AI recovers and finishes, the command
+exits with `0`, and the failed calls are still listed in `tool_calls` with `success: false`.
 
 ## Output Formats
 

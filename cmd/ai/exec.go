@@ -254,13 +254,13 @@ func getPrompt(args []string) (string, error) {
 func exitWithError(code int, errorType string, err error) error {
 	log.Error("Execution failed", "error", err, "type", errorType, "exit_code", code)
 
-	// Cobra will handle exit codes based on the error we return.
-	// We use a wrapped error to indicate the exit code.
-	return &execError{
+	// The process exit code comes from errUtils.GetExitCode, which reads codes
+	// attached with errUtils.WithExitCode; execError alone does not carry it there.
+	return errUtils.WithExitCode(&execError{
 		code:      code,
 		errorType: errorType,
 		err:       err,
-	}
+	}, code)
 }
 
 // execError wraps an error with an exit code.
@@ -272,6 +272,11 @@ type execError struct {
 
 func (e *execError) Error() string {
 	return e.err.Error()
+}
+
+// Unwrap returns the wrapped error, so errors.Is can match its sentinel.
+func (e *execError) Unwrap() error {
+	return e.err
 }
 
 func init() {

@@ -108,7 +108,7 @@ if not report["success"]:
 ui.success("The AI assistant completed the prompt.")
 ```
 
-The `exec` command exits with `1` on an AI error and `2` on a tool execution error, so `check = False` lets the script
+The `exec` command exits with `1` on an AI error and `2` when the AI reaches the tool-call limit, so `check = False` lets the script
 decide how to react.
 
 ### Install a skill
