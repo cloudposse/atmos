@@ -1,7 +1,9 @@
 package atlantis_test
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -362,11 +364,11 @@ func TestResolveProjectPreservesGeneratedScope(t *testing.T) {
 		steps := stage["steps"].([]any)
 		require.NotEmpty(t, steps)
 		assert.Equal(t, map[string]any{"env": map[string]any{
-			"name": atlantis.ProjectScopeEnv, "value": `[["dev","app"]]`,
+			"name": atlantis.ProjectScopeEnv, "value": `[["dev","app","dev"]]`,
 		}}, steps[0])
 	}
 	selected := &atlantis.Project{
-		Name: project.Name, Dir: project.Dir, Workspace: project.Workspace, Scope: `[["dev","app"]]`,
+		Name: project.Name, Dir: project.Dir, Workspace: project.Workspace, Scope: `[["dev","app","dev"]]`,
 	}
 	component, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
 	require.NoError(t, err)
@@ -375,4 +377,66 @@ func TestResolveProjectPreservesGeneratedScope(t *testing.T) {
 	selected.Scope = ""
 	_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+}
+
+func TestResolveProjectPreservesManifestScope(t *testing.T) {
+	config := atlantisTestConfig(t)
+	stacks := map[string]any{
+		"a": atlantisStack("dev", map[string]any{"app": map[string]any{"vars": map[string]any{"replicas": 1}}}),
+		"b": atlantisStack("dev", map[string]any{"app": map[string]any{"vars": map[string]any{"replicas": 2}}}),
+	}
+	out, err := atlantis.Generate(config, "", &atlantis.Options{Stacks: []string{"a"}}, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	require.Len(t, out.Projects, 1)
+	project := out.Projects[0]
+	selected := &atlantis.Project{
+		Name: project.Name, Dir: project.Dir, Workspace: project.Workspace,
+		Scope: `[["dev","app","a"]]`,
+	}
+	component, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+	require.NoError(t, err)
+	assert.Equal(t, "app", component)
+	assert.Equal(t, "dev", stack)
+	selected.Scope = `[["dev","app","a"],["dev","app","b"]]`
+	_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+	require.ErrorIs(t, err, errUtils.ErrAtlantisProjectConflict)
+}
+
+func TestScopedGenerationRequiresRepositoryWorkflow(t *testing.T) {
+	config := atlantisTestConfig(t)
+	config.Integrations.Atlantis.ProjectTemplates = map[string]schema.AtlantisProjectConfig{
+		"server": {Name: "{stack}-{component}", Dir: ".", Workspace: "default", Workflow: "server-side"},
+	}
+	stacks := map[string]any{"dev": atlantisStack("dev", map[string]any{"app": map[string]any{}})}
+	_, err := atlantis.Generate(config, "", nil, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	_, err = atlantis.Generate(config, "", &atlantis.Options{Components: []string{"app"}}, stacks, naming.Resolver{})
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+	require.ErrorContains(t, err, "workflow_templates")
+}
+
+func TestLargeGenerationScopeUsesBoundedProjectWorkflows(t *testing.T) {
+	config := atlantisTestConfig(t)
+	stacks := make(map[string]any)
+	const count = 300
+	for i := range count {
+		stack := fmt.Sprintf("stack-%03d", i)
+		manifest := strings.Repeat("directory/", 25) + stack
+		stacks[manifest] = atlantisStack(stack, map[string]any{"app": map[string]any{}})
+	}
+	out, err := atlantis.Generate(config, "", &atlantis.Options{Components: []string{"app"}}, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	require.Len(t, out.Projects, count)
+	require.Len(t, out.Workflows, count)
+	project := out.Projects[0]
+	workflow := out.Workflows[project.Workflow].(map[string]any)
+	step := workflow["plan"].(map[string]any)["steps"].([]any)[0].(map[string]any)
+	scope := step["env"].(map[string]any)["value"].(string)
+	require.Less(t, len(scope), 1024)
+	component, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, &atlantis.Project{
+		Name: project.Name, Dir: project.Dir, Workspace: project.Workspace, Scope: scope,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "app", component)
+	assert.Equal(t, "stack-000", stack)
 }

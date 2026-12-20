@@ -23,6 +23,13 @@ instead. Server-defined workflows can set it in the same stages. Component
 templates still take precedence over this default.
 
 
+Scoped generation (for example, by stack, component, tags, or affected changes)
+uses generated workflows to carry the manifest selection into plan and apply.
+If you use a custom workflow, define it in `workflow_templates` rather than
+only on the Atlantis server. Large
+selections receive a separate workflow per project to keep the scope below
+environment size limits.
+
 
 __NOTE:__ All paths, `--file-template` in the `atmos terraform generate varfiles` command, and in the `atlantis` config in `atmos.yaml`,
 should be relative to the root of the repo.

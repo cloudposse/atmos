@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/component"
@@ -23,15 +24,18 @@ type Options struct {
 	Stacks, Components []string
 	Selectors          tags.Selector
 	AffectedProjects   map[[2]string]bool
+	manifestScope      map[[3]string]bool
 }
 
 type discovery struct {
-	selection *Project
-	naming    naming.Resolver
-	config    *schema.AtmosConfiguration
-	options   *Options
-	generator *Generator
-	sources   map[[2]string]source
+	selection      *Project
+	naming         naming.Resolver
+	config         *schema.AtmosConfiguration
+	options        *Options
+	generator      *Generator
+	sources        map[[2]string]source
+	manifests      map[[3]string]bool
+	projectTargets [][2]string
 }
 
 // Each logical deployment has one project, even when multiple stack files contribute it.
@@ -95,12 +99,18 @@ func (d *discovery) bindGenerationScope() error {
 	if len(opts.Stacks)+len(opts.Components)+len(opts.Selectors.Tags)+len(opts.Selectors.Labels) == 0 && opts.AffectedProjects == nil {
 		return nil
 	}
-	keys := slices.SortedFunc(maps.Keys(d.sources), func(a, b [2]string) int {
+	keys := slices.SortedFunc(maps.Keys(d.manifests), func(a, b [3]string) int {
 		return slices.Compare(a[:], b[:])
 	})
+	if err := d.requireScopedWorkflows(); err != nil {
+		return err
+	}
 	scope, err := json.Marshal(keys)
 	if err != nil {
 		return err
+	}
+	if len(scope) > maxProjectScopeBytes {
+		return d.bindPerProjectScope(keys)
 	}
 	for name, workflow := range d.generator.output.Workflows {
 		updated, err := workflowWithProjectSelection(name, workflow, ProjectScopeEnv, string(scope))
@@ -112,21 +122,80 @@ func (d *discovery) bindGenerationScope() error {
 	return nil
 }
 
+// Leave room for the variable name and other environment entries below Linux's
+// per-string exec limit. Larger selections use a dedicated workflow per project.
+const maxProjectScopeBytes = 64 * 1024
+
+func (d *discovery) requireScopedWorkflows() error {
+	for i := range d.generator.output.Projects {
+		project := &d.generator.output.Projects[i]
+		if d.generator.output.Workflows[project.Workflow] == nil {
+			return fmt.Errorf("%w: scoped project %q requires a generated workflow; define %q in workflow_templates", errUtils.ErrAtlantisRepositoryConfig, project.Name, project.Workflow)
+		}
+	}
+	return nil
+}
+
+func (d *discovery) bindPerProjectScope(keys [][3]string) error {
+	byTarget := make(map[[2]string][][3]string)
+	for _, key := range keys {
+		target := [2]string{key[0], key[1]}
+		byTarget[target] = append(byTarget[target], key)
+	}
+	output := &d.generator.output
+	workflows := make(map[string]any, len(output.Projects))
+	for i := range output.Projects {
+		project := &output.Projects[i]
+		scope, err := json.Marshal(byTarget[d.projectTargets[i]])
+		if err != nil {
+			return err
+		}
+		if len(scope) > maxProjectScopeBytes {
+			return fmt.Errorf("%w: manifest scope for project %q exceeds %d bytes; narrow the manifest selection", errUtils.ErrAtlantisRepositoryConfig, project.Name, maxProjectScopeBytes)
+		}
+		name := "atmos-scope-" + strconv.Itoa(i+1)
+		workflow, err := workflowWithProjectSelection(project.Workflow, output.Workflows[project.Workflow], ProjectScopeEnv, string(scope))
+		if err != nil {
+			return err
+		}
+		workflows[name] = workflow
+		project.Workflow = name
+	}
+	output.Workflows = workflows
+	return nil
+}
+
 func projectLookupOptions(selected *Project) (*Options, error) {
 	options := &Options{Templates: TemplateOptions{ProjectTemplate: selected.Template}}
 	if selected.Scope == "" {
 		return options, nil
 	}
+	if len(selected.Scope) > maxProjectScopeBytes {
+		return nil, fmt.Errorf("%w: Atlantis project scope exceeds %d bytes", errUtils.ErrAtlantisRepositoryConfig, maxProjectScopeBytes)
+	}
 	var keys [][]string
 	if err := json.Unmarshal([]byte(selected.Scope), &keys); err != nil || keys == nil {
 		return nil, fmt.Errorf("%w: invalid Atlantis project scope", errUtils.ErrAtlantisRepositoryConfig)
 	}
+	options.manifestScope = make(map[[3]string]bool, len(keys))
 	options.AffectedProjects = make(map[[2]string]bool, len(keys))
 	for _, key := range keys {
+		if len(key) == 3 && key[0] != "" && key[1] != "" && key[2] != "" {
+			options.manifestScope[[3]string{key[0], key[1], key[2]}] = true
+			continue
+		}
 		if len(key) != 2 || key[0] == "" || key[1] == "" {
 			return nil, fmt.Errorf("%w: invalid Atlantis deployment in project scope", errUtils.ErrAtlantisRepositoryConfig)
 		}
 		options.AffectedProjects[[2]string{key[0], key[1]}] = true
+	}
+	switch {
+	case len(options.manifestScope) == 0 && len(options.AffectedProjects) > 0:
+		options.manifestScope = nil
+	case len(options.AffectedProjects) == 0:
+		options.AffectedProjects = nil
+	default:
+		return nil, fmt.Errorf("%w: mixed Atlantis project scope formats", errUtils.ErrAtlantisRepositoryConfig)
 	}
 	return options, nil
 }
@@ -155,6 +224,7 @@ func discover(config *schema.AtmosConfiguration, outputPath string, stacks map[s
 		options:   opts,
 		generator: gen,
 		sources:   make(map[[2]string]source),
+		manifests: make(map[[3]string]bool),
 	}
 	for _, file := range u.StringKeysFromMap(stacks) {
 		stack, _ := stacks[file].(map[string]any)
@@ -200,8 +270,16 @@ func (d *discovery) addComponent(file, name string, stack, section map[string]an
 	if err != nil || !selected {
 		return err
 	}
-	target := [2]string{info.ContextPrefix, name}
 	imports, _ := stack["imports"].([]string)
+	return d.addSelectedComponent(&info, imports)
+}
+
+func (d *discovery) addSelectedComponent(info *schema.ConfigAndStacksInfo, imports []string) error {
+	file, name, section := info.Stack, info.ComponentFromArg, info.ComponentSection
+	if d.selection == nil {
+		d.manifests[[3]string{info.ContextPrefix, name, file}] = true
+	}
+	target := [2]string{info.ContextPrefix, name}
 	if prev, ok := d.sources[target]; ok {
 		if !component.ConfigsEqual([]map[string]any{prev.section, section}) {
 			return fmt.Errorf("%w: component %q belongs to logical stack %q in both %s and %s with different settings", errUtils.ErrAtlantisProjectConflict, name, info.ContextPrefix, prev.file, file)
@@ -211,18 +289,20 @@ func (d *discovery) addComponent(file, name string, stack, section map[string]an
 		}
 		return prev.project.AddManifest(file, imports)
 	}
-	info.TerraformWorkspace, err = d.naming.BuildTerraformWorkspace(d.config, &info)
+	var err error
+	info.TerraformWorkspace, err = d.naming.BuildTerraformWorkspace(d.config, info)
 	if err != nil {
 		return err
 	}
 	if d.selection != nil {
-		return d.matchProject(&info, target)
+		return d.matchProject(info, target)
 	}
-	project, err := d.generator.AddProject(&info, imports)
+	project, err := d.generator.AddProject(info, imports)
 	if err != nil {
 		return err
 	}
 	d.sources[target] = source{file: file, section: section, project: project}
+	d.projectTargets = append(d.projectTargets, target)
 	return nil
 }
 
@@ -298,7 +378,7 @@ func (opts *Options) selected(config *schema.AtmosConfiguration, info *schema.Co
 	if len(opts.Stacks) > 0 && !slices.Contains(opts.Stacks, file) && !slices.Contains(opts.Stacks, logical) {
 		return false, nil
 	}
-	if opts.AffectedProjects != nil && !opts.AffectedProjects[[2]string{logical, name}] {
+	if !opts.selectedDeployment(logical, name, file) {
 		return false, nil
 	}
 	if len(opts.Selectors.Tags) > 0 || len(opts.Selectors.Labels) > 0 {
@@ -312,6 +392,13 @@ func (opts *Options) selected(config *schema.AtmosConfiguration, info *schema.Co
 		}
 	}
 	return true, nil
+}
+
+func (opts *Options) selectedDeployment(logical, component, file string) bool {
+	if opts.manifestScope != nil {
+		return opts.manifestScope[[3]string{logical, component, file}]
+	}
+	return opts.AffectedProjects == nil || opts.AffectedProjects[[2]string{logical, component}]
 }
 
 // AffectedProjects preserves the logical stack/component pairs of affected Terraform deployments.

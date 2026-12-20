@@ -92,7 +92,7 @@ components:
 				stack, found := strings.CutSuffix(want[0], "-app")
 				require.True(t, found)
 				steps = append(steps, map[string]any{"env": map[string]any{
-					"name": atlantis.ProjectScopeEnv, "value": `[["` + stack + `","app"]]`,
+					"name": atlantis.ProjectScopeEnv, "value": `[["` + stack + `","app","deploy/` + stack + `"]]`,
 				}})
 			}
 			steps = append(steps, map[string]any{"run": "atmos terraform " + action})

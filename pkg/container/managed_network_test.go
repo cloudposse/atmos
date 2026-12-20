@@ -379,3 +379,11 @@ func TestManagedBridgeStartupSurvivesStaleReceipt(t *testing.T) {
 	require.Equal(t, "member", named.ID())
 	require.False(t, f.removed)
 }
+
+func TestRetryRuntimeWithoutBridgeCapabilityCanDownAbsentInstance(t *testing.T) {
+	rt := NewMockRuntime(gomock.NewController(t))
+	ctx := t.Context()
+	rt.EXPECT().List(ctx, DiscoveryFilter("local", "emulator", "db")).Return(nil, nil)
+	wrapped := WithRetry(rt, func(_ context.Context, _ string, run func() error) error { return run() })
+	require.NoError(t, Down(ctx, wrapped, "local", "emulator", "db"))
+}
