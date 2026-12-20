@@ -3,12 +3,14 @@ package tests
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
 	"github.com/cloudposse/atmos/pkg/ansi"
+	"github.com/cloudposse/atmos/pkg/atlantis"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -66,7 +68,7 @@ components:
 		require.NoError(t, yaml.Unmarshal(contents, &config))
 		return config
 	}
-	assertSelection := func(t *testing.T, want []string) {
+	assertSelection := func(t *testing.T, want []string, scoped bool) {
 		t.Helper()
 		got := readConfig(t)
 		var names []string
@@ -81,12 +83,22 @@ components:
 			require.Equal(t, "disabled", got.Autodiscover.Mode)
 			return
 		}
-		require.Equal(t, map[string]any{
-			"atmos": map[string]any{
-				"plan":  map[string]any{"steps": []any{map[string]any{"run": "atmos terraform plan"}}},
-				"apply": map[string]any{"steps": []any{map[string]any{"run": "atmos terraform apply"}}},
-			},
-		}, got.Workflows)
+		workflow := make(map[string]any, 2)
+		for _, action := range []string{"plan", "apply"} {
+			var steps []any
+			if scoped {
+				// In this fixture a non-empty selector selects exactly one app deployment.
+				require.Len(t, want, 1)
+				stack, found := strings.CutSuffix(want[0], "-app")
+				require.True(t, found)
+				steps = append(steps, map[string]any{"env": map[string]any{
+					"name": atlantis.ProjectScopeEnv, "value": `[["` + stack + `","app"]]`,
+				}})
+			}
+			steps = append(steps, map[string]any{"run": "atmos terraform " + action})
+			workflow[action] = map[string]any{"steps": steps}
+		}
+		require.Equal(t, map[string]any{"atmos": workflow}, got.Workflows)
 	}
 	for _, tc := range []struct {
 		name     string
@@ -105,7 +117,7 @@ components:
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := run(tc.flags...)
 			require.NoError(t, err, "%s", out)
-			assertSelection(t, tc.projects)
+			assertSelection(t, tc.projects, len(tc.flags) > 0)
 		})
 	}
 	t.Run("affected changes intersect labels", func(t *testing.T) {
@@ -124,7 +136,7 @@ components:
 			write("atlantis.yaml", "version: 3\nprojects: [{name: stale, dir: .}]\n")
 			out, err := run(flags...)
 			require.NoError(t, err, "%s", out)
-			assertSelection(t, nil)
+			assertSelection(t, nil, true)
 		}
 
 		write("stacks/deploy/dev.yaml", "name: dev\nimport: [catalog/app]\nvars: {replicas: 2}\n")
@@ -139,7 +151,7 @@ components:
 		} {
 			out, err := run("--affected-only", "--repo-path", base, "--label", tc.label)
 			require.NoError(t, err, "%s", out)
-			assertSelection(t, tc.want)
+			assertSelection(t, tc.want, true)
 		}
 	})
 	t.Run("invalid selector preserves file", func(t *testing.T) {
