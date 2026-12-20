@@ -35,6 +35,10 @@ type retryingGetter struct {
 	ctx     context.Context
 	config  *schema.RetryConfig
 	onRetry func(int)
+	// beforeRetry, when set, runs before every attempt after the first. The HTTP getters use it
+	// to drop the cache headers a failed attempt recorded, so only the successful response's
+	// headers are returned with the download.
+	beforeRetry func()
 	// clock drives the backoff waits; nil uses the wall clock.
 	clock retry.Clock
 }
@@ -82,7 +86,7 @@ func (g *retryingGetter) ClientMode(u *url.URL) (getter.ClientMode, error) {
 	var mode getter.ClientMode
 	err := g.run(u, func() error { return nil }, func() error {
 		var err error
-		mode, err = g.Getter.ClientMode(u)
+		mode, err = g.Getter.ClientMode(attemptURL(u))
 		return err
 	})
 	return mode, err
@@ -91,13 +95,27 @@ func (g *retryingGetter) ClientMode(u *url.URL) (getter.ClientMode, error) {
 // download snapshots the destination, then runs fetch under the retry policy, restoring the
 // destination to its snapshot between attempts. When the destination cannot be inspected, the
 // download runs once: without a snapshot a retry could not tell partial output from the caller's.
+// A destination that is an existing file also runs once: a failed attempt can leave it partly
+// overwritten, and a retry could accept those bytes as already downloaded.
 func (g *retryingGetter) download(dst string, u *url.URL, fetch func(string, *url.URL) error) error {
 	snapshot, err := snapshotDestination(dst)
 	if err != nil {
 		log.Debug("Cannot inspect the download destination; downloading without retries", "path", dst, "error", err)
 		return fetch(dst, u)
 	}
-	return g.run(u, snapshot.reset, func() error { return fetch(dst, u) })
+	if snapshot.existingFile() {
+		log.Debug("The download destination is an existing file; downloading without retries", "path", dst)
+		return fetch(dst, u)
+	}
+	return g.run(u, snapshot.reset, func() error { return fetch(dst, attemptURL(u)) })
+}
+
+// attemptURL returns a copy of the source URL for one attempt. Some getters change the URL they
+// are given (the Mercurial getter trims the file name from the path), and a retry must start
+// from the original source, not from what a failed attempt left behind.
+func attemptURL(u *url.URL) *url.URL {
+	copied := *u
+	return &copied
 }
 
 // run executes attempt under the retry policy, calling reset before every attempt after the first.
@@ -112,6 +130,9 @@ func (g *retryingGetter) run(u *url.URL, reset, attempt func() error) error {
 		if attempts > 1 {
 			if err := reset(); err != nil {
 				return fmt.Errorf("%w: %w", errUtils.ErrDownloadRetryCleanup, err)
+			}
+			if g.beforeRetry != nil {
+				g.beforeRetry()
 			}
 			g.reportRetry(attempts, u)
 		}
@@ -142,13 +163,17 @@ func (g *retryingGetter) reportRetry(attempt int, u *url.URL) {
 		g.onRetry(attempt)
 		return
 	}
-	log.Info("Retrying download", "attempt", attempt, "source", u.Redacted())
+	// RedactSource drops the query and fragment too, which can carry signed-URL credentials;
+	// url.URL.Redacted masks only the password.
+	log.Info("Retrying download", "attempt", attempt, "source", RedactSource(u.String()))
 }
 
 // applySourceRetry wraps every remote getter except Git in the source's retry policy. Git keeps
 // its own retry, file copies are local, and a missing or single-attempt policy wraps nothing,
 // exactly as Git treats it. Projects pinned before retryAllSourcesBehavior keep Git-only retries.
-func (f *goGetterClientFactory) applySourceRetry(ctx context.Context, getters map[string]getter.Getter) error {
+//
+// capture, when set, is the HTTP getters' header capture; it is cleared before every HTTP retry.
+func (f *goGetterClientFactory) applySourceRetry(ctx context.Context, getters map[string]getter.Getter, capture *metadataCapturingTransport) error {
 	if !retryConfigured(f.retryConfig) {
 		return nil
 	}
@@ -160,7 +185,11 @@ func (f *goGetterClientFactory) applySourceRetry(ctx context.Context, getters ma
 		if scheme == gitGetterScheme || scheme == fileGetterScheme {
 			continue
 		}
-		getters[scheme] = &retryingGetter{Getter: native, ctx: ctx, config: f.retryConfig, onRetry: f.onRetry, clock: f.retryClock}
+		wrapped := &retryingGetter{Getter: native, ctx: ctx, config: f.retryConfig, onRetry: f.onRetry, clock: f.retryClock}
+		if capture != nil && (scheme == "http" || scheme == "https") {
+			wrapped.beforeRetry = capture.reset
+		}
+		getters[scheme] = wrapped
 	}
 	return nil
 }

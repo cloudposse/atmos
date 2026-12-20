@@ -49,7 +49,8 @@ var transientErrnos = []syscall.Errno{
 }
 
 // isTransientDownloadError reports whether a failed download of a non-Git source is worth
-// another attempt: network errors, timeouts, truncated transfers, and 408, 429 and 5xx responses.
+// another attempt: network errors, timeouts, truncated transfers, and 408, 429 and 5xx responses
+// other than 501.
 // Other 4xx responses (not found, forbidden, unauthorized), certificate and authentication
 // failures, and cancellation of the download are permanent.
 func isTransientDownloadError(ctx context.Context, err error) bool {

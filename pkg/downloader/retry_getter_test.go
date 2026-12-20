@@ -3,6 +3,7 @@ package downloader
 //go:generate go run go.uber.org/mock/mockgen -destination=mock_getter_test.go -package=downloader github.com/hashicorp/go-getter Getter
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/retry"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -277,21 +279,40 @@ func TestRetryingGetterRemovesPartialFileBetweenAttempts(t *testing.T) {
 	assert.FileExists(t, filepath.Join(root, "sibling.txt"))
 }
 
-func TestRetryingGetterKeepsPreexistingFile(t *testing.T) {
+// TestRetryingGetterDoesNotRetryIntoAPreexistingFile verifies that a download into a file that
+// already existed runs once: a retry could not restore the original bytes, and it is never deleted.
+func TestRetryingGetterDoesNotRetryIntoAPreexistingFile(t *testing.T) {
 	h := newRetryHarness(t, constantRetry(3))
 	u := sourceURL(t, "s3::https://s3.amazonaws.com/bucket/module.tgz")
 	dst := filepath.Join(t.TempDir(), "archive")
 	writeFile(t, dst, "original")
+	failure := s3StatusError(503)
+	h.native.EXPECT().GetFile(dst, u).Return(failure).Times(1)
 
-	gomock.InOrder(
-		h.native.EXPECT().GetFile(dst, u).Return(s3StatusError(503)),
-		h.native.EXPECT().GetFile(dst, u).DoAndReturn(func(dst string, _ *url.URL) error {
-			assert.Equal(t, "original", readFile(t, dst), "a file the download did not create is never deleted")
-			return nil
-		}),
-	)
+	require.ErrorIs(t, h.getter.GetFile(dst, u), failure)
+	assert.Empty(t, h.retries)
+	assert.Equal(t, "original", readFile(t, dst), "a file the download did not create is never deleted")
+}
+
+// TestRetryingGetterStartsEveryAttemptFromTheOriginalURL verifies that a getter which changes the
+// URL it was given (as the Mercurial getter trims the file name) does not affect the next attempt.
+func TestRetryingGetterStartsEveryAttemptFromTheOriginalURL(t *testing.T) {
+	h := newRetryHarness(t, constantRetry(3))
+	u := sourceURL(t, "https://hg.example.com/team/repo/main.tf")
+	dst := filepath.Join(t.TempDir(), "main.tf")
+	var paths []string
+	h.native.EXPECT().GetFile(dst, gomock.Any()).DoAndReturn(func(_ string, attempt *url.URL) error {
+		paths = append(paths, attempt.Path)
+		attempt.Path = "/team"
+		if len(paths) < 3 {
+			return s3StatusError(503)
+		}
+		return nil
+	}).Times(3)
 
 	require.NoError(t, h.getter.GetFile(dst, u))
+	assert.Equal(t, []string{"/team/repo/main.tf", "/team/repo/main.tf", "/team/repo/main.tf"}, paths)
+	assert.Equal(t, "/team/repo/main.tf", u.Path, "the caller's URL is not changed")
 }
 
 func TestRetryingGetterRetriesClientMode(t *testing.T) {
@@ -319,10 +340,21 @@ func TestRetryingGetterDoesNotRetryAnExhaustedNestedDownload(t *testing.T) {
 	assert.Equal(t, 1, h.clock.waitCount(), "only the inner download backs off")
 }
 
+// TestRetryingGetterLogsRetriesWithoutAnObserver verifies the retry log names the source without
+// its password, query or fragment, which can carry signed-URL credentials.
 func TestRetryingGetterLogsRetriesWithoutAnObserver(t *testing.T) {
+	var buf bytes.Buffer
+	originalLevel := log.GetLevel()
+	log.SetOutput(&buf)
+	log.SetLevel(log.InfoLevel)
+	t.Cleanup(func() {
+		log.SetOutput(os.Stderr)
+		log.SetLevel(originalLevel)
+	})
+
 	h := newRetryHarness(t, constantRetry(2))
 	h.getter.onRetry = nil
-	u := sourceURL(t, "https://example.com/module.tgz")
+	u := sourceURL(t, "https://user:hunter2@example.com/module.tgz?X-Amz-Signature=sig-value-123#frag-value")
 	dst := filepath.Join(t.TempDir(), "archive")
 	gomock.InOrder(
 		h.native.EXPECT().GetFile(dst, u).Return(s3StatusError(503)),
@@ -330,6 +362,12 @@ func TestRetryingGetterLogsRetriesWithoutAnObserver(t *testing.T) {
 	)
 
 	require.NoError(t, h.getter.GetFile(dst, u))
+	output := buf.String()
+	assert.Contains(t, output, "Retrying download")
+	assert.Contains(t, output, "example.com/module.tgz")
+	for _, secret := range []string{"hunter2", "X-Amz-Signature", "sig-value-123", "frag-value"} {
+		assert.NotContains(t, output, secret)
+	}
 }
 
 func TestRetryingGetterRejectsAnInvalidPolicy(t *testing.T) {

@@ -13,7 +13,8 @@ import (
 // A destination that did not exist belongs entirely to the download and is removed. In a
 // directory that already existed (such as a staging directory created by the caller), only the
 // entries the failed attempt added are removed; entries that were there before are left alone.
-// A file that already existed is never deleted, because the download did not create it.
+// A file that already existed is never deleted, because the download did not create it; such a
+// download runs once (see existingFile).
 type destinationSnapshot struct {
 	path    string
 	existed bool
@@ -45,6 +46,12 @@ func snapshotDestination(path string) (destinationSnapshot, error) {
 		snapshot.entries[entry.Name()] = struct{}{}
 	}
 	return snapshot, nil
+}
+
+// existingFile reports whether the destination was a file before the download. A failed attempt
+// can overwrite part of it, and reset cannot restore the original, so the download is not retried.
+func (s *destinationSnapshot) existingFile() bool {
+	return s.existed && s.entries == nil
 }
 
 // reset removes what a failed attempt wrote to the destination, returning it to its snapshot.

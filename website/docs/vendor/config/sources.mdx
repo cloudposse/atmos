@@ -153,7 +153,7 @@ spec:
 
   <dl>
     <dt>`max_attempts`</dt>
-    <dd>Maximum number of attempts, including the first one. `1` downloads once with no retries; `3` allows up to two retries.</dd>
+    <dd>Maximum number of attempts, including the first one. `1` makes a single attempt with no retries; `3` allows up to two retries. An OCI pull also retries its own manifest and layer reads, whatever this value is.</dd>
 
     <dt>`initial_delay`</dt>
     <dd>Initial delay before the first retry (e.g., `1s`, `500ms`).</dd>

@@ -114,7 +114,7 @@ func (f *goGetterClientFactory) NewClient(ctx context.Context, src, dest string,
 
 	// Wrap remote getters in the retry policy first, so the policy guard below checks a source
 	// once per download instead of once per attempt.
-	if err := f.applySourceRetry(ctx, client.Getters); err != nil {
+	if err := f.applySourceRetry(ctx, client.Getters, capture); err != nil {
 		return nil, err
 	}
 

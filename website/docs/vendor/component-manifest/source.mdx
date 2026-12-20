@@ -71,7 +71,7 @@ spec:
   <dd>
     Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
 
-    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures such as network errors, timeouts, and `408`, `429` and `5xx` responses. Permanent failures such as `404`, `403` or rejected credentials fail at once, and a partial download is removed before the next attempt. Local paths are never retried. See [vendor source retries](/vendor/config/sources) for the full rules.
+    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures such as network errors, timeouts, and `408`, `429` and `5xx` responses other than `501`. Permanent failures such as `404`, `403` or rejected credentials fail at once, and a partial download is removed before the next attempt. Local paths are never retried. See [vendor source retries](/vendor/config/sources) for the full rules.
 
     ```yaml
     retry:
@@ -86,7 +86,7 @@ spec:
 
     <dl>
       <dt>`max_attempts`</dt>
-      <dd>Maximum number of attempts, including the first one. `1` downloads once with no retries. Default: `3`</dd>
+      <dd>Maximum number of attempts, including the first one. `1` makes a single attempt with no retries; an OCI pull still retries its own manifest and layer reads. Default: `3`</dd>
 
       <dt>`initial_delay`</dt>
       <dd>Initial delay before the first retry. Default: `2s`</dd>

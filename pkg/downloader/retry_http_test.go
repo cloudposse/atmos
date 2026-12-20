@@ -31,6 +31,8 @@ type flakyServer struct {
 	status   int
 	// truncate, when set, makes each failing GET send a partial body instead of a status.
 	truncate string
+	// failedETag, when set, is sent as the ETag of each failing GET; the successful one has none.
+	failedETag string
 }
 
 func (s *flakyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +43,10 @@ func (s *flakyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.gets.Add(1) > s.failures {
 		_, _ = w.Write([]byte(httpRetryBody))
 		return
+	}
+	if s.failedETag != "" {
+		w.Header().Set("ETag", s.failedETag)
+		w.Header().Set("Last-Modified", "Mon, 01 Jan 2024 00:00:00 GMT")
 	}
 	if s.truncate != "" {
 		// Declare more bytes than are sent, so the client sees the connection close mid-body.
@@ -75,6 +81,31 @@ func fetchFromFlakyServer(t *testing.T, server *flakyServer, config *schema.Retr
 	downloader := NewFileDownloader(factory).(ContextFileDownloader)
 	_, result.err = downloader.FetchWithMetadataContext(t.Context(), ts.URL+"/module.txt", result.dest, ClientModeFile, 30*time.Second)
 	return result
+}
+
+// TestHTTPDownloadReportsOnlyTheSuccessfulResponseHeaders verifies that the cache headers of a
+// failed attempt are not returned with the bytes of a later, successful attempt.
+func TestHTTPDownloadReportsOnlyTheSuccessfulResponseHeaders(t *testing.T) {
+	isolateDownloadEnv(t)
+	server := &flakyServer{failures: 1, status: http.StatusServiceUnavailable, failedETag: `"failed-attempt"`}
+	ts := httptest.NewServer(server)
+	t.Cleanup(ts.Close)
+	factory := &goGetterClientFactory{
+		atmosConfig: &schema.AtmosConfiguration{},
+		retryConfig: constantRetry(3),
+		httpClient:  ts.Client(),
+		retryClock:  newSteppingClock(),
+	}
+	dest := filepath.Join(t.TempDir(), "module.txt")
+
+	downloader := NewFileDownloader(factory).(ContextFileDownloader)
+	metadata, err := downloader.FetchWithMetadataContext(t.Context(), ts.URL+"/module.txt", dest, ClientModeFile, 30*time.Second)
+
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), server.gets.Load())
+	assert.Equal(t, httpRetryBody, readFile(t, dest))
+	assert.Empty(t, metadata.ETag)
+	assert.Empty(t, metadata.LastModified)
 }
 
 func TestHTTPDownloadRetriesTransientStatuses(t *testing.T) {
@@ -198,7 +229,7 @@ func TestApplySourceRetryWrapsOnlyRemoteNonGitGetters(t *testing.T) {
 			factory := &goGetterClientFactory{atmosConfig: &schema.AtmosConfiguration{Edition: tc.pin}, retryConfig: tc.config}
 			getters := native()
 
-			require.NoError(t, factory.applySourceRetry(t.Context(), getters))
+			require.NoError(t, factory.applySourceRetry(t.Context(), getters, nil))
 			assert.ElementsMatch(t, tc.want, wrapped(getters))
 			assert.IsType(t, &CustomGitGetter{}, getters["git"], "Git keeps its own retry")
 		})
@@ -208,7 +239,7 @@ func TestApplySourceRetryWrapsOnlyRemoteNonGitGetters(t *testing.T) {
 		factory := &goGetterClientFactory{retryConfig: constantRetry(3)}
 		getters := native()
 
-		require.NoError(t, factory.applySourceRetry(t.Context(), getters))
+		require.NoError(t, factory.applySourceRetry(t.Context(), getters, nil))
 		assert.Len(t, wrapped(getters), 6)
 	})
 }

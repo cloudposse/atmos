@@ -12,17 +12,18 @@ A vendor pull that downloads an archive over HTTPS, an object from S3, or an ima
 
 A `retry` block on a vendor source (or the global [`vendor.retry`](/cli/configuration/vendor) in `atmos.yaml`) promised to
 ride out flaky networks and rate limits. In practice, only Git clones honored it. HTTP and
-HTTPS downloads, S3 objects, Mercurial repositories, and OCI images ran exactly once, so a brief
+HTTPS downloads, S3 objects, Mercurial repositories, and OCI images got a single attempt (OCI
+pulls only retried their own manifest and layer reads), so a brief
 outage at an artifact host, a throttled bucket, or a registry returning `502` failed the pull,
 and CI had to be rerun by hand.
 
-For [component source provisioning](/vendor/component-manifest/source), the default of three
+For [component source provisioning](/cli/commands/terraform/source#source-fields), the default of three
 attempts for a `source` block applied to Git only.
 
 ## The Fix
 
 The policy covers Git, HTTP and HTTPS, S3, Mercurial, and OCI. A vendor source without a
-source-level or global retry policy still downloads only once.
+source-level or global retry policy still makes a single attempt.
 The `max_attempts`, backoff, and `max_elapsed_time` settings mean exactly what they mean for Git,
 with the same defaults.
 
@@ -61,7 +62,8 @@ spec:
         max_elapsed_time: 3m
 ```
 
-Set `max_attempts: 1` to download once with no retries.
+Set `max_attempts: 1` to make a single attempt with no retries. An OCI pull still retries its own
+manifest and layer reads.
 
 ## Get Involved
 

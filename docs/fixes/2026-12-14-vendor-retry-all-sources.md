@@ -37,7 +37,11 @@ This changes behavior for existing configurations, so it is gated by the
   the last download error next to a `max_elapsed_time` budget error, and marks exhausted failures so a
   nested download (HTTP `X-Terraform-Get`) does not retry the same failure again. The backoff clock is
   injectable. `applySourceRetry` wraps every scheme except `git` and `file`, and only when the
-  `vendor.retry_all_sources` edition behavior is active.
+  `vendor.retry_all_sources` edition behavior is active. Every attempt gets its own copy of the
+  source URL, because the Mercurial getter trims the file name from the URL it is given. Before an
+  HTTP retry, the ETag and Last-Modified headers recorded from the failed attempt are cleared, so the
+  download returns only the successful response's headers. The retry log names the source through
+  `RedactSource`, which drops the query and fragment (signed-URL credentials) as well as the password.
 - `pkg/downloader/retry_classify.go`: transient means network errors (`net.OpError`, DNS errors,
   timeouts, reset/refused/aborted connections), truncated transfers, and `408`, `429` and `5xx`
   (except `501`) statuses read from go-getter's `bad response code`, Mercurial's `HTTP Error`, AWS SDK
@@ -46,7 +50,8 @@ This changes behavior for existing configurations, so it is gated by the
   the Git getter's transient patterns after ruling out permanent wording.
 - `pkg/downloader/retry_destination.go`: snapshots the destination before the first attempt and
   restores it between attempts. A destination that did not exist is removed; in an existing directory
-  only entries the failed attempt added are removed; an existing file is never deleted. Nothing outside
+  only entries the failed attempt added are removed; an existing file is never deleted, and a
+  download into one runs once, because a retry could not restore its original bytes. Nothing outside
   the destination is touched. If the destination cannot be inspected, the download runs once.
 - `pkg/downloader/gogetter_downloader.go`: `NewClient` applies the retry wrapper before the policy
   guard wrapper, so the policy check runs once per download.
@@ -54,8 +59,10 @@ This changes behavior for existing configurations, so it is gated by the
 - `pkg/edition/journal.yaml`: `vendor.retry_all_sources` behavior entry (2026-12-14).
 - Docs: `website/docs/vendor/config/sources.mdx`, `website/docs/vendor/component-manifest/source.mdx`,
   `website/docs/cli/configuration/vendor.mdx`, and the terraform, helmfile and packer `source` command
-  pages describe the all-sources behavior, the transient-versus-permanent rules, cleanup, and the
-  edition pin; `max_attempts` is documented as including the first attempt.
+  pages describe the all-sources behavior, the transient-versus-permanent rules (`5xx` other than
+  `501`), cleanup, and the edition pin; `max_attempts` is documented as including the first attempt,
+  and `max_attempts: 1` as a single source attempt (an OCI pull still retries its own manifest and
+  layer reads).
 - Blog post `website/blog/2026-12-14-vendor-retry-all-sources.mdx` and a vendoring roadmap milestone.
 
 ## Validation
@@ -71,6 +78,12 @@ This changes behavior for existing configurations, so it is gated by the
   bytes, no policy runs once, edition pin before and on the transition, invalid pin, and which getters
   are wrapped), and `pkg/downloader/retry_classify_test.go` (classifier table).
 - The cleanup tests were also run with cleanup disabled to confirm they fail without it.
+- Review fixes, each test confirmed failing with its fix undone:
+  `TestRetryingGetterLogsRetriesWithoutAnObserver` (no password, query or fragment in the retry log),
+  `TestRetryingGetterStartsEveryAttemptFromTheOriginalURL`,
+  `TestRetryingGetterDoesNotRetryIntoAPreexistingFile`, and
+  `TestHTTPDownloadReportsOnlyTheSuccessfulResponseHeaders` (a failed `503` with an ETag followed by a
+  successful response without one returns no ETag).
 - Tests use an injected stepping clock (no sleeping), isolated `HOME`/XDG directories, cleared GitHub
   tokens, and no real cloud services.
 - `go build ./...`, `gofumpt -l` (clean), `go vet` on the touched packages.
