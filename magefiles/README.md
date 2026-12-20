@@ -323,7 +323,8 @@ recorded main base SHA qualify. Later runs, PR artifacts, expired artifacts,
 and duplicate source SHAs are excluded. Selection searches up to 1,000 runs,
 newest first, for ten compatible snapshots. A search that reaches its time limit
 keeps the snapshots it found, and the report says so; this happens when a Go or
-runner CPU change makes most earlier snapshots incompatible. Empty history reports
+runner CPU change makes most earlier snapshots incompatible. Such a report does not
+replace one already published for the same run and attempt. Empty history reports
 “comparison unavailable”; history bootstraps naturally after merge without
 rebuilding old commits.
 

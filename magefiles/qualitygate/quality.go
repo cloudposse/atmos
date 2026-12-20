@@ -300,7 +300,10 @@ func (q *qualityClient) recoverBenchmarkReport(number int, run *githubapi.Run) e
 			return nil
 		}
 		published++
-		return q.refresh(n, body, reported)
+		// Publishing shares the report's deadline, so a stalled write leaves the reserve to the fallback.
+		publisher := *q
+		publisher.ctx = reportCtx
+		return publisher.refresh(n, body, reported)
 	})
 	if err == nil {
 		if published > 0 {

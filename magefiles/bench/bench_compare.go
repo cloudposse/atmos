@@ -277,7 +277,7 @@ func benchMarkdown(report *benchReport) string {
 // noted above the tables, not only in the list of unavailable comparisons below them.
 func benchSearchNote(out *bytes.Buffer, report *benchReport) {
 	for _, reason := range report.Unavailable {
-		if strings.HasPrefix(reason, benchSearchStopped) {
+		if strings.HasPrefix(reason, SearchStopped) {
 			fmt.Fprintf(out, "%s.\n\n", Escape(reason))
 			return
 		}

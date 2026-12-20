@@ -135,12 +135,12 @@ func TestBenchReportOmitsEmptyTablesAndWarnings(t *testing.T) {
 func TestBenchReportNotesStoppedSearch(t *testing.T) {
 	candidate := benchTestSnapshot(120)
 	report := benchReport{Candidate: &candidate.Manifest, Threshold: 10, Comparisons: []benchComparison{benchCompareSnapshots(benchTestSnapshot(100), candidate, 10)}}
-	require.NotContains(t, benchMarkdown(&report), benchSearchStopped)
+	require.NotContains(t, benchMarkdown(&report), SearchStopped)
 
-	report.Unavailable = []string{benchSearchStopped + " with 1 of 10 compatible snapshots", "Run 9: artifact missing or expired"}
+	report.Unavailable = []string{SearchStopped + " with 1 of 10 compatible snapshots", "Run 9: artifact missing or expired"}
 	body := benchMarkdown(&report)
-	note, table := strings.Index(body, benchSearchStopped), strings.Index(body, "| Benchmark")
+	note, table := strings.Index(body, SearchStopped), strings.Index(body, "| Benchmark")
 	require.Positive(t, note)
 	require.Greater(t, table, note)
-	require.Contains(t, TruncateReport(body, table), benchSearchStopped+" with 1 of 10 compatible snapshots.")
+	require.Contains(t, TruncateReport(body, table), SearchStopped+" with 1 of 10 compatible snapshots.")
 }

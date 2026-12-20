@@ -24,6 +24,8 @@ type runAPI struct {
 	slow string
 	// delay makes the slow path answer after this long instead of hanging.
 	delay time.Duration
+	// stall reports whether a request hangs until its context ends.
+	stall func(method, path string) bool
 	after func(path string)
 }
 
@@ -38,6 +40,10 @@ func (r *runAPI) DoWithContext(ctx context.Context, method, path string, body io
 			return ctx.Err()
 		case <-r.delayed():
 		}
+	}
+	if r.stall != nil && r.stall(method, path) {
+		<-ctx.Done()
+		return ctx.Err()
 	}
 	err := r.qualityGraphAPI.DoWithContext(ctx, method, path, body, response)
 	if r.after != nil {

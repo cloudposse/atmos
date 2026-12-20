@@ -203,7 +203,7 @@ func (f *benchFetcher) fetch() error {
 		if !errors.Is(err, context.DeadlineExceeded) || searchCtx.Err() == nil || parent.Err() != nil {
 			return err
 		}
-		note := fmt.Sprintf("%s with %d of %d compatible snapshots", benchSearchStopped, f.selected, benchHistoryLimit)
+		note := fmt.Sprintf("%s with %d of %d compatible snapshots", SearchStopped, f.selected, benchHistoryLimit)
 		f.unavailable = append([]string{note}, f.unavailable...)
 	}
 	return benchWriteJSON(filepath.Join(f.dir, "unavailable.json"), f.unavailable)

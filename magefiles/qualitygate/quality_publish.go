@@ -138,9 +138,11 @@ func (q *qualityClient) refresh(number int, performance string, run *githubapi.R
 }
 
 // qualityKeepReported keeps a benchmark report that another reporter already published for the same run and
-// attempt when this one failed: the other gates are refreshed, and the published performance section stays.
+// attempt when this one failed or stopped its history search early: the other gates are refreshed, and the
+// published performance section stays.
 func qualityKeepReported(existing *githubapi.Comment, pr *githubapi.PR, performance string, run *githubapi.Run) (string, *githubapi.Run) {
-	if run != nil && strings.Contains(performance, qualityBenchmarkError) && qualityReported(existing, pr, run) {
+	incomplete := strings.Contains(performance, qualityBenchmarkError) || strings.Contains(performance, bench.SearchStopped)
+	if run != nil && incomplete && qualityReported(existing, pr, run) {
 		return "", nil
 	}
 	return performance, run

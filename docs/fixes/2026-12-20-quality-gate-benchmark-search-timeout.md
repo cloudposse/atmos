@@ -31,10 +31,12 @@ already states.
   and the report says above its tables that the search stopped at its time limit (`magefiles/bench/bench_github.go`,
   `bench_compare.go`). A canceled run and any other failure are still errors.
 - A benchmark report started by the quality reporter leaves 45 seconds of the PR's deadline for the fallback
-  (`magefiles/qualitygate/quality.go`). When the benchmark report still runs out of time, the other gates are
-  published, and the schedule retries the report at any age (`quality_select.go`). The fallback keeps a report that
-  another reporter published for the same benchmark run and attempt in the meantime (`quality_publish.go`).
-  It can keep only a report that it sees in its last read before it writes.
+  (`magefiles/qualitygate/quality.go`). Publishing the report counts toward the report's time too. When the benchmark
+  report still runs out of time, the other gates are published, and the schedule retries the report at any age
+  (`quality_select.go`).
+- A report that failed, or whose search stopped early, does not replace a report that another reporter published for the
+  same benchmark run and attempt in the meantime (`quality_publish.go`). This works only for a report that is visible in
+  the last read before the write.
 - Both reserves are at most a quarter of the remaining time (`githubapi.ReserveContext`).
 - The gates, the benchmark criteria, and the three-minute and twenty-minute limits are unchanged.
 
@@ -44,8 +46,10 @@ with none. Performance results are advisory and do not block readiness.
 GitHub has no conditional comment update, so two windows remain. Every reporter already had them, and the fallback has
 them too now that it can publish after a timeout:
 
-- A report published between the last read and the write is overwritten. When the fallback does this, the timeout
-  marker makes the schedule retry the report.
+- A report published between the last read and the write is overwritten. When a timeout result overwrites it, the
+  timeout marker makes the schedule retry the report. There is no such retry when the overwriting report is a partial
+  one, or an earlier successful one that the fallback kept. Performance results are then older or less complete, which
+  does not affect readiness.
 - A reporter that is interrupted after it changed the label and before it checked the comment again can leave a label
   that does not match the report. The next refresh of the PR corrects it. When nothing else triggers one, a manual
   Quality Gate run does.
@@ -53,8 +57,9 @@ them too now that it can publish after a timeout:
 ## Validation
 
 - New tests fail without the fix: a search that runs out of time keeps the snapshot it found and leaves the caller time,
-  a canceled search is still an error, and a benchmark report that never answers still lets the other gates publish
-  without replacing a successful report. The test client now rejects requests after their deadline, as the real one does.
+  a canceled search is still an error, a benchmark report that never answers or cannot be published still lets the
+  other gates publish, and neither a failed nor a partial report replaces a complete one. The test client now
+  rejects requests after their deadline, as the real one does.
 - `go test -tags=mage -race` passes for `magefiles/bench`, `magefiles/qualitygate` and `magefiles/internal`. All
   changed lines of code are covered.
 - A read-only replay of the benchmark report for #3898 against the GitHub API, with the time a scheduled run gives
