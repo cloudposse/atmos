@@ -16,6 +16,9 @@ const (
 	// Per-PR timeout so a slow or hung PR cannot spend the shared budget and
 	// turn every later PR into a deadline error.
 	qualityPRTimeout = 3 * time.Minute
+	// Time kept back from a PR's benchmark report to publish the other gates when
+	// that report runs out of time.
+	qualityPublishReserve = 45 * time.Second
 )
 
 // reconcileAll reconciles each PR under its own deadline and keeps going after

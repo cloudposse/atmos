@@ -287,7 +287,11 @@ func (q *qualityClient) reconcile(number int) error {
 // Refresh retains the original run so stale heads and newer attempts cannot be overwritten.
 func (q *qualityClient) recoverBenchmarkReport(number int, run *githubapi.Run) error {
 	published := 0
-	err := bench.ReportRun(q.ctx, q.api, q.repo, run.ID, func(n int, body string, reported *githubapi.Run) error {
+	// A report that runs out of time must not take the whole deadline: the fallback
+	// below still has to replace the pending CI snapshot and its label.
+	reportCtx, cancel := githubapi.ReserveContext(q.ctx, qualityPublishReserve)
+	defer cancel()
+	err := bench.ReportRun(reportCtx, q.api, q.repo, run.ID, func(n int, body string, reported *githubapi.Run) error {
 		// Multiple PRs can share a benchmark head. This invocation owns only
 		// the selected PR, including when recovering benchmark evidence.
 		if n != number {

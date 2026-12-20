@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -191,7 +192,25 @@ type benchFetcher struct {
 	unavailable    []string
 }
 
+// fetch saves the compatible snapshots of main's history. A search that runs out of time keeps the ones it found:
+// when the Go version or the runner CPU changes, few baselines are compatible and the search can read hundreds of runs.
 func (f *benchFetcher) fetch() error {
+	parent := f.ctx
+	searchCtx, cancel := githubapi.ReserveContext(parent, benchCompareReserve)
+	defer cancel()
+	f.ctx = searchCtx
+	if err := f.search(); err != nil {
+		if !errors.Is(err, context.DeadlineExceeded) || searchCtx.Err() == nil || parent.Err() != nil {
+			return err
+		}
+		// The note comes first: the PR comment cuts off a long list of incompatible snapshots.
+		note := fmt.Sprintf("History search stopped at its time limit with %d of %d compatible snapshots", f.selected, benchHistoryLimit)
+		f.unavailable = append([]string{note}, f.unavailable...)
+	}
+	return benchWriteJSON(filepath.Join(f.dir, "unavailable.json"), f.unavailable)
+}
+
+func (f *benchFetcher) search() error {
 	for page := 1; page <= benchHistoryPages && f.selected < benchHistoryLimit; page++ {
 		runs, err := f.runs(page)
 		if err != nil {
@@ -212,7 +231,7 @@ func (f *benchFetcher) fetch() error {
 			f.unavailable = append(f.unavailable, "History search stopped after 1,000 runs")
 		}
 	}
-	return benchWriteJSON(filepath.Join(f.dir, "unavailable.json"), f.unavailable)
+	return nil
 }
 
 func (f *benchFetcher) runs(page int) ([]githubapi.Run, error) {

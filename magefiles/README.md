@@ -165,6 +165,8 @@ printed, instead of silently doing nothing.
 Performance slowdowns are advisory and do not block this gate. Benchmark
 execution failures still count as CI failures. Malformed or incomplete benchmark
 reports refresh the other gates, show “comparison unavailable,” and block readiness.
+A benchmark report that runs out of time leaves part of the PR's deadline to
+publish the other gates, so a pending CI snapshot does not stay on the PR.
 Reconciliation retries failed reports and continues through other PRs before
 returning aggregated errors. Missing historical baselines do not block readiness.
 This automation does not modify branch protection or merge PRs.
@@ -317,7 +319,9 @@ Snapshot selection is frozen at the candidate workflow's creation time: only
 successful main runs completed before that cutoff and reachable from the
 recorded main base SHA qualify. Later runs, PR artifacts, expired artifacts,
 and duplicate source SHAs are excluded. Selection searches up to 1,000 runs,
-newest first, for ten compatible snapshots. Empty history reports
+newest first, for ten compatible snapshots. A search that reaches its time limit
+keeps the snapshots it found, and the report says so; this happens when a Go or
+runner CPU change makes most earlier snapshots incompatible. Empty history reports
 “comparison unavailable”; history bootstraps naturally after merge without
 rebuilding old commits.
 

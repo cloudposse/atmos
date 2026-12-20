@@ -1,0 +1,54 @@
+# Fix: A slow benchmark search no longer keeps `quality:not-ready` on finished PRs
+
+**Date:** 2026-12-20
+
+## Summary
+
+The quality reporter now stops its search for earlier benchmark results before its time runs out, and publishes the
+report with the results it found. Before, the search used up the PR's whole time limit, nothing was published, and
+the PR kept the `quality:not-ready` label from the snapshot taken while CI was still running.
+
+## Context
+
+When CI completes, the reporter compares the PR's benchmarks with up to ten compatible snapshots from `main`. It
+reads runs from newest to oldest until it has ten, up to 1,000 runs. A snapshot is compatible only when the Go version,
+the runner CPU and the other measurement settings are the same.
+
+After `main` moved to Go 1.26.12, almost no earlier snapshot was compatible with a new PR. The search then took
+longer than the three minutes that event and scheduled runs allow for each PR.
+
+The reporter has a fallback that publishes the other gates when the benchmark report fails. It used the same expired
+deadline, so its first request failed too. Scheduled runs repeated both steps every time, and spent their shared time
+on the same PRs.
+
+The fallback alone is not enough: it records a benchmark processing error, which blocks readiness. A search that
+found too few snapshots is not such an error. Missing baselines do not block readiness, as `magefiles/README.md`
+already states.
+
+## Changes
+
+- The history search stops 15 seconds before the deadline of the benchmark report. It keeps the snapshots it found,
+  and the report lists first that the search stopped at its time limit (`magefiles/bench/bench_github.go`). A canceled
+  run and any other failure are still errors.
+- A benchmark report started by the quality reporter leaves 45 seconds of the PR's deadline for the fallback
+  (`magefiles/qualitygate/quality.go`). When the benchmark report still runs out of time, the other gates are
+  published and the report is retried, as for other benchmark processing errors.
+- Both reserves are at most a quarter of the remaining time (`githubapi.ReserveContext`).
+- The gates, the benchmark criteria, and the three-minute and twenty-minute limits are unchanged.
+
+A search that stops early can miss an older compatible snapshot, so the report can compare with fewer than ten, or
+with none. Performance results are advisory and do not block readiness.
+
+## Validation
+
+- New tests fail without the fix: a search that runs out of time keeps the snapshot it found and leaves the caller time,
+  a canceled search is still an error, and a benchmark report that never answers still lets the other gates publish.
+- `go test -tags=mage -race` passes for `magefiles/bench`, `magefiles/qualitygate` and `magefiles/internal`. All
+  changed lines of code are covered.
+- A read-only replay of the benchmark report for #3898 against the GitHub API, with the time a scheduled run gives
+  it, finished in 2 minutes. The part of the report that fits in a PR comment lists 88 incompatible snapshots, 87 of
+  them because of the Go version. The replay published nothing.
+
+## Follow-ups
+
+None.

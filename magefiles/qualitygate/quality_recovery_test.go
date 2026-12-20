@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudposse/atmos/magefiles/internal/githubapi"
 	"github.com/cloudposse/atmos/magefiles/internal/githubtest"
@@ -244,4 +245,41 @@ func TestQualityReportFailurePersistsUntilRecovery(t *testing.T) {
 	require.True(t, qualityReported(&githubapi.Comment{Body: recovered.body}, &pr, &run))
 	missing := q.render(&pr, nil, "Comparison unavailable: no historical baselines", nil)
 	require.True(t, missing.ready, "missing history must not block readiness")
+}
+
+// TestQualityBenchmarkTimeoutStillPublishes verifies a benchmark report that uses up its time leaves enough of the
+// PR's deadline to publish the other gates, so a stale CI snapshot and its label do not stay on the PR.
+func TestQualityBenchmarkTimeoutStillPublishes(t *testing.T) {
+	run := githubtest.Run()
+	run.Event = "pull_request"
+	pr := githubtest.PR(run)
+	count, reads := 20, 0
+	pr.ChangedFiles = &count
+	getter := qualityPublishGetter(t, "create", &pr, &run, &reads)
+	fake := &githubtest.FakeAPI{T: t}
+	fake.Get = func(path string, response any) error {
+		if strings.Contains(path, "actions/workflows/") {
+			return githubtest.Respond(map[string]any{"workflow_runs": []githubapi.Run{run}}, response)
+		}
+		return getter(path, response)
+	}
+	var published string
+	fake.Write = func(_, path string, body io.Reader) error {
+		if strings.Contains(path, "comments") {
+			var payload map[string]string
+			require.NoError(t, json.NewDecoder(body).Decode(&payload))
+			published = payload["body"]
+		}
+		return nil
+	}
+	// The PR lookup of the benchmark report never answers. The fallback does not use it.
+	client := &runAPI{qualityGraphAPI: &qualityGraphAPI{FakeAPI: fake, t: t, scenario: "valid"}, slow: "/pulls?per_page=100&page=1"}
+	t.Setenv("GITHUB_STEP_SUMMARY", "")
+	q := qualityClient{ctx: context.Background(), api: client, repo: githubtest.Repo, prTimeout: 2 * time.Second}
+
+	err := q.reconcileAll([]int{42})
+	require.ErrorIs(t, err, context.DeadlineExceeded, "the benchmark failure must still surface")
+	require.Equal(t, 1, strings.Count(err.Error(), "deadline exceeded"), "the fallback must not run on an expired deadline: %v", err)
+	require.Contains(t, published, qualityBenchmarkError)
+	require.Contains(t, published, "CodeRabbit approval (current head)")
 }
