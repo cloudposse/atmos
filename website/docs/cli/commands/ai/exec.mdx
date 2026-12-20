@@ -269,10 +269,11 @@ EOF
 <Terminal title="ci/cd examples">
 ```bash
 # Validate configuration in pipeline.
-# success is true when no execution error was reported, even if some tool calls failed,
-# so a gate also checks that every tool call succeeded.
+# success is true when no execution error was reported, even if some tool calls failed
+# or the answer was cut off at the provider's token limit, so a gate checks both.
+# metadata.stop_reason is set only when tools are enabled (not with --no-tools).
 atmos ai exec "Check for security issues" --format json > security.json
-if jq -e '.success == false or ([.tool_calls[]? | select(.success == false)] | length > 0)' security.json; then
+if jq -e '.success == false or .metadata.stop_reason == "max_tokens" or ([.tool_calls[]? | select(.success == false)] | length > 0)' security.json; then
   echo "The security check did not complete"
   exit 1
 fi
@@ -438,8 +439,9 @@ curl -X POST $SLACK_WEBHOOK -d "{\"text\":\"$response\"}"
 **Ticket Creation:**
 ```bash
 analysis=$(atmos ai exec "Identify issues in prod" --format json)
-# Publish only when the run finished and every tool call succeeded.
-if echo "$analysis" | jq -e '.success == true and ([.tool_calls[]? | select(.success == false)] | length == 0)'; then
+# Publish only when the run succeeded, the answer was not cut off at the token limit,
+# and every tool call succeeded.
+if echo "$analysis" | jq -e '.success == true and .metadata.stop_reason != "max_tokens" and ([.tool_calls[]? | select(.success == false)] | length == 0)'; then
   issues=$(echo "$analysis" | jq -r '.response')
   # Create ticket with issues
   gh issue create --title "Infrastructure Issues" --body "$issues"

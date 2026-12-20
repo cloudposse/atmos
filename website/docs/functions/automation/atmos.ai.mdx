@@ -103,8 +103,9 @@ if result.exit_code != 0:
     fail("The AI assistant reported a failure (exit code " + str(result.exit_code) + "):\n" + result.stderr)
 
 report = json.decode(result.stdout)
-if not report["success"]:
-    fail("The prompt did not succeed.")
+failed_calls = [call for call in report.get("tool_calls", []) if not call["success"]]
+if not report["success"] or failed_calls or report["metadata"].get("stop_reason") == "max_tokens":
+    fail("The prompt did not complete.")
 ui.success("The AI assistant completed the prompt.")
 ```
 

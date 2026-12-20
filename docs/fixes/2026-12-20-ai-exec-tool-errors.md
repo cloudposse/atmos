@@ -39,9 +39,10 @@ the exit code the process uses.
 - `website/docs/cli/commands/ai/exec.mdx`, `website/docs/functions/automation/atmos.ai.mdx`: exit
   code `2` means the AI reached the tool-call limit, and a failed tool call does not end the run.
   `success: true` means no execution error was reported, not that every tool call worked or that
-  the answer is complete (a provider token-limit stop can return a truncated answer, with the reason
-  in `metadata.stop_reason`), so the CI gate and
-  ticket examples now also check `tool_calls` for failed calls.
+  the answer is complete: a provider token-limit stop can return a truncated answer. The CI gate,
+  ticket and `atmos.ai` examples now also check `tool_calls` for failed calls and
+  `metadata.stop_reason` for `max_tokens`. `stop_reason` is set only when tools are enabled; with
+  `--no-tools` the JSON output does not show whether the answer was cut off.
 - `cmd/ai/markdown/atmos_ai_exec.md` and its help recording
   `website/static/casts/screengrabs/atmos-ai-exec--help.cast`: the same exit-code text in
   `atmos ai exec --help`. The old text also said an unreachable MCP server stopped the run, which

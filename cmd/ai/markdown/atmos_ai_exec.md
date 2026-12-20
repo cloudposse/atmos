@@ -39,8 +39,8 @@ Examples:
   # Pipe prompt from stdin
   echo "Validate stack configuration" | atmos ai exec --format json
 
-  # Use in CI/CD pipeline: fail if the run failed or any tool call failed
+  # Use in CI/CD pipeline: fail if the run failed, was cut off, or any tool call failed
   result=$(atmos ai exec "Check for security issues" --format json)
-  if echo "$result" | jq -e '.success == false or ([.tool_calls[]? | select(.success == false)] | length > 0)'; then
+  if echo "$result" | jq -e '.success == false or .metadata.stop_reason == "max_tokens" or ([.tool_calls[]? | select(.success == false)] | length > 0)'; then
     exit 1
   fi
