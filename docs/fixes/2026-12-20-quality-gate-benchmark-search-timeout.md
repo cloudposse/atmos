@@ -28,11 +28,12 @@ already states.
 ## Changes
 
 - The history search stops 15 seconds before the deadline of the benchmark report. It keeps the snapshots it found,
-  and the report lists first that the search stopped at its time limit (`magefiles/bench/bench_github.go`). A canceled
-  run and any other failure are still errors.
+  and the report says above its tables that the search stopped at its time limit (`magefiles/bench/bench_github.go`,
+  `bench_compare.go`). A canceled run and any other failure are still errors.
 - A benchmark report started by the quality reporter leaves 45 seconds of the PR's deadline for the fallback
   (`magefiles/qualitygate/quality.go`). When the benchmark report still runs out of time, the other gates are
-  published and the report is retried, as for other benchmark processing errors.
+  published, and the schedule retries the report at any age (`quality_select.go`). The fallback keeps a report that
+  another reporter published for the same benchmark run and attempt in the meantime (`quality_publish.go`).
 - Both reserves are at most a quarter of the remaining time (`githubapi.ReserveContext`).
 - The gates, the benchmark criteria, and the three-minute and twenty-minute limits are unchanged.
 
@@ -42,7 +43,8 @@ with none. Performance results are advisory and do not block readiness.
 ## Validation
 
 - New tests fail without the fix: a search that runs out of time keeps the snapshot it found and leaves the caller time,
-  a canceled search is still an error, and a benchmark report that never answers still lets the other gates publish.
+  a canceled search is still an error, and a benchmark report that never answers still lets the other gates publish
+  without replacing a successful report. The test client now rejects requests after their deadline, as the real one does.
 - `go test -tags=mage -race` passes for `magefiles/bench`, `magefiles/qualitygate` and `magefiles/internal`. All
   changed lines of code are covered.
 - A read-only replay of the benchmark report for #3898 against the GitHub API, with the time a scheduled run gives

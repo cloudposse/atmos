@@ -261,6 +261,7 @@ func benchMarkdown(report *benchReport) string {
 	var out bytes.Buffer
 	fmt.Fprint(&out, Marker+"\n## Atmos performance\n\n")
 	fmt.Fprintf(&out, "**%s**\n\n", benchHeadline(report))
+	benchSearchNote(&out, report)
 	benchSnapshotWarnings(&out, report)
 	benchTables(&out, report)
 	benchWarnings(&out, report)
@@ -270,6 +271,17 @@ func benchMarkdown(report *benchReport) string {
 		body = strings.NewReplacer("main baseline", "reference baseline", "same PR samples", "same candidate samples", "Main snapshot (UTC)", "Reference snapshot (UTC)", "| Main | Current PR | PR change |", "| Reference | Candidate | Change |").Replace(body)
 	}
 	return body
+}
+
+// The PR comment cuts off a long report, so a history search that ran out of time is
+// noted above the tables, not only in the list of unavailable comparisons below them.
+func benchSearchNote(out *bytes.Buffer, report *benchReport) {
+	for _, reason := range report.Unavailable {
+		if strings.HasPrefix(reason, benchSearchStopped) {
+			fmt.Fprintf(out, "%s.\n\n", Escape(reason))
+			return
+		}
+	}
 }
 
 // Keep older-snapshot warnings visible even when a large detailed table must be

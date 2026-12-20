@@ -203,8 +203,7 @@ func (f *benchFetcher) fetch() error {
 		if !errors.Is(err, context.DeadlineExceeded) || searchCtx.Err() == nil || parent.Err() != nil {
 			return err
 		}
-		// The note comes first: the PR comment cuts off a long list of incompatible snapshots.
-		note := fmt.Sprintf("History search stopped at its time limit with %d of %d compatible snapshots", f.selected, benchHistoryLimit)
+		note := fmt.Sprintf("%s with %d of %d compatible snapshots", benchSearchStopped, f.selected, benchHistoryLimit)
 		f.unavailable = append([]string{note}, f.unavailable...)
 	}
 	return benchWriteJSON(filepath.Join(f.dir, "unavailable.json"), f.unavailable)

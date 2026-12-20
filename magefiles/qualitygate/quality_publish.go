@@ -98,7 +98,8 @@ func (q *qualityClient) refresh(number int, performance string, run *githubapi.R
 		if qualityObsolete(existing, run) {
 			return nil
 		}
-		report := q.render(&pr, existing, performance, run)
+		evidence, source := qualityKeepReported(existing, &pr, performance, run)
+		report := q.render(&pr, existing, evidence, source)
 		valid, err := q.stillCurrent(&pr, run)
 		if err != nil {
 			return err
@@ -134,6 +135,15 @@ func (q *qualityClient) refresh(number int, performance string, run *githubapi.R
 	}
 	// Another writer keeps publishing newer state; its report supersedes this one.
 	return nil
+}
+
+// qualityKeepReported keeps a benchmark report that another reporter already published for the same run and
+// attempt when this one failed: the other gates are refreshed, and the published performance section stays.
+func qualityKeepReported(existing *githubapi.Comment, pr *githubapi.PR, performance string, run *githubapi.Run) (string, *githubapi.Run) {
+	if run != nil && strings.Contains(performance, qualityBenchmarkError) && qualityReported(existing, pr, run) {
+		return "", nil
+	}
+	return performance, run
 }
 
 // Bounds re-rendering when another reporter publishes during evaluation.

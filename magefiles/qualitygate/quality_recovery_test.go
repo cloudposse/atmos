@@ -248,38 +248,84 @@ func TestQualityReportFailurePersistsUntilRecovery(t *testing.T) {
 }
 
 // TestQualityBenchmarkTimeoutStillPublishes verifies a benchmark report that uses up its time leaves enough of the
-// PR's deadline to publish the other gates, so a stale CI snapshot and its label do not stay on the PR.
+// PR's deadline to publish the other gates, so a stale CI snapshot and its label do not stay on the PR. A report that
+// another reporter published for the same run in the meantime is kept.
 func TestQualityBenchmarkTimeoutStillPublishes(t *testing.T) {
+	const reported = "Compared with ten snapshots"
 	run := githubtest.Run()
 	run.Event = "pull_request"
-	pr := githubtest.PR(run)
-	count, reads := 20, 0
-	pr.ChangedFiles = &count
-	getter := qualityPublishGetter(t, "create", &pr, &run, &reads)
-	fake := &githubtest.FakeAPI{T: t}
-	fake.Get = func(path string, response any) error {
-		if strings.Contains(path, "actions/workflows/") {
-			return githubtest.Respond(map[string]any{"workflow_runs": []githubapi.Run{run}}, response)
-		}
-		return getter(path, response)
+	otherAttempt := run
+	otherAttempt.Attempt--
+	cases := []struct {
+		name      string
+		published *githubapi.Run // Run of the successful report published while this one is running.
+		want      string
+		wantNot   string
+		wantReady bool
+	}{
+		{name: "no report yet", want: qualityBenchmarkTimeout + "\n" + qualityBenchmarkError, wantNot: reported},
+		{name: "same run was reported", published: &run, want: reported, wantNot: qualityBenchmarkError, wantReady: true},
+		{name: "only an older attempt was reported", published: &otherAttempt, want: qualityBenchmarkError, wantNot: reported},
 	}
-	var published string
-	fake.Write = func(_, path string, body io.Reader) error {
-		if strings.Contains(path, "comments") {
-			var payload map[string]string
-			require.NoError(t, json.NewDecoder(body).Decode(&payload))
-			published = payload["body"]
-		}
-		return nil
-	}
-	// The PR lookup of the benchmark report never answers. The fallback does not use it.
-	client := &runAPI{qualityGraphAPI: &qualityGraphAPI{FakeAPI: fake, t: t, scenario: "valid"}, slow: "/pulls?per_page=100&page=1"}
-	t.Setenv("GITHUB_STEP_SUMMARY", "")
-	q := qualityClient{ctx: context.Background(), api: client, repo: githubtest.Repo, prTimeout: 2 * time.Second}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := githubtest.PR(run)
+			count, reads := 20, 0
+			pr.ChangedFiles = &count
+			getter := qualityPublishGetter(t, "create", &pr, &run, &reads)
+			fake := &githubtest.FakeAPI{T: t}
+			client := &runAPI{qualityGraphAPI: &qualityGraphAPI{FakeAPI: fake, t: t, scenario: "valid"}}
+			q := qualityClient{ctx: context.Background(), api: client, repo: githubtest.Repo, prTimeout: 2 * time.Second}
+			lookups, existing := 0, ""
+			fake.Get = func(path string, response any) error {
+				switch {
+				case strings.Contains(path, "actions/workflows/"):
+					return githubtest.Respond(map[string]any{"workflow_runs": []githubapi.Run{run}}, response)
+				case strings.Contains(path, "/comments?"):
+					// The first read decides that a benchmark report is due. Later ones are the fallback's.
+					if lookups++; lookups > 1 && existing != "" {
+						return githubtest.Respond([]map[string]any{{"id": 17, "body": existing, "user": map[string]string{"login": "github-actions[bot]", "type": "Bot"}}}, response)
+					}
+					return githubtest.Respond([]map[string]any{}, response)
+				}
+				return getter(path, response)
+			}
+			if tc.published != nil {
+				// The stale CI line proves that the other gates are refreshed.
+				existing = q.render(&pr, nil, reported, tc.published).body + "\nstale\n"
+			}
+			var published string
+			var labels []string
+			fake.Write = func(_, path string, body io.Reader) error {
+				var payload struct {
+					Body   string   `json:"body"`
+					Labels []string `json:"labels"`
+				}
+				require.NoError(t, json.NewDecoder(body).Decode(&payload))
+				if strings.Contains(path, "comments") {
+					published = payload.Body
+				} else {
+					labels = payload.Labels
+				}
+				return nil
+			}
+			t.Setenv("GITHUB_STEP_SUMMARY", "")
+			// The PR lookup of the benchmark report never answers. The fallback does not use it.
+			client.slow = "/pulls?per_page=100&page=1"
 
-	err := q.reconcileAll([]int{42})
-	require.ErrorIs(t, err, context.DeadlineExceeded, "the benchmark failure must still surface")
-	require.Equal(t, 1, strings.Count(err.Error(), "deadline exceeded"), "the fallback must not run on an expired deadline: %v", err)
-	require.Contains(t, published, qualityBenchmarkError)
-	require.Contains(t, published, "CodeRabbit approval (current head)")
+			err := q.reconcileAll([]int{42})
+			require.ErrorIs(t, err, context.DeadlineExceeded, "the benchmark failure must still surface")
+			require.Equal(t, 1, strings.Count(err.Error(), "deadline exceeded"), "the fallback must not run on an expired deadline: %v", err)
+			require.Contains(t, published, "CodeRabbit approval (current head)")
+			require.Contains(t, published, tc.want)
+			require.NotContains(t, published, tc.wantNot)
+			require.NotContains(t, published, "stale")
+			wantLabel := qualityNotReady
+			if tc.wantReady {
+				wantLabel = qualityReady
+			}
+			require.Equal(t, []string{wantLabel}, labels)
+			require.Equal(t, tc.wantReady, qualityReported(&githubapi.Comment{Body: published}, &pr, &run), "only a failed report is retried")
+		})
+	}
 }

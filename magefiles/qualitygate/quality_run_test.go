@@ -28,6 +28,10 @@ type runAPI struct {
 }
 
 func (r *runAPI) DoWithContext(ctx context.Context, method, path string, body io.Reader, response interface{}) error {
+	// As the real client does, reject a request whose context has ended.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if method == http.MethodGet && r.slow != "" && strings.HasSuffix(path, r.slow) {
 		select {
 		case <-ctx.Done():
@@ -164,7 +168,8 @@ func TestQualityReconcileAllRunBudget(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		q, fixture := newRunClient(ctx, t, "", func(path string) {
-			if strings.HasSuffix(path, "/pulls/42") {
+			// The comment is the last write for PR 42.
+			if strings.HasSuffix(path, "/issues/42/comments") {
 				cancel()
 			}
 		})

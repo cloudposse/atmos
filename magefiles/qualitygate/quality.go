@@ -29,6 +29,8 @@ const (
 	qualityPerformanceStart = "<!-- atmos-quality-performance:start -->"
 	qualityPerformanceEnd   = "<!-- atmos-quality-performance:end -->"
 	qualityBenchmarkError   = "<!-- atmos-benchmark-report-error -->"
+	// Recorded with qualityBenchmarkError when the report ran out of time, so the schedule retries it.
+	qualityBenchmarkTimeout = "<!-- atmos-benchmark-report-timeout -->"
 	qualityCIPending        = "<!-- atmos-quality-ci-pending -->"
 )
 
@@ -310,6 +312,9 @@ func (q *qualityClient) recoverBenchmarkReport(number int, run *githubapi.Run) e
 		return q.refresh(number, "", nil)
 	}
 	performance := qualityBenchmarkError + "\nComparison unavailable: benchmark report processing failed. See the reporter job logs; reconciliation will retry."
+	if errors.Is(err, context.DeadlineExceeded) {
+		performance = qualityBenchmarkTimeout + "\n" + performance
+	}
 	refreshErr := q.refresh(number, performance, run)
 	return errors.Join(fmt.Errorf("benchmark report: %w", err), refreshErr)
 }
