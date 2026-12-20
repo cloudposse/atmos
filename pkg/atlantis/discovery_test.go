@@ -379,6 +379,29 @@ func TestResolveProjectPreservesGeneratedScope(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 }
 
+func TestResolveProjectPreservesLargeLegacyScope(t *testing.T) {
+	config := atlantisTestConfig(t)
+	stacks := map[string]any{"dev": atlantisStack("dev", map[string]any{"app": map[string]any{}})}
+	out, err := atlantis.Generate(config, "", nil, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	require.Len(t, out.Projects, 1)
+	project := out.Projects[0]
+	extra := strings.Repeat("a", 64*1024)
+	selected := &atlantis.Project{
+		Name: project.Name, Dir: project.Dir, Workspace: project.Workspace,
+		Scope: `[["dev","app"],["unused","` + extra + `"]]`,
+	}
+	component, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+	require.NoError(t, err)
+	assert.Equal(t, "app", component)
+	assert.Equal(t, "dev", stack)
+
+	selected.Scope = `[["dev","app","dev"],["unused","unused","` + extra + `"]]`
+	_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+	require.ErrorContains(t, err, "scope exceeds")
+}
+
 func TestResolveProjectPreservesManifestScope(t *testing.T) {
 	config := atlantisTestConfig(t)
 	stacks := map[string]any{

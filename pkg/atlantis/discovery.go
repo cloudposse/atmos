@@ -170,34 +170,41 @@ func projectLookupOptions(selected *Project) (*Options, error) {
 	if selected.Scope == "" {
 		return options, nil
 	}
+	keys, err := decodeProjectScope(selected.Scope)
+	if err != nil {
+		return nil, err
+	}
+	if len(keys) > 0 && len(keys[0]) == 2 {
+		options.AffectedProjects = make(map[[2]string]bool, len(keys))
+		for _, key := range keys {
+			options.AffectedProjects[[2]string(key)] = true
+		}
+		return options, nil
+	}
 	if len(selected.Scope) > maxProjectScopeBytes {
 		return nil, fmt.Errorf("%w: Atlantis project scope exceeds %d bytes", errUtils.ErrAtlantisRepositoryConfig, maxProjectScopeBytes)
 	}
-	var keys [][]string
-	if err := json.Unmarshal([]byte(selected.Scope), &keys); err != nil || keys == nil {
-		return nil, fmt.Errorf("%w: invalid Atlantis project scope", errUtils.ErrAtlantisRepositoryConfig)
-	}
 	options.manifestScope = make(map[[3]string]bool, len(keys))
-	options.AffectedProjects = make(map[[2]string]bool, len(keys))
 	for _, key := range keys {
-		if len(key) == 3 && key[0] != "" && key[1] != "" && key[2] != "" {
-			options.manifestScope[[3]string{key[0], key[1], key[2]}] = true
-			continue
-		}
-		if len(key) != 2 || key[0] == "" || key[1] == "" {
-			return nil, fmt.Errorf("%w: invalid Atlantis deployment in project scope", errUtils.ErrAtlantisRepositoryConfig)
-		}
-		options.AffectedProjects[[2]string{key[0], key[1]}] = true
-	}
-	switch {
-	case len(options.manifestScope) == 0 && len(options.AffectedProjects) > 0:
-		options.manifestScope = nil
-	case len(options.AffectedProjects) == 0:
-		options.AffectedProjects = nil
-	default:
-		return nil, fmt.Errorf("%w: mixed Atlantis project scope formats", errUtils.ErrAtlantisRepositoryConfig)
+		options.manifestScope[[3]string(key)] = true
 	}
 	return options, nil
+}
+
+func decodeProjectScope(scope string) ([][]string, error) {
+	var keys [][]string
+	if err := json.Unmarshal([]byte(scope), &keys); err != nil || keys == nil {
+		return nil, fmt.Errorf("%w: invalid Atlantis project scope", errUtils.ErrAtlantisRepositoryConfig)
+	}
+	for _, key := range keys {
+		if (len(key) != 2 && len(key) != 3) || slices.Contains(key, "") {
+			return nil, fmt.Errorf("%w: invalid Atlantis deployment in project scope", errUtils.ErrAtlantisRepositoryConfig)
+		}
+		if len(key) != len(keys[0]) {
+			return nil, fmt.Errorf("%w: mixed Atlantis project scope formats", errUtils.ErrAtlantisRepositoryConfig)
+		}
+	}
+	return keys, nil
 }
 
 type discoveryFilter struct {

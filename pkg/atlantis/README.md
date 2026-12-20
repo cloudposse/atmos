@@ -98,6 +98,7 @@ integrations:
         workspace: "{workspace}"
         dir: "{component-path}"
         terraform_version: v1.2
+        workflow: workflow-1
         delete_source_branch_on_merge: true
         autoplan:
           enabled: true
