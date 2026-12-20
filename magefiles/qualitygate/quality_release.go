@@ -44,12 +44,14 @@ func (l *releaseLoad) wait(ctx, run context.Context, load func()) error {
 		return nil
 	case <-ctx.Done():
 	}
-	if run.Err() != nil {
+	select {
+	case <-run.Done():
 		// The run ended too, which ends the load. Its result is the cached failure.
 		<-l.done
 		return nil
+	default:
+		return ctx.Err()
 	}
-	return ctx.Err()
 }
 
 func (q *qualityClient) initReleaseEvidence() {
