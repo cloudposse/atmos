@@ -173,7 +173,7 @@ func (d *discovery) matchProject(info *schema.ConfigAndStacksInfo, target [2]str
 		return err
 	}
 	settings, _ := info.ComponentSettingsSection["atlantis"].(map[string]any)
-	if d.matchesConfiguredTemplate(ctx) {
+	if d.matchesConfiguredTemplate(ctx, settings) {
 		d.sources[target] = source{file: info.Stack, section: info.ComponentSection}
 		return nil
 	}
@@ -201,7 +201,12 @@ func (d *discovery) matchProject(info *schema.ConfigAndStacksInfo, target [2]str
 	return nil
 }
 
-func (d *discovery) matchesConfiguredTemplate(ctx *schema.Context) bool {
+func (d *discovery) matchesConfiguredTemplate(ctx *schema.Context, settings map[string]any) bool {
+	_, inline := settings["project_template"].(map[string]any)
+	name, _ := settings["project_template_name"].(string)
+	if inline || name != "" {
+		return false
+	}
 	// Generation can explicitly select any configured project template.
 	// Match identities without inferring a single global default at runtime.
 	for key := range d.generator.projects.definitions {

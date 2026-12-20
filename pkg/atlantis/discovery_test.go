@@ -209,6 +209,25 @@ func TestResolveCustomProjectIdentity(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
 }
 
+func TestResolveInlineProjectTemplateTakesPrecedence(t *testing.T) {
+	config := atlantisTestConfig(t)
+	config.Integrations.Atlantis.ProjectTemplates = map[string]schema.AtlantisProjectConfig{
+		"infra": {Name: "infra-{stack}", Dir: "infra", Workspace: "custom"},
+	}
+	stacks := map[string]any{"dev": atlantisStack("dev", map[string]any{
+		"vpc": map[string]any{},
+		"app": map[string]any{"settings": map[string]any{"atlantis": map[string]any{
+			"project_template": map[string]any{"name": "app-{stack}", "dir": "infra", "workspace": "custom"},
+		}}},
+	})}
+	name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, atlantis.Project{
+		Name: "infra-dev", Dir: "infra", Workspace: "custom",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "vpc", name)
+	assert.Equal(t, "dev", stack)
+}
+
 func TestAtlantisDependencyStackTemplate(t *testing.T) {
 	config := atlantisTestConfig(t)
 	dep := map[string]any{"component": "vpc", "stack": "{{ .vars.target }}"}

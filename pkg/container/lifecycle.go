@@ -16,6 +16,8 @@ import (
 // shut down before it is killed.
 const defaultStopTimeout = 10 * time.Second
 
+const failedStartCleanupTimeout = 10 * time.Second
+
 // NamedConfig describes a long-lived, label-discovered container component
 // instance. The container is named and labeled from the canonical component
 // instance address (<stack>/<component_type>/<component>), so all subsequent
@@ -162,7 +164,9 @@ func startNamedContainer(ctx context.Context, runtime Runtime, config *NamedConf
 	if err := runtime.Start(ctx, containerID); err != nil {
 		// Best-effort cleanup of the created-but-unstarted container. If removal
 		// also fails, surface both so operators can see the orphan.
-		if rmErr := runtime.Remove(context.Background(), containerID, true); rmErr != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedStartCleanupTimeout)
+		defer cancel()
+		if rmErr := runtime.Remove(cleanupCtx, containerID, true); rmErr != nil {
 			return nil, fmt.Errorf(
 				"%w: start container %q and cleanup failed: %w",
 				errUtils.ErrContainerRuntimeOperation,
