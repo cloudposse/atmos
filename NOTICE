@@ -99,7 +99,7 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/aws/aws-sdk-go-v2
     License: Apache-2.0
-    URL: https://github.com/aws/aws-sdk-go-v2/blob/v1.47.3/LICENSE.txt
+    URL: https://github.com/aws/aws-sdk-go-v2/blob/v1.49.0/LICENSE.txt
 
   - github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream
     License: Apache-2.0
@@ -127,11 +127,11 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/aws/aws-sdk-go-v2/internal/configsources
     License: Apache-2.0
-    URL: https://github.com/aws/aws-sdk-go-v2/blob/internal/configsources/v1.5.6/internal/configsources/LICENSE.txt
+    URL: https://github.com/aws/aws-sdk-go-v2/blob/internal/configsources/v1.5.15/internal/configsources/LICENSE.txt
 
   - github.com/aws/aws-sdk-go-v2/internal/endpoints/v2
     License: Apache-2.0
-    URL: https://github.com/aws/aws-sdk-go-v2/blob/internal/endpoints/v2.8.6/internal/endpoints/v2/LICENSE.txt
+    URL: https://github.com/aws/aws-sdk-go-v2/blob/internal/endpoints/v2.8.15/internal/endpoints/v2/LICENSE.txt
 
   - github.com/aws/aws-sdk-go-v2/internal/v4a
     License: Apache-2.0
@@ -191,7 +191,7 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/aws/aws-sdk-go-v2/service/organizations
     License: Apache-2.0
-    URL: https://github.com/aws/aws-sdk-go-v2/blob/service/organizations/v1.58.0/service/organizations/LICENSE.txt
+    URL: https://github.com/aws/aws-sdk-go-v2/blob/service/organizations/v1.63.3/service/organizations/LICENSE.txt
 
   - github.com/aws/aws-sdk-go-v2/service/resourcegroupstaggingapi
     License: Apache-2.0
@@ -231,7 +231,7 @@ APACHE 2.0 LICENSED DEPENDENCIES
 
   - github.com/aws/smithy-go
     License: Apache-2.0
-    URL: https://github.com/aws/smithy-go/blob/v1.28.6/LICENSE
+    URL: https://github.com/aws/smithy-go/blob/v1.28.11/LICENSE
 
   - github.com/cloudposse/atmos
     License: Apache-2.0
@@ -936,15 +936,15 @@ BSD LICENSED DEPENDENCIES
 
   - github.com/aws/aws-sdk-go-v2/internal/sync/singleflight
     License: BSD-3-Clause
-    URL: https://github.com/aws/aws-sdk-go-v2/blob/v1.47.3/internal/sync/singleflight/LICENSE
+    URL: https://github.com/aws/aws-sdk-go-v2/blob/v1.49.0/internal/sync/singleflight/LICENSE
 
   - github.com/aws/smithy-go/internal/sync/singleflight
     License: BSD-3-Clause
-    URL: https://github.com/aws/smithy-go/blob/v1.28.6/internal/sync/singleflight/LICENSE
+    URL: https://github.com/aws/smithy-go/blob/v1.28.11/internal/sync/singleflight/LICENSE
 
   - github.com/aws/smithy-go/transport/http/protocol/internal/json/internal/stdlib
     License: BSD-3-Clause
-    URL: https://github.com/aws/smithy-go/blob/v1.28.6/transport/http/protocol/internal/json/internal/stdlib/LICENSE
+    URL: https://github.com/aws/smithy-go/blob/v1.28.11/transport/http/protocol/internal/json/internal/stdlib/LICENSE
 
   - github.com/bahlo/generic-list-go
     License: BSD-3-Clause

@@ -16,6 +16,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/telemetry"
 	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/ui/batch"
 )
 
 // inCI reports whether the process runs in CI. Tests replace it.
@@ -51,13 +52,14 @@ func ensureSelections(ctx context.Context, atmos *schema.AtmosConfiguration, dec
 	if err != nil {
 		return err
 	}
+	installer.DeferSuccess = batch.SupportsLiveProgress()
 	selected := *atmos
 	selected.Plugins.Packages = pending
 	manager := manage.Manager{Project: ProjectDirectory(atmos), Config: &selected, Installer: installer}
 	if err := manager.Restore(ctx, manage.RestoreOptions{}); err != nil {
 		return err
 	}
-	return announceRestored(atmos, slices.Sorted(maps.Keys(pending)))
+	return announceRestored(atmos, slices.Sorted(maps.Keys(pending)), installer.DeferSuccess)
 }
 
 func unlockedInCI(aliases []string) error {
@@ -68,7 +70,7 @@ func unlockedInCI(aliases []string) error {
 }
 
 // announceRestored prints one notice per automatically restored package.
-func announceRestored(atmos *schema.AtmosConfiguration, aliases []string) error {
+func announceRestored(atmos *schema.AtmosConfiguration, aliases []string, compact bool) error {
 	file, err := pluginlock.Load(ProjectDirectory(atmos))
 	if err != nil {
 		return err
@@ -78,11 +80,15 @@ func announceRestored(atmos *schema.AtmosConfiguration, aliases []string) error 
 		if !found {
 			continue
 		}
+		if compact {
+			announceCompact(alias, &entry)
+			continue
+		}
 		summary := fmt.Sprintf("Plugin `%s` was installed automatically from `%s` (version %s, digest `%s`)", alias, entry.Source, entry.Version, entry.IndexDigest)
 		switch signature := entry.Verification; {
 		case signature.Signature == "" || signature.Signature == "unverified":
 			ui.Info(summary)
-			ui.Warningf("The signature for plugin `%s` is unverified. Review `.atmos.plugins.lock.yaml` before committing it.", alias)
+			warnUnverified(alias)
 		case signature.Identity != "":
 			ui.Infof("%s; signature %s by %s.", summary, signature.Signature, signature.Identity)
 		default:
@@ -90,6 +96,28 @@ func announceRestored(atmos *schema.AtmosConfiguration, aliases []string) error 
 		}
 	}
 	return nil
+}
+
+// announceCompact retains the repository and digest for unverified packages.
+// The lockfile and noninteractive output retain the full verification details.
+func announceCompact(alias string, entry *pluginlock.Entry) {
+	const digestPrefix = 12
+	if entry.Verification.Signature == "verified" {
+		ui.Success(fmt.Sprintf("Installed `%s` %s · signature verified", alias, entry.Version))
+		return
+	}
+	ui.Success(fmt.Sprintf("Installed `%s` %s automatically", alias, entry.Version))
+	digest := strings.TrimPrefix(entry.IndexDigest, "sha256:")
+	if len(digest) > digestPrefix {
+		digest = digest[:digestPrefix] + "…"
+	}
+	source := strings.TrimPrefix(entry.Source, "oci://")
+	ui.Writeln("  " + ui.FormatInline(fmt.Sprintf("`%s@sha256:%s`", source, digest)))
+	warnUnverified(alias)
+}
+
+func warnUnverified(alias string) {
+	ui.Warningf("The signature for plugin `%s` is unverified. Review `.atmos.plugins.lock.yaml` before committing it.", alias)
 }
 
 // missingSelections returns the packages to restore and, among them, those with no lock entry.

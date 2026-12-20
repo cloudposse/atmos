@@ -65,20 +65,10 @@ func vendorSourcePreserving(ctx context.Context, config *schema.AtmosConfigurati
 	if err := os.MkdirAll(filepath.Dir(target), TargetDirPermissions); err != nil {
 		return err
 	}
-	// The lock lives outside the mutable source and coordinates publishers for this exact checkout.
-	absolute, err := filepath.Abs(target)
+	lock, err := sourceRefreshLock(target)
 	if err != nil {
 		return err
 	}
-	canonical, err := resolveExistingSymlinks(absolute)
-	if err != nil {
-		return err
-	}
-	// Publication protects caller state and ownership, so it requires a real lock
-	// on every platform; the best-effort cache lock is intentionally a no-op on Windows.
-	// Concurrent publishers of one checkout run one after another: a waiter later finds the target
-	// up to date or republishes the same files. The wait is bounded by the caller's context.
-	lock := filelock.New(provisioner.LockCoordPath(canonical+".source-refresh") + ".lock")
 	// The timer callback runs on its own goroutine, so it uses the hook captured here rather than
 	// reading the package variable when it fires (tests replace that variable).
 	warn := warnSourceRefreshLockWait
@@ -103,6 +93,23 @@ func vendorSourcePreserving(ctx context.Context, config *schema.AtmosConfigurati
 	return err
 }
 
+func sourceRefreshLock(target string) (*filelock.Lock, error) {
+	// The lock lives outside the mutable source and coordinates publishers for this exact checkout.
+	absolute, err := filepath.Abs(target)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := resolveExistingSymlinks(absolute)
+	if err != nil {
+		return nil, err
+	}
+	// Publication protects caller state and ownership, so it requires a real lock
+	// on every platform; the best-effort cache lock is intentionally a no-op on Windows.
+	// Concurrent publishers of one checkout run one after another: a waiter later finds the target
+	// up to date or republishes the same files. The wait is bounded by the caller's context.
+	return filelock.New(provisioner.LockCoordPath(canonical+".source-refresh") + ".lock"), nil
+}
+
 func stageSourceRefresh(ctx context.Context, config *schema.AtmosConfiguration, spec *schema.VendorComponentSource, target string, opts vendorSourceOptions) error {
 	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%w: source target is a symlink: %s", errUtils.ErrSourceCopyFailed, target)
@@ -117,20 +124,48 @@ func stageSourceRefresh(ctx context.Context, config *schema.AtmosConfiguration, 
 		return fmt.Errorf("%w: create source stage: %w", errUtils.ErrSourceCopyFailed, err)
 	}
 	defer os.RemoveAll(stage)
+	if opts.beforeCopy != nil {
+		opts.beforeCopy()
+	}
 	stagedOpts := opts
-	stagedOpts.preserveRuntime, stagedOpts.replaceTarget = false, true
+	stagedOpts.policy, stagedOpts.replaceTarget, stagedOpts.metadata = directCopy, true, nil
 	if err := vendorSource(ctx, config, spec, stage, stagedOpts); err != nil {
 		return err
 	}
-	if err := yieldGeneratedBackend(ctx, config, stage, target, opts.componentConfig); err != nil {
-		return err
+	if opts.policy == terraformRuntime {
+		if err := yieldGeneratedBackend(ctx, config, stage, target, opts.componentConfig); err != nil {
+			return err
+		}
+	}
+	return publishStagedSource(ctx, stage, target, spec, &opts)
+}
+
+func publishStagedSource(ctx context.Context, stage, target string, spec *schema.VendorComponentSource, opts *vendorSourceOptions) error {
+	migrate := false
+	var forced *Target
+	if opts.policy == verifiedCheckout {
+		if opts.force && !opts.checkout.IsWorkdir {
+			forced = opts.checkout
+		}
+		if err := rejectCheckoutReceipts(stage); err != nil {
+			return err
+		}
+		var err error
+		migrate, err = checkCheckoutWorkdir(opts.checkout, opts.stack, spec, opts.force)
+		if err != nil {
+			return err
+		}
 	}
 	if opts.metadata != nil {
 		if err := opts.metadata(stage); err != nil {
 			return err
 		}
 	}
-	return publishSource(ctx, stage, target, opts.componentConfig, os.Rename)
+	publication := sourcePublication{stage: stage, target: target, policy: opts.policy, rename: os.Rename, repairGeneratedReceipt: opts.repairGeneratedReceipt}
+	if migrate {
+		return publication.replaceLegacyWorkdir(ctx)
+	}
+	return publication.refresh(ctx, opts.componentConfig, forced)
 }
 
 // generatedBackendFile is the backend configuration Atmos writes into the module root.
@@ -178,19 +213,22 @@ type sourceRename func(string, string) error
 // publishSource updates source files in place. The component directory and runtime files
 // never move. Every touched source file is journaled until publication succeeds.
 func publishSource(ctx context.Context, stage, target string, config map[string]any, rename sourceRename) error {
+	publication := sourcePublication{stage: stage, target: target, rename: rename, policy: terraformRuntime}
+	return publication.refresh(ctx, config, nil)
+}
+
+func (p *sourcePublication) refresh(ctx context.Context, config map[string]any, forced *Target) error {
+	stage, target := p.stage, p.target
 	next, err := sourceInventory(stage)
 	if err != nil {
 		return err
 	}
-	previous, err := readSourceInventory(target)
+	previous, err := p.previousFiles(forced, next)
 	if err != nil {
 		return err
 	}
-	if err := rejectActiveStateLock(target); err != nil {
-		return err
-	}
-	protected := runtimePaths(target, config)
-	if err := rejectLegacyResources(target, next, protected, hostGeneratedFiles(target, moduleRoots(target, config))); err != nil {
+	protected, err := p.runtimeProtection(config, next)
+	if err != nil {
 		return err
 	}
 	changes, incoming, err := sourceChanges(stage, target, next, previous, protected)
@@ -201,15 +239,28 @@ func publishSource(ctx context.Context, stage, target string, config map[string]
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(target, TargetDirPermissions); err != nil {
-		return fmt.Errorf("%w: create source target: %w", errUtils.ErrSourceCopyFailed, err)
+	return p.commit(ctx, changes, incoming)
+}
+
+// Only Terraform protects runtime paths and probes for live state locks.
+func (p *sourcePublication) runtimeProtection(config map[string]any, next sourceFiles) (map[string]bool, error) {
+	if p.policy != terraformRuntime {
+		return nil, nil
 	}
-	backup, err := os.MkdirTemp(filepath.Dir(target), ".atmos-source-rollback-")
+	if err := rejectActiveStateLock(p.target); err != nil {
+		return nil, err
+	}
+	protected := runtimePaths(p.target, config)
+	return protected, rejectLegacyResources(p.target, next, protected, hostGeneratedFiles(p.target, moduleRoots(p.target, config)))
+}
+
+func (p *sourcePublication) commit(ctx context.Context, changes []string, incoming map[string]bool) error {
+	backup, err := os.MkdirTemp(filepath.Dir(p.target), ".atmos-source-rollback-")
 	if err != nil {
-		return fmt.Errorf("%w: create source rollback directory: %w", errUtils.ErrSourceCopyFailed, err)
+		return fmt.Errorf("%w: create private backup before refresh: %w", errUtils.ErrSourceCopyFailed, err)
 	}
-	publication := sourcePublication{stage: stage, target: target, backup: backup, rename: rename}
-	return publication.publish(ctx, changes, incoming)
+	p.backup = backup
+	return p.publish(ctx, changes, incoming)
 }
 
 // Without a receipt, neither metadata nor a source stamp proves ownership of a
@@ -366,7 +417,7 @@ func sourceChanges(stage, target string, next, previous sourceFiles, protected m
 
 // Legacy directories lack ownership receipts. Terraform configuration is source;
 // other existing files must match the incoming bytes before adopting them.
-func validateUnownedIncoming(stage, target, name string) error {
+func validateUnownedIncoming(stage, target, name string, terraform bool) error {
 	path := filepath.Join(target, name)
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
@@ -378,7 +429,7 @@ func validateUnownedIncoming(stage, target, name string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%w: source path conflicts with existing non-file %s", errUtils.ErrSourceCopyFailed, name)
 	}
-	if strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json") {
+	if terraform && (strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json")) {
 		return nil
 	}
 	old, oldErr := os.ReadFile(path)

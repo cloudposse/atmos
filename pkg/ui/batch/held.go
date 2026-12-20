@@ -22,6 +22,12 @@ func WithHeldResults(failureNotice string) Option {
 	}
 }
 
+// WithDeferredSuccess leaves successful held results to the caller, which
+// can announce them after committing its transaction. Failures still print.
+func WithDeferredSuccess() Option {
+	return func(r *Renderer) { r.deferSuccess = true }
+}
+
 // holdResult remembers a terminal event for the batch outcome without printing it.
 func (r *Renderer) holdResult(e *Event) {
 	r.held = append(r.held, *e)
@@ -41,8 +47,15 @@ func (r *Renderer) flushHeld(err error) {
 		failed = failed || held[index].Err != nil
 	}
 	if !failed {
+		if r.deferSuccess {
+			return
+		}
 		for index := range held {
-			held[index].printStatus()
+			if r.live && r.downloads != nil && r.total == 1 && held[index].LiveSuccess != "" {
+				ui.Success(held[index].LiveSuccess)
+			} else {
+				held[index].printStatus()
+			}
 		}
 		return
 	}

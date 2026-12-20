@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -22,6 +23,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filelock"
 	atmosoci "github.com/cloudposse/atmos/pkg/oci"
 	pluginlock "github.com/cloudposse/atmos/pkg/plugin/lock"
 	pluginoci "github.com/cloudposse/atmos/pkg/plugin/oci"
@@ -142,16 +144,24 @@ func TestBatchReportsRealPhasesAndCachedReuse(t *testing.T) {
 	observer := func(event batch.Event) { events = append(events, event) }
 	entries, err := service.prepareBatch(t.Context(), map[string]*Request{"fixture": request}, observer)
 	require.NoError(t, err)
-	require.Len(t, events, 4)
-	assert.Equal(t, []string{"Resolving", "Downloading and verifying", "Validating"}, []string{events[0].Phase, events[1].Phase, events[2].Phase})
-	assert.True(t, events[3].Done)
-	assert.Equal(t, "installed", events[3].Outcome)
-	assert.Equal(t, "1.0.0", events[3].Version)
+	var phases []string
+	var transferred, total int64
 	for _, event := range events {
-		assert.Zero(t, event.Downloaded)
-		assert.Zero(t, event.Total)
-		assert.Zero(t, event.Fraction)
+		if event.Bytes {
+			require.Greater(t, event.Downloaded, transferred)
+			transferred = event.Downloaded
+			total = event.Total
+		} else if !event.Done {
+			phases = append(phases, event.Phase)
+		}
 	}
+	require.Positive(t, total)
+	require.Equal(t, total, transferred)
+	require.Equal(t, []string{"Resolving", "Checking cache", "Downloading", "Verifying", "Installing", "Validating"}, phases)
+	done := events[len(events)-1]
+	require.True(t, done.Done)
+	require.Equal(t, "installed", done.Outcome)
+	require.Equal(t, "1.0.0", done.Version)
 	locked := entries["fixture"]
 	request.Locked = &locked
 	events = nil
@@ -176,4 +186,88 @@ func TestBatchValidationCancellationAndEmptyInput(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	_, err = service.Prepare(ctx, &Request{})
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestBatchCancellationInterruptsReleaseLockWait(t *testing.T) {
+	service, release, _ := installFixture(t)
+	entry := lockedEntry(release)
+	entry.Source = "oci://example.com/plugin"
+	directory, err := service.Cache.ReleaseDirectory(entry, service.Platform)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(directory, "v3"), privateDirectoryMode))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, evictionMarker), nil, evictionMode))
+	requests := map[string]*Request{"fixture": {Source: entry.Source, Locked: entry}}
+
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := filelock.New(directory + ".lock").Exclusive(t.Context())
+		require.NoError(t, err)
+		defer unlock()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		var phases []string
+		go func() {
+			_, err := service.prepareBatch(ctx, requests, func(event batch.Event) {
+				phases = append(phases, event.Phase)
+			})
+			result <- err
+		}()
+		synctest.Wait()
+		require.Empty(t, result)
+		cancel()
+		synctest.Wait()
+		require.Len(t, result, 1, "cancellation must finish before the writer unlocks")
+		require.ErrorIs(t, <-result, context.Canceled)
+		require.NotContains(t, phases, "Resolving", "a canceled lock wait is not a cache miss")
+	})
+}
+
+func TestCachedEntryRecoversFromTemporaryLockFailure(t *testing.T) {
+	service, _, source := installFixture(t)
+	layout := filepath.Join(t.TempDir(), "layout")
+	require.NoError(t, pluginoci.Pack(source, layout, service.Descriptors))
+	request := &Request{Source: "oci://example.com/plugin", Constraint: "*", Layout: layout}
+	entry, err := service.Prepare(t.Context(), request)
+	require.NoError(t, err)
+	request.Locked = entry
+	directory, err := service.Cache.ReleaseDirectory(entry, service.Platform)
+	require.NoError(t, err)
+	lockPath := directory + ".lock"
+	require.NoError(t, os.Remove(lockPath))
+	require.NoError(t, os.Mkdir(lockPath, privateDirectoryMode))
+	_, err = service.Cache.Installed(entry, service.Platform)
+	require.ErrorIs(t, err, filelock.ErrAcquire)
+
+	// Clear the obstruction between the failed cache read and the write lock.
+	resolved := false
+	result, err := service.prepare(t.Context(), request, func(event batch.Event) {
+		if event.Phase == "Resolving" {
+			resolved = true
+			require.NoError(t, os.Remove(lockPath))
+		}
+	})
+	require.NoError(t, err)
+	require.True(t, resolved)
+	require.Equal(t, entry.IndexDigest, result.IndexDigest)
+	_, err = service.Cache.Installed(entry, service.Platform)
+	require.NoError(t, err)
+}
+
+func TestCachedEntryStopsAtReleaseLockDeadline(t *testing.T) {
+	service, release, _ := installFixture(t)
+	entry := lockedEntry(release)
+	directory, err := service.Cache.ReleaseDirectory(entry, service.Platform)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(directory, privateDirectoryMode))
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := filelock.New(directory + ".lock").Exclusive(t.Context())
+		require.NoError(t, err)
+		defer unlock()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		result, err := service.cachedEntry(ctx, &Request{Locked: entry})
+		require.Nil(t, result)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, filelock.ErrAcquire)
+	})
 }

@@ -354,3 +354,10 @@ func TestProcessInstancesWithDeps_PropagatesSkipFlag(t *testing.T) {
 		})
 	}
 }
+
+func TestInstanceProviderDiagnosticPassesThrough(t *testing.T) {
+	cause := errUtils.Build(errUtils.ErrPluginUnsupportedExtension).WithHint("Install the missing provider.").Err()
+	err := instanceError(errUtils.ErrProcessInstances, instanceError(errUtils.ErrExecuteDescribeStacks, cause))
+	assert.Same(t, cause, err)
+	assert.Equal(t, []string{"Install the missing provider."}, errUtils.AllHints(err))
+}

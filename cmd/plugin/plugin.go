@@ -42,6 +42,7 @@ var documentationPages = map[string]string{
 	"release":         "release",
 	"release plan":    "release-plan",
 	"remove":          "remove",
+	"uninstall":       "uninstall",
 	"run":             "run",
 	"search":          "search",
 	"sign":            "sign",
@@ -52,7 +53,7 @@ var documentationPages = map[string]string{
 }
 
 func init() {
-	pluginCmd.AddCommand(buildCommand(), testCommand(), runCommand(), createCommand(), installCommand(), validateCommand(), packCommand(), updateCommand(), publishCommand(), signCommand(), deleteCommand(), removeCommand(), listCommand(), infoCommand(), registryCommand(), catalogCommand(), searchCommand())
+	pluginCmd.AddCommand(buildCommand(), testCommand(), runCommand(), createCommand(), installCommand(), validateCommand(), packCommand(), updateCommand(), publishCommand(), signCommand(), deleteCommand(), removeCommand(), uninstallCommand(), listCommand(), infoCommand(), registryCommand(), catalogCommand(), searchCommand())
 	internal.Register(&CommandProvider{})
 	pluginCmd.AddCommand(releaseCommand(), verifyPublicCommand())
 }

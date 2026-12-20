@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/provisioner/source"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -313,6 +315,7 @@ func TestConstructVarfileName(t *testing.T) {
 }
 
 func TestConstructVarfilePath(t *testing.T) {
+	root := t.TempDir()
 	tests := []struct {
 		name         string
 		atmosConfig  *schema.AtmosConfiguration
@@ -322,7 +325,7 @@ func TestConstructVarfilePath(t *testing.T) {
 		{
 			name: "basic path construction",
 			atmosConfig: &schema.AtmosConfiguration{
-				AnsibleDirAbsolutePath: filepath.Join("/project", "components", "ansible"),
+				AnsibleDirAbsolutePath: filepath.Join(root, "project", "components", "ansible"),
 			},
 			info: &schema.ConfigAndStacksInfo{
 				ComponentFolderPrefix: "",
@@ -330,12 +333,12 @@ func TestConstructVarfilePath(t *testing.T) {
 				ContextPrefix:         "dev-us-east-1",
 				Component:             "webserver",
 			},
-			expectedPath: filepath.Join("/project", "components", "ansible", "webserver", "dev-us-east-1-webserver.ansible.vars.yaml"),
+			expectedPath: filepath.Join(root, "project", "components", "ansible", "webserver", "dev-us-east-1-webserver.ansible.vars.yaml"),
 		},
 		{
 			name: "with component folder prefix",
 			atmosConfig: &schema.AtmosConfiguration{
-				AnsibleDirAbsolutePath: filepath.Join("/project", "components", "ansible"),
+				AnsibleDirAbsolutePath: filepath.Join(root, "project", "components", "ansible"),
 			},
 			info: &schema.ConfigAndStacksInfo{
 				ComponentFolderPrefix: "network",
@@ -343,19 +346,20 @@ func TestConstructVarfilePath(t *testing.T) {
 				ContextPrefix:         "prod-eu-west-1",
 				Component:             "vpc",
 			},
-			expectedPath: filepath.Join("/project", "components", "ansible", "network", "vpc", "prod-eu-west-1-vpc.ansible.vars.yaml"),
+			expectedPath: filepath.Join(root, "project", "components", "ansible", "network", "vpc", "prod-eu-west-1-vpc.ansible.vars.yaml"),
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result := constructVarfilePath(tc.atmosConfig, tc.info)
+			result := constructVarfilePath(mustWorkingDir(t, tc.atmosConfig, tc.info), tc.info)
 			assert.Equal(t, tc.expectedPath, result)
 		})
 	}
 }
 
 func TestConstructWorkingDir(t *testing.T) {
+	root := t.TempDir()
 	tests := []struct {
 		name         string
 		atmosConfig  *schema.AtmosConfiguration
@@ -365,41 +369,41 @@ func TestConstructWorkingDir(t *testing.T) {
 		{
 			name: "basic working directory",
 			atmosConfig: &schema.AtmosConfiguration{
-				AnsibleDirAbsolutePath: filepath.Join("/project", "components", "ansible"),
+				AnsibleDirAbsolutePath: filepath.Join(root, "project", "components", "ansible"),
 			},
 			info: &schema.ConfigAndStacksInfo{
 				ComponentFolderPrefix: "",
 				FinalComponent:        "webserver",
 			},
-			expectedPath: filepath.Join("/project", "components", "ansible", "webserver"),
+			expectedPath: filepath.Join(root, "project", "components", "ansible", "webserver"),
 		},
 		{
 			name: "with component folder prefix",
 			atmosConfig: &schema.AtmosConfiguration{
-				AnsibleDirAbsolutePath: filepath.Join("/project", "components", "ansible"),
+				AnsibleDirAbsolutePath: filepath.Join(root, "project", "components", "ansible"),
 			},
 			info: &schema.ConfigAndStacksInfo{
 				ComponentFolderPrefix: "database",
 				FinalComponent:        "postgres",
 			},
-			expectedPath: filepath.Join("/project", "components", "ansible", "database", "postgres"),
+			expectedPath: filepath.Join(root, "project", "components", "ansible", "database", "postgres"),
 		},
 		{
 			name: "nested folder prefix",
 			atmosConfig: &schema.AtmosConfiguration{
-				AnsibleDirAbsolutePath: filepath.Join("/opt", "atmos", "ansible"),
+				AnsibleDirAbsolutePath: filepath.Join(root, "opt", "atmos", "ansible"),
 			},
 			info: &schema.ConfigAndStacksInfo{
 				ComponentFolderPrefix: filepath.Join("infra", "core"),
 				FinalComponent:        "networking",
 			},
-			expectedPath: filepath.Join("/opt", "atmos", "ansible", "infra", "core", "networking"),
+			expectedPath: filepath.Join(root, "opt", "atmos", "ansible", "infra", "core", "networking"),
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result := constructWorkingDir(tc.atmosConfig, tc.info)
+			result := mustWorkingDir(t, tc.atmosConfig, tc.info)
 			assert.Equal(t, tc.expectedPath, result)
 		})
 	}
@@ -454,8 +458,8 @@ func TestPathConstructionConsistency(t *testing.T) {
 			Component:             "api",
 		}
 
-		workingDir := constructWorkingDir(atmosConfig, info)
-		varfilePath := constructVarfilePath(atmosConfig, info)
+		workingDir := mustWorkingDir(t, atmosConfig, info)
+		varfilePath := constructVarfilePath(mustWorkingDir(t, atmosConfig, info), info)
 
 		// The varfile should be inside the working directory.
 		assert.True(t, len(varfilePath) > len(workingDir))
@@ -594,6 +598,7 @@ func TestCheckConfigEdgeCases(t *testing.T) {
 }
 
 func TestConstructWorkingDirEdgeCases(t *testing.T) {
+	root := t.TempDir()
 	t.Run("handles empty ansible dir path", func(t *testing.T) {
 		atmosConfig := &schema.AtmosConfiguration{
 			AnsibleDirAbsolutePath: "",
@@ -603,25 +608,28 @@ func TestConstructWorkingDirEdgeCases(t *testing.T) {
 			FinalComponent:        "webserver",
 		}
 
-		result := constructWorkingDir(atmosConfig, info)
-		assert.Equal(t, "webserver", result)
+		result := mustWorkingDir(t, atmosConfig, info)
+		wd, err := os.Getwd()
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(wd, "webserver"), result)
 	})
 
 	t.Run("handles empty final component", func(t *testing.T) {
 		atmosConfig := &schema.AtmosConfiguration{
-			AnsibleDirAbsolutePath: filepath.Join("/project", "ansible"),
+			AnsibleDirAbsolutePath: filepath.Join(root, "project", "ansible"),
 		}
 		info := &schema.ConfigAndStacksInfo{
 			ComponentFolderPrefix: "services",
 			FinalComponent:        "",
 		}
 
-		result := constructWorkingDir(atmosConfig, info)
-		assert.Equal(t, filepath.Join("/project", "ansible", "services"), result)
+		result := mustWorkingDir(t, atmosConfig, info)
+		assert.Equal(t, filepath.Join(root, "project", "ansible", "services"), result)
 	})
 }
 
 func TestConstructVarfilePathEdgeCases(t *testing.T) {
+	root := t.TempDir()
 	t.Run("handles all empty fields", func(t *testing.T) {
 		atmosConfig := &schema.AtmosConfiguration{
 			AnsibleDirAbsolutePath: "",
@@ -633,13 +641,15 @@ func TestConstructVarfilePathEdgeCases(t *testing.T) {
 			Component:             "",
 		}
 
-		result := constructVarfilePath(atmosConfig, info)
-		assert.Equal(t, "-.ansible.vars.yaml", result)
+		result := constructVarfilePath(mustWorkingDir(t, atmosConfig, info), info)
+		wd, err := os.Getwd()
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(wd, "-.ansible.vars.yaml"), result)
 	})
 
 	t.Run("handles deeply nested component folder prefix", func(t *testing.T) {
 		atmosConfig := &schema.AtmosConfiguration{
-			AnsibleDirAbsolutePath: filepath.Join("/project", "ansible"),
+			AnsibleDirAbsolutePath: filepath.Join(root, "project", "ansible"),
 		}
 		info := &schema.ConfigAndStacksInfo{
 			ComponentFolderPrefix: filepath.Join("level1", "level2", "level3"),
@@ -648,8 +658,8 @@ func TestConstructVarfilePathEdgeCases(t *testing.T) {
 			Component:             "component",
 		}
 
-		result := constructVarfilePath(atmosConfig, info)
-		expectedPath := filepath.Join("/project", "ansible", "level1", "level2", "level3", "component", "env-component.ansible.vars.yaml")
+		result := constructVarfilePath(mustWorkingDir(t, atmosConfig, info), info)
+		expectedPath := filepath.Join(root, "project", "ansible", "level1", "level2", "level3", "component", "env-component.ansible.vars.yaml")
 		assert.Equal(t, expectedPath, result)
 	})
 }
@@ -1305,4 +1315,90 @@ func TestExecutePlaybookCommandWithRetry_NonMatchingError_FailsFast(t *testing.T
 	counterBytes, readErr := os.ReadFile(counterFile)
 	require.NoError(t, readErr)
 	assert.Len(t, counterBytes, 1, "non-matching error must fail fast on the first attempt")
+}
+
+func TestResolveComponentPathSourcedDryRun(t *testing.T) {
+	base := t.TempDir()
+	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
+	local := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
+	require.NoError(t, os.MkdirAll(local, 0o755))
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", FinalComponent: "demo", DryRun: true, ComponentSection: map[string]any{
+		"atmos_stack": "dev", "atmos_component": "demo", "source": map[string]any{"uri": "./library", "version": "pin"},
+		"provision": map[string]any{"workdir": map[string]any{"enabled": true}},
+	}}
+	path, err := resolveComponentPath(t.Context(), config, info, local)
+	require.NoError(t, err)
+	assert.DirExists(t, local)
+	assert.NoDirExists(t, path)
+	assert.Contains(t, path, filepath.Join(".workdir", "ansible"))
+	assert.Equal(t, path, filepath.Dir(constructVarfilePath(path, info)))
+	delete(info.ComponentSection, "provision")
+	delete(info.ComponentSection, "_workdir_path")
+	path, err = resolveComponentPath(t.Context(), config, info, local)
+	require.NoError(t, err)
+	assert.Equal(t, local, path)
+}
+
+func mustWorkingDir(t *testing.T, config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) string {
+	t.Helper()
+	dir, err := constructWorkingDir(config, info)
+	require.NoError(t, err)
+	return dir
+}
+
+func TestDeniedPlaybookLeavesDestinationUnchanged(t *testing.T) {
+	base := t.TempDir()
+	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
+	library := filepath.Join(base, "library")
+	require.NoError(t, os.Mkdir(library, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(library, "site.yml"), []byte("---"), 0o600))
+	target := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
+	require.NoError(t, os.MkdirAll(target, 0o755))
+	info := &schema.ConfigAndStacksInfo{
+		ComponentFromArg: "demo", FinalComponent: "demo", Stack: "dev", SubCommand: "playbook",
+		ComponentSection: map[string]any{"source": library, "atmos_stack": "dev", "atmos_component": "demo"},
+	}
+	info.ComponentIsLocked = true
+	_, err := preparePlaybookPath(t.Context(), config, info)
+	require.ErrorIs(t, err, errUtils.ErrLockedComponentCantBeProvisioned)
+	info.ComponentIsLocked, info.ComponentIsAbstract = false, true
+	_, err = preparePlaybookPath(t.Context(), config, info)
+	require.ErrorIs(t, err, errUtils.ErrAbstractComponentCantBeProvisioned)
+	info.ComponentIsAbstract = false
+	info.ComponentSection["settings"] = map[string]any{"validation": map[string]any{"deny": "invalid policy"}}
+	_, err = preparePlaybookPath(t.Context(), config, info)
+	require.Error(t, err)
+	entries, err := os.ReadDir(target)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+func TestSharedPlaybookRequiresMatchingSource(t *testing.T) {
+	base := t.TempDir()
+	config := &schema.AtmosConfiguration{BasePath: base, AnsibleDirAbsolutePath: filepath.Join(base, "ansible")}
+	target := filepath.Join(config.AnsibleDirAbsolutePath, "demo")
+	require.NoError(t, os.MkdirAll(target, 0o755))
+	playbook := filepath.Join(target, "site.yml")
+	require.NoError(t, os.WriteFile(playbook, []byte("authored"), 0o600))
+	spec := map[string]any{"uri": "./library", "version": "v1"}
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", FinalComponent: "demo", ComponentSection: map[string]any{
+		"atmos_stack": "dev", "atmos_component": "demo", "source": spec,
+	}}
+	_, err := resolveComponentPath(t.Context(), config, info, target)
+	require.ErrorIs(t, err, errUtils.ErrSourceProvision)
+	require.NoError(t, source.WriteProvenance(target, &source.Provenance{
+		Component: "demo", Source: "./library", SourceFingerprint: source.SourceFingerprint("./library"), Version: "v1", ProvisionedAt: time.Now(),
+	}))
+	path, err := resolveComponentPath(t.Context(), config, info, target)
+	require.NoError(t, err)
+	require.Equal(t, target, path)
+	spec["version"] = "v2"
+	_, err = resolveComponentPath(t.Context(), config, info, target)
+	require.ErrorIs(t, err, errUtils.ErrSourceProvision)
+	spec["version"], spec["uri"] = "v1", "./other"
+	_, err = resolveComponentPath(t.Context(), config, info, target)
+	require.ErrorIs(t, err, errUtils.ErrSourceProvision)
+	data, err := os.ReadFile(playbook)
+	require.NoError(t, err)
+	require.Equal(t, "authored", string(data))
 }
