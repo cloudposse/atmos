@@ -2,8 +2,10 @@ package container
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,9 +46,27 @@ func (f *bridgeFixture) bridgeCommand(_ context.Context, args ...string) ([]byte
 		if !f.exists {
 			return nil, nil
 		}
+		for _, arg := range args {
+			label, ok := strings.CutPrefix(arg, "label=")
+			if !ok {
+				continue
+			}
+			key, value, exact := strings.Cut(label, "=")
+			got, present := f.bridge.Labels[key]
+			if !present || exact && got != value {
+				return nil, nil
+			}
+		}
 	case "create":
 		require.False(f.t, f.exists)
-		require.Equal(f.t, []string{"--driver", "bridge", "--label", LabelStack + "=local", "--label", managedNetworkLabel + "=demo", "--subnet", "10.42.0.0/28", "demo"}, args[2:])
+		require.Equal(f.t, []string{"--driver", "bridge", "--label", LabelStack + "=local", "--label", managedNetworkLabel + "=demo", "--subnet", "10.42.0.0/28"}, args[2:10])
+		require.Equal(f.t, "demo", args[len(args)-1])
+		for _, label := range args[2:] {
+			key, value, ok := strings.Cut(label, "=")
+			if ok && (key == LabelComponentType || key == LabelComponent) {
+				f.bridge.Labels[key] = value
+			}
+		}
 		f.exists = true
 	case "inspect":
 		if f.inspectErr != nil {
@@ -89,7 +109,7 @@ func TestManagedBridgeLifecycle(t *testing.T) {
 	f.EXPECT().Start(ctx, "member").Return(nil)
 	_, err := UpWithRuntime(ctx, f, cfg)
 	require.NoError(t, err)
-	_, err = ensureBridge(ctx, f, "local", spec, nil)
+	_, err = ensureBridge(ctx, f, bridgeOwner{stack: "local"}, spec, nil)
 	require.NoError(t, err)
 	filter := map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}
 	f.EXPECT().List(ctx, filter).Return([]Info{{Status: "exited"}}, nil)
@@ -109,7 +129,7 @@ func TestManagedBridgeRejectsForeignNetwork(t *testing.T) {
 	f := newBridgeFixture(t)
 	f.exists = true
 	spec := &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.1.0/28"}
-	_, err := ensureBridge(t.Context(), f, "local", spec, nil)
+	_, err := ensureBridge(t.Context(), f, bridgeOwner{stack: "local"}, spec, nil)
 	require.Error(t, err)
 	require.Error(t, releaseBridge(t.Context(), f, "different", f.bridge.ID))
 	require.Error(t, releaseBridge(t.Context(), f, "local", strings.Repeat("b", 64)))
@@ -284,18 +304,12 @@ func TestManagedBridgeRecordsCreationBeforeInspection(t *testing.T) {
 func TestManagedBridgeCleansUpWhenReceiptWriteFails(t *testing.T) {
 	f := newBridgeFixture(t)
 	ctx := t.Context()
-	component := filepath.Base(t.TempDir()) + "-receipt-blocked"
+	component := fmt.Sprintf("%x-receipt-blocked", sha256.Sum256([]byte(t.TempDir())))
 	cfg := &NamedConfig{
 		Stack: "local", ComponentType: "emulator", Component: component, Image: "db",
 		ManagedNetwork: &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"},
 	}
-	dir, err := bridgeReleaseDir(cfg.Stack, cfg.ComponentType, cfg.Component)
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Dir(dir), bridgeDirMode))
-	blocker, err := os.OpenFile(dir, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.Remove(dir)) })
-	require.NoError(t, blocker.Close())
+	blockBridgeReceipt(t, cfg)
 	f.EXPECT().List(gomock.Any(), map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}).
 		DoAndReturn(func(cleanupCtx context.Context, _ map[string]string) ([]Info, error) {
 			require.NoError(t, cleanupCtx.Err())
@@ -303,7 +317,65 @@ func TestManagedBridgeCleansUpWhenReceiptWriteFails(t *testing.T) {
 			require.True(t, bounded)
 			return nil, nil
 		})
-	_, err = withBridge(ctx, f, cfg, component)
+	_, err := withBridge(ctx, f, cfg, component)
 	require.ErrorContains(t, err, "record cleanup")
 	require.True(t, f.removed)
+}
+
+func blockBridgeReceipt(t *testing.T, cfg *NamedConfig) string {
+	t.Helper()
+	dir, err := bridgeReleaseDir(cfg.Stack, cfg.ComponentType, cfg.Component)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(dir), bridgeDirMode))
+	blocker, err := os.OpenFile(dir, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if err := os.Remove(dir); !errors.Is(err, os.ErrNotExist) {
+			require.NoError(t, err)
+		}
+	})
+	require.NoError(t, blocker.Close())
+	return dir
+}
+
+func TestManagedBridgeDownRecoversWithoutReceipt(t *testing.T) {
+	f := newBridgeFixture(t)
+	ctx := t.Context()
+	component := fmt.Sprintf("%x-unrecorded", sha256.Sum256([]byte(t.TempDir())))
+	cfg := &NamedConfig{
+		Stack: "local", ComponentType: "emulator", Component: component, Image: "db",
+		ManagedNetwork: &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"},
+	}
+	blocker := blockBridgeReceipt(t, cfg)
+	filter := map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}
+	f.EXPECT().List(gomock.Any(), filter).Return(nil, context.DeadlineExceeded)
+	_, err := withBridge(ctx, f, cfg, component)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.False(t, f.removed)
+	require.NoError(t, os.Remove(blocker))
+	f.EXPECT().List(ctx, DiscoveryFilter("local", "emulator", component)).Return(nil, nil)
+	f.EXPECT().List(ctx, filter).Return(nil, nil)
+	require.NoError(t, Down(ctx, f, "local", "emulator", component))
+	require.True(t, f.removed)
+}
+
+func TestManagedBridgeStartupSurvivesStaleReceipt(t *testing.T) {
+	f := newBridgeFixture(t)
+	ctx := t.Context()
+	component := fmt.Sprintf("%x-stale", sha256.Sum256([]byte(t.TempDir())))
+	cfg := &NamedConfig{
+		Stack: "local", ComponentType: "emulator", Component: component, Image: "db",
+		ManagedNetwork: &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"},
+	}
+	dir, err := bridgeReleaseDir(cfg.Stack, cfg.ComponentType, cfg.Component)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
+	f.EXPECT().Create(ctx, gomock.Any()).Return("member", nil)
+	f.EXPECT().Start(ctx, "member").DoAndReturn(func(context.Context, string) error {
+		return os.WriteFile(filepath.Join(dir, f.bridge.ID, "blocked"), nil, 0o600)
+	})
+	named, err := withBridge(ctx, f, cfg, component)
+	require.NoError(t, err)
+	require.Equal(t, "member", named.ID())
+	require.False(t, f.removed)
 }

@@ -1,7 +1,9 @@
 package atlantis
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 
@@ -53,11 +55,14 @@ func Generate(config *schema.AtmosConfiguration, outputPath string, opts *Option
 	if err := d.generator.bindInferredProjectTemplate(); err != nil {
 		return nil, err
 	}
+	if err := d.bindGenerationScope(); err != nil {
+		return nil, err
+	}
 	return d.generator.RepoConfig(), nil
 }
 
 // Project identifies the Atlantis run step within its repository.
-type Project struct{ Name, Dir, Workspace, Template, DefaultTemplate string }
+type Project struct{ Name, Dir, Workspace, Template, DefaultTemplate, Scope string }
 
 // ResolveProject uses the original deployment keys because normalized names are not reversible.
 func ResolveProject(config *schema.AtmosConfiguration, stacks map[string]any, resolver naming.Resolver, selected *Project) (componentName, stack string, err error) {
@@ -65,7 +70,11 @@ func ResolveProject(config *schema.AtmosConfiguration, stacks map[string]any, re
 	if selected == nil {
 		return "", "", fmt.Errorf("%w: missing Atlantis project identity", errUtils.ErrAtlantisRepositoryConfig)
 	}
-	d, err := discover(config, config.Integrations.Atlantis.Path, stacks, resolver, discoveryFilter{project: selected, options: &Options{Templates: TemplateOptions{ProjectTemplate: selected.Template}}})
+	options, err := projectLookupOptions(selected)
+	if err != nil {
+		return "", "", err
+	}
+	d, err := discover(config, config.Integrations.Atlantis.Path, stacks, resolver, discoveryFilter{project: selected, options: options})
 	if err != nil {
 		return "", "", err
 	}
@@ -76,6 +85,50 @@ func ResolveProject(config *schema.AtmosConfiguration, stacks map[string]any, re
 		return key[1], key[0], nil
 	}
 	return "", "", fmt.Errorf("%w: no deployment matches Atlantis project %q in %q with workspace %q", errUtils.ErrAtlantisRepositoryConfig, selected.Name, selected.Dir, selected.Workspace)
+}
+
+// ProjectScopeEnv carries the exact deployment set selected during generation.
+const ProjectScopeEnv = "ATMOS_ATLANTIS_PROJECT_SCOPE"
+
+func (d *discovery) bindGenerationScope() error {
+	opts := d.options
+	if len(opts.Stacks)+len(opts.Components)+len(opts.Selectors.Tags)+len(opts.Selectors.Labels) == 0 && opts.AffectedProjects == nil {
+		return nil
+	}
+	keys := slices.SortedFunc(maps.Keys(d.sources), func(a, b [2]string) int {
+		return slices.Compare(a[:], b[:])
+	})
+	scope, err := json.Marshal(keys)
+	if err != nil {
+		return err
+	}
+	for name, workflow := range d.generator.output.Workflows {
+		updated, err := workflowWithProjectSelection(name, workflow, ProjectScopeEnv, string(scope))
+		if err != nil {
+			return err
+		}
+		d.generator.output.Workflows[name] = updated
+	}
+	return nil
+}
+
+func projectLookupOptions(selected *Project) (*Options, error) {
+	options := &Options{Templates: TemplateOptions{ProjectTemplate: selected.Template}}
+	if selected.Scope == "" {
+		return options, nil
+	}
+	var keys [][]string
+	if err := json.Unmarshal([]byte(selected.Scope), &keys); err != nil || keys == nil {
+		return nil, fmt.Errorf("%w: invalid Atlantis project scope", errUtils.ErrAtlantisRepositoryConfig)
+	}
+	options.AffectedProjects = make(map[[2]string]bool, len(keys))
+	for _, key := range keys {
+		if len(key) != 2 || key[0] == "" || key[1] == "" {
+			return nil, fmt.Errorf("%w: invalid Atlantis deployment in project scope", errUtils.ErrAtlantisRepositoryConfig)
+		}
+		options.AffectedProjects[[2]string{key[0], key[1]}] = true
+	}
+	return options, nil
 }
 
 type discoveryFilter struct {

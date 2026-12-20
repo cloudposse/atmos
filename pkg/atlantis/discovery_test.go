@@ -343,3 +343,36 @@ func TestResolveInteractiveDefaultProjectTemplate(t *testing.T) {
 		assert.Equal(t, "dev", stack)
 	}
 }
+
+func TestResolveProjectPreservesGeneratedScope(t *testing.T) {
+	config := atlantisTestConfig(t)
+	stacks := map[string]any{"dev": atlantisStack("dev", map[string]any{
+		"app": map[string]any{},
+		"unselected": map[string]any{"settings": map[string]any{"atlantis": map[string]any{
+			"project_template_name": "missing",
+		}}},
+	})}
+	out, err := atlantis.Generate(config, "", &atlantis.Options{Components: []string{"app"}}, stacks, naming.Resolver{})
+	require.NoError(t, err)
+	require.Len(t, out.Projects, 1)
+	project := out.Projects[0]
+	workflow := out.Workflows[project.Workflow].(map[string]any)
+	for _, action := range []string{"plan", "apply"} {
+		stage := workflow[action].(map[string]any)
+		steps := stage["steps"].([]any)
+		require.NotEmpty(t, steps)
+		assert.Equal(t, map[string]any{"env": map[string]any{
+			"name": atlantis.ProjectScopeEnv, "value": `[["dev","app"]]`,
+		}}, steps[0])
+	}
+	selected := &atlantis.Project{
+		Name: project.Name, Dir: project.Dir, Workspace: project.Workspace, Scope: `[["dev","app"]]`,
+	}
+	component, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+	require.NoError(t, err)
+	assert.Equal(t, "app", component)
+	assert.Equal(t, "dev", stack)
+	selected.Scope = ""
+	_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+	require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+}

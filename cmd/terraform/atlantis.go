@@ -42,6 +42,7 @@ func atlantisProjectFromEnv(env *viper.Viper) atlantis.Project {
 		Workspace:       env.GetString("WORKSPACE"),
 		Template:        env.GetString(atlantis.ProjectTemplateEnv),
 		DefaultTemplate: env.GetString(atlantis.DefaultProjectTemplateEnv),
+		Scope:           env.GetString(atlantis.ProjectScopeEnv),
 	}
 }
 

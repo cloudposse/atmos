@@ -15,11 +15,17 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/filelock"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 const bridgeDirMode = 0o700
+
+const (
+	networkFilterFlag = "--filter"
+	networkLabelFlag  = "--label"
+)
 
 const networkSubcommand = "network"
 
@@ -95,6 +101,14 @@ func (r *retryRuntime) bridgeCommand(ctx context.Context, args ...string) ([]byt
 	return driver.bridgeCommand(ctx, args...)
 }
 
+func listManagedBridges(ctx context.Context, driver ManagedBridgeRuntime, filters ...string) ([]byte, error) {
+	args := []string{networkSubcommand, "ls", "--no-trunc", "-q"}
+	for _, filter := range filters {
+		args = append(args, networkFilterFlag, filter)
+	}
+	return driver.bridgeCommand(ctx, args...)
+}
+
 func inspectBridge(ctx context.Context, driver ManagedBridgeRuntime, key, stack string, spec *schema.ManagedNetwork) (*managedBridge, error) {
 	data, err := driver.bridgeCommand(ctx, networkSubcommand, "inspect", "--format", "{{json .}}", key)
 	if err != nil {
@@ -143,7 +157,7 @@ func bridgeCreateArgs(stack string, spec *schema.ManagedNetwork) ([]string, erro
 	if spec.Name == "" || strings.HasPrefix(spec.Name, "-") || sanitizeNetworkToken(spec.Name) != spec.Name {
 		return nil, fmt.Errorf("%w: invalid managed network name", errUtils.ErrContainerRuntimeOperation)
 	}
-	args := []string{networkSubcommand, "create", "--driver", "bridge", "--label", LabelStack + "=" + stack, "--label", managedNetworkLabel + "=" + spec.Name}
+	args := []string{networkSubcommand, "create", "--driver", "bridge", networkLabelFlag, LabelStack + "=" + stack, networkLabelFlag, managedNetworkLabel + "=" + spec.Name}
 	if spec.Subnet != "" {
 		prefix, err := netip.ParsePrefix(spec.Subnet)
 		if err != nil || prefix != prefix.Masked() || !prefix.Addr().Is4() {
@@ -169,17 +183,21 @@ func bridgeLock(name string) (*filelock.Lock, error) {
 }
 
 // The caller holds the name lock until the member has started or cleanup completes.
-func ensureBridge(ctx context.Context, driver ManagedBridgeRuntime, stack string, spec *schema.ManagedNetwork, recordCreated func(string) error) (*managedBridge, error) {
-	args, err := bridgeCreateArgs(stack, spec)
+func ensureBridge(ctx context.Context, driver ManagedBridgeRuntime, owner bridgeOwner, spec *schema.ManagedNetwork, recordCreated func(string) error) (*managedBridge, error) {
+	args, err := bridgeCreateArgs(owner.stack, spec)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := driver.bridgeCommand(ctx, networkSubcommand, "ls", "--no-trunc", "-q", "--filter", "name=^"+regexp.QuoteMeta(spec.Name)+"$")
+	ids, err := listManagedBridges(ctx, driver, "name=^"+regexp.QuoteMeta(spec.Name)+"$")
 	if err != nil {
 		return nil, err
 	}
 	created := len(strings.TrimSpace(string(ids))) == 0
 	if created {
+		args = append(args[:len(args)-1],
+			networkLabelFlag, LabelComponentType+"="+owner.kind,
+			networkLabelFlag, LabelComponent+"="+owner.component,
+			spec.Name)
 		ids, err = driver.bridgeCommand(ctx, args...)
 		if err != nil {
 			return nil, err
@@ -194,7 +212,7 @@ func ensureBridge(ctx context.Context, driver ManagedBridgeRuntime, stack string
 			return nil, fmt.Errorf("record cleanup for newly created bridge %s: %w", id, err)
 		}
 	}
-	return inspectBridge(ctx, driver, id, stack, spec)
+	return inspectBridge(ctx, driver, id, owner.stack, spec)
 }
 
 // Store the full ID on each member, so a later down cannot remove a replacement
@@ -237,7 +255,7 @@ func releaseLockedBridge(ctx context.Context, runtime Runtime, driver ManagedBri
 
 // A concurrent release may have removed this exact ID before inspection.
 func bridgeReleaseInspectError(ctx context.Context, driver ManagedBridgeRuntime, id string, inspectErr error) error {
-	ids, err := driver.bridgeCommand(ctx, networkSubcommand, "ls", "--no-trunc", "-q", "--filter", "id="+id)
+	ids, err := listManagedBridges(ctx, driver, "id="+id)
 	if err == nil && strings.TrimSpace(string(ids)) == "" {
 		return nil
 	}
@@ -265,7 +283,7 @@ func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name 
 func startBridgeMember(ctx context.Context, runtime Runtime, driver ManagedBridgeRuntime, config *NamedConfig, name string) (*Named, error) {
 	owner := bridgeOwner{stack: config.Stack, kind: config.ComponentType, component: config.Component}
 	var createdReceipt string
-	bridge, err := ensureBridge(ctx, driver, config.Stack, config.ManagedNetwork, func(id string) error {
+	bridge, err := ensureBridge(ctx, driver, owner, config.ManagedNetwork, func(id string) error {
 		var recordErr error
 		createdReceipt, recordErr = owner.recordBridgeRelease(id)
 		if recordErr != nil {
@@ -292,7 +310,7 @@ func startBridgeMember(ctx context.Context, runtime Runtime, driver ManagedBridg
 	}
 	if createdReceipt != "" {
 		if err := forgetBridgeRelease(createdReceipt, bridge.ID); err != nil {
-			return nil, err
+			log.Warn("Failed to clear bridge startup receipt", "network", bridge.ID, "error", err)
 		}
 	}
 	return named, nil
@@ -362,7 +380,42 @@ func retryBridgeRelease(ctx context.Context, runtime Runtime, stack, kind, compo
 	if err != nil {
 		return err
 	}
-	return releasePendingBridges(ctx, runtime, driver, stack, dir)
+	if err := releasePendingBridges(ctx, runtime, driver, stack, dir); err != nil {
+		return err
+	}
+	return (bridgeOwner{stack: stack, kind: kind, component: component}).releaseUnrecordedBridges(ctx, runtime, driver)
+}
+
+// An owner label preserves discovery if both receipt creation and cleanup failed.
+func (owner bridgeOwner) releaseUnrecordedBridges(ctx context.Context, runtime Runtime, driver ManagedBridgeRuntime) error {
+	out, err := listManagedBridges(ctx, driver, "label="+LabelStack+"="+owner.stack,
+		"label="+LabelComponentType+"="+owner.kind,
+		"label="+LabelComponent+"="+owner.component,
+		"label="+managedNetworkLabel)
+	if err != nil {
+		return err
+	}
+	for _, id := range strings.Fields(string(out)) {
+		if err := owner.releaseDiscoveredBridge(ctx, runtime, driver, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (owner bridgeOwner) releaseDiscoveredBridge(ctx context.Context, runtime Runtime, driver ManagedBridgeRuntime, id string) error {
+	if !networkIDPattern.MatchString(id) {
+		return fmt.Errorf("%w: invalid discovered managed network identity", errUtils.ErrContainerRuntimeOperation)
+	}
+	bridge, err := inspectBridge(ctx, driver, id, owner.stack, nil)
+	if err != nil {
+		return bridgeReleaseInspectError(ctx, driver, id, err)
+	}
+	if bridge.Labels[LabelComponentType] != owner.kind || bridge.Labels[LabelComponent] != owner.component {
+		return fmt.Errorf("%w: managed network creator mismatch", errUtils.ErrContainerRuntimeOperation)
+	}
+	// releaseBridge rechecks the immutable full ID, ownership and members under the name lock.
+	return releaseBridge(ctx, runtime, owner.stack, id)
 }
 
 func releasePendingBridges(ctx context.Context, runtime Runtime, driver ManagedBridgeRuntime, stack, dir string) error {
@@ -378,7 +431,7 @@ func releasePendingBridges(ctx context.Context, runtime Runtime, driver ManagedB
 		if !entry.IsDir() || !networkIDPattern.MatchString(id) {
 			return errUtils.ErrContainerRuntimeOperation
 		}
-		ids, err := driver.bridgeCommand(ctx, networkSubcommand, "ls", "--no-trunc", "-q", "--filter", "id="+id)
+		ids, err := listManagedBridges(ctx, driver, "id="+id)
 		if err != nil {
 			return err
 		}
