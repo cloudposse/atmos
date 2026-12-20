@@ -411,3 +411,63 @@ func TestQualityPartialReportKeepsFullerOne(t *testing.T) {
 		})
 	}
 }
+
+// TestQualityNewerReportKeepsItsLabel verifies that a reporter which changed the label, and then finds that a newer
+// attempt was reported, puts back the label of that report. A report for another revision does not decide the label.
+func TestQualityNewerReportKeepsItsLabel(t *testing.T) {
+	run := githubtest.Run()
+	run.Event = "pull_request"
+	newer := run
+	newer.Attempt++
+	cases := []struct {
+		name        string
+		performance string
+		base        string
+		deleted     bool // The old report is deleted instead of replaced by a newer one.
+		want        string
+	}{
+		{name: "newer report is ready", performance: "Compared with ten snapshots", want: qualityReady},
+		{name: "newer report is not ready", performance: qualityBenchmarkError, want: qualityNotReady},
+		{name: "newer report is for another base", performance: "Compared with ten snapshots", base: githubtest.SHA, want: qualityNotReady},
+		{name: "report was deleted", deleted: true, want: qualityNotReady},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			state := &stateFixture{labels: []string{qualityReady}}
+			q := state.client(t)
+			pr := state.pr()
+			published := pr
+			if tc.base != "" {
+				published.Base.SHA = tc.base
+			}
+			body := q.render(&published, nil, tc.performance, &newer).body
+			if tc.deleted {
+				state.comment, body = q.render(&pr, nil, tc.performance, nil).body, ""
+			}
+			fake := q.api.(*qualityGraphAPI).FakeAPI
+			write := fake.Write
+			fake.Write = func(method, path string, payload io.Reader) error {
+				switch {
+				case method == http.MethodDelete:
+					state.labels = nil
+				case strings.HasSuffix(path, "/issues/42/labels"):
+					var added struct {
+						Labels []string `json:"labels"`
+					}
+					require.NoError(t, json.NewDecoder(payload).Decode(&added))
+					state.labels = append(state.labels, added.Labels...)
+					state.comment = body // The newer report lands after this reporter's last check.
+				}
+				return write(method, path, payload)
+			}
+
+			require.NoError(t, q.refresh(42, qualityBenchmarkError, &run))
+			require.Equal(t, []string{tc.want}, state.labels)
+			if tc.deleted {
+				require.Len(t, state.comments, 1, "a deleted report is published again")
+				return
+			}
+			require.Empty(t, state.comments, "an older attempt must not replace a newer report")
+		})
+	}
+}

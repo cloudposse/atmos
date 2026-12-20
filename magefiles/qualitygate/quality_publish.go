@@ -128,7 +128,7 @@ func (q *qualityClient) refresh(number int, performance string, run *githubapi.R
 		if !qualitySameComment(existing, latest) {
 			continue
 		}
-		published, err := q.publish(number, existing, report.body, report.ready)
+		published, err := q.publish(&pr, existing, report.body, report.ready)
 		if err != nil || published {
 			return err
 		}
@@ -240,16 +240,20 @@ func (q *qualityClient) render(pr *githubapi.PR, existing *githubapi.Comment, pe
 }
 
 // Publish reports false without writing the comment when another writer changed
-// it while labels were updated; the caller then re-renders from fresh state.
+// it while labels were updated; the caller then re-renders from fresh state, or
+// leaves a newer report alone, so the label first goes back to the other writer's verdict.
 // GitHub has no conditional comment write, so the remaining race is one
 // read-to-PATCH round trip, and the next reconcile repairs any lost update.
-func (q *qualityClient) publish(number int, existing *githubapi.Comment, body string, ready bool) (bool, error) {
-	if err := q.labels(number, ready); err != nil {
+func (q *qualityClient) publish(pr *githubapi.PR, existing *githubapi.Comment, body string, ready bool) (bool, error) {
+	if err := q.labels(pr.Number, ready); err != nil {
 		return false, err
 	}
-	latest, err := q.existing(number)
-	if err != nil || !qualitySameComment(existing, latest) {
+	latest, err := q.existing(pr.Number)
+	if err != nil {
 		return false, err
+	}
+	if !qualitySameComment(existing, latest) {
+		return false, q.restoreLabel(pr, latest)
 	}
 	if err = qualitySummary(body); err != nil {
 		return false, err
@@ -257,11 +261,23 @@ func (q *qualityClient) publish(number int, existing *githubapi.Comment, body st
 	if existing != nil && qualitySameReport(existing.Body, body) {
 		return true, nil
 	}
-	method, path := http.MethodPost, fmt.Sprintf("issues/%d/comments", number)
+	method, path := http.MethodPost, fmt.Sprintf("issues/%d/comments", pr.Number)
 	if existing != nil {
 		method, path = http.MethodPatch, fmt.Sprintf("issues/comments/%d", existing.ID)
 	}
 	return true, q.write(method, path, map[string]string{"body": body})
+}
+
+// restoreLabel sets the label to the verdict of a published report for the PR's current revision.
+func (q *qualityClient) restoreLabel(pr *githubapi.PR, published *githubapi.Comment) error {
+	if published == nil {
+		return nil
+	}
+	result, valid := qualityReadResult(published.Body, pr)
+	if !valid {
+		return nil
+	}
+	return q.labels(pr.Number, result.State == qualityResultReady)
 }
 
 var qualitySummaryLink = regexp.MustCompile(`(?m)^\[View job summary\]\(https://github\.com/[^/\s]+/[^/\s]+/actions/runs/[0-9]+#summary\)$`)
