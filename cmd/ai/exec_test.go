@@ -508,7 +508,8 @@ func TestExecCommand_Examples(t *testing.T) {
 	t.Run("long description explains exit codes", func(t *testing.T) {
 		assert.Contains(t, execCmd.Long, "0: Success")
 		assert.Contains(t, execCmd.Long, "1: AI error")
-		assert.Contains(t, execCmd.Long, "2: Tool execution error")
+		assert.Contains(t, execCmd.Long, "2: Tool error")
+		assert.Contains(t, execCmd.Long, "A failed tool call does not end the run.")
 	})
 }
 
@@ -1496,7 +1497,7 @@ func TestExecCommand_LongDescription(t *testing.T) {
 		"Exit codes",
 		"0: Success",
 		"1: AI error",
-		"2: Tool execution error",
+		"2: Tool error",
 	}
 
 	for _, content := range requiredContent {

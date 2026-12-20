@@ -38,6 +38,12 @@ the exit code the process uses.
   `execError` gains `Unwrap`.
 - `website/docs/cli/commands/ai/exec.mdx`, `website/docs/functions/automation/atmos.ai.mdx`: exit
   code `2` means the AI reached the tool-call limit, and a failed tool call does not end the run.
+  `success: true` means the AI finished, not that every tool call worked, so the CI gate and
+  ticket examples now also check `tool_calls` for failed calls.
+- `cmd/ai/markdown/atmos_ai_exec.md` and its help recording
+  `website/static/casts/screengrabs/atmos-ai-exec--help.cast`: the same exit-code text in
+  `atmos ai exec --help`. The old text also said an unreachable MCP server stopped the run, which
+  was never true: only the tool registry returns "not found".
 
 ## Validation
 
@@ -51,6 +57,11 @@ the exit code the process uses.
 - Removed `TestExecutor_ExecuteWithTools_InfrastructureToolError` and the unknown-tool case of
   `TestExecutor_ExecuteWithTools_FailureKeepsUsage`, which asserted the old early stop.
 - `go test ./cmd/ai/ ./pkg/ai/executor/` passed. The website build passed.
+- Regenerated the help recording with
+  `atmos --chdir=demo/casts casts generate screengrabs cli --filter "atmos ai exec --help"`;
+  `atmos --chdir=demo/casts casts validate screengrabs cli` passed.
+- The `jq` filters in the two doc examples were checked against JSON with and without failed tool
+  calls.
 - Not tested against a real AI provider.
 
 ## Follow-ups

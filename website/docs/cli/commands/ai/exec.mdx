@@ -268,10 +268,12 @@ EOF
 
 <Terminal title="ci/cd examples">
 ```bash
-# Validate configuration in pipeline
+# Validate configuration in pipeline.
+# success is true when the AI finished, even if some tool calls failed,
+# so a gate also checks that every tool call succeeded.
 atmos ai exec "Check for security issues" --format json > security.json
-if jq -e '.success == false' security.json; then
-  echo "Security issues found"
+if jq -e '.success == false or ([.tool_calls[]? | select(.success == false)] | length > 0)' security.json; then
+  echo "The security check did not complete"
   exit 1
 fi
 
@@ -436,7 +438,8 @@ curl -X POST $SLACK_WEBHOOK -d "{\"text\":\"$response\"}"
 **Ticket Creation:**
 ```bash
 analysis=$(atmos ai exec "Identify issues in prod" --format json)
-if echo "$analysis" | jq -e '.success == true'; then
+# Publish only when the run finished and every tool call succeeded.
+if echo "$analysis" | jq -e '.success == true and ([.tool_calls[]? | select(.success == false)] | length == 0)'; then
   issues=$(echo "$analysis" | jq -r '.response')
   # Create ticket with issues
   gh issue create --title "Infrastructure Issues" --body "$issues"
