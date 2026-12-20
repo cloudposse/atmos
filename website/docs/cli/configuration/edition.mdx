@@ -90,6 +90,9 @@ From `2026-12-07`, an [unknown section under `components.terraform`](/cli/config
 such as a misspelled setting or a section for a plugin package that is not enabled, is a configuration
 error. Earlier pins keep ignoring such sections and log a warning for each one.
 
+The default models of [AI providers](/cli/configuration/ai/providers) are not covered. Providers remove old models from
+their APIs, so a pin cannot keep a model working. To choose a model yourself, set `model` in the provider's configuration.
+
 Both `atmos list editions` and `atmos describe edition` include these transitions. Their keys
 identify behaviors, not YAML settings, and their old/new values describe the two behaviors.
 
