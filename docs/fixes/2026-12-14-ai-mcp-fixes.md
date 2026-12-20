@@ -102,8 +102,9 @@ exist, the documentation is corrected instead.
   `atmos ai ask`, log a warning when a server does not confirm the stop. `atmos mcp restart` logs it too when the
   start failed.
 - Commands that set up AI tools report an invalid `ai.tools.mode` before they start any MCP server
-  (`cmd/ai/init.go`). The servers were started first, and the failed command did not stop them. Without tools, as
-  with `atmos ai ask --no-tools`, the mode is not used and not checked there.
+  (`cmd/ai/init.go`). The servers were started first, and the failed command did not stop them. When the tools
+  Atmos runs itself are off, as with `atmos ai ask --no-tools`, the mode is not checked there. CLI providers such as
+  Claude Code still get the configured MCP servers and keep their own tools in that case.
 - An external MCP tool call that times out is reported to the model as having an unknown outcome, not as failed
   (`pkg/mcp/client/session.go`, `bridge.go`, `pkg/ai/executor/executor.go`): the server may still
   run it, so the model is told to check the current state before calling the tool again. The model gets this
