@@ -269,7 +269,7 @@ EOF
 <Terminal title="ci/cd examples">
 ```bash
 # Validate configuration in pipeline.
-# success is true when the AI finished, even if some tool calls failed,
+# success is true when no execution error was reported, even if some tool calls failed,
 # so a gate also checks that every tool call succeeded.
 atmos ai exec "Check for security issues" --format json > security.json
 if jq -e '.success == false or ([.tool_calls[]? | select(.success == false)] | length > 0)' security.json; then

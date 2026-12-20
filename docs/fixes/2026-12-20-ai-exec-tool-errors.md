@@ -38,7 +38,9 @@ the exit code the process uses.
   `execError` gains `Unwrap`.
 - `website/docs/cli/commands/ai/exec.mdx`, `website/docs/functions/automation/atmos.ai.mdx`: exit
   code `2` means the AI reached the tool-call limit, and a failed tool call does not end the run.
-  `success: true` means the AI finished, not that every tool call worked, so the CI gate and
+  `success: true` means no execution error was reported, not that every tool call worked or that
+  the answer is complete (a provider token-limit stop can return a truncated answer, with the reason
+  in `metadata.stop_reason`), so the CI gate and
   ticket examples now also check `tool_calls` for failed calls.
 - `cmd/ai/markdown/atmos_ai_exec.md` and its help recording
   `website/static/casts/screengrabs/atmos-ai-exec--help.cast`: the same exit-code text in
