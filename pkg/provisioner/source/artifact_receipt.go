@@ -12,7 +12,10 @@ import (
 // Callers supply the component configuration so custom backend paths take precedence over source ownership.
 func WithRuntimePreservation(componentConfig map[string]any) VendorSourceOption {
 	defer perf.Track(nil, "source.WithRuntimePreservation")()
-	return func(opts *vendorSourceOptions) { opts.preserveRuntime = true; opts.componentConfig = componentConfig }
+	return func(opts *vendorSourceOptions) {
+		opts.policy = terraformRuntime
+		opts.componentConfig = componentConfig
+	}
 }
 
 // WithArtifactReceipt receives provenance captured from the fetched source before runtime files are merged.

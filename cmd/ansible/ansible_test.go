@@ -609,3 +609,16 @@ func TestGetAnsibleFlagsEdgeCases(t *testing.T) {
 		assert.Equal(t, "/etc/ansible/hosts", flags.Inventory)
 	})
 }
+
+func TestAnsibleSourcePullMounted(t *testing.T) {
+	cmd, args, err := ansibleCmd.Find([]string{"source", "pull", "demo", "--force"})
+	require.NoError(t, err)
+	require.Equal(t, "pull", cmd.Name())
+	require.Equal(t, "source", cmd.Parent().Name())
+	require.Contains(t, args, "demo")
+	require.NotNil(t, cmd.RunE)
+	require.NotNil(t, cmd.Flags().Lookup("force"))
+	require.Contains(t, cmd.Example, "ansible source pull")
+	require.Empty(t, cmd.Flag("identity").Shorthand)
+	require.Equal(t, "i", cmd.Flag("inventory").Shorthand)
+}

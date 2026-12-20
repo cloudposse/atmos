@@ -2,6 +2,7 @@ package list
 
 import (
 	"errors"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -247,6 +248,14 @@ func TestFilterSourcesByComponent(t *testing.T) {
 	// Empty filter returns all.
 	filtered = filterSourcesByComponent(sources, "")
 	assert.Len(t, filtered, 4, "empty filter should return all sources")
+}
+
+func TestSourceFolderPrefersResolvedComponentAlias(t *testing.T) {
+	config := map[string]any{
+		"component": "shared",
+		"metadata":  map[string]any{"component": "metadata-fallback"},
+	}
+	assert.Equal(t, "shared", extractSourceComponentFolder(config, "app"))
 }
 
 // TestExtractSourceComponentFolder tests folder extraction helper.
@@ -1097,4 +1106,46 @@ func TestSourcesProcessTemplatesAndFunctionsFlags(t *testing.T) {
 	if processFunctionsFlag != nil {
 		assert.Equal(t, "true", processFunctionsFlag.DefValue)
 	}
+}
+
+func TestSourceInventoryResolvedKinds(t *testing.T) {
+	types := []string{"ansible", "aws/cloudformation", "example", "helm", "helmfile", "kubernetes", "packer", "terraform"}
+	components := map[string]any{}
+	for _, kind := range types {
+		components[kind] = map[string]any{"demo": map[string]any{"source": map[string]any{"uri": "./library", "version": "pinned"}}, "local": map[string]any{}}
+	}
+	rows := extractSourcesFromStackData("dev", map[string]any{"components": components})
+	require.Len(t, rows, len(types))
+	sortSourcesByStackTypeComponent(rows)
+	for i, row := range rows {
+		assert.Equal(t, types[i], row[keyType])
+		assert.Equal(t, "pinned", row[keyVersion])
+	}
+}
+
+func TestInventoryRevisionEncodedPlus(t *testing.T) {
+	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=v1.0%2Bbuild")
+	assert.Equal(t, "https://example.invalid/repo.git?ref=v1.0%2Bbuild", got, "encoded plus revision was lost")
+}
+
+func TestInventoryRevisionEncodedEquals(t *testing.T) {
+	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=release%3Dprod")
+	assert.Equal(t, "https://example.invalid/repo.git?ref=release%3Dprod", got, "encoded equals revision was lost")
+}
+
+func TestInventoryRevisionEncodedExclamation(t *testing.T) {
+	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=release%21prod")
+	assert.Equal(t, "https://example.invalid/repo.git?ref=release%21prod", got, "valid exclamation revision was lost")
+}
+
+func TestInventoryRevisionGitRefRules(t *testing.T) {
+	const origin = "https://example.invalid/repo.git"
+	for _, ref := range []string{"release,prod", "v1@build", "release%prod", "refs/tags/été", "v1.0+meta", "release=prod", "release!prod"} {
+		encoded := url.QueryEscape(ref)
+		assert.Equal(t, origin+"?ref="+encoded, inventoryURI(origin+"?token=synthetic&ref="+encoded), ref)
+	}
+	for _, ref := range []string{"a&token=synthetic", "a;token=synthetic", "a#fragment", "a?query", "a b", "a\nb", "-option", "@", "a@{b", "a..b", "a//b", "a/.hidden", "a/b.lock", "a.", "a~1", "a^", "a:b", "a[b", "a*b", "a\\b"} {
+		assert.Equal(t, origin, inventoryURI(origin+"?ref="+url.QueryEscape(ref)), ref)
+	}
+	assert.Equal(t, origin, inventoryURI(origin+"?ref=one&ref=two&token=synthetic"))
 }
