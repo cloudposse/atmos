@@ -97,11 +97,13 @@ exist, the documentation is corrected instead.
   An HTTP server confirms the stop when it accepts the request that closes the session, or answers that it does not
   know the session or does not support the request (404, 405). A redirect confirms nothing until the new location
   answers the same request. An unconfirmed session is closed again before the server is started again, within the
-  start timeout. This includes a session whose tool listing failed during the start: `atmos mcp restart` closes
-  it before it returns the start error. Commands that stop their servers when they exit, such as `atmos ai ask`,
-  log a warning when a server does not confirm the stop. `atmos mcp restart` logs it too when the start failed.
-- An invalid `ai.tools.mode` is reported before any MCP server is started (`cmd/ai/init.go`). The servers were
-  started first, and the failed command did not stop them.
+  start timeout. This includes a session whose tool listing failed during the start: `atmos mcp restart` tries to
+  close it before it returns the start error. Commands that stop their servers when they exit, such as
+  `atmos ai ask`, log a warning when a server does not confirm the stop. `atmos mcp restart` logs it too when the
+  start failed.
+- Commands that set up AI tools report an invalid `ai.tools.mode` before they start any MCP server
+  (`cmd/ai/init.go`). The servers were started first, and the failed command did not stop them. Without tools, as
+  with `atmos ai ask --no-tools`, the mode is not used and not checked there.
 - An external MCP tool call that times out is reported to the model as having an unknown outcome, not as failed
   (`pkg/mcp/client/session.go`, `bridge.go`, `pkg/ai/executor/executor.go`): the server may still
   run it, so the model is told to check the current state before calling the tool again. The model gets this
@@ -155,7 +157,8 @@ exist, the documentation is corrected instead.
     provider switch the earlier provider's messages were sent to the new one.
   - Existing databases get the new column when they are opened. Their messages are assigned to the provider
     their session has then, because the actual one was not stored. The same applies to a message that an earlier
-    version adds later, at the moment it is added.
+    version adds later, at the moment it is added. When such a session used several providers, a resumed chat can
+    send messages from one of them, including the user's prompts, to the session's provider. The user docs say so.
   - `atmos ai ask` and `atmos ai exec` store the provider they used. They still send the whole session.
   - Session exports include the provider of each message. Messages of earlier exports get the session's provider.
 - Provider and session changes during a chat request (`pkg/ai/tui/sessions.go`): a change that finishes while a

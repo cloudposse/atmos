@@ -250,7 +250,7 @@ Sessions are stored locally in a SQLite database at `<project-root>/.atmos/sessi
 
 In `atmos ai chat`, a provider receives the messages exchanged with it, not those exchanged with other providers. [Auto-compact](#auto-compact-configuration) summaries cover the whole session, so they can include content from other providers' messages. `atmos ai ask` and `atmos ai exec` continue the whole session: with `--session`, they send all its messages to the configured provider, with summaries in place of the messages that were compacted.
 
-Earlier Atmos versions did not store the provider of each message. The first time Atmos opens a database from an earlier version, it assigns the stored messages to the provider that their session has then.
+Earlier Atmos versions did not store the provider of each message. The first time Atmos opens a database from an earlier version, it assigns the stored messages to the provider that their session has then. If you switched providers in such a session, resuming it in `atmos ai chat` can send messages from the earlier provider, including your prompts, to the session's current one. Start a new session if that provider must not get them.
 
 ### Backup and Restore
 

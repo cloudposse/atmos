@@ -260,6 +260,8 @@ When you switch providers:
   earlier messages from other providers. Tool calls and responses differ between providers, so their messages
   cannot be replayed to another provider. Switch back to continue where you left off with that provider.
   The session stores the provider of each message, so this also applies when you resume it later.
+  Sessions from earlier Atmos versions did not store it: their older messages
+  [all belong to the session's provider](/cli/configuration/ai/sessions#session-storage).
   One exception: when [auto-compact](/cli/configuration/ai/sessions#auto-compact-configuration) has summarized
   older messages, the summary covers the whole session and is sent to the new provider before its own messages.
   The summary includes content from other providers' messages: without `use_ai_summary` it contains excerpts of
