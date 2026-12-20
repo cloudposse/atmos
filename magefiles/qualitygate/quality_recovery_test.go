@@ -283,7 +283,8 @@ func TestQualityBenchmarkTimeoutStillPublishes(t *testing.T) {
 					return githubtest.Respond(map[string]any{"workflow_runs": []githubapi.Run{run}}, response)
 				case strings.Contains(path, "/comments?"):
 					// The first read decides that a benchmark report is due. Later ones are the fallback's.
-					if lookups++; lookups > 1 && existing != "" {
+					lookups++
+					if lookups > 1 && existing != "" {
 						return githubtest.Respond([]map[string]any{{"id": 17, "body": existing, "user": map[string]string{"login": "github-actions[bot]", "type": "Bot"}}}, response)
 					}
 					return githubtest.Respond([]map[string]any{}, response)

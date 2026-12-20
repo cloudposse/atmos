@@ -34,11 +34,21 @@ already states.
   (`magefiles/qualitygate/quality.go`). When the benchmark report still runs out of time, the other gates are
   published, and the schedule retries the report at any age (`quality_select.go`). The fallback keeps a report that
   another reporter published for the same benchmark run and attempt in the meantime (`quality_publish.go`).
+  It can keep only a report that it sees in its last read before it writes.
 - Both reserves are at most a quarter of the remaining time (`githubapi.ReserveContext`).
 - The gates, the benchmark criteria, and the three-minute and twenty-minute limits are unchanged.
 
 A search that stops early can miss an older compatible snapshot, so the report can compare with fewer than ten, or
 with none. Performance results are advisory and do not block readiness.
+
+GitHub has no conditional comment update, so two windows remain. Every reporter already had them, and the fallback has
+them too now that it can publish after a timeout:
+
+- A report published between the last read and the write is overwritten. When the fallback does this, the timeout
+  marker makes the schedule retry the report.
+- A reporter that is interrupted after it changed the label and before it checked the comment again can leave a label
+  that does not match the report. The next refresh of the PR corrects it. When nothing else triggers one, a manual
+  Quality Gate run does.
 
 ## Validation
 
