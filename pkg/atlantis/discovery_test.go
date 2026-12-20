@@ -247,3 +247,51 @@ func TestAtlantisDependencyStackTemplate(t *testing.T) {
 	_, err = atlantis.Generate(config, "", nil, stacks, naming.Resolver{})
 	require.ErrorIs(t, err, errUtils.ErrDependencyResolution)
 }
+
+func TestResolveExplicitProjectTemplate(t *testing.T) {
+	config := atlantisTestConfig(t)
+	config.Integrations.Atlantis.ProjectTemplates = map[string]schema.AtlantisProjectConfig{
+		"infra": {Name: "infra-{stack}", Dir: "infra", Workspace: "custom", Workflow: "atmos"},
+		"named": {Name: "named-{stack}", Dir: "infra", Workspace: "custom"},
+	}
+	config.Integrations.Atlantis.WorkflowTemplates = map[string]any{"atmos": map[string]any{
+		"plan":  map[string]any{"steps": []any{map[string]any{"run": "atmos terraform plan"}}},
+		"apply": map[string]any{"steps": []any{map[string]any{"run": "atmos terraform apply"}}},
+	}}
+	for label, settings := range map[string]map[string]any{
+		"inline": {"project_template": map[string]any{"name": "local-{stack}", "dir": "infra", "workspace": "custom"}},
+		"named":  {"project_template_name": "named"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			stacks := map[string]any{"dev": atlantisStack("dev", map[string]any{
+				"app": map[string]any{"settings": map[string]any{"atlantis": settings}},
+			})}
+			options := &atlantis.Options{Templates: atlantis.TemplateOptions{ProjectTemplate: "infra"}}
+			out, err := atlantis.Generate(config, "", options, stacks, naming.Resolver{})
+			require.NoError(t, err)
+			require.Len(t, out.Projects, 1)
+			project := out.Projects[0]
+			workflow, ok := out.Workflows[project.Workflow].(map[string]any)
+			require.True(t, ok)
+			for _, action := range []string{"plan", "apply"} {
+				stage, ok := workflow[action].(map[string]any)
+				require.True(t, ok)
+				steps, ok := stage["steps"].([]any)
+				require.True(t, ok)
+				require.Len(t, steps, 2)
+				assert.Equal(t, map[string]any{"env": map[string]any{
+					"name": atlantis.ProjectTemplateEnv, "value": "infra",
+				}}, steps[0])
+				assert.Equal(t, map[string]any{"run": "atmos terraform " + action}, steps[1])
+			}
+			selected := atlantis.Project{Name: project.Name, Dir: project.Dir, Workspace: project.Workspace, Template: "infra"}
+			name, stack, err := atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+			require.NoError(t, err)
+			assert.Equal(t, "app", name)
+			assert.Equal(t, "dev", stack)
+			selected.Template = ""
+			_, _, err = atlantis.ResolveProject(config, stacks, naming.Resolver{}, selected)
+			require.ErrorIs(t, err, errUtils.ErrAtlantisRepositoryConfig)
+		})
+	}
+}

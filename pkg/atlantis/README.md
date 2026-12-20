@@ -13,6 +13,13 @@ atmos terraform generate varfiles --file-template=varfiles/{tenant}-{environment
 atmos atlantis generate repo-config --config-template config-1 --project-template project-1
 ```
 
+When generating with `--project-template`, Atmos adds
+`ATMOS_ATLANTIS_PROJECT_TEMPLATE` to the generated workflow's plan and apply stages.
+For workflows defined only on the Atlantis server, set that environment variable
+in both stages to the same template name used at generation. Leave it unset for
+workflows that use component or default template selection.
+
+
 __NOTE:__ All paths, `--file-template` in the `atmos terraform generate varfiles` command, and in the `atlantis` config in `atmos.yaml`,
 should be relative to the root of the repo.
 

@@ -54,12 +54,12 @@ func Generate(config *schema.AtmosConfiguration, outputPath string, opts *Option
 }
 
 // Project identifies the Atlantis run step within its repository.
-type Project struct{ Name, Dir, Workspace string }
+type Project struct{ Name, Dir, Workspace, Template string }
 
 // ResolveProject uses the original deployment keys because normalized names are not reversible.
 func ResolveProject(config *schema.AtmosConfiguration, stacks map[string]any, resolver naming.Resolver, selected Project) (componentName, stack string, err error) {
 	defer perf.Track(config, "atlantis.ResolveProject")()
-	d, err := discover(config, config.Integrations.Atlantis.Path, stacks, resolver, discoveryFilter{project: &selected})
+	d, err := discover(config, config.Integrations.Atlantis.Path, stacks, resolver, discoveryFilter{project: &selected, options: &Options{Templates: TemplateOptions{ProjectTemplate: selected.Template}}})
 	if err != nil {
 		return "", "", err
 	}
@@ -179,7 +179,7 @@ func (d *discovery) matchProject(info *schema.ConfigAndStacksInfo, target [2]str
 	}
 	_, inline := settings["project_template"].(map[string]any)
 	name, _ := settings["project_template_name"].(string)
-	if len(g.projects.definitions) > 0 && !inline && name == "" {
+	if d.skipDefaultLookup(inline, name) {
 		return nil
 	}
 	template, err := g.projects.resolve(settings)
@@ -201,10 +201,14 @@ func (d *discovery) matchProject(info *schema.ConfigAndStacksInfo, target [2]str
 	return nil
 }
 
+func (d *discovery) skipDefaultLookup(inline bool, name string) bool {
+	return d.selection.Template == "" && len(d.generator.projects.definitions) > 0 && !inline && name == ""
+}
+
 func (d *discovery) matchesConfiguredTemplate(ctx *schema.Context, settings map[string]any) bool {
 	_, inline := settings["project_template"].(map[string]any)
 	name, _ := settings["project_template_name"].(string)
-	if inline || name != "" {
+	if d.selection.Template != "" || inline || name != "" {
 		return false
 	}
 	// Generation can explicitly select any configured project template.

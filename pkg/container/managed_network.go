@@ -107,6 +107,38 @@ func inspectBridge(ctx context.Context, driver ManagedBridgeRuntime, key, stack 
 	return &bridge, nil
 }
 
+func verifyReusedBridge(ctx context.Context, runtime Runtime, config *NamedConfig, existing *Info) error {
+	if config.ManagedNetwork == nil {
+		return nil
+	}
+	driver, ok := runtime.(ManagedBridgeRuntime)
+	id := existing.Labels[managedNetworkLabel]
+	if !ok || !networkIDPattern.MatchString(id) || HasExplicitNetworkOverride(config.RunArgs) {
+		return fmt.Errorf("%w: existing container lacks the requested managed network", errUtils.ErrContainerRuntimeOperation)
+	}
+	bridge, err := inspectBridge(ctx, driver, id, config.Stack, config.ManagedNetwork)
+	if err != nil {
+		return err
+	}
+	if IsContainerRunning(existing.Status) && !bridge.hasMember(existing.ID) {
+		return fmt.Errorf("%w: running container is disconnected from the managed network", errUtils.ErrContainerRuntimeOperation)
+	}
+	return nil
+}
+
+func (b *managedBridge) hasMember(id string) bool {
+	if id == "" {
+		return false
+	}
+	matches := 0
+	for member := range b.Containers {
+		if strings.HasPrefix(member, id) {
+			matches++
+		}
+	}
+	return matches == 1
+}
+
 func bridgeCreateArgs(stack string, spec *schema.ManagedNetwork) ([]string, error) {
 	if spec.Name == "" || strings.HasPrefix(spec.Name, "-") || sanitizeNetworkToken(spec.Name) != spec.Name {
 		return nil, fmt.Errorf("%w: invalid managed network name", errUtils.ErrContainerRuntimeOperation)
@@ -171,7 +203,7 @@ func releaseBridge(ctx context.Context, runtime Runtime, stack, id string) error
 	}
 	bridge, err := inspectBridge(ctx, driver, id, stack, nil)
 	if err != nil {
-		return err
+		return bridgeReleaseInspectError(ctx, driver, id, err)
 	}
 	lock, err := bridgeLock(bridge.Name)
 	if err != nil {
@@ -182,8 +214,11 @@ func releaseBridge(ctx context.Context, runtime Runtime, stack, id string) error
 
 func releaseLockedBridge(ctx context.Context, runtime Runtime, driver ManagedBridgeRuntime, stack, id string) error {
 	bridge, err := inspectBridge(ctx, driver, id, stack, nil)
-	if err != nil || len(bridge.Containers) > 0 {
-		return err
+	if err != nil {
+		return bridgeReleaseInspectError(ctx, driver, id, err)
+	}
+	if len(bridge.Containers) > 0 {
+		return nil
 	}
 	// Stopped members have no active endpoint. They still need their network.
 	remaining, err := runtime.List(ctx, map[string]string{"label": managedNetworkLabel + "=" + id})
@@ -192,6 +227,15 @@ func releaseLockedBridge(ctx context.Context, runtime Runtime, driver ManagedBri
 	}
 	_, err = driver.bridgeCommand(ctx, networkSubcommand, "rm", id)
 	return err
+}
+
+// A concurrent release may have removed this exact ID before inspection.
+func bridgeReleaseInspectError(ctx context.Context, driver ManagedBridgeRuntime, id string, inspectErr error) error {
+	ids, err := driver.bridgeCommand(ctx, networkSubcommand, "ls", "--no-trunc", "-q", "--filter", "id="+id)
+	if err == nil && strings.TrimSpace(string(ids)) == "" {
+		return nil
+	}
+	return errors.Join(inspectErr, err)
 }
 
 func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name string) (*Named, error) {
@@ -221,7 +265,9 @@ func withBridge(ctx context.Context, runtime Runtime, config *NamedConfig, name 
 	if err != nil {
 		owner := bridgeOwner{stack: config.Stack, kind: config.ComponentType, component: config.Component}
 		dir, recordErr := owner.recordBridgeRelease(bridge.ID)
-		cleanupErr := releaseLockedBridge(ctx, runtime, driver, config.Stack, bridge.ID)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedStartCleanupTimeout)
+		defer cancel()
+		cleanupErr := releaseLockedBridge(cleanupCtx, runtime, driver, config.Stack, bridge.ID)
 		if recordErr == nil && cleanupErr == nil {
 			cleanupErr = forgetBridgeRelease(dir, bridge.ID)
 		}

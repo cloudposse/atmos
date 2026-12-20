@@ -35,6 +35,15 @@ func atlantisStep(cmd *cobra.Command) bool {
 	return (cmd.Name() == "plan" || cmd.Name() == "apply") && runner.Active() && ci.ModeEnabled(cmd)
 }
 
+func atlantisProjectFromEnv(env *viper.Viper) atlantis.Project {
+	return atlantis.Project{
+		Name:      env.GetString("PROJECT_NAME"),
+		Dir:       env.GetString("REPO_REL_DIR"),
+		Workspace: env.GetString("WORKSPACE"),
+		Template:  env.GetString(atlantis.ProjectTemplateEnv),
+	}
+}
+
 func resolveAtlantisTarget(cmd *cobra.Command, info *schema.ConfigAndStacksInfo) error {
 	if !atlantisStep(cmd) || info.ComponentFromArg != "" {
 		return nil
@@ -47,8 +56,7 @@ func resolveAtlantisTarget(cmd *cobra.Command, info *schema.ConfigAndStacksInfo)
 	if err != nil {
 		return err
 	}
-	env := atlantisEnv()
-	selected := atlantis.Project{Name: env.GetString("PROJECT_NAME"), Dir: env.GetString("REPO_REL_DIR"), Workspace: env.GetString("WORKSPACE")}
+	selected := atlantisProjectFromEnv(atlantisEnv())
 	component, stack, err := atlantis.ResolveProject(&config, stacks, e.NamingResolver(), selected)
 	if err != nil {
 		return err

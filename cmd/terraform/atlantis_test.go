@@ -108,3 +108,18 @@ func TestAtlantisInvalidRecordPreservesApproval(t *testing.T) {
 	require.Error(t, err)
 	require.DirExists(t, marker)
 }
+
+func TestAtlantisProjectTemplateFromEnv(t *testing.T) {
+	t.Setenv("PROJECT_NAME", "infra-dev")
+	t.Setenv("REPO_REL_DIR", "infra")
+	t.Setenv("WORKSPACE", "custom")
+	t.Setenv("ATMOS_ATLANTIS_PROJECT_TEMPLATE", "infra")
+	selected := atlantisProjectFromEnv(atlantisEnv())
+	require.Equal(t, "infra-dev", selected.Name)
+	require.Equal(t, "infra", selected.Dir)
+	require.Equal(t, "custom", selected.Workspace)
+	require.Equal(t, "infra", selected.Template)
+
+	t.Setenv("ATMOS_ATLANTIS_PROJECT_TEMPLATE", "")
+	require.Empty(t, atlantisProjectFromEnv(atlantisEnv()).Template)
+}

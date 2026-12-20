@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -45,10 +46,14 @@ func (f *bridgeFixture) bridgeCommand(_ context.Context, args ...string) ([]byte
 		require.Equal(f.t, []string{"--driver", "bridge", "--label", LabelStack + "=local", "--label", managedNetworkLabel + "=demo", "--subnet", "10.42.0.0/28", "demo"}, args[2:])
 		f.exists = true
 	case "inspect":
+		if f.removed {
+			return nil, errors.New("network not found")
+		}
 		return json.Marshal(f.bridge)
 	case "rm":
 		require.Equal(f.t, []string{f.bridge.ID}, args[2:])
 		f.removed = true
+		f.exists = false
 	default:
 		f.t.Fatal("unexpected network command")
 	}
@@ -200,18 +205,55 @@ func TestManagedBridgeLockContention(t *testing.T) {
 }
 
 func TestManagedBridgeFailedStartupReceipt(t *testing.T) {
-	ctx := t.Context()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	f := newBridgeFixture(t)
 	cfg := &NamedConfig{Stack: "local", ComponentType: "emulator", Component: "startup-db", Image: "db", ManagedNetwork: &schema.ManagedNetwork{Name: "demo", Subnet: "10.42.0.0/28"}}
 	filter := map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}
-	f.EXPECT().Create(ctx, gomock.Any()).Return("", context.Canceled)
-	f.EXPECT().List(ctx, filter).Return(nil, context.DeadlineExceeded)
+	f.EXPECT().Create(ctx, gomock.Any()).DoAndReturn(func(context.Context, *CreateConfig) (string, error) {
+		cancel()
+		return "", context.Canceled
+	})
+	f.EXPECT().List(gomock.Any(), filter).DoAndReturn(func(cleanupCtx context.Context, _ map[string]string) ([]Info, error) {
+		require.NoError(t, cleanupCtx.Err())
+		_, ok := cleanupCtx.Deadline()
+		require.True(t, ok)
+		return nil, context.DeadlineExceeded
+	})
 	_, err := withBridge(ctx, f, cfg, "startup-db")
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.False(t, f.removed)
+	ctx = t.Context()
 	f.EXPECT().List(ctx, DiscoveryFilter("local", "emulator", "startup-db")).Return(nil, nil)
 	f.EXPECT().List(ctx, filter).Return(nil, nil)
 	require.NoError(t, Down(ctx, f, "local", "emulator", "startup-db"))
 	require.True(t, f.removed)
+}
+
+func TestManagedBridgeReusedRunningAttachment(t *testing.T) {
+	f := newBridgeFixture(t)
+	ctx := t.Context()
+	cfg := &NamedConfig{Stack: "local", ComponentType: "emulator", Component: "db", Image: "db", ManagedNetwork: &schema.ManagedNetwork{Name: "demo"}}
+	labels := InstanceLabels("local", "emulator", "db")
+	labels[managedNetworkLabel] = f.bridge.ID
+	member := strings.Repeat("b", 64)
+	f.EXPECT().List(ctx, DiscoveryFilter("local", "emulator", "db")).Return([]Info{{ID: member[:12], Labels: labels, Status: "running"}}, nil).Times(2)
+	f.bridge.Containers = map[string]json.RawMessage{member: json.RawMessage("{}")}
+	named, err := UpWithRuntime(ctx, f, cfg)
+	require.NoError(t, err)
+	require.True(t, named.AlreadyRunning)
+	f.bridge.Containers = nil
+	_, err = UpWithRuntime(ctx, f, cfg)
+	require.ErrorContains(t, err, "disconnected")
+}
+
+func TestManagedBridgeReleaseAfterPeerDeletion(t *testing.T) {
+	f := newBridgeFixture(t)
+	f.exists = true
+	ctx := t.Context()
+	f.EXPECT().List(ctx, map[string]string{"label": managedNetworkLabel + "=" + f.bridge.ID}).Return(nil, nil)
+	require.NoError(t, releaseBridge(ctx, f, "local", f.bridge.ID))
+	require.True(t, f.removed)
+	require.NoError(t, releaseBridge(ctx, f, "local", f.bridge.ID))
 }

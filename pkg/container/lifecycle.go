@@ -129,15 +129,8 @@ func upWithRuntime(ctx context.Context, runtime Runtime, config *NamedConfig, na
 		return nil, err
 	}
 	if found {
-		if config.ManagedNetwork != nil {
-			driver, ok := runtime.(ManagedBridgeRuntime)
-			id := existing.Labels[managedNetworkLabel]
-			if !ok || !networkIDPattern.MatchString(id) || HasExplicitNetworkOverride(config.RunArgs) {
-				return nil, fmt.Errorf("%w: existing container lacks the requested managed network", errUtils.ErrContainerRuntimeOperation)
-			}
-			if _, err := inspectBridge(ctx, driver, id, config.Stack, config.ManagedNetwork); err != nil {
-				return nil, err
-			}
+		if err := verifyReusedBridge(ctx, runtime, config, existing); err != nil {
+			return nil, err
 		}
 		id := containerRef(existing)
 		logReusedNetworkMismatch(id, name, config)

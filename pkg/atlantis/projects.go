@@ -3,6 +3,7 @@ package atlantis
 import (
 	"encoding/csv"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -208,6 +209,12 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 		if !ok {
 			workflow = g.config.Integrations.Atlantis.WorkflowTemplates[project.Workflow]
 		}
+		if g.projects.selected != "" {
+			workflow, err = g.workflowWithProjectSelection(project.Workflow, workflow)
+			if err != nil {
+				return err
+			}
+		}
 		return g.recordProject(&project, workflow, source)
 	}
 	project, err := g.defaultProject(context, file, imports)
@@ -219,6 +226,46 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 		return err
 	}
 	return g.recordProject(&project, atlantisWorkflow(args...), source)
+}
+
+// ProjectTemplateEnv carries an explicit generator selection into Atlantis steps.
+const ProjectTemplateEnv = "ATMOS_ATLANTIS_PROJECT_TEMPLATE"
+
+func (g *Generator) workflowWithProjectSelection(name string, workflow any) (any, error) {
+	if workflow == nil {
+		// Server-side workflow definitions can supply ProjectTemplateEnv themselves.
+		return nil, nil
+	}
+	definition, ok := workflow.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: workflow %q must be a mapping", errUtils.ErrAtlantisRepositoryConfig, name)
+	}
+	result := maps.Clone(definition)
+	for _, action := range []string{"plan", "apply"} {
+		if stage, exists := definition[action]; exists {
+			updated, err := workflowStageWithProjectSelection(stage, g.projects.selected)
+			if err != nil {
+				return nil, fmt.Errorf("workflow %q %s: %w", name, action, err)
+			}
+			result[action] = updated
+		}
+	}
+	return result, nil
+}
+
+func workflowStageWithProjectSelection(stage any, template string) (map[string]any, error) {
+	definition, ok := stage.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: workflow stage must be a mapping", errUtils.ErrAtlantisRepositoryConfig)
+	}
+	steps, ok := definition["steps"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: workflow stage steps must be a list", errUtils.ErrAtlantisRepositoryConfig)
+	}
+	selection := map[string]any{"env": map[string]any{"name": ProjectTemplateEnv, "value": template}}
+	result := maps.Clone(definition)
+	result["steps"] = append([]any{selection}, steps...)
+	return result, nil
 }
 
 func (g *Generator) recordProject(project *schema.AtlantisProjectConfig, workflow any, source string) error {
