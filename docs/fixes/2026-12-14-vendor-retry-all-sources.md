@@ -66,7 +66,13 @@ This changes behavior for existing configurations, so it is gated by the
   and `max_attempts: 1` as a single source attempt (an OCI pull still retries its own manifest and
   layer reads). The provisioner source pages state that a `retry` block replaces the built-in
   defaults as a whole, and the field lists describe what an unset field does (for example, an unset
-  `max_attempts` means no attempt limit) instead of listing defaults that do not apply.
+  `max_attempts` means no attempt limit in a policy that sets any other field, while an empty
+  `retry: {}` makes a single attempt) instead of listing defaults that do not apply.
+- `pkg/retry/retry.go`: an ordinary backoff delay that would end past `max_elapsed_time` now ends
+  the run with the budget error and the last failure, instead of waiting first; the same check
+  already applied to a server cooldown. A delay that ends exactly at the budget is still waited
+  out, because an attempt may start at that moment. With this PR, HTTP, S3, Mercurial and OCI
+  downloads also use the executor, so a long backoff no longer holds a vendor pull past its budget.
 - Blog post `website/blog/2026-12-14-vendor-retry-all-sources.mdx` and a vendoring roadmap milestone.
 
 ## Validation
@@ -86,7 +92,9 @@ This changes behavior for existing configurations, so it is gated by the
   `TestRetryingGetterLogsRetriesWithoutAnObserver` (no password, query or fragment in the retry log),
   `TestRetryingGetterStartsEveryAttemptFromTheOriginalURL`,
   `TestRetryingGetterDoesNotRetryIntoAPreexistingFile`,
-  `TestRetryingGetterDoesNotRetryIntoAPopulatedDirectory`, and
+  `TestRetryingGetterDoesNotRetryIntoAPopulatedDirectory`,
+  `TestBackoffDoesNotWaitPastTheElapsedBudget` (with `TestBackoffEndingExactlyAtTheBudgetStillRuns`
+  for the boundary), and
   `TestHTTPDownloadReportsOnlyTheSuccessfulResponseHeaders` (a failed `503` with an ETag followed by a
   successful response without one returns no ETag).
 - Tests use an injected stepping clock (no sleeping), isolated `HOME`/XDG directories, cleared GitHub
@@ -94,7 +102,9 @@ This changes behavior for existing configurations, so it is gated by the
 - `go build ./...`, `gofumpt -l` (clean), `go vet` on the touched packages.
 - `go test` passes for `pkg/downloader/...`, `pkg/edition/...`, `pkg/config`,
   `pkg/provisioner/source/...`, `pkg/vendoring/...`, `errors`, `cmd/vendor/...`, and
-  `internal/exec -run 'Vendor|Source|Retry'`.
+  `internal/exec -run 'Vendor|Source|Retry'`. After the `pkg/retry` change, every package that
+  imports it also passes (`pkg/git/...`, `pkg/workflow/...`, `pkg/toolchain/...`, `pkg/hooks/...`,
+  `pkg/oci/...`, `pkg/policy/...`, `pkg/pro/...` and the others).
 - Coverage of the new downloader code is 100% for every function except the destination snapshot
   helpers (93.8% and 86.7%, the uncovered lines being filesystem error branches).
 - golangci-lint was not run locally; CI is the first lint pass.

@@ -214,14 +214,23 @@ func (e *Executor) ExecuteWithPredicate(ctx context.Context, fn Func, shouldRetr
 
 // nextDelay applies a server cooldown after the configured cap and jitter.
 // Refuse to retry early when that minimum cannot fit the remaining budget.
+// An ordinary backoff delay is checked too: a wait that would end past
+// max_elapsed_time could only be followed by the budget error, so the executor
+// returns that error now instead of holding the caller for the wait. Such a
+// delay may end exactly at the budget, because ExecuteWithPredicate still
+// starts an attempt at that moment; a server cooldown must end before it.
 func (e *Executor) nextDelay(attempt int, startTime time.Time, err error) (time.Duration, error) {
 	delay := e.calculateDelay(attempt)
 	var retryAfter interface{ RetryAfter() time.Duration }
-	if !errors.As(err, &retryAfter) {
+	cooldown := errors.As(err, &retryAfter)
+	if cooldown {
+		delay = max(delay, retryAfter.RetryAfter())
+	}
+	if e.config.MaxElapsedTime == nil {
 		return delay, nil
 	}
-	delay = max(delay, retryAfter.RetryAfter())
-	if e.config.MaxElapsedTime != nil && delay >= *e.config.MaxElapsedTime-e.clock.Now().Sub(startTime) {
+	remaining := *e.config.MaxElapsedTime - e.clock.Now().Sub(startTime)
+	if delay > remaining || (cooldown && delay == remaining) {
 		return 0, errors.Join(MaxElapsedTimeError{MaxElapsedTime: *e.config.MaxElapsedTime}, err)
 	}
 	return delay, nil

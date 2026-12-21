@@ -86,7 +86,7 @@ spec:
 
     <dl>
       <dt>`max_attempts`</dt>
-      <dd>Maximum number of attempts, including the first one. `1` makes a single attempt with no retries; an OCI pull still retries its own manifest and layer reads. When unset, the number of attempts is unlimited and is bounded only by `max_elapsed_time` and the fetch timeout, so set it explicitly.</dd>
+      <dd>Maximum number of attempts, including the first one. `1` makes a single attempt with no retries; an OCI pull still retries its own manifest and layer reads. When unset in a policy that sets any other field, the number of attempts is unlimited and is bounded only by `max_elapsed_time` and the fetch timeout, so set it explicitly. A policy that sets no field at all (an empty `retry: {}` with no global `vendor.retry`) makes a single attempt.</dd>
 
       <dt>`initial_delay`</dt>
       <dd>Initial delay before the first retry. When unset, retries start without a delay.</dd>
@@ -104,7 +104,7 @@ spec:
       <dd>Random jitter factor (0.0-1.0) to add randomness to delays. When unset, no jitter is added.</dd>
 
       <dt>`max_elapsed_time`</dt>
-      <dd>Maximum total time for all retry attempts. When unset, there is no time limit other than the fetch timeout.</dd>
+      <dd>Maximum total time for all retry attempts. Atmos does not start a backoff wait that would end past it. When unset, there is no time limit other than the fetch timeout.</dd>
     </dl>
   </dd>
 
