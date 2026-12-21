@@ -84,7 +84,7 @@ In a fresh directory it proposes a new Atmos project. For this example select **
 | AWS region | `us-east-1` | Confirm the bucket region. |
 | AWS account | `123456789012` | Use the account that owns the bucket and supplies the caller identity. |
 | Installed engine | `terraform` | Match the original engine and provider versions. |
-| AWS profile | `payments-migration` | Use an authorized shared profile or leave blank for default credentials. |
+| AWS profile | `payments-migration` | Atmos uses this profile for the destination bucket. Isolated rehearsal cannot use the profile. If the AWS provider needs credentials, leave this field blank and set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary credentials, `AWS_SESSION_TOKEN` in your environment. |
 | Final S3 keys | Yes | Select this only when you intend to take and retain the source lock during adoption. |
 
 Choose **local** to evaluate a copy on private disk instead. Choosing **No** for final S3 keys uses

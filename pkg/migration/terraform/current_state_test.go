@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
@@ -95,4 +96,32 @@ func TestLegacyCurrentStatePull(t *testing.T) {
 	weak, err = check(t.Context(), q)
 	require.NoError(t, err)
 	require.Equal(t, "legacy-md5-only", weak.Identity)
+}
+
+func TestCurrentStateWriterVersion(t *testing.T) {
+	const source = `{"version":4,"terraform_version":"1.9.7","lineage":"source","serial":7,"resources":[{"private":"original","terraform_version":"nested"}],"outputs":{"value":42}}`
+	pulled := strings.Replace(source, "1.9.7", "1.9.8", 1)
+	require.True(t, sameStateJSON([]byte(source), []byte(pulled), 7))
+	for _, pair := range [][2]string{{"original", "changed"}, {"nested", "changed"}, {"42", "43"}, {"source", "other"}, {`"serial":7`, `"serial":8`}, {`"version":4`, `"version":3`}, {`"1.9.8"`, "null"}, {`"terraform_version":"1.9.8",`, ""}} {
+		require.False(t, sameStateJSON([]byte(source), []byte(strings.Replace(pulled, pair[0], pair[1], 1)), 7), pair)
+	}
+}
+
+func TestCurrentStateConnection(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct {
+		block string
+		want  bool
+	}{
+		{`backend "remote" {}`, true},
+		{`backend "remote" { hostname = "app.terraform.io" }`, true},
+		{`backend "remote" { hostname = "other.invalid" }`, false},
+		{`backend "remote" { hostname = var.host }`, false},
+		{`backend "s3" {}`, false},
+		{`cloud {}`, true},
+		{`cloud { hostname = "other.invalid" }`, false},
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "main.tf"), []byte("terraform {\n"+tc.block+"\n}\n"), 0o600))
+		require.Equal(t, tc.want, hasHCPCloudBlock(root), tc.block)
+	}
 }

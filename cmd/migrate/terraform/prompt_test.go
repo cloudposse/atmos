@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
@@ -57,4 +58,20 @@ func TestMigrationNativeSelectAllWithinParent(t *testing.T) {
 	field.Update(tea.KeyMsg{Type: tea.KeyCtrlA})
 	field.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	require.Equal(t, []string{"a", "c"}, ids)
+}
+
+func TestReviewSliceRoundTrip(t *testing.T) {
+	values := []string{"[a,b]*", `tag"quoted`, "a'b", " leading", "", "line\nbreak"}
+	o := migrationFlags{}
+	o.filter.Include = values
+	command := o.reviewCommand(nil)
+	require.Contains(t, command, `--include='"[a,b]*"'`)
+	require.Contains(t, command, `--include='a'\''b'`)
+	var parsed []string
+	flags := pflag.NewFlagSet("review", pflag.ContinueOnError)
+	flags.StringSliceVar(&parsed, "include", nil, "")
+	for _, value := range values {
+		require.NoError(t, flags.Set("include", reviewSliceValue(value)))
+	}
+	require.Equal(t, values, parsed)
 }

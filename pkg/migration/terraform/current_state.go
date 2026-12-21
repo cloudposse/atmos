@@ -11,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
 
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
 	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
@@ -111,7 +113,20 @@ func sameStateJSON(snapshot, current []byte, serial int64) bool {
 	lineage, _ := source["lineage"].(string)
 	n, _ := source["serial"].(json.Number)
 	got, err := n.Int64()
-	return lineage != "" && err == nil && got == serial && reflect.DeepEqual(source, decode(current))
+	pulled := decode(current)
+	// State pull may rewrite only the top-level writer version. Normalize the
+	// decoded copies, leaving the original snapshot and its digest untouched.
+	if validWriterVersion(source) && validWriterVersion(pulled) {
+		delete(source, "terraform_version")
+		delete(pulled, "terraform_version")
+	}
+	return lineage != "" && err == nil && got == serial && reflect.DeepEqual(source, pulled)
+}
+
+func validWriterVersion(state map[string]any) bool {
+	value, _ := state["terraform_version"].(string)
+	_, err := semver.StrictNewVersion(value)
+	return err == nil
 }
 
 func pullCurrentState(ctx context.Context, root, token string) ([]byte, error) {
@@ -174,10 +189,23 @@ func hasCloudBlock(body *hclsyntax.Body) bool {
 			continue
 		}
 		for _, child := range block.Body.Blocks {
-			if child.Type == "cloud" {
+			if isHCPConnection(child) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func isHCPConnection(block *hclsyntax.Block) bool {
+	remote := block.Type == "backend" && len(block.Labels) == 1 && block.Labels[0] == "remote"
+	if block.Type != "cloud" && !remote {
+		return false
+	}
+	hostname, explicit := block.Body.Attributes["hostname"]
+	if !explicit {
+		return true
+	}
+	value, diags := hostname.Expr.Value(nil)
+	return !diags.HasErrors() && value.IsKnown() && !value.IsNull() && value.Type() == cty.String && value.AsString() == "app.terraform.io"
 }

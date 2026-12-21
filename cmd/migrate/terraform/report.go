@@ -2,6 +2,7 @@ package terraform
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -72,10 +73,23 @@ func (o *migrationFlags) reviewCommand(retry []string) string {
 		{"retry-unit", retry},
 	} {
 		for _, v := range item.values {
-			add(item.key, v)
+			add(item.key, reviewSliceValue(v))
 		}
 	}
 	return strings.Join(args, " ")
+}
+
+// pflag parses each repeated StringSlice argument as one CSV record.
+func reviewSliceValue(value string) string {
+	if value == "" {
+		return `""`
+	}
+	var field strings.Builder
+	writer := csv.NewWriter(&field)
+	// strings.Builder writes always succeed.
+	_ = writer.Write([]string{value})
+	writer.Flush()
+	return strings.TrimSuffix(field.String(), "\n")
 }
 
 type result struct {
