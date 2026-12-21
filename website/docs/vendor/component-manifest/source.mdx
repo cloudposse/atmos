@@ -71,7 +71,7 @@ spec:
   <dd>
     Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
 
-    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures such as network errors, timeouts, and `408`, `429` and `5xx` responses other than `501`. Permanent failures such as `404` or `403` fail at once, and so do rejected credentials and certificate errors outside Git (Git keeps its own rules for those), and a partial download is removed before the next attempt. Local paths are never retried. Projects that pin an [edition](/cli/configuration/edition) earlier than `2026-12-14` apply the policy to Git sources only. See [vendor source retries](/vendor/config/sources) for the full rules.
+    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures such as network errors, timeouts, and `408`, `429` and `5xx` responses other than `501`. A cancelled command is never retried. For HTTP, S3, Mercurial and OCI downloads, permanent failures such as `404`, `403`, rejected credentials or certificate errors fail at once, and a partial download is removed before the next attempt. Git retries each failed Git command in place and decides from the text of its own error output, so its rules differ. Local paths are never retried. Projects that pin an [edition](/cli/configuration/edition) earlier than `2026-12-14` apply the policy to Git sources only. See [vendor source retries](/vendor/config/sources) for the full rules.
 
     ```yaml
     retry:

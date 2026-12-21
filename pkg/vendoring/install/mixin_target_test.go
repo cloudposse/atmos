@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cloudposse/atmos/pkg/oci/ocitest"
 )
 
 func TestMixinTargetStaysInsideTheStagingDirectory(t *testing.T) {
@@ -50,4 +52,29 @@ func TestInstallMixinRefusesAFilenameOutsideTheComponent(t *testing.T) {
 	entries, readErr := os.ReadDir(componentPath)
 	require.NoError(t, readErr)
 	assert.Empty(t, entries, "a refused mixin must not reach the component directory")
+}
+
+// TestInstallMixinFromOCIKeepsItsFilenameUnchecked proves the filename check applies only to
+// fetches that write to tempDir/<filename>. An OCI mixin pulls the whole image into the staging
+// directory and uses its filename only to identify the lock entry, so a filename such as "." keeps
+// working as before.
+func TestInstallMixinFromOCIKeepsItsFilenameUnchecked(t *testing.T) {
+	atmosConfig, componentPath, _ := setupMixinInstallFixture(t, "unused.tf", "# unused\n")
+	ref := ocitest.NewRegistry(t, "mixin:v1", map[string]string{"context.tf": "# oci mixin\n"})
+	pkg := NewComponentVendorPackage(&ComponentPackageParams{
+		Name:          "mixin " + ref,
+		URI:           ref,
+		ComponentPath: componentPath,
+		PkgType:       PkgTypeOci,
+		IsMixin:       true,
+		MixinFilename: ".",
+	})
+
+	result, err := Install(atmosConfig, pkg, InstallOptions{})
+
+	require.NoError(t, err)
+	require.NoError(t, result.Err)
+	data, readErr := os.ReadFile(filepath.Join(componentPath, "context.tf"))
+	require.NoError(t, readErr)
+	assert.Equal(t, "# oci mixin\n", string(data))
 }

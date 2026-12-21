@@ -83,10 +83,18 @@ This changes behavior for existing configurations, so it is gated by the
 - `pkg/vendoring/install/component.go`: a mixin `filename` that resolves outside the private staging
   directory (for example `../context.tf`) is refused before anything is fetched
   (`ErrMixinFilenameOutsideComponent`). Such a file was never copied into the component, and a retry
-  must not clean up a directory Atmos does not own.
+  must not clean up a directory Atmos does not own. OCI mixins are not checked: an image is pulled
+  whole into the staging directory and the filename only identifies the lock entry.
+- `pkg/downloader/gogetter_downloader.go`: `WithRetryConfig` documents that a caller passing a retry
+  policy must give `Fetch` a destination it owns exclusively, because a retry's cleanup deletes by
+  path.
 - Docs and the edition entry: authentication and certificate failures fail at once only for
   non-Git downloads; Git keeps its own rules (a rejected credential is retried briefly after Atmos
-  brokered a fresh token, and errors that mention SSL or TLS are retried). `max_elapsed_time` is
+  brokered a fresh token, and errors that mention SSL or TLS are retried). Later corrected: the
+  `404`/`403` rule and the clean-staging claim apply to non-Git downloads, Git retries each command in
+  place and matches words in its whole error output (URL included), and the brokered-credential
+  window is 30 seconds only for vendoring without any policy (the provisioner always passes its
+  own default policy). `max_elapsed_time` is
   described as a limit on starting attempts and backoff waits: an attempt already running is not
   interrupted and is bounded by the fetch timeout.
 - Blog post `website/blog/2026-12-14-vendor-retry-all-sources.mdx` and a vendoring roadmap milestone.
@@ -112,7 +120,8 @@ This changes behavior for existing configurations, so it is gated by the
   `TestBackoffDoesNotWaitPastTheElapsedBudget` (with `TestBackoffEndingExactlyAtTheBudgetStillRuns`
   for the boundary), `TestProcessImageKeepsTheChildManifestStatus` (a fake registry returns `520`
   for the platform manifest), `TestInstallMixinRefusesAFilenameOutsideTheComponent` (without the
-  guard the file was written next to the staging directory), and
+  guard the file was written next to the staging directory),
+  `TestInstallMixinFromOCIKeepsItsFilenameUnchecked`, and
   `TestHTTPDownloadReportsOnlyTheSuccessfulResponseHeaders` (a failed `503` with an ETag followed by a
   successful response without one returns no ETag).
 - Tests use an injected stepping clock (no sleeping), isolated `HOME`/XDG directories, cleared GitHub

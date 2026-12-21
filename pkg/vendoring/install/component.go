@@ -154,12 +154,17 @@ func (p *componentVendorInstaller) prepareMixin(ctx context.Context, tempDir str
 	if p.pType == PkgTypeLocal && p.srcURI == "" {
 		return nil, ErrMixinEmpty
 	}
-	// The fetch writes to tempDir/<mixinFile>, and a retried fetch removes what a failed attempt left
-	// there. Keep both inside the private staging directory: a filename such as "../context.tf"
-	// would point them at a directory Atmos does not own (and was never copied into the component).
-	target, err := mixinTarget(tempDir, p.mixinFile)
-	if err != nil {
-		return nil, err
+	// A remote or local fetch writes to tempDir/<mixinFile>, and a retried fetch removes what a failed
+	// attempt left there. Keep both inside the private staging directory: a filename such as
+	// "../context.tf" would point them at a directory Atmos does not own (and was never copied into
+	// the component). OCI fetches the whole image into tempDir and ignores the target, so its
+	// filename is only a lock identifier and is not checked.
+	var target string
+	if p.pType != PkgTypeOci {
+		var err error
+		if target, err = mixinTarget(tempDir, p.mixinFile); err != nil {
+			return nil, err
+		}
 	}
 
 	// A mixin's remote or local fetch writes to tempDir/<mixinFile> (ClientModeFile for remote,

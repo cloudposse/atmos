@@ -226,6 +226,12 @@ type GoGetterOption func(*goGetterClientFactory)
 
 // WithRetryConfig sets the retry configuration for remote downloads: Git, and (from the
 // vendor.retry_all_sources edition on) every other remote getter except local file copies.
+//
+// Callers that pass a retry policy must give Fetch a destination they own exclusively, such as a
+// private staging directory. Before another non-Git attempt, the downloader removes what the failed
+// attempt left at the destination, deleting by path: when the destination was absent or empty at
+// the start, it cannot tell partial output from files another writer added in the meantime. A
+// destination that already held content is downloaded once, without retries.
 func WithRetryConfig(retryConfig *schema.RetryConfig) GoGetterOption {
 	return func(f *goGetterClientFactory) {
 		f.retryConfig = retryConfig
