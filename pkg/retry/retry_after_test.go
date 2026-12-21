@@ -86,3 +86,26 @@ func TestBackoffLongerThanRemainingBudgetStopsWithoutWaiting(t *testing.T) {
 	require.Equal(t, 2, attempts)
 	require.Equal(t, []time.Duration{time.Second}, clock.waits)
 }
+
+func TestBackoffEqualToRemainingBudgetStopsWithoutWaiting(t *testing.T) {
+	clock := &cooldownClock{}
+	config := schema.RetryConfig{
+		BackoffStrategy: schema.BackoffConstant,
+		InitialDelay:    new(30 * time.Second),
+		RandomJitter:    new(0.0),
+		MaxAttempts:     new(3),
+		MaxElapsedTime:  new(time.Minute),
+	}
+	failure := errors.New("unavailable")
+	attempts := 0
+	err := New(config, WithClock(clock)).Execute(t.Context(), func() error {
+		attempts++
+		clock.elapsed += 30 * time.Second
+		return failure
+	})
+	require.ErrorIs(t, err, failure)
+	var timeout MaxElapsedTimeError
+	require.ErrorAs(t, err, &timeout)
+	require.Equal(t, 1, attempts)
+	require.Empty(t, clock.waits)
+}

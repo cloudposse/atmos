@@ -217,16 +217,12 @@ func (e *Executor) ExecuteWithPredicate(ctx context.Context, fn Func, shouldRetr
 func (e *Executor) nextDelay(attempt int, startTime time.Time, err error) (time.Duration, error) {
 	delay := e.calculateDelay(attempt)
 	var retryAfter interface{ RetryAfter() time.Duration }
-	if !errors.As(err, &retryAfter) {
-		// A wait that outlasts the elapsed-time budget can only end in a
-		// timeout, so stop now instead of sleeping (possibly for a
-		// saturated, effectively unbounded delay) first.
-		if e.config.MaxElapsedTime != nil && delay > *e.config.MaxElapsedTime-e.clock.Now().Sub(startTime) {
-			return 0, errors.Join(MaxElapsedTimeError{MaxElapsedTime: *e.config.MaxElapsedTime}, err)
-		}
-		return delay, nil
+	if errors.As(err, &retryAfter) {
+		delay = max(delay, retryAfter.RetryAfter())
 	}
-	delay = max(delay, retryAfter.RetryAfter())
+	// A wait that meets or outlasts the elapsed-time budget can only end in a
+	// timeout, so stop now instead of sleeping (possibly for a saturated,
+	// effectively unbounded delay) first.
 	if e.config.MaxElapsedTime != nil && delay >= *e.config.MaxElapsedTime-e.clock.Now().Sub(startTime) {
 		return 0, errors.Join(MaxElapsedTimeError{MaxElapsedTime: *e.config.MaxElapsedTime}, err)
 	}
