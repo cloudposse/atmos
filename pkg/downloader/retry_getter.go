@@ -172,7 +172,8 @@ func (g *retryingGetter) reportRetry(attempt int, u *url.URL) {
 // its own retry, file copies are local, and a missing or single-attempt policy wraps nothing,
 // exactly as Git treats it. Projects pinned before retryAllSourcesBehavior keep Git-only retries.
 //
-// capture, when set, is the HTTP getters' header capture; it is cleared before every HTTP retry.
+// The capture argument, when set, is the HTTP getters' header capture; it is cleared before every
+// HTTP retry.
 func (f *goGetterClientFactory) applySourceRetry(ctx context.Context, getters map[string]getter.Getter, capture *metadataCapturingTransport) error {
 	if !retryConfigured(f.retryConfig) {
 		return nil
