@@ -24,6 +24,8 @@ the names of the available tools. When the model recovers and finishes, the
 command exits with 0, and the failed calls are still listed in tool_calls.
 
 Examples:
+
+```bash
   # Simple question
   atmos ai exec "List all available stacks"
 
@@ -39,9 +41,15 @@ Examples:
   # Pipe prompt from stdin
   echo "Validate stack configuration" | atmos ai exec --format json
 
-  # Use in CI/CD pipeline: pass only a confirmed success (fails on missing or invalid JSON,
-  # a failed run, an answer cut off at the token limit, or a failed tool call)
+  # Use in CI/CD pipeline: pass only a confirmed success. Missing or
+  # invalid JSON, a failed run, a token-limit stop or a failed tool call
+  # all fail the gate.
   result=$(atmos ai exec "Check for security issues" --format json)
-  if ! echo "$result" | jq -e '.success == true and .metadata.stop_reason != "max_tokens" and ([.tool_calls[]? | select(.success == false)] | length == 0)' > /dev/null; then
+  if ! echo "$result" | jq -e '
+      .success == true
+      and .metadata.stop_reason != "max_tokens"
+      and ([.tool_calls[]? | select(.success == false)] | length == 0)
+    ' > /dev/null; then
     exit 1
   fi
+```

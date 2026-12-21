@@ -42,7 +42,9 @@ the exit code the process uses.
   the answer is complete: a provider token-limit stop can return a truncated answer. The CI gate,
   ticket and `atmos.ai` examples now also check `tool_calls` for failed calls and
   `metadata.stop_reason` for `max_tokens`. The CI gates pass only a confirmed success, so empty
-  or invalid JSON output also fails them. `stop_reason` is set only when tools are enabled; with
+  or invalid JSON output also fails them. The help's examples sit in a `bash` code fence, so the
+  help renderer keeps each shell line instead of merging the CI gate into one invalid line, and the
+  gate's `jq` filter is split across lines to fit the help width. `stop_reason` is set only when tools are enabled; with
   `--no-tools` the JSON output does not show whether the answer was cut off.
 - `cmd/ai/markdown/atmos_ai_exec.md` and its help recording
   `website/static/casts/screengrabs/atmos-ai-exec--help.cast`: the same exit-code text in
