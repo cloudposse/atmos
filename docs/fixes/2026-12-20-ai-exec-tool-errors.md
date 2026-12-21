@@ -45,7 +45,10 @@ the exit code the process uses.
   or invalid JSON output also fails them. The help's examples sit in a `bash` code fence, so the
   help renderer keeps each shell line instead of merging the CI gate into one invalid line, and the
   gate's `jq` filter is split across lines to fit the help width. `stop_reason` is set only when tools are enabled; with
-  `--no-tools` the JSON output does not show whether the answer was cut off.
+  `--no-tools` the JSON output does not show whether the answer was cut off. Exit code `0` is
+  described as "the run finished", and the "Error Handling" example and best practice no longer
+  treat exit code `0` alone as a passed check: after the exit code, the example applies the same
+  JSON gate.
 - `cmd/ai/markdown/atmos_ai_exec.md` and its help recording
   `website/static/casts/screengrabs/atmos-ai-exec--help.cast`: the same exit-code text in
   `atmos ai exec --help`. The old text also said an unreachable MCP server stopped the run, which

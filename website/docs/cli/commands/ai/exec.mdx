@@ -126,7 +126,7 @@ The command uses standard Unix exit codes for automation:
 
 <dl>
   <dt>`0`</dt>
-  <dd>Success.</dd>
+  <dd>The run finished. It does not mean every tool call succeeded: check `tool_calls` in the JSON output (see below).</dd>
 
   <dt>`1`</dt>
   <dd>AI error (API failure, invalid response, configuration error).</dd>
@@ -363,9 +363,15 @@ jq -s '.' reports/*.json > aggregated-report.json
 ```bash
 #!/bin/bash
 
-# Check exit code
-if ! atmos ai exec "Validate configuration" --format json; then
-  echo "Validation failed with exit code $?"
+# A nonzero exit code means the run itself failed.
+# Exit code 0 only means the run finished: failed tool calls are still listed in
+# tool_calls, so a gate also checks the JSON before it accepts the result.
+if ! atmos ai exec "Validate configuration" --format json > validation.json; then
+  echo "The validation run failed"
+  exit 1
+fi
+if ! jq -e '.success == true and .metadata.stop_reason != "max_tokens" and ([.tool_calls[]? | select(.success == false)] | length == 0)' validation.json > /dev/null; then
+  echo "The validation did not complete"
   exit 1
 fi
 
@@ -467,7 +473,7 @@ fi
 1. **Use `--format json` for automation** - Provides structured, parseable output
 2. **Set `--no-tools` for simple queries** - Faster execution when tools aren't needed
 3. **Use `--session` for multi-turn workflows** - Maintains context across calls
-4. **Check exit codes in scripts** - Handle errors appropriately
+4. **Check exit codes and the JSON in scripts** - A nonzero exit code means the run failed; after exit code `0`, check `success` and `tool_calls` before treating the task as done
 5. **Disable tool confirmation in CI/CD** - Set `ai.tools.mode: allow` in config (use `yolo` only in isolated runners). The older `require_confirmation: false` and `yolo_mode: true` settings are deprecated aliases for these modes
 6. **Use `--output` for file persistence** - Avoid shell redirection issues
 7. **Parse JSON with jq** - Robust handling of structured output
