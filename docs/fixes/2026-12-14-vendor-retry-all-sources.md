@@ -94,7 +94,10 @@ This changes behavior for existing configurations, so it is gated by the
   `404`/`403` rule and the clean-staging claim apply to non-Git downloads, Git retries each command in
   place and matches words in its whole error output (URL included), and the brokered-credential
   window is 30 seconds only for vendoring without any policy (the provisioner always passes its
-  own default policy). `max_elapsed_time` is
+  own default policy). A rejected Git credential whose output matches a transient pattern is retried
+  like any other Git error; an OCI pull with rejected credentials still tries once anonymously;
+  `max_attempts` applies per request, so an S3 lookup of the source's kind and the download each get
+  their own attempts. `max_elapsed_time` is
   described as a limit on starting attempts and backoff waits: an attempt already running is not
   interrupted and is bounded by the fetch timeout.
 - Blog post `website/blog/2026-12-14-vendor-retry-all-sources.mdx` and a vendoring roadmap milestone.

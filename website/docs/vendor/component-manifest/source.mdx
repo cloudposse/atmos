@@ -71,7 +71,7 @@ spec:
   <dd>
     Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
 
-    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures such as network errors, timeouts, and `408`, `429` and `5xx` responses other than `501`. A cancelled command is never retried. For HTTP, S3, Mercurial and OCI downloads, permanent failures such as `404`, `403`, rejected credentials or certificate errors fail at once, and a partial download is removed before the next attempt. Git retries each failed Git command in place and decides from the text of its own error output, so its rules differ. Local paths are never retried. Projects that pin an [edition](/cli/configuration/edition) earlier than `2026-12-14` apply the policy to Git sources only. See [vendor source retries](/vendor/config/sources) for the full rules.
+    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures such as network errors, timeouts, and `408`, `429` and `5xx` responses other than `501`. A cancelled command is never retried. For HTTP, S3, Mercurial and OCI downloads, permanent failures such as `404`, `403`, rejected credentials or certificate errors fail at once (an OCI pull whose credentials are rejected also tries once without credentials, which works for a public image; that fallback is not a policy retry), and a partial download is removed before the next attempt. Git retries each failed Git command in place and decides from the text of its own error output, so its rules differ. Local paths are never retried. Projects that pin an [edition](/cli/configuration/edition) earlier than `2026-12-14` apply the policy to Git sources only. See [vendor source retries](/vendor/config/sources) for the full rules.
 
     ```yaml
     retry:
@@ -86,7 +86,7 @@ spec:
 
     <dl>
       <dt>`max_attempts`</dt>
-      <dd>Maximum number of attempts, including the first one. `1` makes a single attempt with no retries; an OCI pull still retries its own manifest and layer reads. When unset in a policy that sets any other field, the number of attempts is unlimited and is bounded only by `max_elapsed_time` and the fetch timeout, so set it explicitly. A policy that sets no field at all (an empty `retry: {}` with no global `vendor.retry`) makes a single attempt.</dd>
+      <dd>Maximum number of attempts, including the first one, for each request (an S3 source whose kind must first be looked up gets its own attempts for that lookup). `1` makes a single attempt with no retries; an OCI pull still retries its own manifest and layer reads. When unset in a policy that sets any other field, the number of attempts is unlimited and is bounded only by `max_elapsed_time` and the fetch timeout, so set it explicitly. A policy that sets no field at all (an empty `retry: {}` with no global `vendor.retry`) makes a single attempt.</dd>
 
       <dt>`initial_delay`</dt>
       <dd>Initial delay before the first retry. When unset, retries start without a delay.</dd>
