@@ -111,11 +111,11 @@ func TestOriginalConfigurationIsolation(t *testing.T) {
 	require.True(t, safeConfiguration("main.tf", []byte(`module "internal" {source="./child"}`)))
 	base := t.TempDir()
 	path := filepath.Join(base, "mapping.json")
-	require.NoError(t, os.WriteFile(path, []byte(`[{"unit":"ws","directory":"service"}]`), 0o600))
+	require.NoError(t, createFile(base, "mapping.json", []byte(`[{"unit":"ws","directory":"service"}]`)))
 	got, err := ReadInputs(path)
 	require.NoError(t, err)
 	require.Equal(t, "service", got[0].Directory)
-	require.NoError(t, os.Chmod(path, 0o644))
+	makePublic(t, path)
 	_, err = ReadInputs(path)
 	require.ErrorIs(t, err, ErrInputs)
 }
@@ -248,5 +248,18 @@ func TestStandaloneExportRejectsUnmanagedFiles(t *testing.T) {
 	require.Equal(t, "other", string(got))
 	require.NoError(t, os.Symlink(filepath.Join(base, "out.tfstate"), filepath.Join(base, "alias")))
 	_, err = store.Read(t.Context(), "alias")
+	require.ErrorIs(t, err, ErrCollision)
+}
+
+func TestReadPrivateRejectsReplacementAndGrowth(t *testing.T) {
+	base := t.TempDir()
+	require.NoError(t, createFile(base, "first", []byte("first")))
+	require.NoError(t, createFile(base, "other", []byte("other")))
+	first := filepath.Join(base, "first")
+	info, err := os.Lstat(first)
+	require.NoError(t, err)
+	_, err = readPrivate(filepath.Join(base, "other"), info, info.Size())
+	require.ErrorIs(t, err, ErrCollision)
+	_, err = readPrivate(first, info, info.Size()-1)
 	require.ErrorIs(t, err, ErrCollision)
 }

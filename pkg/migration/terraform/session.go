@@ -41,16 +41,19 @@ func LoadSession(base string) (*Session, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&otherPermissions != 0 || st.Size() > sessionLimit {
+	if err != nil || !st.Mode().IsRegular() || st.Size() > sessionLimit {
 		return nil, ErrCollision
 	}
-	return readSession(path)
+	data, err := readPrivate(path, st, sessionLimit)
+	if err != nil {
+		return nil, ErrCollision
+	}
+	return readSession(data)
 }
 
-func readSession(path string) (*Session, error) {
-	data, err := os.ReadFile(path)
+func readSession(data []byte) (*Session, error) {
 	var s Session
-	if err != nil || core.Decode(data, &s) != nil || !core.ValidID(s.Organization) || s.Pin == "" || (!s.StateOnly && len(s.Originals) == 0) {
+	if core.Decode(data, &s) != nil || !core.ValidID(s.Organization) || s.Pin == "" || (!s.StateOnly && len(s.Originals) == 0) {
 		return nil, core.ErrInvalid
 	}
 	if !s.validReplacement() {

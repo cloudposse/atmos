@@ -114,7 +114,7 @@ func createFile(base, name string, data []byte) error {
 		return err
 	}
 	tmp := filepath.Join(filepath.Dir(name), ".pending-"+rand.Text())
-	file, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, privateFile)
+	file, err := createPrivate(root, tmp)
 	if err != nil {
 		return ErrCollision
 	}

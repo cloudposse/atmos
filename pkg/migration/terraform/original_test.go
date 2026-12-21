@@ -60,7 +60,7 @@ func TestGuidedSessionBoundaries(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, s, *loaded)
 	name := filepath.Join(base, sessionPath)
-	require.NoError(t, os.Chmod(name, 0o644))
+	makePublic(t, name)
 	_, err = LoadSession(base)
 	require.ErrorIs(t, err, ErrCollision)
 	require.NoError(t, os.Remove(name))

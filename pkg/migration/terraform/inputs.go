@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -36,19 +37,18 @@ type Import struct {
 }
 
 const (
-	otherPermissions = 0o077
-	snapshotMethod   = "opaque-snapshot"
-	importMethod     = "reviewed-imports"
-	missingMethod    = "needs-reviewed-imports"
+	snapshotMethod = "opaque-snapshot"
+	importMethod   = "reviewed-imports"
+	missingMethod  = "needs-reviewed-imports"
 )
 
 func ReadInputs(path string) ([]Mapping, error) {
 	defer perf.Track(nil, "migration.ReadInputs")()
 	st, err := os.Lstat(path)
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&otherPermissions != 0 || st.Size() > protocol.MaxSize {
+	if err != nil || !st.Mode().IsRegular() || st.Size() > protocol.MaxSize {
 		return nil, ErrInputs
 	}
-	b, err := os.ReadFile(path)
+	b, err := readPrivate(path, st, protocol.MaxSize)
 	var inputs []Mapping
 	if err != nil || core.Decode(b, &inputs) != nil || len(inputs) == 0 {
 		return nil, ErrInputs
@@ -309,4 +309,22 @@ func localModule(dir string, body hcl.Body) bool {
 	}
 	path := value.AsString()
 	return (strings.HasPrefix(path, "./") || strings.HasPrefix(path, "../")) && !strings.ContainsAny(path, `\:`) && filepath.IsLocal(filepath.Join(dir, path))
+}
+
+// Validate and read the same handle, including after a concurrent path replacement.
+func readPrivate(path string, expected os.FileInfo, limit int64) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	st, err := file.Stat()
+	if err != nil || !os.SameFile(st, expected) || !st.Mode().IsRegular() || !isPrivate(file, st) {
+		return nil, ErrCollision
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return nil, ErrCollision
+	}
+	return data, nil
 }
