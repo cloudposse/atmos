@@ -42,6 +42,10 @@ const (
 	Decimal               = 10
 	FloatBits             = 64
 	benchHistoryPages     = 10
+	// Time the history search leaves for comparing the snapshots it found.
+	benchCompareReserve = 15 * time.Second
+	// SearchStopped starts the note of a report whose history search ran out of time.
+	SearchStopped         = "History search stopped at its time limit"
 	CommentLimit          = 55000
 	benchPerformanceLimit = 30000
 	Workflow              = "benchmarks.yml"

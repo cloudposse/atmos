@@ -34,13 +34,11 @@ The MCP server must be explicitly enabled in `atmos.yaml`:
 ```yaml
 mcp:
   enabled: true
-ai:
-  enabled: true
-  tools:
-    enabled: true
 ```
 
 The MCP server is **disabled by default**. Enabling AI features alone (`ai.enabled: true`) does not enable MCP.
+`mcp.enabled: true` is the only requirement: `ai.enabled` and `ai.tools.enabled` control `atmos ai chat`, `ask`
+and `exec`, not the MCP server. The [tool permission settings](/ai/mcp-server#tool-permissions) still apply.
 
 ## Description
 

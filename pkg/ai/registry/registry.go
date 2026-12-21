@@ -102,6 +102,19 @@ func ListProviders() string {
 	return result
 }
 
+// Names returns the sorted names of the registered providers.
+func Names() []string {
+	globalRegistry.mu.RLock()
+	defer globalRegistry.mu.RUnlock()
+
+	names := make([]string, 0, len(globalRegistry.providers))
+	for name := range globalRegistry.providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // IsProviderRegistered returns true if the provider is registered.
 func IsProviderRegistered(name string) bool {
 	globalRegistry.mu.RLock()

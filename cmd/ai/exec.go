@@ -254,8 +254,8 @@ func getPrompt(args []string) (string, error) {
 func exitWithError(code int, errorType string, err error) error {
 	log.Error("Execution failed", "error", err, "type", errorType, "exit_code", code)
 
-	// The process exit code comes from errUtils.GetExitCode, which reads codes
-	// attached with errUtils.WithExitCode; execError alone does not carry it there.
+	// The exit code is attached with errUtils.WithExitCode, which is what the CLI's
+	// exit handling reads (errUtils.GetExitCode), so tool failures exit with 2.
 	return errUtils.WithExitCode(&execError{
 		code:      code,
 		errorType: errorType,
@@ -274,9 +274,14 @@ func (e *execError) Error() string {
 	return e.err.Error()
 }
 
-// Unwrap returns the wrapped error, so errors.Is can match its sentinel.
+// Unwrap returns the wrapped error, so errors.Is and errors.As see the cause.
 func (e *execError) Unwrap() error {
 	return e.err
+}
+
+// ExitCode returns the process exit code for this error.
+func (e *execError) ExitCode() int {
+	return e.code
 }
 
 func init() {

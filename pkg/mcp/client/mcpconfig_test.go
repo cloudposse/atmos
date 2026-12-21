@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -291,20 +292,62 @@ func TestCopyEnv(t *testing.T) {
 	assert.False(t, hasC)
 }
 
-func TestCopyEnv_UppercasesKeys(t *testing.T) {
-	// Simulates Viper-lowercased env keys being restored.
-	lowercased := map[string]string{
-		"aws_region":           "us-east-1",
-		"fastmcp_log_level":    "ERROR",
-		"read_operations_only": "true",
+// TestCopyEnv_PreservesKeyCase verifies env keys are copied as written. Config loading keeps
+// the spelling of mcp.servers.<name>.env keys, so names that differ only in case (TOKEN and
+// token) are distinct variables and must both reach the client config.
+func TestCopyEnv_PreservesKeyCase(t *testing.T) {
+	t.Parallel()
+
+	env := map[string]string{
+		"AWS_REGION": "us-east-1",
+		"TOKEN":      "upper",
+		"token":      "lower",
+		"MixedCase":  "mixed",
 	}
-	result := copyEnv(lowercased)
-	assert.Equal(t, "us-east-1", result["AWS_REGION"])
-	assert.Equal(t, "ERROR", result["FASTMCP_LOG_LEVEL"])
-	assert.Equal(t, "true", result["READ_OPERATIONS_ONLY"])
-	// Original lowercase keys should not exist.
-	_, hasLower := result["aws_region"]
-	assert.False(t, hasLower)
+	result := copyEnv(env)
+	assert.Equal(t, env, result)
+}
+
+// TestGenerateMCPConfig_PreservesEnvKeyCase verifies the pass-through config handed to CLI
+// providers keeps case-distinct env keys.
+func TestGenerateMCPConfig_PreservesEnvKeyCase(t *testing.T) {
+	t.Parallel()
+
+	servers := map[string]schema.MCPServerConfig{
+		"demo": {Command: "demo", Env: map[string]string{"TOKEN": "upper", "token": "lower"}},
+	}
+	config := GenerateMCPConfig(servers, "")
+	env := config.MCPServers["demo"].Env
+	require.Len(t, env, 2)
+	assert.Equal(t, "upper", env["TOKEN"])
+	assert.Equal(t, "lower", env["token"])
+}
+
+// TestCopyEnv_WindowsPathIsCanonical verifies a configured "Path" key becomes "PATH" on
+// Windows, where the OS treats PATH case-insensitively, so the toolchain PATH extends the
+// configured directories instead of adding a second spelling. On other platforms the key is
+// kept as written.
+func TestCopyEnv_WindowsPathIsCanonical(t *testing.T) {
+	t.Parallel()
+
+	result := copyEnv(map[string]string{"Path": "/configured/bin", "token": "lower"})
+	injectToolchainPATH(result, "/toolchain/bin")
+	if runtime.GOOS == "windows" {
+		assert.NotContains(t, result, "Path", "only one PATH spelling remains")
+		assert.Equal(t, "/toolchain/bin"+string(os.PathListSeparator)+"/configured/bin", result["PATH"])
+	} else {
+		assert.Equal(t, "/configured/bin", result["Path"], "Path is an ordinary variable on this platform")
+		assert.Contains(t, result["PATH"], "/toolchain/bin")
+	}
+	assert.Equal(t, "lower", result["token"], "other keys keep their case")
+
+	// When both spellings are set, PATH wins on Windows regardless of map order.
+	both := copyEnv(map[string]string{"Path": "/mixed", "PATH": "/upper"})
+	if runtime.GOOS == "windows" {
+		assert.Equal(t, map[string]string{"PATH": "/upper"}, both)
+	} else {
+		assert.Equal(t, map[string]string{"Path": "/mixed", "PATH": "/upper"}, both)
+	}
 }
 
 func TestCopyEnv_Nil(t *testing.T) {
@@ -441,4 +484,106 @@ func TestInjectToolchainPATH_Deduplicates(t *testing.T) {
 	assert.Equal(t, 1, count, "PATH should not contain duplicate /usr/bin entries")
 	// Toolchain should be first.
 	assert.True(t, strings.HasPrefix(path, "/toolchain/bin"))
+}
+
+func TestClearTextSecrets(t *testing.T) {
+	t.Parallel()
+
+	config := &MCPJSONConfig{MCPServers: map[string]MCPJSONServer{
+		"api": {
+			Env: map[string]string{
+				"API_KEY":     "abc123",
+				"AWS_REGION":  "us-east-1",
+				"GH_TOKEN":    "${GH_TOKEN}",
+				"DB_PASSWORD": "",
+			},
+		},
+		"remote": {
+			Headers: map[string]string{
+				"Authorization": "Bearer abc123",
+				"X-Trace":       "on",
+			},
+		},
+		"ref-header": {
+			Headers: map[string]string{"Authorization": "Bearer ${TOKEN}"},
+		},
+	}}
+
+	found := ClearTextSecrets(config)
+	require.Len(t, found, 2)
+	assert.Equal(t, "api env API_KEY", found[0])
+	assert.Equal(t, "remote header Authorization", found[1])
+}
+
+func TestClearTextSecrets_NilAndEmpty(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, ClearTextSecrets(nil))
+	assert.Empty(t, ClearTextSecrets(&MCPJSONConfig{}))
+	assert.Empty(t, ClearTextSecrets(&MCPJSONConfig{MCPServers: map[string]MCPJSONServer{
+		"plain": {Env: map[string]string{"AWS_REGION": "us-east-1", "LOG_LEVEL": "debug"}},
+	}}))
+}
+
+// TestClearTextSecrets_KnownSecretPattern verifies a value matching a known secret pattern is
+// reported even when its name gives no hint. Not parallel: it initializes the global masker.
+func TestClearTextSecrets_KnownSecretPattern(t *testing.T) {
+	require.NoError(t, iolib.Initialize())
+
+	token := "ghp_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2"
+	require.NotEqual(t, token, iolib.MaskString(token), "precondition: the masker knows this token pattern")
+
+	found := ClearTextSecrets(&MCPJSONConfig{MCPServers: map[string]MCPJSONServer{
+		"gh": {Env: map[string]string{"UPSTREAM": token}},
+	}})
+	require.Len(t, found, 1)
+	assert.Equal(t, "gh env UPSTREAM", found[0])
+}
+
+// TestClearTextSecrets_PatternDetectedWithMaskingDisabled verifies --mask=false does not hide a
+// known secret pattern: the value is still reported before it is written to a config file.
+func TestClearTextSecrets_PatternDetectedWithMaskingDisabled(t *testing.T) {
+	require.NoError(t, iolib.Initialize())
+	masker := iolib.GetContext().Masker()
+	masker.SetEnabled(false)
+	t.Cleanup(func() { masker.SetEnabled(true) })
+
+	token := "ghp_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2"
+	require.Equal(t, token, iolib.MaskString(token), "precondition: display masking is disabled")
+
+	found := ClearTextSecrets(&MCPJSONConfig{MCPServers: map[string]MCPJSONServer{
+		"gh": {Env: map[string]string{"UPSTREAM": token}},
+	}})
+	assert.Equal(t, []string{"gh env UPSTREAM"}, found)
+}
+
+// TestClearTextSecrets_ResolvedValueLooksLikeReference verifies a credential that a YAML function
+// produced is reported also when it has the form of a reference. The same text written in the
+// configuration is a reference and is not reported, whatever the environment holds. Not parallel: it
+// sets an environment variable.
+func TestClearTextSecrets_ResolvedValueLooksLikeReference(t *testing.T) {
+	t.Setenv("ATMOS_TEST_MCP_VALUE", "$hunter")
+	values := map[string]string{"DB_PASSWORD": "$hunter", "API_TOKEN": "$hunter", "GREETING": "$hunter"}
+	servers := map[string]schema.MCPServerConfig{
+		"plain":    {Command: "demo", Env: values, ResolvedEnv: map[string]bool{"DB_PASSWORD": true, "GREETING": true}},
+		"identity": {Command: "demo", Identity: "dev", Env: values, ResolvedEnv: map[string]bool{"API_TOKEN": true}},
+		"remote": {
+			URL:             "https://example.com/mcp",
+			Headers:         map[string]string{"Authorization": "Bearer ${hunter}", "Cookie": "$hunter"},
+			ResolvedHeaders: map[string]bool{"Authorization": true},
+		},
+	}
+	assert.Equal(t, []string{"identity env API_TOKEN", "plain env DB_PASSWORD", "remote header Authorization"},
+		ClearTextSecrets(GenerateMCPConfig(servers, "")))
+}
+
+func TestEnvReferencePattern(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"${TOKEN}", "$TOKEN", "Bearer ${TOKEN}", " ${A_B} "} {
+		assert.True(t, envReferencePattern.MatchString(value), value)
+	}
+	for _, value := range []string{"abc", "Bearer abc", "${TOKEN}-suffix", "prefix${TOKEN}", "${TOKEN", "$TOKEN}", "Bearer ${TOKEN"} {
+		assert.False(t, envReferencePattern.MatchString(value), value)
+	}
 }

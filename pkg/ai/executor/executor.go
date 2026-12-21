@@ -107,21 +107,25 @@ func (e *Executor) Execute(ctx context.Context, opts Options) *formatter.Executi
 // executeSimple executes a prompt without tool support. When history is
 // non-empty (a resumed session), it is sent along with the prompt so the
 // model has the prior conversation as context.
+//
+// The project instructions (ATMOS.md) are included as well, as they are with tools.
 func (e *Executor) executeSimple(ctx context.Context, prompt string, history []types.Message, result *formatter.ExecutionResult) {
+	systemPrompt := withProjectInstructions(responseStylePrompt, e.loadAtmosInstructions(ctx))
+
 	var response string
 	var err error
 	if sender, ok := e.client.(systemPromptSender); ok {
 		messages := make([]types.Message, 0, len(history)+1)
 		messages = append(messages, history...)
 		messages = append(messages, types.Message{Role: types.RoleUser, Content: prompt})
-		response, err = sender.SendMessageWithSystemPrompt(ctx, responseStylePrompt, messages)
+		response, err = sender.SendMessageWithSystemPrompt(ctx, systemPrompt, messages)
 	} else if len(history) > 0 {
 		messages := make([]types.Message, 0, len(history)+1)
 		messages = append(messages, history...)
-		messages = append(messages, types.Message{Role: types.RoleUser, Content: withResponseStyle(prompt)})
+		messages = append(messages, types.Message{Role: types.RoleUser, Content: withSystemGuidance(systemPrompt, prompt)})
 		response, err = e.client.SendMessageWithHistory(ctx, messages)
 	} else {
-		response, err = e.client.SendMessage(ctx, withResponseStyle(prompt))
+		response, err = e.client.SendMessage(ctx, withSystemGuidance(systemPrompt, prompt))
 	}
 	if err != nil {
 		result.Success = false
@@ -240,11 +244,20 @@ type systemPromptSender interface {
 	SendMessageWithSystemPrompt(ctx context.Context, systemPrompt string, messages []types.Message) (string, error)
 }
 
-// withResponseStyle prefixes a prompt with the response style. Providers without a plain
-// system-prompt method (see systemPromptSender) get the guidance in the message instead,
-// because not every provider accepts an empty tool list alongside a system prompt.
-func withResponseStyle(prompt string) string {
-	return responseStylePrompt + "\n\n---\n\n" + prompt
+// withSystemGuidance prefixes a prompt with system guidance (the response style and the project
+// instructions). Providers without a plain system-prompt method (see systemPromptSender) get the
+// guidance in the message instead, because not every provider accepts an empty tool list
+// alongside a system prompt.
+func withSystemGuidance(guidance, prompt string) string {
+	return guidance + "\n\n---\n\n" + prompt
+}
+
+// withProjectInstructions appends the project instructions (ATMOS.md) to a system prompt.
+func withProjectInstructions(systemPrompt, projectInstructions string) string {
+	if projectInstructions == "" {
+		return systemPrompt
+	}
+	return systemPrompt + "\n\n" + projectInstructions
 }
 
 // executeWithTools executes a prompt with tool support, handling multiple tool execution rounds.
@@ -324,6 +337,7 @@ func (e *Executor) executeTools(ctx context.Context, toolCalls []types.ToolCall,
 
 			if toolResult.Error != nil {
 				results[i].Error = toolResult.Error.Error()
+				results[i].OutcomeUnknown = errors.Is(toolResult.Error, errUtils.ErrMCPToolResultUnknown)
 			}
 		}
 	}
@@ -357,10 +371,14 @@ func formatToolResults(results []formatter.ToolCallResult) string {
 	var text string
 	for i, result := range results {
 		text += fmt.Sprintf("Tool %d: %s\n", i+1, result.Tool)
-		if result.Success {
+		switch {
+		case result.Success:
 			text += "Status: ✅ Success\n"
 			text += fmt.Sprintf("Result: %v\n", result.Result)
-		} else {
+		case result.OutcomeUnknown:
+			text += "Status: ❓ Outcome unknown\n"
+			text += fmt.Sprintf("Error: %s\n", result.Error)
+		default:
 			text += "Status: ❌ Failed\n"
 			text += fmt.Sprintf("Error: %s\n", result.Error)
 		}

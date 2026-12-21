@@ -116,14 +116,9 @@ func (c *DefaultCompactor) Compact(ctx context.Context, plan *CompactPlan, confi
 	// Build and store summary record.
 	summary := c.buildSummary(plan, messageIDs, summaryContent)
 
-	// Store summary in database.
-	if err := c.storage.StoreSummary(ctx, summary); err != nil {
-		return nil, fmt.Errorf("failed to store summary: %w", err)
-	}
-
-	// Archive original messages.
-	if err := c.storage.ArchiveMessages(ctx, messageIDs); err != nil {
-		return nil, fmt.Errorf("failed to archive messages: %w", err)
+	// Store the summary and archive the original messages.
+	if err := c.commit(ctx, summary); err != nil {
+		return nil, err
 	}
 
 	return &CompactResult{
@@ -134,6 +129,33 @@ func (c *DefaultCompactor) Compact(ctx context.Context, plan *CompactPlan, confi
 		CompactedAt:        summary.CompactedAt,
 		Success:            true,
 	}, nil
+}
+
+// summaryHeader starts the text of a summary in a conversation, so the model does not take it for
+// a request of the user.
+const summaryHeader = "SUMMARY OF EARLIER CONVERSATION:\n\n"
+
+// compactionCommitter is implemented by storage that stores a summary and archives the messages
+// it replaces in one transaction, and rejects a summary of messages that another process
+// archived since the compaction was planned.
+type compactionCommitter interface {
+	CommitCompaction(ctx context.Context, summary *Summary) error
+}
+
+// commit stores the summary and archives the messages it replaces, atomically when the storage
+// supports it.
+func (c *DefaultCompactor) commit(ctx context.Context, summary *Summary) error {
+	if committer, ok := c.storage.(compactionCommitter); ok {
+		return committer.CommitCompaction(ctx, summary)
+	}
+
+	if err := c.storage.StoreSummary(ctx, summary); err != nil {
+		return fmt.Errorf("failed to store summary: %w", err)
+	}
+	if err := c.storage.ArchiveMessages(ctx, summary.OriginalMessageIDs); err != nil {
+		return fmt.Errorf("failed to archive messages: %w", err)
+	}
+	return nil
 }
 
 // generateSummaryContent generates a summary using AI or simple concatenation.
@@ -176,8 +198,12 @@ func (c *DefaultCompactor) buildSummary(plan *CompactPlan, messageIDs []int64, c
 //
 //nolint:unparam // config parameter reserved for future summary customization options
 func (c *DefaultCompactor) generateAISummary(ctx context.Context, messages []*Message, config *CompactConfig) (string, error) {
-	// Create AI client.
-	client, err := ai.NewClient(c.atmosConfig)
+	// Create AI client. A summary needs no tools, so the client gets no MCP servers: CLI providers
+	// would otherwise start all configured ones, and Claude Code would run their tools without
+	// asking, because the chat's approval and its --mcp selection do not apply to this client.
+	clientConfig := *c.atmosConfig
+	clientConfig.MCP.Servers = nil
+	client, err := ai.NewClient(&clientConfig)
 	if err != nil {
 		return "", fmt.Errorf("failed to create AI client: %w", err)
 	}
@@ -248,7 +274,7 @@ Generate a concise but comprehensive summary in 150-400 words that captures all 
 func (c *DefaultCompactor) generateSimpleSummary(messages []*Message) string {
 	var summary strings.Builder
 
-	summary.WriteString("SUMMARY OF EARLIER CONVERSATION:\n\n")
+	summary.WriteString(summaryHeader)
 
 	for _, msg := range messages {
 		// Format: [Role]: First defaultMaxTokensPerMessage chars of message.
@@ -272,7 +298,7 @@ func DefaultCompactConfig() CompactConfig {
 		TriggerThreshold:   defaultTriggerThreshold, // Trigger at 75% capacity
 		CompactRatio:       defaultCompactRatio,     // Compact oldest 40%
 		PreserveRecent:     defaultMinMessages,      // Always keep last 10 messages
-		UseAISummary:       true,                    // Use AI (when implemented in Phase 2)
+		UseAISummary:       false,                   // Opt-in: it sends the messages to an AI provider
 		ShowSummaryMarkers: false,                   // Don't show markers by default
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"github.com/charmbracelet/glamour"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 func TestWelcomeMessage_UsesMarkdown(t *testing.T) {
@@ -25,6 +27,7 @@ func TestChatModel_AddWelcomeMessage(t *testing.T) {
 
 	model, err := NewChatModel(ChatModelParams{Client: client})
 	require.NoError(t, err)
+	model.skillsMissing = false
 
 	initialCount := len(model.messages)
 	model.addWelcomeMessage()
@@ -34,6 +37,38 @@ func TestChatModel_AddWelcomeMessage(t *testing.T) {
 	assert.Equal(t, roleAssistant, lastMsg.Role)
 	assert.Equal(t, welcomeMessage, lastMsg.Content)
 	assert.True(t, strings.Contains(lastMsg.Content, "infrastructure management"))
+}
+
+func TestChatModel_AddWelcomeMessage_NoSkillsHint(t *testing.T) {
+	isolateChatHome(t)
+
+	model, err := NewChatModel(ChatModelParams{Client: &mockAIClient{model: "test-model", maxTokens: 4096}})
+	require.NoError(t, err)
+	require.True(t, model.skillsMissing, "no skill is installed in the isolated home")
+	require.NotNil(t, model.currentSkill, "the fallback skill is active")
+
+	model.addWelcomeMessage()
+
+	require.Len(t, model.messages, 2)
+	assert.Equal(t, welcomeMessage, model.messages[0].Content)
+	assert.Equal(t, roleSystem, model.messages[1].Role)
+	assert.Equal(t, noSkillsHint, model.messages[1].Content)
+}
+
+func TestChatModel_AddWelcomeMessage_NoHintWithSkills(t *testing.T) {
+	isolateChatHome(t)
+
+	atmosConfig := &schema.AtmosConfiguration{AI: schema.AISettings{Skills: map[string]*schema.AISkillConfig{
+		"reviewer": {DisplayName: "Reviewer", Description: "Reviews changes", SystemPrompt: "Review."},
+	}}}
+	model, err := NewChatModel(ChatModelParams{Client: &mockAIClient{model: "test-model", maxTokens: 4096}, AtmosConfig: atmosConfig})
+	require.NoError(t, err)
+	assert.False(t, model.skillsMissing)
+
+	model.addWelcomeMessage()
+
+	require.Len(t, model.messages, 1)
+	assert.Equal(t, welcomeMessage, model.messages[0].Content)
 }
 
 // TestBuildGlamourOptions_AppliesStyling guards against regressing to glamour.WithAutoStyle(),

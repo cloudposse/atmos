@@ -77,21 +77,6 @@ const (
 	providerAnthropic = "anthropic"
 )
 
-// availableProviders lists all AI providers that can be switched between during a session.
-var availableProviders = []struct {
-	Name        string
-	Description string
-}{
-	{providerAnthropic, "Anthropic (Claude) - Industry-leading reasoning and coding"},
-	{"openai", "OpenAI (GPT) - Most popular, widely adopted models"},
-	{"gemini", "Google (Gemini) - Strong multimodal capabilities"},
-	{"github", "GitHub Models - Zero-secret CI with the built-in GITHUB_TOKEN"},
-	{"grok", "xAI (Grok) - Real-time data access"},
-	{"ollama", "Ollama - Local models for privacy and offline use"},
-	{"bedrock", "AWS Bedrock - Enterprise-grade AI with AWS security and compliance"},
-	{"azureopenai", "Azure OpenAI - Enterprise OpenAI with Microsoft Azure integration"},
-}
-
 // viewMode represents the current view mode of the TUI.
 type viewMode int
 
@@ -106,6 +91,8 @@ const (
 // ChatModel represents the state of the chat TUI.
 type ChatModel struct {
 	client               ai.Client
+	clientProvider       string                     // The provider that client sends to; empty when unknown.
+	clientFactory        ClientFactory              // Creates clients on a provider switch; ai.NewClient when nil.
 	atmosConfig          *schema.AtmosConfiguration // Configuration for recreating clients when switching providers
 	manager              *session.Manager
 	sess                 *session.Session
@@ -129,7 +116,7 @@ type ChatModel struct {
 	renameMode           bool                  // Whether we're in rename mode
 	renameSessionID      string                // ID of session to rename
 	renameInput          textinput.Model       // Text input for new session name
-	sessionFilter        string                // Current provider filter ("all", "anthropic", "openai", "gemini", "grok")
+	sessionFilter        string                // Current provider filter ("all" or a provider name)
 	messageHistory       []string              // History of user messages for navigation
 	historyIndex         int                   // Current position in history (-1 = not navigating)
 	historyBuffer        string                // Temporary buffer for current input when navigating
@@ -139,6 +126,8 @@ type ChatModel struct {
 	renderedMessages     []string              // Cache of rendered messages to avoid re-rendering
 	cancelFunc           context.CancelFunc    // Function to cancel ongoing AI request
 	isCancelling         bool                  // Whether we're in the process of cancelling
+	transitions          []tea.Msg             // Session and provider changes waiting for a turn or a repeated switch to end
+	repeatingSwitch      bool                  // Whether a session switch is being repeated; later changes wait for it
 	cumulativeUsage      aiTypes.Usage         // Cumulative token usage for the session
 	lastUsage            *aiTypes.Usage        // Usage from the last AI response
 	maxHistoryMessages   int                   // Maximum conversation messages to keep in history (0 = unlimited)
@@ -146,6 +135,7 @@ type ChatModel struct {
 	skillRegistry        *skills.Registry      // Registry of available skills
 	currentSkill         *skills.Skill         // Currently active skill
 	selectedSkillIdx     int                   // Selected skill index in skill selection UI
+	skillsMissing        bool                  // True when no skill is installed or configured and the fallback skill is used
 	loadingText          string                // Text to display next to spinner
 	turnSteps            []turnStep            // Steps (AI calls + tool executions) in the current turn
 }
@@ -156,16 +146,73 @@ type ChatMessage struct {
 	Content  string
 	Time     time.Time
 	Provider string // The AI provider that generated this message (for assistant messages)
+
+	// The save of the message to session storage. Saving is asynchronous, so copies of the
+	// message share it. It is nil for a message that is never stored.
+	save *messageSave
+}
+
+// messageSave is the asynchronous save of a chat message to session storage.
+type messageSave struct {
+	done chan struct{} // Closed when the save succeeded or failed.
+	id   int64         // The message's storage ID, or 0 when the save failed. Set before done is closed.
+}
+
+// newMessageSave returns a save that is in progress.
+func newMessageSave() *messageSave {
+	return &messageSave{done: make(chan struct{})}
+}
+
+// savedMessage returns the finished save of a message loaded from session storage.
+func savedMessage(id int64) *messageSave {
+	save := newMessageSave()
+	save.finish(id)
+	return save
+}
+
+// finish ends the save with the message's storage ID, or 0 when it failed.
+func (s *messageSave) finish(id int64) {
+	s.id = id
+	close(s.done)
+}
+
+// storageID returns the message's storage ID, or 0 when it is not stored (yet).
+func (s *messageSave) storageID() int64 {
+	if s == nil {
+		return 0
+	}
+	select {
+	case <-s.done:
+		return s.id
+	default:
+		return 0
+	}
+}
+
+// waitForSaves waits until every save of the conversation's messages succeeded or failed, or until
+// ctx is done. Each save has its own short timeout.
+func waitForSaves(ctx context.Context, conversation []ChatMessage) {
+	for _, msg := range conversation {
+		if msg.save == nil {
+			continue
+		}
+		select {
+		case <-msg.save.done:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // ChatModelParams holds the parameters for creating a new ChatModel.
 type ChatModelParams struct {
-	Client      ai.Client
-	AtmosConfig *schema.AtmosConfiguration
-	Manager     *session.Manager
-	Session     *session.Session
-	Executor    *tools.Executor
-	MemoryMgr   *instructions.Manager
+	Client        ai.Client
+	AtmosConfig   *schema.AtmosConfiguration
+	Manager       *session.Manager
+	Session       *session.Session
+	Executor      *tools.Executor
+	MemoryMgr     *instructions.Manager
+	ClientFactory ClientFactory // Creates the client when the chat changes its provider; ai.NewClient when nil.
 }
 
 // NewChatModel creates a new chat model with the provided parameters.
@@ -182,7 +229,7 @@ func NewChatModel(p ChatModelParams) (*ChatModel, error) {
 	}
 
 	renderer := initMarkdownRenderer(atmosConfig)
-	skillRegistry, currentSkill, err := initSkills(atmosConfig)
+	skillState, err := initSkills(atmosConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +243,7 @@ func NewChatModel(p ChatModelParams) (*ChatModel, error) {
 		sess:                 sess,
 		executor:             executor,
 		memoryMgr:            memoryMgr,
+		clientFactory:        p.ClientFactory,
 		messages:             make([]ChatMessage, 0),
 		viewport:             initViewport(),
 		textarea:             initTextarea(),
@@ -211,9 +259,14 @@ func NewChatModel(p ChatModelParams) (*ChatModel, error) {
 		renderedMessages:     make([]string, 0),
 		maxHistoryMessages:   maxHistoryMessages,
 		maxHistoryTokens:     maxHistoryTokens,
-		skillRegistry:        skillRegistry,
-		currentSkill:         currentSkill,
+		skillRegistry:        skillState.registry,
+		currentSkill:         skillState.current,
+		skillsMissing:        skillState.missing,
 		loadingText:          "AI is thinking...",
+	}
+
+	if atmosConfig != nil {
+		model.clientProvider = atmosConfig.AI.DefaultProvider
 	}
 
 	registerCompactionCallback(model, manager)
@@ -226,7 +279,11 @@ func NewChatModel(p ChatModelParams) (*ChatModel, error) {
 		if loadErr := model.loadSessionMessages(); loadErr != nil {
 			log.Debugf("Failed to load session messages: %v", loadErr)
 		}
+		model.notifyProviderMismatch()
 	}
+
+	// A resumed session keeps the skill it was using, as when switching sessions in the TUI.
+	model.restoreSkillFromSession(sess)
 
 	return model, nil
 }
@@ -323,8 +380,15 @@ func getHistoryLimits(atmosConfig *schema.AtmosConfiguration) (int, int) {
 	return atmosConfig.AI.MaxHistoryMessages, atmosConfig.AI.MaxHistoryTokens
 }
 
+// chatSkillState is the skill setup of a new chat model.
+type chatSkillState struct {
+	registry *skills.Registry
+	current  *skills.Skill
+	missing  bool // True when no skill was loaded and the fallback skill is used.
+}
+
 // initSkills loads the skill registry and determines the current skill.
-func initSkills(atmosConfig *schema.AtmosConfiguration) (*skills.Registry, *skills.Skill, error) {
+func initSkills(atmosConfig *schema.AtmosConfiguration) (chatSkillState, error) {
 	var loader skills.SkillLoader
 	installer, installerErr := marketplace.NewInstaller(version.Version)
 	if installerErr == nil {
@@ -333,12 +397,13 @@ func initSkills(atmosConfig *schema.AtmosConfiguration) (*skills.Registry, *skil
 
 	skillRegistry, err := skills.LoadSkills(atmosConfig, loader)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to load skills: %w", err)
+		return chatSkillState{}, fmt.Errorf("failed to load skills: %w", err)
 	}
 
+	missing := len(skillRegistry.List()) == 0
 	currentSkill := resolveCurrentSkill(atmosConfig, skillRegistry)
 
-	return skillRegistry, currentSkill, nil
+	return chatSkillState{registry: skillRegistry, current: currentSkill, missing: missing}, nil
 }
 
 // resolveCurrentSkill determines which skill should be active.
@@ -394,25 +459,8 @@ func (m *ChatModel) loadSessionMessages() error {
 	}
 
 	// Convert session messages to chat messages and populate history.
-	// Use the session's provider for historical messages.
-	sessionProvider := ""
-	if m.sess != nil {
-		sessionProvider = m.sess.Provider
-	}
-
+	m.convertSessionMessages(sessionMessages, m.sess.Provider)
 	for _, msg := range sessionMessages {
-		// Preserve the provider for assistant messages.
-		provider := ""
-		if msg.Role == roleAssistant {
-			provider = sessionProvider
-		}
-
-		m.messages = append(m.messages, ChatMessage{
-			Role:     msg.Role,
-			Content:  msg.Content,
-			Time:     msg.CreatedAt,
-			Provider: provider,
-		})
 		// Add user messages to history for navigation
 		if msg.Role == roleUser {
 			m.messageHistory = append(m.messageHistory, msg.Content)
@@ -422,51 +470,30 @@ func (m *ChatModel) loadSessionMessages() error {
 	return nil
 }
 
-// switchProviderAsync initiates an asynchronous provider switch to avoid blocking the UI.
-// PERFORMANCE: Creating AI clients can take 1-3 seconds, so we do it async.
-func (m *ChatModel) switchProviderAsync(provider string) tea.Cmd {
-	return func() tea.Msg {
-		if m.atmosConfig == nil {
-			return providerSwitchedMsg{
-				provider: provider,
-				err:      errUtils.ErrAIConfigNil,
-			}
-		}
-
-		// Get provider-specific configuration to validate it exists.
-		providerConfig, err := ai.GetProviderConfig(m.atmosConfig, provider)
-		if err != nil {
-			return providerSwitchedMsg{
-				provider: provider,
-				err:      fmt.Errorf("cannot switch to provider %s: %w", provider, err),
-			}
-		}
-
-		// Store old provider for rollback on failure.
-		oldDefaultProvider := m.atmosConfig.AI.DefaultProvider
-
-		// Update atmosConfig to use the new provider.
-		m.atmosConfig.AI.DefaultProvider = provider
-
-		// Create new client with the updated provider.
-		// PERFORMANCE: This can take 1-3 seconds, which is why we run it async.
-		newClient, err := ai.NewClient(m.atmosConfig)
-		if err != nil {
-			// Restore old settings on failure.
-			m.atmosConfig.AI.DefaultProvider = oldDefaultProvider
-			return providerSwitchedMsg{
-				provider: provider,
-				err:      fmt.Errorf("failed to create new client for provider %s: %w", provider, err),
-			}
-		}
-
-		return providerSwitchedMsg{
-			provider:       provider,
-			providerConfig: providerConfig,
-			newClient:      newClient,
-			err:            nil,
-		}
+// providerModel returns the model a provider switch uses: the model set in the provider's
+// settings, or the new client's own default when the settings are omitted or set no model.
+func providerModel(providerConfig *schema.AIProviderConfig, client ai.Client) string {
+	if providerConfig != nil && providerConfig.Model != "" {
+		return providerConfig.Model
 	}
+	if client != nil {
+		return client.GetModel()
+	}
+	return ""
+}
+
+// nextMessageTime returns the time of a message added now. It is always later than the last message's,
+// because storage orders messages by time: the clock can return the same time twice (it is coarse on
+// Windows) or be set back. Storage keeps only the wall clock, so the monotonic reading is dropped.
+func (m *ChatModel) nextMessageTime() time.Time {
+	now := time.Now().Round(0)
+	if len(m.messages) == 0 {
+		return now
+	}
+	if last := m.messages[len(m.messages)-1].Time; !now.After(last) {
+		return last.Add(time.Nanosecond)
+	}
+	return now
 }
 
 func (m *ChatModel) addMessage(role, content string) {
@@ -480,24 +507,31 @@ func (m *ChatModel) addMessage(role, content string) {
 	message := ChatMessage{
 		Role:     role,
 		Content:  content,
-		Time:     time.Now(),
+		Time:     m.nextMessageTime(),
 		Provider: provider,
+	}
+	saveMessage := m.manager != nil && m.sess != nil && role != roleSystem
+	if saveMessage {
+		message.save = newMessageSave()
 	}
 	m.messages = append(m.messages, message)
 
 	// Save message to session if available.
 	// IMPORTANT: This runs asynchronously to prevent UI freezes during database writes.
 	// Database operations can take 3-5 seconds depending on disk speed and load.
-	if m.manager != nil && m.sess != nil && role != roleSystem {
-		// Capture values before goroutine to avoid race conditions.
+	if saveMessage {
+		// Capture values before goroutine to avoid race conditions. The message is stored with the time
+		// it was added to the chat, so messages whose saves overlap keep their order.
 		manager := m.manager
 		sessionID := m.sess.ID
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if err := manager.AddMessage(ctx, sessionID, role, content); err != nil {
+			stored := &session.Message{SessionID: sessionID, Role: role, Content: content, Provider: provider, CreatedAt: message.Time}
+			if err := manager.SaveMessage(ctx, stored); err != nil {
 				log.Debugf("Failed to save message to session: %v", err)
 			}
+			message.save.finish(stored.ID)
 		}()
 	}
 }

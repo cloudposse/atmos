@@ -281,22 +281,44 @@ func TestSendMessageWithHistory_APIError(t *testing.T) {
 	assert.Empty(t, result)
 }
 
-// TestSendMessageWithHistory_SystemMessagesSkipped tests that system messages are skipped in history.
-func TestSendMessageWithHistory_SystemMessagesSkipped(t *testing.T) {
-	expectedContent := "Response after skipping system message."
-
-	var capturedBody map[string]interface{}
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&capturedBody)
+// captureRequestBody returns a handler that records the decoded request body and replies with content.
+func captureRequestBody(body *map[string]interface{}, content string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(body)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(anthropicMessageResponse(expectedContent))
+		_, _ = w.Write(anthropicMessageResponse(content))
 	})
+}
 
-	client := newTestSimpleClient(t, handler)
+// systemTexts returns the texts of the system blocks in a captured request body.
+func systemTexts(t *testing.T, body map[string]interface{}) []string {
+	t.Helper()
+	blocks, ok := body["system"].([]interface{})
+	if !ok {
+		return nil
+	}
+	texts := make([]string, 0, len(blocks))
+	for _, block := range blocks {
+		blockMap, isMap := block.(map[string]interface{})
+		require.True(t, isMap)
+		text, _ := blockMap["text"].(string)
+		texts = append(texts, text)
+	}
+	return texts
+}
+
+// TestSendMessageWithHistory_SystemMessagesSentAsSystem tests that system messages in the history
+// are sent in the request's system field instead of being dropped.
+func TestSendMessageWithHistory_SystemMessagesSentAsSystem(t *testing.T) {
+	expectedContent := "Response with system instructions."
+
+	var capturedBody map[string]interface{}
+	client := newTestSimpleClient(t, captureRequestBody(&capturedBody, expectedContent))
 
 	messages := []types.Message{
 		{Role: types.RoleSystem, Content: "You are helpful."},
+		{Role: types.RoleSystem, Content: "# ATMOS.md project instructions"},
 		{Role: types.RoleUser, Content: "Hello"},
 	}
 
@@ -304,13 +326,64 @@ func TestSendMessageWithHistory_SystemMessagesSkipped(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, expectedContent, result)
+	require.NotNil(t, capturedBody)
 
-	// Verify the system message was skipped - only user message should be in the API request.
-	if capturedBody != nil {
-		if msgs, ok := capturedBody["messages"].([]interface{}); ok {
-			assert.Len(t, msgs, 1, "System message should be skipped in conversation history")
-		}
+	msgs, ok := capturedBody["messages"].([]interface{})
+	require.True(t, ok)
+	assert.Len(t, msgs, 1, "system messages are not sent as conversation turns")
+	assert.Equal(t, []string{"You are helpful.", "# ATMOS.md project instructions"}, systemTexts(t, capturedBody))
+}
+
+// TestSendMessageWithHistory_NoSystemMessages tests that no system field is sent without system messages.
+func TestSendMessageWithHistory_NoSystemMessages(t *testing.T) {
+	var capturedBody map[string]interface{}
+	client := newTestSimpleClient(t, captureRequestBody(&capturedBody, "ok"))
+
+	_, err := client.SendMessageWithHistory(context.Background(), []types.Message{{Role: types.RoleUser, Content: "Hello"}})
+
+	require.NoError(t, err)
+	require.NotNil(t, capturedBody)
+	_, hasSystem := capturedBody["system"]
+	assert.False(t, hasSystem)
+}
+
+// TestSendMessageWithToolsAndHistory_SystemMessagesSentAsSystem tests the system field with tools.
+func TestSendMessageWithToolsAndHistory_SystemMessagesSentAsSystem(t *testing.T) {
+	var capturedBody map[string]interface{}
+	client := newTestSimpleClient(t, captureRequestBody(&capturedBody, "ok"))
+
+	messages := []types.Message{
+		{Role: types.RoleSystem, Content: "Project rules."},
+		{Role: types.RoleUser, Content: "Hello"},
 	}
+
+	_, err := client.SendMessageWithToolsAndHistory(context.Background(), messages, nil)
+
+	require.NoError(t, err)
+	require.NotNil(t, capturedBody)
+	assert.Equal(t, []string{"Project rules."}, systemTexts(t, capturedBody))
+	_, hasTools := capturedBody["tools"]
+	assert.False(t, hasTools, "an empty tool list is not sent")
+}
+
+// TestSendMessageWithSystemPromptAndTools_HistorySystemMessagesAppended tests that the system prompt,
+// ATMOS.md and history system messages are all sent in the system field, in that order.
+func TestSendMessageWithSystemPromptAndTools_HistorySystemMessagesAppended(t *testing.T) {
+	var capturedBody map[string]interface{}
+	client := newTestSimpleClient(t, captureRequestBody(&capturedBody, "ok"))
+
+	messages := []types.Message{
+		{Role: types.RoleSystem, Content: "Extra rules."},
+		{Role: types.RoleUser, Content: "Hello"},
+	}
+
+	_, err := client.SendMessageWithSystemPromptAndTools(context.Background(), "Skill prompt.", "ATMOS.md content.", messages, nil)
+
+	require.NoError(t, err)
+	require.NotNil(t, capturedBody)
+	assert.Equal(t, []string{"Skill prompt.", "ATMOS.md content.", "Extra rules."}, systemTexts(t, capturedBody))
+	_, hasTools := capturedBody["tools"]
+	assert.False(t, hasTools, "an empty tool list is not sent")
 }
 
 // TestSendMessageWithToolsAndHistory_Success tests SendMessageWithToolsAndHistory.

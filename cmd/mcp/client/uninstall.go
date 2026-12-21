@@ -136,4 +136,5 @@ func reportMCPUninstallResult(result *mcpinstall.Result, dryRun bool) {
 			ui.Successf("Updated `%s`", path)
 		}
 	}
+	reportSkippedClients(result.SkippedClients)
 }
