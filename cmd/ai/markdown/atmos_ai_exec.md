@@ -43,7 +43,8 @@ Examples:
 
   # Use in CI/CD pipeline: pass only a confirmed success. Missing or
   # invalid JSON, a failed run, a token-limit stop or a failed tool call
-  # all fail the gate.
+  # all fail the gate. A run without tools has no stop_reason, so its
+  # token-limit stop is not detected.
   result=$(atmos ai exec "Check for security issues" --format json)
   if ! echo "$result" | jq -e '
       .success == true

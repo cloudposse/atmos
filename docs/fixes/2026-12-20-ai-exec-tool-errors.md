@@ -44,8 +44,9 @@ the exit code the process uses.
   `metadata.stop_reason` for `max_tokens`. The CI gates pass only a confirmed success, so empty
   or invalid JSON output also fails them. The help's examples sit in a `bash` code fence, so the
   help renderer keeps each shell line instead of merging the CI gate into one invalid line, and the
-  gate's `jq` filter is split across lines to fit the help width. `stop_reason` is set only when tools are enabled; with
-  `--no-tools` the JSON output does not show whether the answer was cut off. Exit code `0` is
+  gate's `jq` filter is split across lines to fit the help width. `stop_reason` is set only when the AI can call tools;
+  with `--no-tools`, or when no tools are available, the JSON output does not show whether the answer
+  was cut off, and the gate examples say so. Exit code `0` is
   described as "the run finished", and the "Error Handling" example and best practice no longer
   treat exit code `0` alone as a passed check: after the exit code, the example applies the same
   JSON gate.

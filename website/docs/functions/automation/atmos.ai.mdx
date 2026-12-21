@@ -110,7 +110,8 @@ ui.success("The AI assistant completed the prompt.")
 ```
 
 The `exec` command exits with `1` on an AI error and `2` when the AI reaches the tool-call limit, so `check = False` lets the script
-decide how to react.
+decide how to react. `metadata.stop_reason` is set only when the AI can call tools, so with `--no-tools`, or when no tools are
+available, the script cannot tell whether the answer was cut off at the token limit.
 
 ### Install a skill
 

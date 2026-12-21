@@ -271,7 +271,8 @@ EOF
 # Validate configuration in pipeline.
 # success is true when no execution error was reported, even if some tool calls failed
 # or the answer was cut off at the provider's token limit, so a gate checks both.
-# metadata.stop_reason is set only when tools are enabled (not with --no-tools).
+# metadata.stop_reason is set only when the AI can call tools: it is missing with --no-tools
+# and when no tools are available, and then this gate cannot detect a cut-off answer.
 # The gate passes only a confirmed success, so missing or invalid JSON also fails it.
 atmos ai exec "Check for security issues" --format json > security.json
 if ! jq -e '.success == true and .metadata.stop_reason != "max_tokens" and ([.tool_calls[]? | select(.success == false)] | length == 0)' security.json > /dev/null; then
@@ -366,6 +367,8 @@ jq -s '.' reports/*.json > aggregated-report.json
 # A nonzero exit code means the run itself failed.
 # Exit code 0 only means the run finished: failed tool calls are still listed in
 # tool_calls, so a gate also checks the JSON before it accepts the result.
+# A run without tools (--no-tools, or no tools available) has no metadata.stop_reason,
+# so the max_tokens check cannot detect a cut-off answer for it.
 if ! atmos ai exec "Validate configuration" --format json > validation.json; then
   echo "The validation run failed"
   exit 1
@@ -447,7 +450,8 @@ curl -X POST $SLACK_WEBHOOK -d "{\"text\":\"$response\"}"
 ```bash
 analysis=$(atmos ai exec "Identify issues in prod" --format json)
 # Publish only when the run succeeded, the answer was not cut off at the token limit,
-# and every tool call succeeded.
+# and every tool call succeeded. A run without tools has no metadata.stop_reason, so the
+# token-limit check applies only when the AI could call tools.
 if echo "$analysis" | jq -e '.success == true and .metadata.stop_reason != "max_tokens" and ([.tool_calls[]? | select(.success == false)] | length == 0)'; then
   issues=$(echo "$analysis" | jq -r '.response')
   # Create ticket with issues
