@@ -1,0 +1,22 @@
+---
+slug: hcp-terraform-migration
+title: "Bring an HCP Terraform workspace into Atmos"
+authors: [osterman]
+tags: [feature]
+---
+
+You can try a migration with one development workspace while your team continues to run it in HCP Terraform. The `atmos migrate` wizard lets you review the destination, rehearse the configuration and verify the copied state before handing off runs.
+
+<!--truncate-->
+
+Start with the [HCP Terraform migration guide](/migrate/hcp-terraform) to prepare the source plugin, check its fingerprint and sign in. Use a private destination directory outside your Terraform checkout.
+
+```shell
+atmos migrate --accessible
+```
+
+Choose **Set up Atmos with this workspace** to copy the Terraform configuration and generate component and stack files. Check the proposed state location and review the configuration changes before approving the write. A zero-change plan helps you check that the new configuration describes the same infrastructure.
+
+If you only need a snapshot, choose **Export HCP Terraform state only**. For one local workspace you can accept `./terraform.tfstate` or supply a different relative path. Keep the file out of version control because it can contain secrets. Run the wizard again from the same directory to verify the export against its receipt.
+
+An evaluation copy leaves HCP Terraform responsible for runs. Before switching writers, follow the guide’s final-copy procedure and confirm that the source is frozen.
