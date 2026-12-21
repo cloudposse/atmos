@@ -1,18 +1,22 @@
 ---
 slug: hcp-terraform-migration
-title: "Bring an HCP Terraform workspace into Atmos"
+title: "Move your state out of HCP Terraform"
 authors: [osterman]
 tags: [feature]
 ---
 
-You can try a migration with one development workspace while your team continues to run it in HCP Terraform. The `atmos migrate` wizard lets you review the destination, rehearse the configuration and verify the copied state before handing off runs.
+HCP Terraform stores your state in a backend it manages. That state links the resources in your configuration to the infrastructure you already run. To run OpenTofu with shared state outside HCP Terraform, you need to move it to a backend your team controls and OpenTofu supports, such as Amazon S3, Google Cloud Storage, or Azure Blob Storage. [OpenTofu backend configuration](https://opentofu.org/docs/language/settings/backends/configuration/)
+
+Moving the state is especially difficult with HCP Terraform Stacks. Each deployment stores the state for all of its components together. A deployment description lists resource instances. Moving those resources requires reconstructing state for the individual components. [State in HCP Terraform Stacks](https://developer.hashicorp.com/terraform/cloud-docs/stacks/state)
 
 <!--truncate-->
+
+For a regular HCP Terraform workspace, the `atmos migrate` wizard can copy state to S3 or to a private local file for evaluation. Start with one development workspace. Review the destination, rehearse with the original configuration, and verify the copy while your team continues to run the source workspace in HCP Terraform.
 
 Start with the [HCP Terraform migration guide](/migrate/hcp-terraform) to prepare the source plugin, check its fingerprint and sign in. Use a private destination directory outside your Terraform checkout.
 
 ```shell
-atmos migrate --accessible
+atmos migrate
 ```
 
 Choose **Set up Atmos with this workspace** to copy the Terraform configuration and generate component and stack files. Check the proposed state location and review the configuration changes before approving the write. A zero-change plan helps you check that the new configuration describes the same infrastructure.
@@ -20,3 +24,5 @@ Choose **Set up Atmos with this workspace** to copy the Terraform configuration 
 If you only need a snapshot, choose **Export HCP Terraform state only**. For one local workspace you can accept `./terraform.tfstate` or supply a different relative path. Keep the file out of version control because it can contain secrets. Run the wizard again from the same directory to verify the export against its receipt.
 
 An evaluation copy leaves HCP Terraform responsible for runs. Before switching writers, follow the guide’s final-copy procedure and confirm that the source is frozen.
+
+For an HCP Terraform Stack, the wizard can help you evaluate selected deployments using each component’s original configuration and import IDs you supply. Atmos runs the imports with the selected engine and verifies the resulting state. Plan on reviewing each component separately before handing off runs. [Migrating HCP Stacks](/migrate/hcp-terraform#hcp-stacks)

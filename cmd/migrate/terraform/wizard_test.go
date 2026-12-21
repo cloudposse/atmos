@@ -36,7 +36,6 @@ func prompts(t *testing.T, base string, answers ...string) (*wizard, *bytes.Buff
 	cfg := &schema.AtmosConfiguration{BasePath: base}
 	cmd := migrate.NewCommand(cfg, Adapter())
 	cmd.SetContext(t.Context())
-	require.NoError(t, cmd.Flags().Set("accessible", "true"))
 	// Each field reads a single line, just as when a user types at the prompt.
 	var lines []io.Reader
 	for _, answer := range answers {
@@ -98,7 +97,7 @@ func checkWizard(t *testing.T, dir string, executable []byte) {
 	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migrate.ErrPaused)
 	require.NotContains(t, out.String(), "Discovering")
 	w, out = prompts(t, base, "1")
-	w.cmd.SetArgs([]string{"discover", "hcp", "--interactive", "--accessible", "--project", "chosen"})
+	w.cmd.SetArgs([]string{"discover", "hcp", "--interactive", "--project", "chosen"})
 	require.NoError(t, w.cmd.ExecuteContext(t.Context()), out.String())
 	require.Contains(t, out.String(), "ws-z")
 	checkAutomation(t, w)
@@ -258,7 +257,7 @@ func TestReviewAndRecovery(t *testing.T) {
 	w, out := prompts(t, t.TempDir(), "n")
 	p := &migration.Plan{Destination: migration.Destination{Backend: "s3", Final: true}, Targets: []migration.Target{{Selection: adoption.Selection{ID: "ws-one"}, Key: "one"}, {Selection: adoption.Selection{ID: "ws-two"}, Key: "two"}}, Failed: []string{"ws-three"}}
 	r := &migration.Run{Current: "ws-two"}
-	progressReporter(w.cmd, r)
+	progressReporter(w.cmd, r, false)
 	r.Progress("ws-one", "one", "copied")
 	require.ErrorIs(t, w.options.report(w.cmd, p, r, migration.ErrChanged), migration.ErrChanged)
 	for _, s := range []string{"copied", "failed", "retry_command", "Atmos never unlocks", "ws-three"} {
@@ -480,7 +479,7 @@ func TestKeyProgress(t *testing.T) {
 	var stderr bytes.Buffer
 	w.cmd.SetErr(&stderr)
 	r := &migration.Run{Current: "unit", CurrentKey: "second"}
-	progressReporter(w.cmd, r)
+	progressReporter(w.cmd, r, false)
 	r.Progress("unit", "first", "verified")
 	r.Progress("unit", "second", "checking")
 	p := &migration.Plan{}
@@ -500,11 +499,10 @@ func TestThemedProgress(t *testing.T) {
 	t.Cleanup(func() { ui.SetColorProfile(old) })
 	ui.SetColorProfile(termenv.TrueColor)
 	w, out := prompts(t, t.TempDir())
-	require.NoError(t, w.cmd.Flags().Set("accessible", "false"))
 	var stderr bytes.Buffer
 	w.cmd.SetErr(&stderr)
 	r := &migration.Run{}
-	progressReporter(w.cmd, r)
+	progressReporter(w.cmd, r, true)
 	r.Progress("unit", "key", "rehearsing")
 	r.Progress("unit", "key", "rehearsed")
 	lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")

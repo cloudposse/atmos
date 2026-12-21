@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cloudposse/atmos/cmd/migrate"
 	"github.com/cloudposse/atmos/internal/tui/templates/term"
 	migration "github.com/cloudposse/atmos/pkg/migration/terraform"
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -133,12 +134,11 @@ func (o *migrationFlags) printPlan(cmd *cobra.Command, p *migration.Plan) error 
 	}{p, o.reviewCommand(o.filter.Retry), migrationWarnings})
 }
 
-func progressReporter(cmd *cobra.Command, r *migration.Run) {
+func progressReporter(cmd *cobra.Command, r *migration.Run, styled bool) {
 	r.Status = map[string]string{}
-	accessible, _ := cmd.Flags().GetBool("accessible")
 	r.Progress = func(id, key, stage string) {
 		r.Status[key] = stage
-		if !accessible {
+		if styled {
 			style := theme.GetInfoStyle()
 			if stage == "verified" || stage == "rehearsed" {
 				style = theme.GetSuccessStyle()
@@ -150,9 +150,8 @@ func progressReporter(cmd *cobra.Command, r *migration.Run) {
 }
 
 func runGuidedProgress(cmd *cobra.Command, run *migration.Run, label string, operation func(context.Context, *migration.Run) error, writePlan *migration.Plan) error {
-	accessible, _ := cmd.Flags().GetBool("accessible")
-	if accessible || !term.IsTTYSupportForStdout() {
-		progressReporter(cmd, run)
+	if migrate.PlainPrompts(cmd) || !term.IsTTYSupportForStdout() {
+		progressReporter(cmd, run, !migrate.PlainPrompts(cmd))
 		return operation(cmd.Context(), run)
 	}
 	ctx, cancel := context.WithCancel(cmd.Context())

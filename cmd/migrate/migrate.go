@@ -51,7 +51,6 @@ func NewCommand(cfg *schema.AtmosConfiguration, adapters ...Adapter) *cobra.Comm
 		return registry(adapters).discover(cmd, cfg, args[0], project, org)
 	}}
 	discover.Flags().String("host", "", "Trusted source hostname from your user policy")
-	discover.Flags().Bool("accessible", false, "Use plain text interactive prompts")
 	discover.Flags().Bool("defaults", false, "Use defaults without prompting")
 	discover.Flags().Bool("no-input", false, "Never prompt")
 	_ = discover.Flags().MarkHidden("no-input")

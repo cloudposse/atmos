@@ -31,7 +31,7 @@ func (s *terminalCase) run(t *testing.T, success bool, answers ...string) string
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	c := exec.CommandContext(ctx, s.binary, "migrate", "--accessible")
+	c := exec.CommandContext(ctx, s.binary, "migrate")
 	c.Dir = s.base
 	enginePath := os.Getenv("PATH")
 	if s.enginePath != "" {

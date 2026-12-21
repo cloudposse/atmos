@@ -175,7 +175,7 @@ func (o *migrationFlags) execute(cmd *cobra.Command, cfg *schema.AtmosConfigurat
 		return migration.ErrChanged
 	}
 	run := &migration.Run{Base: base, Approve: o.approve, Fetch: fetch, VerifyOnly: cmd.Name() == "verify", LockSource: o.lockSource}
-	progressReporter(cmd, run)
+	progressReporter(cmd, run, !migrate.PlainPrompts(cmd))
 	if cmd.Name() == "rehearse" {
 		return o.report(cmd, plan, run, plan.Rehearse(cmd.Context(), run))
 	}
@@ -339,7 +339,6 @@ func (o *migrationFlags) workspaceFlags(c *cobra.Command) {
 	f.BoolVar(&o.dest.Final, "final-copy", false, "Review a final workspace copy under a retained source lock")
 
 	f.StringVar(&o.host, "host", "", "Trusted source hostname")
-	f.Bool("accessible", false, "Use plain text interactive prompts without redrawing the terminal")
 	f.Bool("defaults", false, "Use defaults without prompting")
 	f.Bool("no-input", false, "Never prompt")
 	_ = f.MarkHidden("no-input")

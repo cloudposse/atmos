@@ -21,8 +21,7 @@ const (
 )
 
 func (w *wizard) originalDirectory() (string, error) {
-	accessible, _ := w.cmd.Flags().GetBool("accessible")
-	if accessible {
+	if migrate.PlainPrompts(w.cmd) {
 		return w.enterOriginalDirectory()
 	}
 	start, err := os.Getwd()

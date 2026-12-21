@@ -18,6 +18,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/plugin/bootstrap"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/telemetry"
+	"github.com/cloudposse/atmos/pkg/terminal"
 )
 
 var (
@@ -58,7 +59,6 @@ func NewGuide(cmd *cobra.Command, cfg *schema.AtmosConfiguration, previous *Chec
 func guidedMigration(parent *cobra.Command, cfg *schema.AtmosConfiguration, adapters []Adapter) {
 	parent.Short = "Assess a source and guide supported migrations"
 	parent.Args = cobra.NoArgs
-	parent.Flags().Bool("accessible", false, "Use plain text prompts")
 	parent.Flags().BoolP("interactive", "i", true, "Run the migration wizard")
 	parent.Flags().Bool("defaults", false, "Use defaults without prompting")
 	parent.Flags().Bool("state-only", false, "Export workspace state without generating Atmos configuration")
@@ -281,10 +281,15 @@ func (w *Guide) pinned(source *bootstrap.MigrationSource) bool {
 	return source.Source == w.session.Source && source.Host() == w.session.Host && pin == w.session.Pin
 }
 
+// PlainPrompts reports whether prompts should render without redrawing.
+func PlainPrompts(cmd *cobra.Command) bool {
+	env := viper.New()
+	return !terminal.IsTTYWriter(cmd.ErrOrStderr()) || (env.BindEnv("TERM") == nil && env.GetString("TERM") == "dumb")
+}
+
 func Ask(cmd *cobra.Command, field huh.Field) error {
-	accessible, _ := cmd.Flags().GetBool("accessible")
 	alignMigrationConfirm(field)
-	return huh.NewForm(huh.NewGroup(field)).WithAccessible(accessible).WithInput(cmd.InOrStdin()).WithOutput(cmd.ErrOrStderr()).RunWithContext(cmd.Context())
+	return huh.NewForm(huh.NewGroup(field)).WithAccessible(PlainPrompts(cmd)).WithInput(cmd.InOrStdin()).WithOutput(cmd.ErrOrStderr()).RunWithContext(cmd.Context())
 }
 
 func alignMigrationConfirm(field huh.Field) {

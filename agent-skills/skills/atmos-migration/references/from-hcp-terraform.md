@@ -30,7 +30,7 @@ terraform login
 atmos migrate
 ```
 
-Use `atmos migrate --accessible` for plain text prompts. Let Atmos drive discovery, staging,
+Let Atmos drive discovery, staging,
 engine commands, provisioning and verification. Keep the interactive prompts with the operator.
 Never ask them to send credentials or state in chat, prepare review JSON, copy approval hashes
 or wrap the workflow in a shell script.

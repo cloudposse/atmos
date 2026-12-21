@@ -16,7 +16,6 @@ import (
 
 func TestGuidedFileAccessibleOutput(t *testing.T) {
 	cmd := &cobra.Command{}
-	cmd.Flags().Bool("accessible", true, "")
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
@@ -54,7 +53,6 @@ func TestMigrationConfirmationAlignsButtonsLeft(t *testing.T) {
 
 func TestGuidedFileTreeGroupsDirectories(t *testing.T) {
 	cmd := &cobra.Command{}
-	cmd.Flags().Bool("accessible", true, "")
 	var out bytes.Buffer
 	cmd.SetErr(&out)
 	GuidedFileTree(cmd, []string{

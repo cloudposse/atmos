@@ -100,8 +100,7 @@ func renderFileTree(files []string, styles *fileTreeStyles) string {
 }
 
 func styledGuidedOutput(cmd *cobra.Command) bool {
-	accessible, _ := cmd.Flags().GetBool("accessible")
-	return !accessible && term.IsTTYSupportForStderr()
+	return !PlainPrompts(cmd) && term.IsTTYSupportForStderr()
 }
 
 func filePreviewMarkdown(name, content string) string {

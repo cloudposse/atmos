@@ -21,7 +21,6 @@ import (
 func TestMigrationAccessibleMissingSettings(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.SetContext(t.Context())
-	cmd.Flags().Bool("accessible", true, "")
 	var out bytes.Buffer
 	cmd.SetErr(&out)
 	cmd.SetIn(strings.NewReader("us-east-1\n"))

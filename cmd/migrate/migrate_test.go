@@ -50,7 +50,6 @@ func TestStatelessGuide(t *testing.T) {
 	cfg := &schema.AtmosConfiguration{BasePath: t.TempDir()}
 	cmd := NewCommand(cfg)
 	cmd.SetContext(t.Context())
-	require.NoError(t, cmd.Flags().Set("accessible", "true"))
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
@@ -125,7 +124,6 @@ func TestDiscoveryHostOverride(t *testing.T) {
 	cfg := &schema.AtmosConfiguration{BasePath: t.TempDir()}
 	cmd := NewCommand(cfg)
 	cmd.SetContext(t.Context())
-	require.NoError(t, cmd.Flags().Set("accessible", "true"))
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
