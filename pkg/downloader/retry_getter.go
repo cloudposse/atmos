@@ -95,16 +95,17 @@ func (g *retryingGetter) ClientMode(u *url.URL) (getter.ClientMode, error) {
 // download snapshots the destination, then runs fetch under the retry policy, restoring the
 // destination to its snapshot between attempts. When the destination cannot be inspected, the
 // download runs once: without a snapshot a retry could not tell partial output from the caller's.
-// A destination that is an existing file also runs once: a failed attempt can leave it partly
-// overwritten, and a retry could accept those bytes as already downloaded.
+// A destination that already holds content (a file, or a directory with entries) also runs once:
+// a failed attempt can leave it partly overwritten, and a retry could return those bytes as part of
+// a successful download.
 func (g *retryingGetter) download(dst string, u *url.URL, fetch func(string, *url.URL) error) error {
 	snapshot, err := snapshotDestination(dst)
 	if err != nil {
 		log.Debug("Cannot inspect the download destination; downloading without retries", "path", dst, "error", err)
 		return fetch(dst, u)
 	}
-	if snapshot.existingFile() {
-		log.Debug("The download destination is an existing file; downloading without retries", "path", dst)
+	if snapshot.holdsCallerContent() {
+		log.Debug("The download destination already holds content; downloading without retries", "path", dst)
 		return fetch(dst, u)
 	}
 	return g.run(u, snapshot.reset, func() error { return fetch(dst, attemptURL(u)) })

@@ -230,8 +230,8 @@ func TestRetryingGetterCleansPartialDirectoryBetweenAttempts(t *testing.T) {
 	u := sourceURL(t, "oci://ghcr.io/org/module:1.0.0")
 	root := t.TempDir()
 	dst := filepath.Join(root, "dest")
+	// An empty staging directory created by the caller, as vendoring and provisioning do.
 	require.NoError(t, os.MkdirAll(dst, 0o755))
-	writeFile(t, filepath.Join(dst, "keep.txt"), "owned by the caller")
 	writeFile(t, filepath.Join(root, "sibling.txt"), "outside the destination")
 
 	gomock.InOrder(
@@ -243,7 +243,7 @@ func TestRetryingGetterCleansPartialDirectoryBetweenAttempts(t *testing.T) {
 		h.native.EXPECT().Get(dst, u).DoAndReturn(func(dst string, _ *url.URL) error {
 			assert.NoFileExists(t, filepath.Join(dst, "partial.txt"))
 			assert.NoDirExists(t, filepath.Join(dst, "nested"))
-			assert.FileExists(t, filepath.Join(dst, "keep.txt"))
+			assert.DirExists(t, dst, "the caller's staging directory itself is kept")
 			writeFile(t, filepath.Join(dst, "main.tf"), "complete")
 			return nil
 		}),
@@ -251,8 +251,27 @@ func TestRetryingGetterCleansPartialDirectoryBetweenAttempts(t *testing.T) {
 
 	require.NoError(t, h.getter.Get(dst, u))
 	assert.FileExists(t, filepath.Join(dst, "main.tf"))
-	assert.FileExists(t, filepath.Join(dst, "keep.txt"))
+	assert.NoFileExists(t, filepath.Join(dst, "partial.txt"))
 	assert.FileExists(t, filepath.Join(root, "sibling.txt"))
+}
+
+// TestRetryingGetterDoesNotRetryIntoAPopulatedDirectory verifies that a download into a directory
+// that already held entries runs once: a failed attempt can overwrite one of those entries, and a
+// retry could then return the caller's leftovers mixed with the new download as a success.
+func TestRetryingGetterDoesNotRetryIntoAPopulatedDirectory(t *testing.T) {
+	h := newRetryHarness(t, constantRetry(3))
+	u := sourceURL(t, "s3::https://s3.amazonaws.com/bucket/modules")
+	dst := filepath.Join(t.TempDir(), "dest")
+	writeFile(t, filepath.Join(dst, "keep.txt"), "owned by the caller")
+	failure := s3StatusError(503)
+	h.native.EXPECT().Get(dst, u).DoAndReturn(func(dst string, _ *url.URL) error {
+		writeFile(t, filepath.Join(dst, "partial.txt"), "half an object")
+		return failure
+	}).Times(1)
+
+	require.ErrorIs(t, h.getter.Get(dst, u), failure)
+	assert.Empty(t, h.retries)
+	assert.Equal(t, "owned by the caller", readFile(t, filepath.Join(dst, "keep.txt")), "the caller's entries are never deleted")
 }
 
 func TestRetryingGetterRemovesPartialFileBetweenAttempts(t *testing.T) {

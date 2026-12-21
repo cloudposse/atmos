@@ -49,10 +49,12 @@ This changes behavior for existing configurations, so it is gated by the
   failures, cancellation, and cleanup failures are permanent. Text-only errors (Mercurial) fall back to
   the Git getter's transient patterns after ruling out permanent wording.
 - `pkg/downloader/retry_destination.go`: snapshots the destination before the first attempt and
-  restores it between attempts. A destination that did not exist is removed; in an existing directory
-  only entries the failed attempt added are removed; an existing file is never deleted, and a
-  download into one runs once, because a retry could not restore its original bytes. Nothing outside
-  the destination is touched. If the destination cannot be inspected, the download runs once.
+  restores it between attempts. A destination that did not exist is removed, and an existing empty
+  directory (the staging directory vendoring and provisioning create) is emptied again. A destination
+  that already holds content, a file or a directory with entries, is never deleted and a download
+  into it runs once: a failed attempt can overwrite part of it, and a retry could return that content
+  mixed with the new download as a success. Nothing outside the destination is touched. If the
+  destination cannot be inspected, the download runs once.
 - `pkg/downloader/gogetter_downloader.go`: `NewClient` applies the retry wrapper before the policy
   guard wrapper, so the policy check runs once per download.
 - `errors/errors.go`: `ErrDownloadRetryCleanup`.
@@ -62,7 +64,9 @@ This changes behavior for existing configurations, so it is gated by the
   pages describe the all-sources behavior, the transient-versus-permanent rules (`5xx` other than
   `501`), cleanup, and the edition pin; `max_attempts` is documented as including the first attempt,
   and `max_attempts: 1` as a single source attempt (an OCI pull still retries its own manifest and
-  layer reads).
+  layer reads). The provisioner source pages state that a `retry` block replaces the built-in
+  defaults as a whole, and the field lists describe what an unset field does (for example, an unset
+  `max_attempts` means no attempt limit) instead of listing defaults that do not apply.
 - Blog post `website/blog/2026-12-14-vendor-retry-all-sources.mdx` and a vendoring roadmap milestone.
 
 ## Validation
@@ -81,7 +85,8 @@ This changes behavior for existing configurations, so it is gated by the
 - Review fixes, each test confirmed failing with its fix undone:
   `TestRetryingGetterLogsRetriesWithoutAnObserver` (no password, query or fragment in the retry log),
   `TestRetryingGetterStartsEveryAttemptFromTheOriginalURL`,
-  `TestRetryingGetterDoesNotRetryIntoAPreexistingFile`, and
+  `TestRetryingGetterDoesNotRetryIntoAPreexistingFile`,
+  `TestRetryingGetterDoesNotRetryIntoAPopulatedDirectory`, and
   `TestHTTPDownloadReportsOnlyTheSuccessfulResponseHeaders` (a failed `503` with an ETag followed by a
   successful response without one returns no ETag).
 - Tests use an injected stepping clock (no sleeping), isolated `HOME`/XDG directories, cleared GitHub

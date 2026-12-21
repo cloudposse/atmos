@@ -4,7 +4,7 @@ title: "Vendor Retries Now Cover Every Remote Source"
 authors: [aknysh]
 tags: [enhancement]
 ---
-A vendor pull that downloads an archive over HTTPS, an object from S3, or an image from an OCI registry could fail the whole run on a single dropped connection or a `503` from a busy host, even when the source declared a [retry policy](/vendor/config/sources#retry). That policy only reached Git sources. Starting with [edition `2026-12-14`](/cli/configuration/edition), Atmos applies the configured retry policy to transient failures on every supported remote source. Earlier edition pins keep retries limited to Git.
+A vendor pull that downloads an archive over HTTPS, an object from S3, or an image from an OCI registry could fail the whole run on a single dropped connection or a `503` from a busy host, even when the source declared a [retry policy](/vendor/config/sources#attributes). That policy only reached Git sources. Starting with [edition `2026-12-14`](/cli/configuration/edition), Atmos applies the configured retry policy to transient failures on every supported remote source. Earlier edition pins keep retries limited to Git.
 
 <!--truncate-->
 

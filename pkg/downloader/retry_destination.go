@@ -10,16 +10,17 @@ import (
 // destinationSnapshot records what a download's destination held before the first attempt, so a
 // retry can remove exactly what the failed attempt wrote and nothing else.
 //
-// A destination that did not exist belongs entirely to the download and is removed. In a
-// directory that already existed (such as a staging directory created by the caller), only the
-// entries the failed attempt added are removed; entries that were there before are left alone.
-// A file that already existed is never deleted, because the download did not create it; such a
-// download runs once (see existingFile).
+// A destination that did not exist belongs entirely to the download and is removed. An empty
+// directory that already existed (such as a staging directory created by the caller) is emptied
+// again. A file, or a directory that already held entries, is never retried into (see
+// holdsCallerContent): a failed attempt can overwrite part of it, and no reset can restore it.
 type destinationSnapshot struct {
 	path    string
 	existed bool
-	// entries holds the names already present when path was an existing directory, else nil.
-	entries map[string]struct{}
+	// isDir is true when path was an existing directory.
+	isDir bool
+	// populated is true when path was an existing directory that already held entries.
+	populated bool
 }
 
 // snapshotDestination records the current state of path.
@@ -37,21 +38,21 @@ func snapshotDestination(path string) (destinationSnapshot, error) {
 	if !info.IsDir() {
 		return snapshot, nil
 	}
+	snapshot.isDir = true
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return snapshot, err
 	}
-	snapshot.entries = make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
-		snapshot.entries[entry.Name()] = struct{}{}
-	}
+	snapshot.populated = len(entries) > 0
 	return snapshot, nil
 }
 
-// existingFile reports whether the destination was a file before the download. A failed attempt
-// can overwrite part of it, and reset cannot restore the original, so the download is not retried.
-func (s *destinationSnapshot) existingFile() bool {
-	return s.existed && s.entries == nil
+// holdsCallerContent reports whether the destination held content before the download: a file,
+// or a directory with entries. A failed attempt can overwrite part of that content, and reset
+// cannot restore it, so a retry could return the caller's leftovers mixed with a new download as
+// a success. Such a download is not retried.
+func (s *destinationSnapshot) holdsCallerContent() bool {
+	return s.existed && (!s.isDir || s.populated)
 }
 
 // reset removes what a failed attempt wrote to the destination, returning it to its snapshot.
@@ -59,7 +60,7 @@ func (s *destinationSnapshot) reset() error {
 	if !s.existed {
 		return os.RemoveAll(s.path)
 	}
-	if s.entries == nil {
+	if !s.isDir {
 		return nil
 	}
 	entries, err := os.ReadDir(s.path)
@@ -69,10 +70,8 @@ func (s *destinationSnapshot) reset() error {
 	if err != nil {
 		return err
 	}
+	// The directory was empty before the first attempt, so everything in it is partial output.
 	for _, entry := range entries {
-		if _, kept := s.entries[entry.Name()]; kept {
-			continue
-		}
 		if err := os.RemoveAll(filepath.Join(s.path, entry.Name())); err != nil {
 			return err
 		}

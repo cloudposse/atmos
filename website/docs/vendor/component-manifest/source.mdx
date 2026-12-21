@@ -71,7 +71,7 @@ spec:
   <dd>
     Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
 
-    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures such as network errors, timeouts, and `408`, `429` and `5xx` responses other than `501`. Permanent failures such as `404`, `403` or rejected credentials fail at once, and a partial download is removed before the next attempt. Local paths are never retried. See [vendor source retries](/vendor/config/sources) for the full rules.
+    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures such as network errors, timeouts, and `408`, `429` and `5xx` responses other than `501`. Permanent failures such as `404`, `403` or rejected credentials fail at once, and a partial download is removed before the next attempt. Local paths are never retried. Projects that pin an [edition](/cli/configuration/edition) earlier than `2026-12-14` apply the policy to Git sources only. See [vendor source retries](/vendor/config/sources) for the full rules.
 
     ```yaml
     retry:
@@ -86,25 +86,25 @@ spec:
 
     <dl>
       <dt>`max_attempts`</dt>
-      <dd>Maximum number of attempts, including the first one. `1` makes a single attempt with no retries; an OCI pull still retries its own manifest and layer reads. Default: `3`</dd>
+      <dd>Maximum number of attempts, including the first one. `1` makes a single attempt with no retries; an OCI pull still retries its own manifest and layer reads. When unset, the number of attempts is unlimited and is bounded only by `max_elapsed_time` and the fetch timeout, so set it explicitly.</dd>
 
       <dt>`initial_delay`</dt>
-      <dd>Initial delay before the first retry. Default: `2s`</dd>
+      <dd>Initial delay before the first retry. When unset, retries start without a delay.</dd>
 
       <dt>`max_delay`</dt>
-      <dd>Maximum delay between retries. Default: `30s`</dd>
+      <dd>Maximum delay between retries. When unset, the delay is not capped.</dd>
 
       <dt>`backoff_strategy`</dt>
-      <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`. Default: `exponential`</dd>
+      <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`. When unset, every retry waits the same `initial_delay` (`constant`).</dd>
 
       <dt>`multiplier`</dt>
       <dd>Multiplier for exponential backoff. Default: `2.0`</dd>
 
       <dt>`random_jitter`</dt>
-      <dd>Random jitter factor (0.0-1.0) to add randomness to delays. Default: `0.1`</dd>
+      <dd>Random jitter factor (0.0-1.0) to add randomness to delays. When unset, no jitter is added.</dd>
 
       <dt>`max_elapsed_time`</dt>
-      <dd>Maximum total time for all retry attempts. Default: `5m`</dd>
+      <dd>Maximum total time for all retry attempts. When unset, there is no time limit other than the fetch timeout.</dd>
     </dl>
   </dd>
 
