@@ -272,8 +272,9 @@ EOF
 # success is true when no execution error was reported, even if some tool calls failed
 # or the answer was cut off at the provider's token limit, so a gate checks both.
 # metadata.stop_reason is set only when tools are enabled (not with --no-tools).
+# The gate passes only a confirmed success, so missing or invalid JSON also fails it.
 atmos ai exec "Check for security issues" --format json > security.json
-if jq -e '.success == false or .metadata.stop_reason == "max_tokens" or ([.tool_calls[]? | select(.success == false)] | length > 0)' security.json; then
+if ! jq -e '.success == true and .metadata.stop_reason != "max_tokens" and ([.tool_calls[]? | select(.success == false)] | length == 0)' security.json > /dev/null; then
   echo "The security check did not complete"
   exit 1
 fi

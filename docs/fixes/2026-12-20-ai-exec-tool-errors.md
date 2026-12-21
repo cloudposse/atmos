@@ -41,7 +41,8 @@ the exit code the process uses.
   `success: true` means no execution error was reported, not that every tool call worked or that
   the answer is complete: a provider token-limit stop can return a truncated answer. The CI gate,
   ticket and `atmos.ai` examples now also check `tool_calls` for failed calls and
-  `metadata.stop_reason` for `max_tokens`. `stop_reason` is set only when tools are enabled; with
+  `metadata.stop_reason` for `max_tokens`. The CI gates pass only a confirmed success, so empty
+  or invalid JSON output also fails them. `stop_reason` is set only when tools are enabled; with
   `--no-tools` the JSON output does not show whether the answer was cut off.
 - `cmd/ai/markdown/atmos_ai_exec.md` and its help recording
   `website/static/casts/screengrabs/atmos-ai-exec--help.cast`: the same exit-code text in
@@ -63,8 +64,8 @@ the exit code the process uses.
 - Regenerated the help recording with
   `atmos --chdir=demo/casts casts generate screengrabs cli --filter "atmos ai exec --help"`;
   `atmos --chdir=demo/casts casts validate screengrabs cli` passed.
-- The `jq` filters in the two doc examples were checked against JSON with and without failed tool
-  calls.
+- The `jq` filters in the doc examples were checked against JSON with and without failed tool
+  calls, a `max_tokens` stop, a failed run, empty output and malformed JSON.
 - Not tested against a real AI provider.
 
 ## Follow-ups
