@@ -462,8 +462,8 @@ ai:
       # Model selection.
       model: gpt-5.4-mini
       # Approval policy: full-auto for file writes (no MCP).
-      # When MCP servers are configured, --dangerously-bypass-approvals-and-sandbox
-      # is used automatically (full-auto doesn't approve MCP tool calls).
+      # With full_auto and MCP servers configured, --dangerously-bypass-approvals-and-sandbox
+      # is used (full-auto doesn't approve MCP tool calls). Without full_auto, neither flag is passed.
       full_auto: true
 
     gemini-cli:
@@ -558,8 +558,9 @@ func (c *Client) SendMessage(ctx context.Context, prompt string) (string, error)
         args = append(args, "-m", c.model)
     }
     // --full-auto only auto-approves file writes, not MCP tool calls.
-    // --dangerously-bypass-approvals-and-sandbox is needed for MCP.
-    if c.hasMCPServers {
+    // --dangerously-bypass-approvals-and-sandbox is needed for unattended MCP calls,
+    // so it is passed only when the user opted in with full_auto.
+    if c.fullAuto && c.hasMCPServers {
         args = append(args, "--dangerously-bypass-approvals-and-sandbox")
     } else if c.fullAuto {
         args = append(args, "--full-auto")
@@ -875,7 +876,7 @@ servers. The exported config is exactly what Claude Code needs.
 **Implemented for:**
 - ✅ Claude Code: `claude -p --mcp-config <file>` with the stdio control protocol for approvals (previously `--dangerously-skip-permissions`)
 - ⚠️ Gemini CLI: writes `.gemini/settings.json` to cwd, passes `--allowed-mcp-server-names` — **MCP blocked with `oauth-personal` auth** (see Known Limitations)
-- ✅ Codex CLI: writes to `~/.codex/config.toml` (backup/restore), uses `--dangerously-bypass-approvals-and-sandbox`
+- ✅ Codex CLI: writes to `~/.codex/config.toml` (backup/restore), uses `--dangerously-bypass-approvals-and-sandbox` only with `full_auto: true`
 
 **Gemini CLI approach:**
 Gemini CLI has no `--mcp-config` flag. Instead, it reads MCP servers from
@@ -1002,8 +1003,9 @@ PATH = "/toolchain/bin:/usr/local/bin:/usr/bin"
 
 1. **`--full-auto` does NOT auto-approve MCP tool calls** — it only auto-approves file
     writes and shell commands. MCP tool calls require explicit approval or
-    `--dangerously-bypass-approvals-and-sandbox`. This is safe because MCP servers are
-    explicitly configured by the user in `atmos.yaml`.
+    `--dangerously-bypass-approvals-and-sandbox`. Atmos passes that flag only when the
+    user opts in with `full_auto: true`; configuring MCP servers alone does not disable
+    Codex approvals or its sandbox.
 
 2. **Codex CLI output format differs from API docs** — The JSONL events use
     `item.type="agent_message"` with text directly on `item.text`, not the documented
@@ -1038,7 +1040,7 @@ PATH = "/toolchain/bin:/usr/local/bin:/usr/bin"
 | Provider    | Config Method                   | Approval Flag                                | Config Location                            |
 |-------------|---------------------------------|----------------------------------------------|--------------------------------------------|
 | Claude Code | `--mcp-config <temp-file>`      | `--dangerously-skip-permissions`             | Temp `.mcp.json` file                      |
-| Codex CLI   | Write to `~/.codex/config.toml` | `--dangerously-bypass-approvals-and-sandbox` | Global config (backup/restore)             |
+| Codex CLI   | Write to `~/.codex/config.toml` | `--dangerously-bypass-approvals-and-sandbox` (only with `full_auto: true`) | Global config (backup/restore)             |
 | Gemini CLI  | `.gemini/settings.json` in cwd  | `--approval-mode auto_edit`                  | Current working directory (backup/restore) |
 
 **Auth handling:**

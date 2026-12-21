@@ -300,6 +300,12 @@ func GetGenerateFilenames(generateSection map[string]any) []string {
 	return filenames
 }
 
+// RenderContent renders one generation entry without changing its destination.
+func RenderContent(filename string, content any, templateContext map[string]any) ([]byte, error) {
+	defer perf.Track(nil, "generate.RenderContent")()
+	return renderContent(filename, content, templateContext)
+}
+
 // renderContent renders the content for a file based on its type and extension.
 func renderContent(filename string, content any, templateContext map[string]any) ([]byte, error) {
 	switch v := content.(type) {

@@ -113,7 +113,7 @@ atmos aws cloudformation delete --affected --labels cost-center=platform
 
 ## Behavior
 
-- A stack that does not exist is not an error. `delete` prints `<stack> does not exist; nothing to delete` and exits 0, the same way with or without a terminal, and also with `--retain-resources` or `--disable-termination-protection`.
+- A stack that does not exist is not an error. `delete` prints `<stack> does not exist; nothing to delete` and exits 0, also with `--retain-resources` or `--disable-termination-protection`. The confirmation step runs before the existence check: with `--auto-approve` this works the same with or without a terminal; without it, a terminal session asks for confirmation first, and a run without a terminal fails because `--auto-approve` is required.
 - A stack protected by termination protection is refused with a "termination protection enabled" error and a hint to pass `--disable-termination-protection`.
 - `--retain-resources` on a stack that is not in `DELETE_FAILED` is refused with its own error before anything is deleted.
 - A delete that ends in `DELETE_FAILED` fails with a hint that names the resources CloudFormation could not delete and shows the retry: `delete <component> -s <stack> --retain-resources=<ids>`.

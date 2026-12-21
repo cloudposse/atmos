@@ -2,7 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -41,15 +44,20 @@ func testHTTPPublishers(t *testing.T, publishers int, virtualScheduling bool) {
 	env := gitTestEnv(t)
 	root := t.TempDir()
 	bare := filepath.Join(root, "repo.git")
-	gitRun(t, env, "", "init", "--bare", bare)
-	gitRun(t, env, bare, "config", "http.receivepack", "true")
+	httpPublisherGitRun(t, env, "", "init", "--bare", bare)
+	httpPublisherGitRun(t, env, bare, "config", "http.receivepack", "true")
 	seed := t.TempDir()
-	gitRun(t, env, seed, "init")
+	httpPublisherGitRun(t, env, seed, "init")
 	writeFile(t, filepath.Join(seed, "manifest.yaml"), "image: v1\n")
-	gitRun(t, env, seed, "add", ".")
-	gitRun(t, env, seed, "commit", "-m", "seed")
-	gitRun(t, env, seed, "push", bare, "main")
-	backend := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(gitRun(t, env, "", "--exec-path")), "git-http-backend"), Env: append(env, "GIT_PROJECT_ROOT="+root, "GIT_HTTP_EXPORT_ALL=1")}
+	httpPublisherGitRun(t, env, seed, "add", ".")
+	httpPublisherGitRun(t, env, seed, "commit", "-m", "seed")
+	httpPublisherGitRun(t, env, seed, "push", bare, "main")
+	backend := &cgi.Handler{
+		Path:   filepath.Join(strings.TrimSpace(httpPublisherGitRun(t, env, "", "--exec-path")), "git-http-backend"),
+		Env:    append(env, "GIT_PROJECT_ROOT="+root, "GIT_HTTP_EXPORT_ALL=1"),
+		Logger: log.New(io.Discard, "", 0),
+		Stderr: io.Discard,
+	}
 	var mu sync.Mutex
 	first := map[string]time.Time{}
 	second := map[string]time.Duration{}
@@ -75,16 +83,18 @@ func testHTTPPublishers(t *testing.T, publishers int, virtualScheduling bool) {
 	workdirs := make([]string, publishers)
 	for i := range workdirs {
 		workdirs[i] = t.TempDir()
-		gitRun(t, env, "", "clone", seed, workdirs[i])
+		httpPublisherGitRun(t, env, "", "clone", seed, workdirs[i])
 		writeFile(t, filepath.Join(workdirs[i], fmt.Sprintf("app-%d.yaml", i)), "image: v2\n")
-		gitRun(t, env, workdirs[i], "add", ".")
-		gitRun(t, env, workdirs[i], "commit", "-m", fmt.Sprintf("publish app %d", i))
+		httpPublisherGitRun(t, env, workdirs[i], "add", ".")
+		httpPublisherGitRun(t, env, workdirs[i], "commit", "-m", fmt.Sprintf("publish app %d", i))
 	}
 	start := make(chan struct{})
 	type result struct {
 		publisher int
 		err       error
 		waits     []time.Duration
+		elapsed   time.Duration
+		phases    []httpPublisherPhase
 	}
 	results := make(chan result, publishers)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -93,21 +103,28 @@ func testHTTPPublishers(t *testing.T, publishers int, virtualScheduling bool) {
 		go func() {
 			<-start
 			opts := &atmosgit.PushOptions{RepoContext: atmosgit.RepoContext{Workdir: dir, Env: env, Remote: fmt.Sprintf("%s/client-%d/repo.git", server.URL, i), Branch: "main"}, Retry: &schema.RetryConfig{MaxAttempts: new(16), MaxElapsedTime: new(30 * time.Second), RandomJitter: new(0.5), BackoffStrategy: schema.BackoffExponential, InitialDelay: new(50 * time.Millisecond), MaxDelay: new(time.Second)}}
+			started := time.Now()
+			runner := &httpPublisherRunner{Runner: atmosgit.NewExecRunner()}
+			provider := New(WithRunner(runner))
 			outcome := result{publisher: i}
 			if virtualScheduling {
 				clock := &advancingPushClock{}
-				outcome.err = New().pushWithRetry(ctx, opts, opts.Retry, retry.WithClock(clock))
+				outcome.err = provider.pushWithRetry(ctx, opts, opts.Retry, retry.WithClock(clock))
 				outcome.waits = clock.waits
 			} else {
-				outcome.err = New().Push(ctx, opts)
+				outcome.err = provider.Push(ctx, opts)
 			}
+			outcome.elapsed = time.Since(started)
+			outcome.phases = runner.phases
 			results <- outcome
 		}()
 	}
 	close(start)
 	for range publishers {
 		outcome := <-results
-		assert.NoError(t, outcome.err, "publisher %d; scheduled waits %v", outcome.publisher, outcome.waits)
+		assert.True(t, outcome.err == nil,
+			"publisher %d: class=%s elapsed=%s scheduled_retries=%d waits=%v phases=%+v",
+			outcome.publisher, httpPublisherErrorClass(outcome.err), outcome.elapsed, len(outcome.waits), outcome.waits, outcome.phases)
 		if virtualScheduling && assert.NotEmpty(t, outcome.waits, "publisher %d", outcome.publisher) {
 			assert.GreaterOrEqual(t, outcome.waits[0], time.Second, "publisher %d", outcome.publisher)
 			assert.LessOrEqual(t, outcome.waits[0], 1500*time.Millisecond, "publisher %d", outcome.publisher)
@@ -122,9 +139,73 @@ func testHTTPPublishers(t *testing.T, publishers int, virtualScheduling bool) {
 		}
 	}
 	for i := range publishers {
-		require.Equal(t, "image: v2\n", gitRun(t, env, bare, "show", fmt.Sprintf("main:app-%d.yaml", i)))
+		require.Equal(t, "image: v2\n", httpPublisherGitRun(t, env, bare, "show", fmt.Sprintf("main:app-%d.yaml", i)))
 	}
-	require.Equal(t, fmt.Sprint(publishers+1), strings.TrimSpace(gitRun(t, env, bare, "rev-list", "--count", "main")))
+	require.Equal(t, fmt.Sprint(publishers+1), strings.TrimSpace(httpPublisherGitRun(t, env, bare, "rev-list", "--count", "main")))
+}
+
+// Record only fixed phase and outcome labels. This wrapper is owned by one
+// publisher goroutine and passes the original result back to the retry logic.
+type httpPublisherRunner struct {
+	atmosgit.Runner
+	phases []httpPublisherPhase
+}
+
+type httpPublisherPhase struct {
+	Phase   string
+	Elapsed time.Duration
+	Class   string
+}
+
+func (r *httpPublisherRunner) Run(ctx context.Context, command string, args []string, opts *atmosgit.RunOptions) (atmosgit.RunResult, error) {
+	started := time.Now()
+	result, err := r.Runner.Run(ctx, command, args, opts)
+	phase := "other"
+	switch {
+	case len(args) > 0 && args[0] == "push":
+		phase = "push"
+	case len(args) > 0 && args[0] == "pull":
+		phase = "pull"
+	}
+	class := httpPublisherErrorClass(err)
+	if err != nil && ctx.Err() != nil {
+		class = httpPublisherErrorClass(ctx.Err())
+	} else if class == "git-exit" {
+		switch {
+		case isRateLimited(&result):
+			class = "rate-limited"
+		case retryablePushResult(result, nil):
+			class = "push-rejected"
+		}
+	}
+	r.phases = append(r.phases, httpPublisherPhase{Phase: phase, Elapsed: time.Since(started), Class: class})
+	return result, err
+}
+
+func httpPublisherErrorClass(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, errUtils.ErrGitRateLimited):
+		return "rate-limited"
+	case errors.Is(err, errUtils.ErrGitPushRejected):
+		return "push-rejected"
+	case errors.Is(err, errUtils.ErrGitCommandExited):
+		return "git-exit"
+	default:
+		return "other"
+	}
+}
+
+func httpPublisherGitRun(t *testing.T, env []string, dir string, args ...string) string {
+	t.Helper()
+	result, err := atmosgit.NewExecRunner().Run(context.Background(), "git", args, &atmosgit.RunOptions{Dir: dir, Env: env})
+	require.True(t, err == nil, "synthetic fixture Git command failed: class=%s", httpPublisherErrorClass(err))
+	return result.Stdout
 }
 
 func TestHTTPPushDoesNotRetryBeforeLongCooldown(t *testing.T) {

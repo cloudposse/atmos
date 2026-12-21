@@ -147,7 +147,7 @@ func evidence(endpoint string) func(context.Context, string, string, json.RawMes
 
 func readSelected(ctx context.Context, endpoint, org, token string, request *adoption.Request) (any, error) {
 	s := request.Selection
-	if !validPath.MatchString(s.Revision) {
+	if !validPath.MatchString(s.Revision) && !(request.Action == adoption.WorkspaceAccessAction && s.Revision == "") {
 		return nil, errScope
 	}
 	report := discover(ctx, endpoint, token, org)
@@ -155,6 +155,9 @@ func readSelected(ctx context.Context, endpoint, org, token string, request *ado
 		return nil, errScope
 	}
 	r := reader{endpoint: endpoint, token: token, client: &http.Client{Timeout: requestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	if request.Action == adoption.WorkspaceAccessAction {
+		return r.workspaceAccess(ctx, request)
+	}
 	result, err := r.fetch(ctx, request)
 	if errors.Is(err, errTooLarge) {
 		return &adoption.Evidence{Revision: s.Revision, Problem: "payload-too-large"}, nil

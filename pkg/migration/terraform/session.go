@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/cloudposse/atmos/pkg/filelock"
 	core "github.com/cloudposse/atmos/pkg/migration"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
@@ -19,6 +20,9 @@ type Session struct {
 	Workspaces, Stacks, Deployments []string
 	Destination                     Destination
 	Originals                       []Original
+	Previous                        *Session `json:"Previous,omitempty"`
+	StateOnly                       bool     `json:"StateOnly,omitempty"`
+	ExportPath                      string   `json:"ExportPath,omitempty"`
 	Observed, Phase                 string
 }
 
@@ -46,7 +50,10 @@ func LoadSession(base string) (*Session, error) {
 func readSession(path string) (*Session, error) {
 	data, err := os.ReadFile(path)
 	var s Session
-	if err != nil || core.Decode(data, &s) != nil || !core.ValidID(s.Organization) || s.Pin == "" || len(s.Originals) == 0 {
+	if err != nil || core.Decode(data, &s) != nil || !core.ValidID(s.Organization) || s.Pin == "" || (!s.StateOnly && len(s.Originals) == 0) {
+		return nil, core.ErrInvalid
+	}
+	if !s.validReplacement() {
 		return nil, core.ErrInvalid
 	}
 	return &s, nil
@@ -71,7 +78,16 @@ func (s *Session) CanRestartLocalCopy(base string) bool {
 	if s.Phase != "copying" || s.Destination.Backend != localBackend || s.Destination.Final {
 		return false
 	}
-	for _, name := range []string{"atmos.yaml", "components", "stacks", ".atmos/states", ".atmos/migrations/adoption.lock"} {
+	const lockPath = ".atmos/migrations/adoption.lock"
+	if safePath(base, lockPath) != nil || !hasOnlyGuidedReviewFiles(base) {
+		return false
+	}
+	release, ok, err := filelock.New(filepath.Join(base, lockPath)).TryExclusive()
+	if err != nil || !ok {
+		return false
+	}
+	defer release()
+	for _, name := range []string{"atmos.yaml", "components", "stacks", ".atmos/states"} {
 		if _, err := os.Lstat(filepath.Join(base, name)); !errors.Is(err, os.ErrNotExist) {
 			return false
 		}
@@ -98,7 +114,7 @@ func hasOnlyGuidedReviewFiles(base string) bool {
 // CanStartLocalEvaluation allows a separate state generation for completed local workspace copies.
 func (s *Session) CanStartLocalEvaluation() bool {
 	defer perf.Track(nil, "migration.Session.CanStartLocalEvaluation")()
-	return s.Phase == "verified" && s.Destination.Backend == localBackend && !s.Destination.Final &&
+	return !s.StateOnly && s.Phase == "verified" && s.Destination.Backend == localBackend && !s.Destination.Final &&
 		!s.Destination.History && len(s.Workspaces) > 0 && len(s.Stacks) == 0 && len(s.Deployments) == 0
 }
 
@@ -121,4 +137,19 @@ func (s *Session) ArchiveEvaluation(base string) error {
 		return err
 	}
 	return saveReceipt(base, filepath.Join(filepath.Dir(sessionPath), "evaluation-"+digest(data)+".json"), data)
+}
+
+func (s *Session) validReplacement() bool {
+	prior := s.Previous
+	if prior == nil {
+		return s.Phase != "replacing"
+	}
+	if s.Phase != "replacing" || prior.Previous != nil || !prior.CanStartLocalEvaluation() {
+		return false
+	}
+	return s.sameSource(prior) && !s.StateOnly && s.Destination.Backend == localBackend && !s.Destination.Final && !s.Destination.History
+}
+
+func (s *Session) sameSource(prior *Session) bool {
+	return prior.Pin == s.Pin && prior.Source == s.Source && prior.Organization == s.Organization && prior.Host == s.Host
 }

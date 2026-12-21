@@ -59,14 +59,25 @@ func guidedMigration(parent *cobra.Command, cfg *schema.AtmosConfiguration, adap
 	parent.Short = "Assess a source and guide supported migrations"
 	parent.Args = cobra.NoArgs
 	parent.Flags().Bool("accessible", false, "Use plain text prompts")
+	parent.Flags().BoolP("interactive", "i", true, "Run the migration wizard")
+	parent.Flags().Bool("defaults", false, "Use defaults without prompting")
+	parent.Flags().Bool("state-only", false, "Export workspace state without generating Atmos configuration")
 	parent.Flags().Bool("no-input", false, "Disable the interactive migration")
+	_ = parent.Flags().MarkHidden("no-input")
 	parent.RunE = func(cmd *cobra.Command, _ []string) error {
-		noInput, _ := cmd.Flags().GetBool("no-input")
-		if noInput || telemetry.IsCI() || !term.IsTerminal(int(os.Stdin.Fd())) {
+		interactive, _ := cmd.Flags().GetBool("interactive")
+		if !interactive || PromptsDisabled(cmd) || telemetry.IsCI() || !term.IsTerminal(int(os.Stdin.Fd())) {
 			return errTerminal
 		}
 		return RunGuide(cmd, cfg, adapters...)
 	}
+}
+
+// PromptsDisabled reports whether the caller asked to use defaults or the legacy no-input flag.
+func PromptsDisabled(cmd *cobra.Command) bool {
+	defaults, _ := cmd.Flags().GetBool("defaults")
+	noInput, _ := cmd.Flags().GetBool("no-input")
+	return defaults || noInput
 }
 
 func (w *Guide) note(format string, args ...any) {
@@ -130,7 +141,7 @@ func RunGuide(cmd *cobra.Command, cfg *schema.AtmosConfiguration, adapters ...Ad
 // A config inherited from a parent repository must not choose the write
 // destination for an otherwise fresh directory.
 func guidedConfiguration(cmd *cobra.Command, cfg *schema.AtmosConfiguration) *schema.AtmosConfiguration {
-	if cmd.Flags().Changed("config-dir") || cmd.Flags().Changed("base-path") || hasExplicitMigrationEnvironment() {
+	if cmd.Flags().Changed("config") || cmd.Flags().Changed("config-path") || cmd.Flags().Changed("config-dir") || cmd.Flags().Changed("base-path") || hasExplicitMigrationEnvironment() {
 		return cfg
 	}
 	cwd, err := os.Getwd()
@@ -150,7 +161,7 @@ func guidedConfiguration(cmd *cobra.Command, cfg *schema.AtmosConfiguration) *sc
 
 func hasExplicitMigrationEnvironment() bool {
 	env := viper.New()
-	for _, key := range []string{"ATMOS_CLI_CONFIG_PATH", "ATMOS_BASE_PATH"} {
+	for _, key := range []string{"ATMOS_CLI_CONFIG_PATH", "ATMOS_BASE_PATH", "ATMOS_CONFIG", "ATMOS_CONFIG_PATH"} {
 		if env.BindEnv(key, key) == nil && env.GetString(key) != "" {
 			return true
 		}

@@ -24,9 +24,10 @@ type renderTool struct {
 	description string
 }
 
-func (r renderTool) Name() string        { return r.name }
-func (r renderTool) Description() string { return r.description }
-func (r renderTool) IsRestricted() bool  { return false }
+func (r renderTool) Name() string             { return r.name }
+func (r renderTool) Description() string      { return r.description }
+func (r renderTool) IsRestricted() bool       { return false }
+func (r renderTool) RequiresPermission() bool { return true }
 
 // plainLines renders the request and returns its ANSI-stripped lines.
 func plainLines(tool Tool, params map[string]interface{}, width int) []string {

@@ -64,6 +64,10 @@ func fixture(w http.ResponseWriter, r *http.Request) {
 	case "/api/v2/stack-states/sts-1/description":
 		http.Redirect(w, r, "http://"+r.Host+"/signed/description", http.StatusFound)
 		return
+	case "/api/v2/workspaces/ws-z/relationships/remote-state-consumers":
+		data = `{"type":"workspaces","id":"ws-reader","attributes":{"name":"private-name"}}`
+	case "/api/v2/workspaces/ws-z/varsets":
+		data = `{"type":"varsets","id":"varset-test","attributes":{"priority":true,"global":false,"description":"secret-value"}}`
 	case "/api/v2/workspaces/ws-z/runs":
 		data = `{"type":"runs","id":"run-1","attributes":{"status":"applied"}}`
 	case "/api/v2/state-versions", "/api/v2/state-versions/sv-0", "/api/v2/state-versions/sv-1", "/api/v2/state-versions/sv-a":

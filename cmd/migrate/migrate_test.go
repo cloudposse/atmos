@@ -142,6 +142,8 @@ func TestGuidedConfigurationUsesCurrentDirectoryBelowInheritedProject(t *testing
 	child := filepath.Join(parent, "fresh")
 	require.NoError(t, os.Mkdir(child, 0o700))
 	t.Chdir(child)
+	t.Setenv("ATMOS_CONFIG", "")
+	t.Setenv("ATMOS_CONFIG_PATH", "")
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", "")
 	t.Setenv("ATMOS_BASE_PATH", "")
 	cfg := &schema.AtmosConfiguration{BasePathConfigDir: parent}
@@ -149,6 +151,17 @@ func TestGuidedConfigurationUsesCurrentDirectoryBelowInheritedProject(t *testing
 	got := guidedConfiguration(cmd, cfg)
 	require.Equal(t, child, got.BasePathConfigDir)
 	require.Equal(t, parent, cfg.BasePathConfigDir)
+	for _, name := range []string{"config", "config-path"} {
+		explicit := NewCommand(cfg)
+		explicit.Flags().StringSlice(name, nil, "")
+		require.NoError(t, explicit.Flags().Set(name, parent))
+		require.Same(t, cfg, guidedConfiguration(explicit, cfg))
+	}
+	for _, key := range []string{"ATMOS_CONFIG", "ATMOS_CONFIG_PATH"} {
+		t.Setenv(key, parent)
+		require.Same(t, cfg, guidedConfiguration(cmd, cfg))
+		t.Setenv(key, "")
+	}
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", parent)
 	require.Same(t, cfg, guidedConfiguration(cmd, cfg))
 }

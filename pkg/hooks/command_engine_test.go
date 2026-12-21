@@ -831,3 +831,24 @@ func TestComponentBasePath(t *testing.T) {
 		})
 	}
 }
+
+func TestComponentPathSelectedSource(t *testing.T) {
+	for _, kind := range []string{cfg.HelmComponentType, cfg.KubernetesComponentType, cfg.CloudFormationComponentType} {
+		base := t.TempDir()
+		target, err := provWorkdir.BuildPath(base, kind, "demo", "dev", nil)
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(target, 0o755))
+		ctx := &ExecContext{AtmosConfig: &schema.AtmosConfiguration{BasePath: base}, Info: &schema.ConfigAndStacksInfo{
+			ComponentType: kind, FinalComponent: "demo", Stack: "dev", ComponentSection: map[string]any{
+				"atmos_component": "demo", "atmos_stack": "dev", "source": map[string]any{"uri": "./library"},
+				"provision": map[string]any{"workdir": map[string]any{"enabled": true}},
+			},
+		}}
+		require.Equal(t, target, ComponentPath(ctx), kind)
+		step := schema.WorkflowStep{WorkingDirectory: "./caller"}
+		ApplyDefaultWorkingDirectory(&step, ComponentPath(ctx))
+		assert.Equal(t, "./caller", step.WorkingDirectory)
+		delete(ctx.Info.ComponentSection, "source")
+		assert.NotEqual(t, target, ComponentPath(ctx))
+	}
+}

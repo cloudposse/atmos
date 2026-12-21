@@ -54,7 +54,8 @@ func (p *Plan) BindOriginals(base string, originals []Original) error {
 		if err != nil {
 			return err
 		}
-		root.runtimePrefix = o.Directory + "-" + stackName(o.Stack, o.Directory)
+		// Directory is the rendered Atmos component key. Component identifies the source instance.
+		root.runtimePrefix = stackName(o.Stack, o.Directory) + "-" + o.Directory
 		p.staged[o.Directory] = root
 	}
 	return p.BindProject(base)
@@ -253,7 +254,7 @@ func separateRoot(base string, o *Original) bool {
 func (p *Plan) hasMapping(o *Original) bool {
 	for j := range p.Targets {
 		t := &p.Targets[j]
-		if t.Directory == o.Directory && t.Selection.ID == o.Unit && t.Component == o.Component {
+		if t.Directory == o.Directory && t.Selection.ID == o.Unit && t.Component == o.Component && stackName(t.Stack, t.Directory) == stackName(o.Stack, o.Directory) {
 			return true
 		}
 	}

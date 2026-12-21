@@ -22,7 +22,11 @@ import (
 
 const guidedProject = "guided"
 
-const phaseVerified = "verified"
+const (
+	phaseVerified  = "verified"
+	phaseReplacing = "replacing"
+	phasePublished = "published"
+)
 
 type wizard struct {
 	cmd                *cobra.Command
@@ -37,7 +41,7 @@ type wizard struct {
 // Adapter registers the Terraform and OpenTofu workflow.
 func Adapter() migrate.Adapter {
 	return migrate.Adapter{Name: migration.Adapter, Login: migration.Login, Resume: resume, Guide: guide, Commands: func(cfg *schema.AtmosConfiguration) []*cobra.Command {
-		return []*cobra.Command{migrationStep(cfg, "plan"), migrationStep(cfg, "rehearse"), migrationStep(cfg, "adopt"), migrationStep(cfg, "verify")}
+		return []*cobra.Command{workspaceAccessCommand(cfg), migrationStep(cfg, "plan"), migrationStep(cfg, "rehearse"), migrationStep(cfg, "adopt"), migrationStep(cfg, "verify")}
 	}}
 }
 
@@ -87,6 +91,12 @@ func guide(cmd *cobra.Command, cfg *schema.AtmosConfiguration, source *bootstrap
 		}
 	}
 	w.session = previous
+	stateOnly, _ := cmd.Flags().GetBool("state-only")
+	if previous != nil && stateOnly && !previous.StateOnly {
+		return errUtils.Build(migration.ErrCollision).
+			WithHint("Run `atmos migrate --state-only` from a separate destination directory for a new state-only export.").
+			Err()
+	}
 	inv, err := w.discover(source)
 	if err != nil {
 		return err
@@ -206,10 +216,18 @@ func (w *wizard) settings(i *migration.Inventory) error {
 	w.session.Workspaces = o.filter.Workspaces.IDs
 	w.session.Stacks = o.filter.Stacks.IDs
 	w.session.Deployments = o.filter.Deployments.IDs
-	return nil
+	if err := w.chooseExportMode(); err != nil {
+		return err
+	}
+	return w.chooseExportPath()
 }
 
 func (w *wizard) chooseVerifiedAction() error {
+	if w.session.Phase == phaseReplacing {
+		w.previousEvaluation = w.session.Previous
+		w.replaceEvaluation = true
+		return nil
+	}
 	if !w.session.CanStartLocalEvaluation() {
 		return nil
 	}
@@ -261,6 +279,9 @@ func (w *wizard) prepare(i *migration.Inventory, fetch migration.Fetch) (*migrat
 	if len(preview.Targets) == 0 {
 		return nil, migration.ErrSelection
 	}
+	if w.session.StateOnly {
+		return w.prepareStateOnly(i, preview, fetch)
+	}
 	for j := range preview.Targets {
 		t := &preview.Targets[j]
 		if t.Method == "archive" {
@@ -287,11 +308,7 @@ func (w *wizard) prepare(i *migration.Inventory, fetch migration.Fetch) (*migrat
 
 func (w *wizard) nameLocalState() {
 	s := w.session
-	if s.Destination.Backend != "local" || s.Destination.History ||
-		len(s.Workspaces) != 1 || len(s.Stacks)+len(s.Deployments) > 0 || len(s.Originals) != 1 {
-		return
-	}
-	if w.previousEvaluation == nil && (s.Phase != "" || s.Destination.KeyTemplate != "") {
+	if !w.shouldNameLocalState() {
 		return
 	}
 	directory := localStateDirectory(&s.Originals[0])
@@ -312,6 +329,9 @@ func localStateDirectory(o *migration.Original) string {
 }
 
 func (w *wizard) bindReviewedOriginals(plan *migration.Plan) error {
+	if w.resumePublishedReplacement(plan) {
+		return nil
+	}
 	if !w.replaceEvaluation {
 		err := plan.BindOriginals(w.base, w.session.Originals)
 		if w.previousEvaluation == nil || !errors.Is(err, migration.ErrCollision) {
@@ -423,4 +443,25 @@ func (w *wizard) original(m *migration.Mapping, stackDefault string) error {
 	}
 	w.session.Originals = append(w.session.Originals, migration.Original{Path: path, Directory: m.Directory, Stack: m.Stack, Unit: m.Unit, Component: m.Component})
 	return nil
+}
+
+func (w *wizard) shouldNameLocalState() bool {
+	s := w.session
+	if s.Destination.Backend != "local" || s.Destination.History || len(s.Workspaces) != 1 || len(s.Stacks)+len(s.Deployments) > 0 || len(s.Originals) != 1 {
+		return false
+	}
+	return s.Phase != phaseReplacing && (w.previousEvaluation != nil || s.Phase == "" && s.Destination.KeyTemplate == "")
+}
+
+// Publication can finish just before the process saves the next phase.
+func (w *wizard) resumePublishedReplacement(plan *migration.Plan) bool {
+	if w.session.Phase != phaseReplacing || plan.BindOriginals(w.base, w.session.Originals) != nil || plan.CheckPublishedFiles(w.base) != nil {
+		return false
+	}
+	w.previousEvaluation = nil
+	w.replaceEvaluation = false
+	w.session.Previous = nil
+	w.session.Phase = phasePublished
+	w.session.Observed = plan.Digest
+	return true
 }

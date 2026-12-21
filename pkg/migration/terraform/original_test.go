@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/cloudposse/atmos/pkg/filelock"
 	core "github.com/cloudposse/atmos/pkg/migration"
 
 	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
@@ -23,7 +24,8 @@ func TestReviewedOriginal(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(src, file), []byte("sensitive"), 0o600))
 	}
 	p := Plan{Files: map[string]string{}, Targets: []Target{{Directory: "payments", Selection: adoption.Selection{ID: "ws"}}}}
-	inputs := []Original{{Unit: "ws", Path: src, Directory: "payments"}}
+	p.Targets[0].Stack = "dev"
+	inputs := []Original{{Unit: "ws", Path: src, Directory: "payments", Stack: "dev"}}
 	require.NoError(t, p.BindOriginals(base, inputs))
 	require.NoDirExists(t, filepath.Join(base, "components"))
 	require.Equal(t, []string{"main.tf"}, p.Targets[0].CopyFiles)
@@ -36,7 +38,11 @@ func TestReviewedOriginal(t *testing.T) {
 	require.ErrorIs(t, p.checkFiles(base, false), ErrChanged)
 	require.NoError(t, os.WriteFile(original, raw, 0o600))
 	require.NoError(t, p.publish(base))
+	for _, suffix := range []string{".terraform.tfvars.json", ".planfile"} {
+		require.NoError(t, createFile(base, "components/terraform/payments/dev-payments"+suffix, nil))
+	}
 	require.NoError(t, p.checkFiles(base, true))
+	require.False(t, p.staged["payments"].isGeneratedRuntimeFile("payments-dev.planfile"))
 	saved, err := os.ReadFile(original)
 	require.NoError(t, err)
 	require.Equal(t, raw, saved)
@@ -114,4 +120,20 @@ func TestGuidedSharedRootKeepsOriginalAndResumes(t *testing.T) {
 	copyPath := filepath.Join(base, "components", "terraform", "payments", "main.tf")
 	require.NoError(t, os.WriteFile(copyPath, []byte("changed"), privateFile))
 	require.ErrorIs(t, p.checkFiles(base, true), ErrCollision)
+}
+
+func TestRestartLocalLock(t *testing.T) {
+	base := t.TempDir()
+	s := Session{Phase: "copying", Destination: Destination{Backend: localBackend}}
+	require.NoError(t, s.Save(base))
+	path := filepath.Join(base, ".atmos", "migrations", "adoption.lock")
+	release, ok, err := filelock.New(path).TryExclusive()
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.False(t, s.CanRestartLocalCopy(base))
+	release()
+	require.True(t, s.CanRestartLocalCopy(base))
+	require.FileExists(t, path)
+	require.NoError(t, createFile(base, "stacks/dev.yaml", nil))
+	require.False(t, s.CanRestartLocalCopy(base))
 }

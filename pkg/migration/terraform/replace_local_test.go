@@ -160,3 +160,15 @@ func TestReplacementDoesNotOverwriteRecoveryBackup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, files[file], got)
 }
+
+func TestDisplacedEditIsRecoverable(t *testing.T) {
+	base := t.TempDir()
+	for _, path := range []string{"components/terraform/app/backend.tf.json", "stacks/deploy/dev.yaml"} {
+		require.NoError(t, createFile(base, path, []byte("intervening edit")))
+		require.NoError(t, os.MkdirAll(filepath.Join(base, "backup"), 0o700))
+		require.ErrorIs(t, displaceGeneratedFile(base, path, "backup", []byte("reviewed"), []byte("new")), ErrCollision)
+		got, err := os.ReadFile(filepath.Join(base, path))
+		require.NoError(t, err)
+		require.Equal(t, "intervening edit", string(got))
+	}
+}

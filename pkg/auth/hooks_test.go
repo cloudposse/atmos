@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/realm"
@@ -14,6 +15,28 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
+
+func TestTerraformHandoffReappliesUnmanagedSelectors(t *testing.T) {
+	ctx := terraformHandoffContext(context.Background(), map[string]string{
+		"AWS_PROFILE":    "global-profile",
+		"AWS_ACCESS_KEY": "synthetic-global-key",
+	}, map[string]any{
+		"AWS_SECRET_KEY": "synthetic-component-key",
+	})
+	handoff := credentialPolicyHandoff(ctx, nil, map[string]string{
+		"AWS_PROFILE":    "prepared-profile",
+		"AWS_ACCESS_KEY": "",
+		"AWS_SECRET_KEY": "",
+	})
+
+	require.NotNil(t, handoff.DefaultOverridesPrepared)
+	assert.False(t, handoff.DefaultOverridesPrepared("AWS_PROFILE"))
+	assert.False(t, handoff.DefaultOverridesPrepared("AWS_CONFIG_FILE"))
+	assert.True(t, handoff.DefaultOverridesPrepared("AWS_ACCESS_KEY"))
+	assert.True(t, handoff.DefaultOverridesPrepared("AWS_SECRET_KEY"))
+	assert.Equal(t, "synthetic-global-key", handoff.EnvironmentDefaults["AWS_ACCESS_KEY"])
+	assert.Equal(t, "synthetic-component-key", handoff.EnvironmentDefaults["AWS_SECRET_KEY"])
+}
 
 // stubAuthManager implements types.AuthManager for focused unit tests.
 type stubAuthManager struct {

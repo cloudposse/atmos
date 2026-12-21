@@ -99,7 +99,7 @@ func (s *terminalCase) journey(t *testing.T) {
 	} else {
 		args = append(args, "2", "payments-"+s.engine, "us-east-1", "000000000000", engine, "", "y")
 	}
-	args = append(args, s.source, "payments", "dev", "y", "n")
+	args = append(args, "1", s.source, "payments", "dev", "y", "n")
 	if s.endpoint != "" {
 		args = append(args, "n")
 	}

@@ -703,6 +703,10 @@ func mergeComponentConfigurations(atmosConfig *schema.AtmosConfiguration, opts *
 		comp[cfg.GenerateSectionName] = finalComponentGenerate
 	}
 
+	if opts.ComponentType == cfg.AnsibleComponentType {
+		comp[cfg.GenerateSectionName] = finalComponentGenerate
+	}
+
 	if opts.ComponentType == cfg.HelmComponentType {
 		finalComponentHelm, err := m.Merge(
 			mergeConfig,

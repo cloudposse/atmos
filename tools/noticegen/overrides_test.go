@@ -29,11 +29,13 @@ func TestApplyOverridesRewritesMatchingEntries(t *testing.T) {
 		{Module: "dario.cat/mergo", URL: "https://go-licenses-unresolved.example", License: "BSD-3-Clause"},
 		{Module: "github.com/aws/aws-sdk-go-v2/internal/endpoints/v2", URL: "unknown", License: "Apache-2.0"},
 		{Module: "github.com/not/overridden", URL: "https://original.example/LICENSE", License: "MIT"},
+		{Module: "mvdan.cc/sh/v3", URL: "Unknown", License: "BSD-3-Clause"},
 	}
 
 	versions := map[string]string{
 		"dario.cat/mergo": "v1.0.2",
 		"github.com/aws/aws-sdk-go-v2/internal/endpoints/v2": "v1.3.4",
+		"mvdan.cc/sh/v3": "v3.14.0",
 	}
 
 	applyOverrides(entries, func(module string) (string, error) {
@@ -47,6 +49,7 @@ func TestApplyOverridesRewritesMatchingEntries(t *testing.T) {
 	assert.Equal(t, "https://github.com/imdario/mergo/blob/v1.0.2/LICENSE", entries[0].URL)
 	assert.Equal(t, "https://github.com/aws/aws-sdk-go-v2/blob/internal/endpoints/v1.3.4/internal/endpoints/v2/LICENSE.txt", entries[1].URL)
 	assert.Equal(t, "https://original.example/LICENSE", entries[2].URL, "non-overridden entries must be left untouched")
+	assert.Equal(t, "https://github.com/mvdan/sh/blob/v3.14.0/LICENSE", entries[3].URL)
 }
 
 func TestApplyOverridesUsesPseudoVersionCommitHash(t *testing.T) {

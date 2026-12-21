@@ -184,8 +184,13 @@ atmos terraform apply vpc -s dev
 
         The planfile must exist in the component directory with the standard Atmos naming convention.
 
+        To apply a different planfile, pass its path with `=` (for example, `--from-plan=plans/vpc.tfplan`).
+        This works the same as `--planfile <path>`. A relative path is resolved against the component's working
+        directory, not the directory you run Atmos from.
+
         ```shell
         atmos terraform apply vpc -s dev --from-plan
+        atmos terraform apply vpc -s dev --from-plan=plans/vpc.tfplan
         ```
     </dd>
 
@@ -194,6 +199,9 @@ atmos terraform apply vpc -s dev
         Apply a specific planfile at the given path.
 
         Use this instead of the native Terraform planfile argument.
+
+        A relative path is resolved against the component's working directory, not the directory you run
+        Atmos from. Use an absolute path for a planfile stored elsewhere.
 
         ```shell
         atmos terraform apply vpc -s dev --planfile /path/to/plan.tfplan

@@ -20,16 +20,34 @@ type StateVersion struct {
 	Format        int    `json:"format,omitempty"`
 }
 
+const WorkspaceAccessAction = "workspace-access"
+
+// WorkspaceAccess describes visible authorizations, not usage or historical inputs.
+type WorkspaceAccess struct {
+	Workspace              string        `json:"workspace"`
+	Consumers              []string      `json:"authorized_consumers"`
+	VariableSets           []VariableSet `json:"variable_sets"`
+	ConsumersIncomplete    bool          `json:"consumers_incomplete"`
+	VariableSetsIncomplete bool          `json:"variable_sets_incomplete"`
+}
+
+type VariableSet struct {
+	ID       string `json:"id"`
+	Priority *bool  `json:"priority"`
+	Global   *bool  `json:"global"`
+}
+
 type Evidence struct {
-	Identity string         `json:"identity,omitempty"`
-	State    *StateVersion  `json:"state,omitempty"`
-	History  []StateVersion `json:"history,omitempty"`
-	Owner    string         `json:"owner,omitempty"`
-	Problem  string         `json:"problem,omitempty"`
-	Revision string         `json:"revision"`
-	Digest   string         `json:"digest"`
-	Objects  []Object       `json:"objects"`
-	Snapshot []byte         `json:"snapshot,omitempty"`
+	Access   *WorkspaceAccess `json:"workspace_access,omitempty"`
+	Identity string           `json:"identity,omitempty"`
+	State    *StateVersion    `json:"state,omitempty"`
+	History  []StateVersion   `json:"history,omitempty"`
+	Owner    string           `json:"owner,omitempty"`
+	Problem  string           `json:"problem,omitempty"`
+	Revision string           `json:"revision"`
+	Digest   string           `json:"digest"`
+	Objects  []Object         `json:"objects"`
+	Snapshot []byte           `json:"snapshot,omitempty"`
 }
 type Object struct {
 	Component string `json:"component"`

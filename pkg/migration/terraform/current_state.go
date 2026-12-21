@@ -45,8 +45,14 @@ func corroborateCurrentState(fetch Fetch, pull func(context.Context, *adoption.R
 	}
 }
 
+// NeedsCorroboration identifies weak source metadata, never authorization.
+func NeedsCorroboration(identity string) bool {
+	defer perf.Track(nil, "terraform.NeedsCorroboration")()
+	return identity == "unverifiable" || identity == "legacy-md5-only"
+}
+
 func canCorroborate(q *adoption.Request, ev *adoption.Evidence) bool {
-	return ev != nil && ev.State != nil && ev.Problem == "" && ev.Identity == "unverifiable" &&
+	return ev != nil && ev.State != nil && ev.Problem == "" && NeedsCorroboration(ev.Identity) &&
 		q.Action == "" && q.Archive == "" && q.Selection.Kind == workspaceUnit
 }
 

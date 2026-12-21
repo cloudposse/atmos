@@ -41,7 +41,7 @@ see [How do I migrate an HCP Stack?](#hcp-stacks).
 
 ## 1. Start in a private directory
 
-Start in your original Terraform root or an empty destination directory. Atmos can scaffold the destination after approval in either case. When you use the original root, Atmos stages a copy under components/terraform and preserves the root configuration. Install Terraform separately.
+Start in your original Terraform root or an empty destination directory outside the original checkout. A separate destination must neither contain the original root nor be inside it. If the original root already has a `stacks` directory but no `atmos.yaml`, use a separate destination. Atmos will not scaffold over that directory. Atmos can scaffold the destination after approval in either case. When you use the original root, Atmos stages a copy under components/terraform and preserves the root configuration. Install Terraform separately.
 Have the applied revision available on disk and get the reviewed HCP source package for your platform.
 Keep the package outside your project. Obtain its executable SHA-256 independently from the build owner.
 
@@ -71,6 +71,8 @@ and **Ctrl+A** to select a group. In plain text mode, enter item numbers and use
 Leave Stacks unselected for this example. A workspace with no current state is skipped.
 A missing or ambiguous state version blocks the assessment.
 
+For a separate read-only review, run `atmos migrate workspace-access --project guided --workspace ws-example` with a workspace ID from the assessment. Repeat `--workspace` for each selected workspace. The report lists token-visible state consumer grants and associated variable set IDs, including global and priority flags when available. It never requests variable values. An incomplete list or limited token visibility can hide grants. Confirm organization-wide sharing separately. These associations do not establish who read the state or which inputs a past run used.
+
 ## 3. Choose the destination and engine
 
 Atmos detects a supported standard project layout and asks for missing settings.
@@ -88,6 +90,20 @@ In a fresh directory it proposes a new Atmos project. For this example select **
 Choose **local** to evaluate a copy on private disk instead. Choosing **No** for final S3 keys uses
 the `evaluation/` namespace. An evaluation adoption still writes state. Rehearsal alone does not open the destination.
 
+### Export state only
+
+After selecting workspaces, **How do you want to migrate?** offers two choices.
+
+- **Set up Atmos with this workspace** copies the Terraform configuration, creates Atmos files, and exports HCP state.
+- **Export HCP Terraform state only** skips configuration setup. You can also run `atmos migrate --state-only`.
+
+For one local workspace, press Enter to use `./terraform.tfstate` in a separate destination directory or enter a relative path such as `exports/payments.tfstate`. Multiple workspaces use distinct files such as `payments.tfstate` and `network.tfstate`. Atmos refuses existing files on a fresh export. Keep these sensitive files out of version control. Rerun from the destination to verify the export using the checkpoint and receipts under `.atmos/migrations`.
+
+Review the state
+destination and confirm the write. Atmos verifies the exported snapshot without generating
+component or stack files. If HCP does not provide enough identity metadata, Atmos asks
+for the initialized source directory so it can verify the snapshot with a read-only Terraform check.
+
 ## 4. Match the original configuration
 
 Suppose HCP ran the payments repository from `infra/payments`. At the original root prompt,
@@ -103,7 +119,7 @@ component. The wizard leaves the original checkout in place. Review the list of 
 Keep credentials and embedded secrets out of the source you select.
 
 Use a self-contained root. The guided copy excludes variable files, state, credentials files and other assets.
-The copy excludes local modules outside the selected root. For roots that share a sibling module through `../`, prepare self-contained roots before using the wizard. Supply the required variables and provider credentials separately.
+Staging rejects registry and Git module sources and local paths outside the selected root. Before starting the wizard, prepare self-contained module sources with local paths inside each root. For roots that share a sibling module through `../`, prepare self-contained roots before using the wizard. Supply the required variables and provider credentials separately.
 Symlinks and unsupported JSON backend declarations block staging. Stop if the staged inputs cannot reproduce your deployment.
 
 ## 5. Review and rehearse
@@ -191,9 +207,20 @@ This example previews local keys and does not contact a destination.
 <FAQItem question="How do I automate a batch or retry failed units?">
 
 The individual `discover`, `plan`, `rehearse`, `adopt` and `verify` commands remain available.
-Use `--no-input` and a scoped login or protected `--token-stdin`. Review the digest required by the automation commands.
+Use `--interactive=false` or `--defaults` and a scoped login or protected `--token-stdin`. Review the digest required by the automation commands.
 Their JSON outcomes distinguish failed and pending units. The reported `retry_command`, when available,
 plans only failed units with `--retry-unit`. Review the new selection and handle pending units separately.
+
+For a state-only export from an existing discovery run named `guided`:
+
+```sh
+atmos migrate plan --project guided --workspace ws-EXAMPLE --backend local --state-only --interactive=false
+```
+
+Review the reported destination. Run `atmos migrate adopt` with the same flags and
+`--approve <digest>` from the plan. `--defaults` also disables prompts.
+When using these individual commands without an initialized source root, the source must
+provide enough metadata to verify the snapshot.
 
 Automation also supports tag and glob filtering, custom S3 keys, non-default workspace prefixes,
 an expected KMS key ARN for existing buckets and separate archival history. Run `atmos migrate plan --help`

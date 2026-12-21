@@ -71,14 +71,14 @@ atmos ai ask [question]
   <dd>Disable Atmos tool execution for faster, simpler queries. CLI providers retain their native tools.</dd>
 
   <dt>`--session <name-or-id>`, `-s`</dt>
-  <dd>Resume a saved session by name or ID, or create one with this name. Requires `ai.sessions.enabled: true`. Saves questions and answers so subsequent `ask`, `exec`, and `chat` invocations can continue the conversation. Environment variable: `ATMOS_AI_SESSION`.</dd>
+  <dd>Resume a saved session by name or ID, or create one with this name. Takes effect only when `ai.sessions.enabled: true`; otherwise the flag is ignored with a warning and the question runs without a session. Saves questions and answers so subsequent `ask`, `exec`, and `chat` invocations can continue the conversation. Environment variable: `ATMOS_AI_SESSION`.</dd>
 
   <dt>`--mcp <servers>`</dt>
   <dd>MCP servers to use (comma-separated). Skips automatic server routing and starts only the specified servers. Can be repeated: `--mcp aws-iam --mcp aws-billing`. Use [`atmos mcp list`](/cli/commands/mcp/list) to see available server names. Environment variable: `ATMOS_AI_MCP`</dd>
 </dl>
 
 :::tip Smart MCP Routing
-When multiple MCP servers are configured with API providers, Atmos automatically selects only the servers relevant to your question using a lightweight routing call. Use `--mcp` to bypass routing and specify servers directly. CLI providers (`claude-code`, `codex-cli`, `copilot-cli`, `opencode`, `gemini-cli`) skip routing — all servers are passed to the CLI tool, which handles selection internally.
+When multiple MCP servers are configured with API providers, Atmos automatically selects only the servers relevant to your question using a lightweight routing call. Use `--mcp` to bypass routing and specify servers directly. CLI providers (`claude-code`, `codex-cli`, `copilot-cli`, `opencode`, `gemini-cli`) skip routing: all configured servers are passed to the CLI tool, which handles selection internally, unless `--mcp` limits them to the named servers.
 :::
 
 ## Examples

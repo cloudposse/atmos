@@ -14,6 +14,7 @@ import (
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -121,6 +122,10 @@ type shellRunSpec struct {
 // the same cross-platform, masked, exit-code-preserving shell semantics the
 // workflow executor already used, instead of depending on the host `/bin/sh`.
 func (h *ShellHandler) runInterpreter(ctx context.Context, writer *OutputModeWriter, spec *shellRunSpec) (string, string, error) {
+	env := writer.ChildEnvironment(spec.env)
+	if len(env) == 0 {
+		env = nil
+	}
 	stdin := spec.stdin
 	if stdin == nil {
 		stdin = os.Stdin
@@ -131,15 +136,17 @@ func (h *ShellHandler) runInterpreter(ctx context.Context, writer *OutputModeWri
 		masked := iolib.NewMaskedStreams(stdin, stdout, stderr)
 		// External commands start through the process runner, so a step timeout or cancellation ends
 		// each command's whole process tree and not only the command the script started.
-		err := process.RunShellInterpreter(ctx, &process.ShellInterpreterSpec{
-			Command: spec.command,
-			Name:    spec.stepName,
-			Dir:     spec.workDir,
-			Env:     writer.ChildEnvironment(spec.env),
-			Params:  spec.params,
-			Stdin:   stdin,
-			Stdout:  masked.Stdout,
-			Stderr:  masked.Stderr,
+		err := guard.LaunchWithCredentials(ctx, env, func(checked []string) error {
+			return process.RunShellInterpreter(ctx, &process.ShellInterpreterSpec{
+				Command: spec.command,
+				Name:    spec.stepName,
+				Dir:     spec.workDir,
+				Env:     checked,
+				Params:  spec.params,
+				Stdin:   stdin,
+				Stdout:  masked.Stdout,
+				Stderr:  masked.Stderr,
+			})
 		})
 		return masked.Finish(err)
 	})
@@ -173,7 +180,11 @@ func (h *ShellHandler) executeShellSessionStep(ctx context.Context, step *schema
 		Env:         envVars,
 		TTY:         step.Tty,
 		Interactive: step.Interactive,
+		Launch:      guard.LaunchWithCredentials,
 	})
+	if guard.IsCredentialPolicyFailure(err) {
+		return nil, err
+	}
 	if err != nil {
 		return NewStepResult("").WithMetadata(exitCodeMetadata, getExitCode(err)), err
 	}

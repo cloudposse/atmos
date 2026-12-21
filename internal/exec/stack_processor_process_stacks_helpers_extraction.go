@@ -375,9 +375,12 @@ var helmComponentSectionKeys = []string{
 	cfg.HelmAPIVersionsSectionName,
 }
 
+// helmLifecycleSectionKeys are the native Helm fields a stack-level `helm:`
+// section applies to every Helm component in the stack.
 var helmLifecycleSectionKeys = []string{
 	cfg.ValuesSectionName,
 	cfg.RepositoriesSectionName,
+	cfg.RenderSectionName,
 	cfg.HelmReleaseSectionName,
 	cfg.HelmCreateNamespaceSectionName,
 }
@@ -486,7 +489,8 @@ func supportsComponentHooks(componentType string) bool {
 }
 
 func supportsGenerate(componentType string) bool {
-	return componentType == cfg.TerraformComponentType ||
+	return componentType == cfg.AnsibleComponentType ||
+		componentType == cfg.TerraformComponentType ||
 		componentType == cfg.KubernetesComponentType ||
 		componentType == cfg.HelmComponentType
 }
@@ -500,7 +504,7 @@ func supportsPlugins(componentType string) bool {
 
 func supportsSourceProvision(componentType string) bool {
 	switch componentType {
-	case cfg.TerraformComponentType, cfg.HelmfileComponentType, cfg.PackerComponentType, cfg.KubernetesComponentType, cfg.HelmComponentType, cfg.CloudFormationComponentType:
+	case cfg.TerraformComponentType, cfg.HelmfileComponentType, cfg.PackerComponentType, cfg.AnsibleComponentType, cfg.KubernetesComponentType, cfg.HelmComponentType, cfg.CloudFormationComponentType:
 		return true
 	default:
 		return false

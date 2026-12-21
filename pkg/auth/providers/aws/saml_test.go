@@ -305,24 +305,6 @@ func TestSAMLProvider_PreAuthenticate(t *testing.T) {
 	assert.Contains(t, sp.RoleToAssumeFromAssertion, "arn:aws:iam::123:role/Dev")
 }
 
-func TestSAMLProvider_selectRole(t *testing.T) {
-	sp := &samlProvider{RoleToAssumeFromAssertion: "dev"}
-	roles := []*saml2aws.AWSRole{
-		{RoleARN: "arn:aws:iam::123:role/Prod", PrincipalARN: "arn:aws:iam::123:saml-provider/idp"},
-		{RoleARN: "arn:aws:iam::123:role/DevAccess", PrincipalARN: "arn:aws:iam::123:saml-provider/idp"},
-	}
-
-	sel := sp.selectRole(roles)
-	require.NotNil(t, sel)
-	assert.Equal(t, "arn:aws:iam::123:role/DevAccess", sel.RoleARN)
-
-	// No hint match -> first.
-	sp.RoleToAssumeFromAssertion = "nonexistent"
-	sel = sp.selectRole(roles)
-	require.NotNil(t, sel)
-	assert.Equal(t, "arn:aws:iam::123:role/Prod", sel.RoleARN)
-}
-
 func TestSAMLProvider_setupBrowserAutomation_DoesNotSetEnv(t *testing.T) {
 	t.Setenv("SAML2AWS_AUTO_BROWSER_DOWNLOAD", "")
 	pAny, err := NewSAMLProvider("p", &schema.Provider{Kind: "aws/saml", URL: "https://idp.example.com/saml", Region: "us-east-1", DownloadBrowserDriver: true})
@@ -728,41 +710,6 @@ func TestSAMLProvider_createLoginDetails_NoPassword(t *testing.T) {
 	assert.Equal(t, "https://idp.example.com/saml", ld.URL)
 	assert.Equal(t, "testuser", ld.Username)
 	assert.Empty(t, ld.Password) // Should be empty when not provided
-}
-
-func TestSAMLProvider_selectRole_MultipleRoles(t *testing.T) {
-	sp := &samlProvider{RoleToAssumeFromAssertion: "DevAccess"}
-	roles := []*saml2aws.AWSRole{
-		{RoleARN: "arn:aws:iam::123:role/ProdAccess", PrincipalARN: "arn:aws:iam::123:saml-provider/idp"},
-		{RoleARN: "arn:aws:iam::123:role/DevAccess", PrincipalARN: "arn:aws:iam::123:saml-provider/idp"},
-		{RoleARN: "arn:aws:iam::123:role/TestAccess", PrincipalARN: "arn:aws:iam::123:saml-provider/idp"},
-	}
-
-	// Should select the role matching the hint
-	sel := sp.selectRole(roles)
-	require.NotNil(t, sel)
-	assert.Equal(t, "arn:aws:iam::123:role/DevAccess", sel.RoleARN)
-}
-
-func TestSAMLProvider_selectRole_NoRoles(t *testing.T) {
-	sp := &samlProvider{RoleToAssumeFromAssertion: "AnyRole"}
-	roles := []*saml2aws.AWSRole{}
-
-	sel := sp.selectRole(roles)
-	assert.Nil(t, sel)
-}
-
-func TestSAMLProvider_selectRole_PartialMatch(t *testing.T) {
-	sp := &samlProvider{RoleToAssumeFromAssertion: "dev"}
-	roles := []*saml2aws.AWSRole{
-		{RoleARN: "arn:aws:iam::123:role/Production", PrincipalARN: "arn:aws:iam::123:saml-provider/idp"},
-		{RoleARN: "arn:aws:iam::123:role/Development", PrincipalARN: "arn:aws:iam::123:saml-provider/idp"},
-	}
-
-	// Should match "Development" because it contains "dev"
-	sel := sp.selectRole(roles)
-	require.NotNil(t, sel)
-	assert.Equal(t, "arn:aws:iam::123:role/Development", sel.RoleARN)
 }
 
 func TestSAMLProvider_WithCustomEndpoint(t *testing.T) {

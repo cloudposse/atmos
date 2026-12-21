@@ -2,6 +2,41 @@
 # Append changes here; keep old/new in the configuration field's type.
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
+- date: "2026-12-16"
+  key: components.helmfile.inherit_hooks
+  kind: behavior
+  old: give Helmfile components only the hooks declared on the component, ignoring root-level hooks and helmfile.hooks
+  new: merge root-level hooks and helmfile.hooks into every Helmfile component, like Terraform, Helm and Kubernetes components
+  description: A root-level or helmfile.hooks hook that subscribes to a Helmfile event now runs for Helmfile components; earlier editions keep only the hooks declared on the component.
+  ref: https://github.com/cloudposse/atmos/pull/3894
+- date: "2026-12-14"
+  key: components.helmfile.base_path
+  kind: value
+  old: ""
+  new: components/helmfile
+  description: Helmfile components resolve under components/helmfile when atmos.yaml omits components.helmfile.base_path; earlier editions leave base_path empty when atmos.yaml exists, and Helmfile commands fail until it is set.
+  ref: https://github.com/cloudposse/atmos/pull/3894
+- date: "2026-12-14"
+  key: components.helm.base_path
+  kind: value
+  old: ""
+  new: components/helm
+  description: Native Helm components resolve under components/helm when atmos.yaml omits components.helm.base_path; earlier editions resolve them at the project root.
+  ref: https://github.com/cloudposse/atmos/pull/3894
+- date: "2026-12-14"
+  key: components.kubernetes.base_path
+  kind: value
+  old: ""
+  new: components/kubernetes
+  description: Kubernetes components resolve under components/kubernetes when atmos.yaml omits components.kubernetes.base_path; earlier editions resolve them at the project root.
+  ref: https://github.com/cloudposse/atmos/pull/3894
+- date: "2026-12-14"
+  key: components.helmfile.provision_default_target
+  kind: behavior
+  old: deliver Helmfile apply, sync, and deploy to a provision target only when --target is set, and otherwise run them against the cluster
+  new: deliver Helmfile apply, sync, and deploy to provision.default when --target is omitted, like native Helm apply
+  description: A Helmfile component whose provision.default names a target such as a Git deployment repository delivers there by default; earlier editions ignore provision.default and apply to the cluster unless --target is set.
+  ref: https://github.com/cloudposse/atmos/pull/3894
 - date: "2026-12-14"
   key: pro.upload_status.block_enabled
   kind: behavior

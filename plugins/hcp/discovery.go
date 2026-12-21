@@ -30,6 +30,8 @@ type resource struct {
 	ID         string `json:"id"`
 	Type       string `json:"type"`
 	Attributes struct {
+		Priority   *bool    `json:"priority"`
+		Global     *bool    `json:"global"`
 		Tags       []string `json:"tag-names"`
 		Locked     *bool    `json:"locked"`
 		Name       string   `json:"name"`

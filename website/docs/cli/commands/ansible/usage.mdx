@@ -183,7 +183,77 @@ components:
           inventory: inventory/production
 ```
 
-Variables defined in `vars` are passed to Ansible as extra variables via a generated YAML file.
+Atmos passes `vars` to Ansible in a private, temporary YAML file outside the checkout.
+Each run uses a separate directory and removes it when the command returns, including on error or cancellation.
+Choose a system temporary directory outside the component tree.
+
+## Shared source checkouts
+
+When you use a shared source checkout (`provision.workdir.enabled: false`), **trust the entire checkout before running a playbook**.
+Atmos checks that the selected entry playbook is listed in the downloaded source inventory.
+Ansible still resolves roles, variables and imported files normally, including local files that Atmos preserved during a refresh.
+A pinned source therefore does not guarantee that every dependency came from that revision.
+
+For a clean source tree, enable `provision.workdir.enabled` and start with a fresh, isolated workdir.
+This separates the checkout from previous local edits. It does not sandbox Ansible or restrict which hosts it can reach.
+Shared checkouts reject malformed or unrecognized source query parameters before publishing files because Atmos cannot verify their identity on reuse.
+
+### Archive retained generated inputs
+
+When Atmos replaces a generated input, it preserves the previous file in a private
+`.ansible-previous-*` directory beside that input. After four retained backups for
+the same input, Atmos stops before displacing the current file. The current input
+and the retained copies stay in place. Backups may contain secrets.
+
+Stop pulls and playbooks that use the checkout, and close editors with these
+files open. Inspect the current input and the copies with the same filename in
+the sibling `.ansible-previous-*` directories. Move an identified older backup
+directory to a private location outside the checkout, then retry. Keep ambiguous
+copies for investigation. Do not edit the generation receipt or remove staging
+files by hand.
+
+### Recover a legacy checkout
+
+If an older Atmos checkout has a matching source marker but no file inventory, inspect it before running
+`atmos ansible source pull demo -s dev --force`. Replace `demo` and `dev` with your component and stack.
+Atmos reports the private backup directory beside the checkout and leaves unrelated local files in place.
+
+If migration stops before the new marker is installed, keep the recovery copies intact.
+
+1. Set aside the entire checkout and its sibling backup directory. Keep both copies and do not create a replacement marker.
+2. Pull into the clean destination with `atmos ansible source pull demo -s dev`.
+3. Compare the fresh checkout with both saved copies. Deliberately restore only the local edits you trust before running the playbook.
+
+Shared checkouts must match the requested revision, `included_paths` and `excluded_paths`.
+If an older marker cannot verify those filters, inspect the checkout before running `atmos ansible source pull demo -s dev --force`.
+Use separate workdirs for callers that need different file selections.
+In both shared and isolated directories, the entry playbook must appear in the selected source inventory.
+
+## Isolated source workdirs
+
+When an older isolated workdir lacks a file inventory, automatic provisioning stops.
+Inspect it before running `atmos ansible source pull demo -s dev --force`.
+Atmos requires existing ownership metadata matching the component, stack and source origin.
+It moves the **entire** old tree to a private sibling backup and prints the recovery path.
+The replacement contains the selected source files and new Atmos receipts.
+Local roles and imports stay in the backup so they cannot change which files the new playbook loads.
+
+Keep Atmos ownership files out of downloaded sources, including `.atmos/source.json`, `.atmos/metadata.json`,
+`.atmos/source-files.json` and `.workdir-metadata.json`. Ordinary manifests such as `roles/metadata.json` are supported.
+
+### Recover an interrupted workdir
+
+For both default and explicit paths, a nonempty workdir with missing or ambiguous ownership data requires manual recovery.
+Even a forced pull will refuse to adopt it.
+Stop all users of the workdir, including running pulls and playbooks.
+If the sibling file `<workdir>.atmos-source-migration` exists, inspect it for the backup path.
+Verify the backup belongs to this checkout before moving anything.
+Set aside the entire workdir (if present) and its sibling backup in a safe location.
+Then move the migration marker there too. Leaving it beside the workdir blocks the next pull.
+If you cannot identify the backup, keep the marker in place and investigate before proceeding.
+Keep the configured path unchanged and pull into the now-empty location with the original component and stack.
+Compare the fresh checkout with both saved copies before restoring trusted local edits.
+Do not copy old metadata into the new workdir or delete the recovery copies.
 
 ## Subcommands
 

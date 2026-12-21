@@ -235,12 +235,22 @@ Native providers and identities can emit one typed `Interaction` event before th
 }
 ```
 
-The verification URI must be a public HTTPS URL without user information, query parameters, fragments, whitespace, or terminal controls, and at most 2048 bytes. The user code must contain 4-32 ASCII letters, digits, or hyphens. Atmos writes the validated URL and code to its UI channel on stderr as plain text, exactly as the plugin sent them. It does not display plugin-supplied titles or progress messages. Unknown interaction kinds, repeated interactions, extra fields, and invalid values stop authentication. Noninteractive invocations cannot request a device prompt.
+The verification URI must be a public HTTPS URL without user information, query parameters, fragments, whitespace, or terminal controls, and at most 2048 bytes. The user code must contain 4-32 ASCII letters, digits, or hyphens. Atmos writes the validated URL and code to its UI channel on stderr as plain text, exactly as the plugin sent them. It does not display plugin-supplied titles or progress messages. Unknown interaction kinds, repeated interactions, extra fields, and invalid values stop authentication. Noninteractive invocations cannot request a prompt.
 
 Use the host Browser API to open a complete authorization URL with query parameters. Do not put complete authorization URLs, tokens, or private diagnostics in an interaction's public fields. Authentication RPCs enforce the host invocation's cancellation and deadline.
 
+A plugin whose local session helper owns the browser callback can emit a `browser_wait` interaction after successfully opening the browser through the host Browser API:
+
+```json
+{
+  "kind": "browser_wait"
+}
+```
+
+This interaction permits no `fields`. Atmos displays only the fixed message `Complete sign-in in your browser.` on stderr, ignores the plugin's title, and counts the wait against `interaction_timeout` until the credential result arrives. The plugin must keep its wait cancellable through the invocation context. Browser `Open` alone does not start a sign-in wait; plugins using the host Browser `Listen` API already receive a wait allowance and do not need this event. Emit at most one authentication interaction, whether device or browser.
+
 :::note Timeouts do not include the time the user spends signing in
-The package's `timeout` bounds the work the plugin does, not the time a person takes to sign in. In an interactive invocation, Atmos stops counting toward `timeout` from the moment it shows a `device_code` prompt until the plugin sends its credential result, and while the Browser API waits for the sign-in callback. A plugin that hangs without prompting is still stopped once `timeout` has passed.
+The package's `timeout` bounds the work the plugin does, not the time a person takes to sign in. In an interactive invocation, Atmos stops counting toward `timeout` from the moment it shows a `device_code` or `browser_wait` prompt until the plugin sends its credential result, and while the Browser API waits for the sign-in callback. A plugin that hangs without prompting is still stopped once `timeout` has passed.
 
 When `timeout` is set, the wait for the user has its own limit, `interaction_timeout`, which defaults to 15 minutes. A package without `timeout` sets no call deadline of its own, so the package does not limit its sign-in wait. A deadline the caller set still applies, and the plugin receives it; otherwise the wait ends when the sign-in completes, the caller cancels, or the command is interrupted. An interactive call therefore receives a deadline of `timeout` plus `interaction_timeout`, unless the caller already set an earlier deadline; the plugin sees the earlier of the two in its invocation and RPC context. The time spent waiting for the user is also counted on its own: once the waits add up to `interaction_timeout`, Atmos stops the plugin even if `timeout` is much larger, so a long `timeout` never stretches the sign-in wait. If the user has not finished signing in in time, Atmos stops the plugin, reports that the sign-in did not complete, and names `plugins.packages.<alias>.interaction_timeout` as the setting to raise. Noninteractive invocations cannot prompt, so their deadline is `timeout`.
 :::

@@ -173,3 +173,80 @@ func TestGeneratedFileCollisionIdentifiesPath(t *testing.T) {
 	require.ErrorContains(t, err, name)
 	require.NotContains(t, err.Error(), "private file contents")
 }
+
+func TestSharedStackRetry(t *testing.T) {
+	base := t.TempDir()
+	i := workspaceInventory()
+	d := Destination{Backend: localBackend, Engine: "terraform"}
+	s := Selection{Workspaces: Filter{IDs: []string{"ws-a", "ws-b"}}, Inputs: []Mapping{{Unit: "ws-a", Directory: "payments", Stack: "dev"}, {Unit: "ws-b", Directory: "network", Stack: "dev"}}}
+	fetch := func(_ context.Context, q *adoption.Request) (*adoption.Evidence, error) {
+		if len(s.Retry) > 0 && q.Selection.ID != "ws-a" {
+			return nil, ErrSelection
+		}
+		return &adoption.Evidence{Revision: q.Selection.Revision, State: &adoption.StateVersion{ID: q.Selection.Revision}, Digest: strings.Repeat("a", 64)}, nil
+	}
+	full, err := i.Preview(t.Context(), "demo", &s, &d, fetch)
+	require.NoError(t, err)
+	const name = "stacks/deploy/dev.yaml"
+	require.NoError(t, createFile(base, name, []byte(full.Files[name])))
+	s.Retry = []string{"ws-a"}
+	retry, err := i.Preview(t.Context(), "demo", &s, &d, fetch)
+	require.NoError(t, err)
+	require.Len(t, retry.Targets, 1)
+	require.Equal(t, full.Files[name], retry.Files[name])
+	require.NotContains(t, retry.Files, "components/terraform/network/backend.tf.json")
+	require.NoError(t, retry.checkGeneratedFile(base, name, false))
+	require.NoError(t, os.WriteFile(filepath.Join(base, name), []byte(full.Files[name]+"# edited"), 0o600))
+	require.ErrorIs(t, retry.checkGeneratedFile(base, name, false), ErrCollision)
+}
+
+func TestStandaloneExportPaths(t *testing.T) {
+	base := t.TempDir()
+	target := func(name string) Target {
+		return Target{Method: snapshotMethod, Selection: adoption.Selection{Kind: workspaceUnit, Name: name}}
+	}
+	p := Plan{Destination: Destination{Backend: localBackend}, Targets: []Target{target("payments")}}
+	for _, key := range []string{"../state.tfstate", "/state.tfstate", ".terraform/terraform.tfstate", "a//b.tfstate", "state.json", "a/../b.tfstate"} {
+		require.ErrorIs(t, p.LocalExport(base, key, true), ErrTarget)
+	}
+	require.NoError(t, p.LocalExport(base, "exports/one.tfstate", true))
+	require.Equal(t, "exports/one.tfstate", p.Targets[0].BackendKey)
+	require.NoError(t, os.WriteFile(filepath.Join(base, "terraform.tfstate"), []byte("existing"), 0o600))
+	require.ErrorIs(t, p.LocalExport(base, "terraform.tfstate", true), ErrCollision)
+	require.NoError(t, p.LocalExport(base, "terraform.tfstate", false))
+	p.Targets = append(p.Targets, target("network"))
+	require.ErrorIs(t, p.LocalExport(base, "shared.tfstate", true), ErrTarget)
+	require.NoError(t, p.LocalExport(base, "{workspace}.tfstate", true))
+	require.Equal(t, "payments.tfstate", p.Targets[0].Key)
+	require.Equal(t, "network.tfstate", p.Targets[1].Key)
+	p.Targets[1] = target("PAYMENTS")
+	require.ErrorIs(t, p.LocalExport(base, "{workspace}.tfstate", true), ErrCollision)
+	p.Targets[1] = target("a/b")
+	require.ErrorIs(t, p.LocalExport(base, "{workspace}.tfstate", true), ErrTarget)
+	p.Targets = p.Targets[:1]
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(base, "link")))
+	require.ErrorIs(t, p.LocalExport(base, "link/out.tfstate", true), ErrCollision)
+	require.NoError(t, os.Mkdir(filepath.Join(base, ".terraform"), 0o700))
+	require.ErrorIs(t, p.LocalExport(base, "out.tfstate", true), ErrCollision)
+}
+
+func TestStandaloneExportRejectsUnmanagedFiles(t *testing.T) {
+	base := t.TempDir()
+	p := Plan{Destination: Destination{Backend: localBackend}, Targets: []Target{{Method: snapshotMethod, Selection: adoption.Selection{Kind: workspaceUnit, Name: "one"}}}}
+	p.Targets[0].Method = archiveMethod
+	require.ErrorIs(t, p.LocalExport(base, "out.tfstate", true), ErrTarget)
+	p.Targets[0].Method = snapshotMethod
+	require.NoError(t, os.WriteFile(filepath.Join(base, "main.tf"), nil, 0o600))
+	require.ErrorIs(t, p.LocalExport(base, "out.tfstate", true), ErrCollision)
+	base = t.TempDir()
+	require.NoError(t, p.LocalExport(base, "out.tfstate", true))
+	store := localStore(base)
+	require.NoError(t, store.Create(t.Context(), "out.tfstate", []byte("other")))
+	require.ErrorIs(t, store.Create(t.Context(), "out.tfstate", []byte("mine")), ErrCollision)
+	got, err := store.Read(t.Context(), "out.tfstate")
+	require.NoError(t, err)
+	require.Equal(t, "other", string(got))
+	require.NoError(t, os.Symlink(filepath.Join(base, "out.tfstate"), filepath.Join(base, "alias")))
+	_, err = store.Read(t.Context(), "alias")
+	require.ErrorIs(t, err, ErrCollision)
+}

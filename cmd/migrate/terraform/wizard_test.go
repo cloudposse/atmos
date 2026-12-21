@@ -62,7 +62,8 @@ func checkWizard(t *testing.T, dir string, executable []byte) {
 	require.NoError(t, os.WriteFile(filepath.Join(loginDir, "credentials.tfrc.json"), []byte(`{"credentials":{"app.terraform.io":{"token":"synthetic-read-token"}}}`), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(src, "main.tf"), []byte("terraform {}\n"), 0o600))
 	payload := []byte(`{"serial":1,"lineage":"abc"}`)
-	if os.Getenv("ATMOS_MIGRATION_E2E") == "1" {
+	localWizard := os.Getenv("ATMOS_MIGRATION_LOCAL_E2E") == "1" || os.Getenv("ATMOS_MIGRATION_E2E") == "1"
+	if localWizard {
 		payload = seedLocal(t, src)
 	}
 	var meta struct {
@@ -81,7 +82,7 @@ func checkWizard(t *testing.T, dir string, executable []byte) {
 		require.Error(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()))
 		require.NoFileExists(t, filepath.Join(home, ".config", "atmos", "migration.json"))
 	}
-	w, out := prompts(t, base, path, "app.terraform.io", fmt.Sprintf("%x", sha256.Sum256(executable)), "y", "1", "2", "0", "0", "1", "1", src, "payments", "dev", "n")
+	w, out := prompts(t, base, path, "app.terraform.io", fmt.Sprintf("%x", sha256.Sum256(executable)), "y", "1", "2", "0", "0", "1", "1", "1", src, "payments", "dev", "n")
 	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migrate.ErrPaused, out.String())
 	require.Contains(t, out.String(), "Run reviewed configuration")
 	require.Contains(t, out.String(), "Saved source inventory for acme")
@@ -102,7 +103,7 @@ func checkWizard(t *testing.T, dir string, executable []byte) {
 	require.Contains(t, out.String(), "ws-z")
 	checkAutomation(t, w)
 
-	if os.Getenv("ATMOS_MIGRATION_E2E") == "1" {
+	if localWizard {
 		w, out = prompts(t, base, "y", "y", "y")
 		require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
 		require.Contains(t, out.String(), "1 zero-change plan")
@@ -144,7 +145,37 @@ func checkWizard(t *testing.T, dir string, executable []byte) {
 		require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
 		require.Contains(t, out.String(), "fresh readback and isolated engine plan only")
 		checkDeletedEvaluation(t, base)
+		checkStateOnlyExport(t, payload)
 	}
+}
+
+func checkStateOnlyExport(t *testing.T, payload []byte) {
+	t.Helper()
+	base := t.TempDir()
+	w, out := prompts(t, base, "1", "2", "0", "0", "1", "1", "2", "", "n")
+	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migrate.ErrPaused, out.String())
+	require.Contains(t, out.String(), "Write state to the reviewed destination?")
+	require.Contains(t, out.String(), "terraform.tfstate")
+	require.NoFileExists(t, filepath.Join(base, "terraform.tfstate"))
+	require.NotContains(t, out.String(), "Original Terraform root")
+	require.NoDirExists(t, filepath.Join(base, ".atmos", "states"))
+
+	w, out = prompts(t, base, "y", "y")
+	require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
+	require.Contains(t, out.String(), "Verified 1 state export.")
+	require.NotContains(t, out.String(), "zero-change plan")
+	for _, dir := range []string{"components", "stacks"} {
+		require.NoDirExists(t, filepath.Join(base, dir))
+	}
+	require.NoFileExists(t, filepath.Join(base, "atmos.yaml"))
+	require.Contains(t, out.String(), "terraform.tfstate")
+	data, err := os.ReadFile(filepath.Join(base, "terraform.tfstate"))
+	require.NoError(t, err)
+	require.Equal(t, payload, data)
+
+	w, out = prompts(t, base, "y", "y")
+	require.NoError(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), out.String())
+	require.Contains(t, out.String(), "Verify the exported state?")
 }
 
 func checkDeletedEvaluation(t *testing.T, base string) {
@@ -288,6 +319,10 @@ func checkAutomation(t *testing.T, w *wizard) {
 	t.Helper()
 	cfg := w.cfg
 	args := []string{"plan", "--project", "chosen", "--backend", "local", "--workspace", "ws-z"}
+	_, badInputs := runAssessment(t, cfg, append(args, "--state-only", "--inputs", "never-read")...)
+	require.ErrorIs(t, badInputs, errStateOnlyInputs)
+	_, badScope := runAssessment(t, cfg, "plan", "--project", "chosen", "--backend", "local", "--state-only", "--all-stacks", "--all-deployments")
+	require.ErrorIs(t, badScope, errStateOnlyWorkspaces)
 	out, err := runAssessment(t, cfg, append(args, "--metadata-only")...)
 	require.NoError(t, err)
 	require.Contains(t, out, "ws-z")
@@ -412,6 +447,17 @@ func TestMissingWizardInput(t *testing.T) {
 	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), core.ErrInvalid)
 }
 
+func TestInteractivePairing(t *testing.T) {
+	var s migration.Selection
+	s.Stacks.IDs = []string{"st-dev"}
+	require.NoError(t, validateSelectors(&s, true))
+	require.ErrorIs(t, validateSelectors(&s, false), errStackScope)
+	s.Deployments.All = true
+	require.NoError(t, validateSelectors(&s, false))
+	s.Stacks.All = true
+	require.ErrorIs(t, validateSelectors(&s, true), errStackFlags)
+}
+
 func TestMigrationFlagDiagnostics(t *testing.T) {
 	cfg := &schema.AtmosConfiguration{BasePath: t.TempDir()}
 	for _, tc := range []struct{ args, want string }{
@@ -449,6 +495,7 @@ func TestKeyProgress(t *testing.T) {
 }
 
 func TestThemedProgress(t *testing.T) {
+	t.Setenv("ATMOS_THEME", "atmos")
 	old := ui.GetColorProfile()
 	t.Cleanup(func() { ui.SetColorProfile(old) })
 	ui.SetColorProfile(termenv.TrueColor)
@@ -654,4 +701,123 @@ func TestGuidedExportStopsBeforeRehearsalWithoutSourceIdentity(t *testing.T) {
 	require.ErrorIs(t, err, migration.ErrIdentity)
 	require.Contains(t, errUtils.AllHints(err)[0], "original Terraform directory already initialized")
 	require.NotContains(t, out.String(), "Run reviewed configuration")
+}
+
+func TestStateOnlyFlagSkipsExportModePrompt(t *testing.T) {
+	w, out := prompts(t, t.TempDir())
+	require.NoError(t, w.cmd.Flags().Set("state-only", "true"))
+	w.session = &migration.Session{Workspaces: []string{"ws-a"}}
+	require.NoError(t, w.chooseExportMode())
+	require.True(t, w.session.StateOnly)
+	require.Empty(t, out.String())
+
+	w.session.Deployments = []string{"deployment-a"}
+	require.ErrorIs(t, w.chooseExportMode(), errStateOnlyWorkspaces)
+}
+
+func TestPendingReplacementCheckpoint(t *testing.T) {
+	base := t.TempDir()
+	previous := &migration.Session{Phase: phaseVerified, Pin: "pin", Organization: "org", Workspaces: []string{"ws"}, Originals: []migration.Original{{Unit: "ws", Directory: "app", Stack: "dev"}}, Destination: migration.Destination{Backend: "local", KeyTemplate: "old/terraform.tfstate"}}
+	next := previous.NewLocalEvaluation()
+	next.Originals = previous.Originals
+	next.Phase = phaseReplacing
+	next.Previous = previous
+	require.NoError(t, next.Save(base))
+	w, _ := prompts(t, base)
+	saved, err := migration.LoadSession(base)
+	require.NoError(t, err)
+	w.session = saved
+	require.NoError(t, w.chooseVerifiedAction())
+	w.restore()
+	w.nameLocalState()
+	require.Equal(t, next.Destination.KeyTemplate, w.options.dest.KeyTemplate)
+	require.Equal(t, previous, w.previousEvaluation)
+	require.True(t, w.replaceEvaluation)
+	require.ErrorIs(t, w.restartChangedReview(), migration.ErrChanged)
+	saved.Phase = phasePublished
+	saved.Previous = nil
+	require.NoError(t, saved.Save(base))
+	saved, err = migration.LoadSession(base)
+	require.NoError(t, err)
+	require.Equal(t, phasePublished, saved.Phase)
+	require.False(t, saved.CanStartLocalEvaluation())
+	require.ErrorIs(t, w.restartChangedReview(), migration.ErrChanged)
+}
+
+func TestStateOnlyLegacyRoot(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "main.tf"), []byte("terraform {}"), 0o600))
+	w, _ := prompts(t, t.TempDir(), root)
+	w.session = &migration.Session{StateOnly: true}
+	p := &migration.Plan{Targets: []migration.Target{
+		{Selection: adoption.Selection{ID: "archive"}, Identity: "legacy-md5-only", Method: "archive"},
+		{Selection: adoption.Selection{ID: "ws"}, Identity: "legacy-md5-only"},
+	}}
+	require.NoError(t, w.chooseStateVerificationRoots(p))
+	require.NoError(t, w.chooseStateVerificationRoots(p))
+	require.Equal(t, []migration.Original{{Unit: "ws", Path: root}}, w.session.Originals)
+}
+
+func TestExportPicker(t *testing.T) {
+	for _, answer := range []string{"1", "2"} {
+		w, out := prompts(t, t.TempDir(), answer, "./exports/custom.tfstate")
+		w.session = &migration.Session{Workspaces: []string{"ws-a"}, Destination: migration.Destination{Backend: "local"}}
+		require.NoError(t, w.chooseExportMode())
+		require.Equal(t, answer == "2", w.session.StateOnly)
+		for _, label := range []string{"How do you want to migrate?", "Set up Atmos with this workspace", "Export HCP Terraform state only"} {
+			require.Contains(t, out.String(), label)
+		}
+		require.NoError(t, w.chooseExportPath())
+		if answer == "2" {
+			require.Equal(t, "exports/custom.tfstate", w.session.ExportPath)
+		} else {
+			require.Empty(t, w.session.ExportPath)
+		}
+	}
+	w, _ := prompts(t, t.TempDir())
+	w.session = &migration.Session{StateOnly: true, Workspaces: []string{"a", "b"}, Destination: migration.Destination{Backend: "local"}}
+	require.NoError(t, w.chooseExportPath())
+	require.Equal(t, "{workspace}.tfstate", w.session.ExportPath)
+}
+
+func TestWorkspaceAccessRejectsForeignEvidence(t *testing.T) {
+	w, out := prompts(t, t.TempDir())
+	selected := []adoption.Selection{{ID: "ws-a", Kind: "workspaces"}}
+	for _, access := range []*adoption.WorkspaceAccess{nil, {Workspace: "ws-b"}, {Workspace: "ws-a", Consumers: []string{"../secret"}}, {Workspace: "ws-a", VariableSets: []adoption.VariableSet{{ID: "bad/id"}}}} {
+		fetch := func(context.Context, *adoption.Request) (*adoption.Evidence, error) {
+			return &adoption.Evidence{Access: access}, nil
+		}
+		require.ErrorIs(t, writeWorkspaceAccess(w.cmd, "org", selected, fetch), bootstrap.ErrDiscovery)
+	}
+	fail := func(context.Context, *adoption.Request) (*adoption.Evidence, error) { return nil, context.Canceled }
+	require.ErrorIs(t, writeWorkspaceAccess(w.cmd, "org", selected, fail), context.Canceled)
+	require.Empty(t, out.String())
+}
+
+func TestExportPathReviewGuards(t *testing.T) {
+	for _, path := range []string{"./", "{id}.tfstate"} {
+		w, _ := prompts(t, t.TempDir(), path)
+		w.session = &migration.Session{StateOnly: true, Destination: migration.Destination{Backend: "local"}}
+		require.ErrorIs(t, w.chooseExportPath(), migration.ErrTarget)
+	}
+	w, out := prompts(t, t.TempDir(), "n")
+	d := migration.Destination{Backend: "local", KeyTemplate: "saved.tfstate"}
+	w.session = &migration.Session{StateOnly: true, Destination: d}
+	require.NoError(t, w.chooseExportPath())
+	require.Empty(t, w.session.ExportPath)
+	w.session.Originals = []migration.Original{{Unit: "ws-a", Path: t.TempDir()}}
+	_, err := w.prepareStateOnly(&migration.Inventory{}, &migration.Plan{}, nil)
+	require.Error(t, err)
+	w.session.Originals = nil
+	w.session.ExportPath = "../unsafe.tfstate"
+	p := &migration.Plan{Destination: migration.Destination{Backend: "local"}, Targets: []migration.Target{{Method: "opaque-snapshot", Selection: adoption.Selection{Kind: "workspaces", Name: "payments"}}}}
+	_, err = w.prepareStateOnly(nil, p, nil)
+	require.ErrorIs(t, err, migration.ErrTarget)
+	p.Destination.Backend = "azurerm"
+	p.AccountChanges = "protect"
+	w.preview(p)
+	require.Contains(t, out.String(), "protect")
+	require.ErrorIs(t, w.approveDestinationWrite(p, &migration.Run{}), migrate.ErrPaused)
+	require.Contains(t, out.String(), "Write state to the reviewed destination and create storage if needed?")
 }

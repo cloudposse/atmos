@@ -24,16 +24,17 @@ const (
 )
 
 type migrationFlags struct {
-	originals             []migration.Original
-	expectedPin           string
-	lockSource            bool
-	host                  string
-	noInput, metadataOnly bool
-	inputs                string
-	project, approve      string
-	interactive, stdin    bool
-	filter                migration.Selection
-	dest                  migration.Destination
+	stateOnly          bool
+	originals          []migration.Original
+	expectedPin        string
+	lockSource         bool
+	host               string
+	metadataOnly       bool
+	inputs             string
+	project, approve   string
+	interactive, stdin bool
+	filter             migration.Selection
+	dest               migration.Destination
 }
 
 func migrationStep(cfg *schema.AtmosConfiguration, step string) *cobra.Command {
@@ -44,9 +45,10 @@ func migrationStep(cfg *schema.AtmosConfiguration, step string) *cobra.Command {
 	_ = c.RegisterFlagCompletionFunc("backend", cobra.FixedCompletions([]string{"local", "s3", azureDestination}, cobra.ShellCompDirectiveNoFileComp))
 	_ = c.RegisterFlagCompletionFunc("engine", cobra.FixedCompletions([]string{"terraform", "tofu"}, cobra.ShellCompDirectiveNoFileComp))
 	f.StringVar(&o.inputs, "inputs", "", "Private reviewed component directory and import mapping JSON file")
+	f.BoolVar(&o.stateOnly, "state-only", false, "Export workspace state without generating Atmos configuration")
 	f.StringVar(&o.project, "project", "migration", "Local assessment name")
 	f.BoolVar(&o.stdin, "token-stdin", false, "Supply a read token to a pinned plugin")
-	f.BoolVar(&o.interactive, "interactive", false, "Search and select source objects and fill missing destination settings")
+	f.BoolVarP(&o.interactive, "interactive", "i", false, "Search and select source objects and fill missing destination settings")
 	f.StringSliceVar(&o.filter.Workspaces.IDs, "workspace", nil, "Workspace IDs")
 	f.BoolVar(&o.filter.Workspaces.All, "all-workspaces", false, "Select all visible workspaces")
 	f.StringSliceVar(&o.filter.Stacks.IDs, "stack-id", nil, "Parent Stack IDs to scope deployment selection")
@@ -88,12 +90,12 @@ func (o *migrationFlags) validateFlags() error {
 	case o.metadataOnly && o.dest.History:
 		return errMetadataHistory
 	}
-	return validateSelectors(s)
+	return validateSelectors(s, o.interactive)
 }
 
 func selected(f migration.Filter) bool { return f.All || len(f.IDs) > 0 }
 
-func validateSelectors(s *migration.Selection) error {
+func validateSelectors(s *migration.Selection, prompting bool) error {
 	switch {
 	case s.Workspaces.All && len(s.Workspaces.IDs) > 0:
 		return errWorkspaceFlags
@@ -101,13 +103,16 @@ func validateSelectors(s *migration.Selection) error {
 		return errStackFlags
 	case s.Deployments.All && len(s.Deployments.IDs) > 0:
 		return errDeploymentFlags
-	case selected(s.Stacks) != selected(s.Deployments):
+	case !prompting && selected(s.Stacks) != selected(s.Deployments):
 		return errStackScope
 	}
 	return nil
 }
 
 func (o *migrationFlags) run(cmd *cobra.Command, cfg *schema.AtmosConfiguration) error {
+	if migrate.PromptsDisabled(cmd) || telemetry.IsCI() {
+		o.interactive = false
+	}
 	if err := o.validateFlags(); err != nil {
 		return err
 	}
@@ -121,6 +126,9 @@ func (o *migrationFlags) run(cmd *cobra.Command, cfg *schema.AtmosConfiguration)
 	}
 	inv := (*migration.Inventory)(report)
 	if err = o.settings(cmd, inv, base); err != nil {
+		return err
+	}
+	if err := o.validateExportMode(); err != nil {
 		return err
 	}
 	if o.metadataOnly {
@@ -254,9 +262,6 @@ func (o *migrationFlags) choose(cmd *cobra.Command, i *migration.Inventory) erro
 }
 
 func (o *migrationFlags) settings(cmd *cobra.Command, i *migration.Inventory, base string) error {
-	if o.noInput || telemetry.IsCI() {
-		o.interactive = false
-	}
 	existing, err := migration.ExistingDestination(base)
 	if err != nil {
 		return err
@@ -268,6 +273,9 @@ func (o *migrationFlags) settings(cmd *cobra.Command, i *migration.Inventory, ba
 		if err = o.choose(cmd, i); err != nil {
 			return err
 		}
+	}
+	if err := validateSelectors(&o.filter, false); err != nil {
+		return err
 	}
 	return o.backend(cmd, &existing)
 }
@@ -332,7 +340,9 @@ func (o *migrationFlags) workspaceFlags(c *cobra.Command) {
 
 	f.StringVar(&o.host, "host", "", "Trusted source hostname")
 	f.Bool("accessible", false, "Use plain text interactive prompts without redrawing the terminal")
-	f.BoolVar(&o.noInput, "no-input", false, "Never prompt")
+	f.Bool("defaults", false, "Use defaults without prompting")
+	f.Bool("no-input", false, "Never prompt")
+	_ = f.MarkHidden("no-input")
 	f.StringSliceVar(&o.filter.Tags, "tag", nil, "Require every workspace tag")
 	f.StringSliceVar(&o.filter.Include, "include", nil, "Include workspace names matching any glob")
 	f.StringSliceVar(&o.filter.Exclude, "exclude", nil, "Exclude workspace names matching any glob")
@@ -344,4 +354,17 @@ func (o *migrationFlags) workspaceFlags(c *cobra.Command) {
 func (o *migrationFlags) acceptsPin(s *bootstrap.MigrationSource) bool {
 	pin, _ := s.MigrationTrust()
 	return o.expectedPin == "" || pin == o.expectedPin
+}
+
+func (o *migrationFlags) validateExportMode() error {
+	if !o.stateOnly {
+		return nil
+	}
+	if o.inputs != "" {
+		return errStateOnlyInputs
+	}
+	if selected(o.filter.Deployments) || !selected(o.filter.Workspaces) {
+		return errStateOnlyWorkspaces
+	}
+	return nil
 }

@@ -2,6 +2,7 @@ package terraform
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -294,10 +295,7 @@ func (p *Plan) replaceGeneratedFile(base, path, backup string) error {
 	if prior == nil {
 		return createFile(base, path, data)
 	}
-	if err = saveReceipt(base, path, data); err != nil {
-		return fmt.Errorf("replace %q using recovery backup %q: %w", path, backup, err)
-	}
-	return nil
+	return displaceGeneratedFile(base, path, backup, prior, data)
 }
 
 func backUpGeneratedFiles(base, backup string, files map[string][]byte) error {
@@ -313,6 +311,42 @@ func backUpGeneratedFiles(base, backup string, files map[string][]byte) error {
 		if err := createFile(base, out, data); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// CheckPublishedFiles requires every generated file and staged root before a
+// pending replacement may resume as read-only verification.
+func (p *Plan) CheckPublishedFiles(base string) error {
+	defer perf.Track(nil, "terraform.Plan.CheckPublishedFiles")()
+	return p.checkFiles(base, true)
+}
+
+// Move the actual occupant to a private recovery path before create-only
+// publication. A concurrent save must never be overwritten, even on rollback.
+func displaceGeneratedFile(base, path, backup string, prior, data []byte) error {
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir := filepath.Join(backup, "displaced-"+rand.Text())
+	if err = root.Mkdir(dir, privateDirectory); err != nil {
+		return err
+	}
+	displaced := filepath.Join(dir, filepath.Base(path))
+	if err = root.Rename(path, displaced); err != nil {
+		return fmt.Errorf("%w: move %q: %w", ErrCollision, path, err)
+	}
+	actual, err := readReplacementFile(base, displaced)
+	if err != nil || !bytes.Equal(prior, actual) {
+		if err == nil {
+			_ = root.Link(displaced, path)
+		}
+		return fmt.Errorf("%w: %q changed during publication, recover from %q", ErrCollision, path, displaced)
+	}
+	if err = createFile(base, path, data); err != nil {
+		return fmt.Errorf("%w: publish %q, recover from %q: %w", ErrCollision, path, displaced, err)
 	}
 	return nil
 }

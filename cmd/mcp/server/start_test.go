@@ -30,7 +30,6 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	atmosTools "github.com/cloudposse/atmos/pkg/ai/tools/atmos"
-	"github.com/cloudposse/atmos/pkg/ai/tools/permission"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/mcp"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -66,18 +65,6 @@ func setupMCPServerCapturedUI(t *testing.T) *bytes.Buffer {
 	})
 
 	return stderr
-}
-
-// createTestAtmosConfig creates a test AtmosConfiguration with the given AI tool settings.
-func createTestAtmosConfig(yoloMode bool, requireConfirmation *bool) *schema.AtmosConfiguration {
-	return &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Tools: schema.AIToolSettings{
-				YOLOMode:            yoloMode,
-				RequireConfirmation: requireConfirmation,
-			},
-		},
-	}
 }
 
 // createFullTestAtmosConfig creates a test AtmosConfiguration with full AI settings.
@@ -208,51 +195,6 @@ func TestGetTransportConfig(t *testing.T) {
 				assert.Equal(t, tt.host, config.host)
 				assert.Equal(t, tt.port, config.port)
 			}
-		})
-	}
-}
-
-// TestGetPermissionMode tests the getPermissionMode function.
-func TestGetPermissionMode(t *testing.T) {
-	boolTrue := true
-	boolFalse := false
-
-	tests := []struct {
-		name         string
-		atmosConfig  *schema.AtmosConfiguration
-		expectedMode permission.Mode
-	}{
-		{
-			name:         "yolo mode enabled",
-			atmosConfig:  createTestAtmosConfig(true, nil),
-			expectedMode: permission.ModeYOLO,
-		},
-		{
-			name:         "require confirmation enabled",
-			atmosConfig:  createTestAtmosConfig(false, &boolTrue),
-			expectedMode: permission.ModePrompt,
-		},
-		{
-			name:         "require confirmation explicitly disabled",
-			atmosConfig:  createTestAtmosConfig(false, &boolFalse),
-			expectedMode: permission.ModeAllow,
-		},
-		{
-			name:         "default mode (no settings)",
-			atmosConfig:  createTestAtmosConfig(false, nil),
-			expectedMode: permission.ModeAllow,
-		},
-		{
-			name:         "yolo takes precedence over require confirmation",
-			atmosConfig:  createTestAtmosConfig(true, &boolTrue),
-			expectedMode: permission.ModeYOLO,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mode := getPermissionMode(tt.atmosConfig)
-			assert.Equal(t, tt.expectedMode, mode)
 		})
 	}
 }
@@ -391,14 +333,6 @@ func TestStartCmd_FlagTypes(t *testing.T) {
 	portFlag := cmd.Flags().Lookup("port")
 	require.NotNil(t, portFlag)
 	assert.Equal(t, "int", portFlag.Value.Type())
-}
-
-// TestGetPermissionMode_NilPointers tests getPermissionMode with nil pointers.
-func TestGetPermissionMode_NilPointers(t *testing.T) {
-	atmosConfig := createTestAtmosConfig(false, nil)
-
-	mode := getPermissionMode(atmosConfig)
-	assert.Equal(t, permission.ModeAllow, mode)
 }
 
 // TestWaitForShutdown_SignalReceived tests waitForShutdown when a signal is received.
@@ -606,88 +540,6 @@ func TestGetTransportConfig_VariousPorts(t *testing.T) {
 			assert.NoError(t, err)
 			require.NotNil(t, config)
 			assert.Equal(t, tt.port, config.port)
-		})
-	}
-}
-
-// TestGetPermissionMode_AllCombinations tests all combinations of permission settings.
-func TestGetPermissionMode_AllCombinations(t *testing.T) {
-	boolTrue := true
-	boolFalse := false
-
-	tests := []struct {
-		name                string
-		yoloMode            bool
-		requireConfirmation *bool
-		allowedTools        []string
-		restrictedTools     []string
-		blockedTools        []string
-		expectedMode        permission.Mode
-	}{
-		{
-			name:         "all_defaults",
-			yoloMode:     false,
-			expectedMode: permission.ModeAllow,
-		},
-		{
-			name:         "yolo_mode_only",
-			yoloMode:     true,
-			expectedMode: permission.ModeYOLO,
-		},
-		{
-			name:                "require_confirmation_true",
-			yoloMode:            false,
-			requireConfirmation: &boolTrue,
-			expectedMode:        permission.ModePrompt,
-		},
-		{
-			name:                "require_confirmation_false",
-			yoloMode:            false,
-			requireConfirmation: &boolFalse,
-			expectedMode:        permission.ModeAllow,
-		},
-		{
-			name:                "yolo_overrides_require_confirmation",
-			yoloMode:            true,
-			requireConfirmation: &boolTrue,
-			expectedMode:        permission.ModeYOLO,
-		},
-		{
-			name:         "with_allowed_tools",
-			yoloMode:     false,
-			allowedTools: []string{"tool1", "tool2"},
-			expectedMode: permission.ModeAllow,
-		},
-		{
-			name:            "with_restricted_tools",
-			yoloMode:        false,
-			restrictedTools: []string{"tool1", "tool2"},
-			expectedMode:    permission.ModeAllow,
-		},
-		{
-			name:         "with_blocked_tools",
-			yoloMode:     false,
-			blockedTools: []string{"tool1", "tool2"},
-			expectedMode: permission.ModeAllow,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			atmosConfig := &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						YOLOMode:            tt.yoloMode,
-						RequireConfirmation: tt.requireConfirmation,
-						Allowed:             tt.allowedTools,
-						Restricted:          tt.restrictedTools,
-						Blocked:             tt.blockedTools,
-					},
-				},
-			}
-
-			mode := getPermissionMode(atmosConfig)
-			assert.Equal(t, tt.expectedMode, mode)
 		})
 	}
 }
@@ -995,14 +847,6 @@ func TestStartCmd_ExampleComprehensive(t *testing.T) {
 	assert.Contains(t, cmd.Example, "127.0.0.1", "example should show binding to a custom host")
 }
 
-// TestGetPermissionMode_EmptyConfig tests getPermissionMode with minimal config.
-func TestGetPermissionMode_EmptyConfig(t *testing.T) {
-	atmosConfig := &schema.AtmosConfiguration{}
-
-	mode := getPermissionMode(atmosConfig)
-	assert.Equal(t, permission.ModeAllow, mode, "empty config should default to ModeAllow")
-}
-
 // TestInitializeAIComponents_ReturnsCorrectTypes tests that initializeAIComponents returns the correct types.
 func TestInitializeAIComponents_ReturnsCorrectTypes(t *testing.T) {
 	atmosConfig := createFullTestAtmosConfig(true, true, false)
@@ -1082,17 +926,6 @@ func BenchmarkGetTransportConfig(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _ = getTransportConfig(cmd)
-	}
-}
-
-// BenchmarkGetPermissionMode benchmarks the getPermissionMode function.
-func BenchmarkGetPermissionMode(b *testing.B) {
-	boolTrue := true
-	atmosConfig := createTestAtmosConfig(false, &boolTrue)
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_ = getPermissionMode(atmosConfig)
 	}
 }
 
@@ -1479,21 +1312,6 @@ func TestWaitForShutdown_MultipleSignals(t *testing.T) {
 	default:
 		t.Error("second signal should still be in channel")
 	}
-}
-
-// TestGetPermissionMode_WithRequireConfirmationNilAndFalseYOLO tests the fallthrough case.
-func TestGetPermissionMode_WithRequireConfirmationNilAndFalseYOLO(t *testing.T) {
-	atmosConfig := &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Tools: schema.AIToolSettings{
-				YOLOMode:            false,
-				RequireConfirmation: nil,
-			},
-		},
-	}
-
-	mode := getPermissionMode(atmosConfig)
-	assert.Equal(t, permission.ModeAllow, mode)
 }
 
 // TestStartCmd_Server tests that the start command integrates properly with parent.
@@ -1913,72 +1731,6 @@ func TestInitializeAIComponents_ToolRegistration(t *testing.T) {
 
 	for _, expected := range expectedTools {
 		assert.True(t, toolNames[expected], "expected tool %s to be registered", expected)
-	}
-}
-
-// TestGetPermissionMode_FullCoverage tests all branches of getPermissionMode.
-func TestGetPermissionMode_FullCoverage(t *testing.T) {
-	boolTrue := true
-	boolFalse := false
-
-	tests := []struct {
-		name                string
-		yoloMode            bool
-		requireConfirmation *bool
-		expected            permission.Mode
-	}{
-		{
-			name:                "yolo_mode_true",
-			yoloMode:            true,
-			requireConfirmation: nil,
-			expected:            permission.ModeYOLO,
-		},
-		{
-			name:                "yolo_mode_true_confirmation_true",
-			yoloMode:            true,
-			requireConfirmation: &boolTrue,
-			expected:            permission.ModeYOLO, // YOLO takes precedence.
-		},
-		{
-			name:                "yolo_mode_true_confirmation_false",
-			yoloMode:            true,
-			requireConfirmation: &boolFalse,
-			expected:            permission.ModeYOLO, // YOLO takes precedence.
-		},
-		{
-			name:                "yolo_mode_false_confirmation_true",
-			yoloMode:            false,
-			requireConfirmation: &boolTrue,
-			expected:            permission.ModePrompt,
-		},
-		{
-			name:                "yolo_mode_false_confirmation_false",
-			yoloMode:            false,
-			requireConfirmation: &boolFalse,
-			expected:            permission.ModeAllow,
-		},
-		{
-			name:                "yolo_mode_false_confirmation_nil",
-			yoloMode:            false,
-			requireConfirmation: nil,
-			expected:            permission.ModeAllow,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			atmosConfig := &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						YOLOMode:            tt.yoloMode,
-						RequireConfirmation: tt.requireConfirmation,
-					},
-				},
-			}
-
-			mode := getPermissionMode(atmosConfig)
-			assert.Equal(t, tt.expected, mode)
-		})
 	}
 }
 
@@ -2657,27 +2409,6 @@ func TestWaitForShutdown_DeeplyWrappedContextCanceled(t *testing.T) {
 	assert.False(t, cancelCalled)
 }
 
-// TestInitializeAIComponents_YOLOModeOverride tests that YOLO mode is always set to true for MCP.
-func TestInitializeAIComponents_YOLOModeOverride(t *testing.T) {
-	// Even if YOLOMode is false in config, it should be set to true for MCP.
-	atmosConfig := &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Enabled: true,
-			Tools: schema.AIToolSettings{
-				Enabled:  true,
-				YOLOMode: false, // Explicitly set to false.
-			},
-		},
-	}
-
-	registry, executor, err := initializeAIComponents(atmosConfig)
-
-	assert.NoError(t, err)
-	assert.NotNil(t, registry)
-	assert.NotNil(t, executor)
-	// Note: The function forces YOLOMode to true for MCP servers.
-}
-
 // TestStartCmd_RunEFunction tests that RunE is the expected function.
 func TestStartCmd_RunEFunction(t *testing.T) {
 	assert.NotNil(t, startCmd.RunE)
@@ -2879,27 +2610,6 @@ func TestSignalSetup_MultipleSignals(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 		t.Fatal("did not receive signal")
 	}
-}
-
-// TestGetPermissionMode_DeepNesting tests getPermissionMode with deeply nested config.
-func TestGetPermissionMode_DeepNesting(t *testing.T) {
-	boolFalse := false
-	atmosConfig := &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Enabled: true,
-			Tools: schema.AIToolSettings{
-				Enabled:             true,
-				YOLOMode:            false,
-				RequireConfirmation: &boolFalse,
-				Allowed:             []string{"a", "b", "c"},
-				Restricted:          []string{"d", "e"},
-				Blocked:             []string{"f"},
-			},
-		},
-	}
-
-	mode := getPermissionMode(atmosConfig)
-	assert.Equal(t, permission.ModeAllow, mode)
 }
 
 // TestStartCmd_CommandHierarchy tests the command hierarchy.

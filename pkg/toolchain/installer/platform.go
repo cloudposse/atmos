@@ -2,6 +2,8 @@ package installer
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -156,7 +158,8 @@ func appendWindowsHints(hints []string, currentOS string, supportedEnvs []string
 		return hints
 	}
 	if containsEnv(supportedEnvs, "linux") {
-		hints = append(hints,
+		hints = append(
+			hints,
 			"Consider using WSL (Windows Subsystem for Linux) to run this tool",
 			"Install WSL: https://docs.microsoft.com/en-us/windows/wsl/install",
 		)
@@ -174,7 +177,8 @@ func appendDarwinArm64Hints(hints []string, currentOS, currentArch string, suppo
 	darwinSupported := containsEnv(supportedEnvs, "darwin/amd64") || containsEnv(supportedEnvs, "darwin")
 	arm64Supported := containsEnv(supportedEnvs, "darwin/arm64")
 	if darwinSupported && !arm64Supported {
-		hints = append(hints,
+		hints = append(
+			hints,
 			"Try installing the amd64 version and running under Rosetta 2",
 			"Run: softwareupdate --install-rosetta",
 		)
@@ -182,7 +186,8 @@ func appendDarwinArm64Hints(hints []string, currentOS, currentArch string, suppo
 
 	// Check if only Linux is supported.
 	if !containsEnv(supportedEnvs, "darwin") && containsEnv(supportedEnvs, "linux") {
-		hints = append(hints,
+		hints = append(
+			hints,
 			"Consider using Docker to run this Linux-only tool on macOS",
 		)
 	}
@@ -196,7 +201,8 @@ func appendLinuxArm64Hints(hints []string, currentOS, currentArch string, suppor
 		return hints
 	}
 	if containsEnv(supportedEnvs, "linux/amd64") {
-		hints = append(hints,
+		hints = append(
+			hints,
 			"This tool may only support amd64 architecture",
 			"Consider using an emulation layer like qemu-user",
 		)
@@ -230,4 +236,17 @@ func FormatPlatformError(err *PlatformError) string {
 		sb.WriteString(fmt.Sprintf("💡 %s\n", hint))
 	}
 	return sb.String()
+}
+
+func installedBinaryPath(path string) (string, bool) {
+	if _, err := os.Stat(path); err == nil {
+		return path, true
+	}
+	// Flat Windows installs store an .exe even when the caller names the command without it.
+	if executable := EnsureWindowsExeExtension(path); executable != path && filepath.Ext(path) == "" {
+		if _, err := os.Stat(executable); err == nil {
+			return executable, true
+		}
+	}
+	return "", false
 }

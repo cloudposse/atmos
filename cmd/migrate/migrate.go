@@ -52,8 +52,10 @@ func NewCommand(cfg *schema.AtmosConfiguration, adapters ...Adapter) *cobra.Comm
 	}}
 	discover.Flags().String("host", "", "Trusted source hostname from your user policy")
 	discover.Flags().Bool("accessible", false, "Use plain text interactive prompts")
+	discover.Flags().Bool("defaults", false, "Use defaults without prompting")
 	discover.Flags().Bool("no-input", false, "Never prompt")
-	discover.Flags().Bool("interactive", false, "Choose a visible organization")
+	_ = discover.Flags().MarkHidden("no-input")
+	discover.Flags().BoolP("interactive", "i", false, "Choose a visible organization")
 	discover.Flags().StringVar(&org, "organization", "", "Source organization")
 	discover.Flags().Bool("token-stdin", false, "Read a scoped token from standard input for the selected plugin")
 	for _, c := range []*cobra.Command{list, discover} {
@@ -138,8 +140,7 @@ func (d *migrationDiscovery) organization() (string, error) {
 		return "", err
 	}
 	interactive, _ := d.cmd.Flags().GetBool("interactive")
-	noInput, _ := d.cmd.Flags().GetBool("no-input")
-	if !interactive || noInput || telemetry.IsCI() {
+	if !interactive || PromptsDisabled(d.cmd) || telemetry.IsCI() {
 		return "", json.NewEncoder(d.cmd.OutOrStdout()).Encode(catalog)
 	}
 	opts := Options(catalog, "organizations", nil)

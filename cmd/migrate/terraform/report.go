@@ -20,7 +20,7 @@ import (
 // Reconstruct an allowlisted review command, never the process arguments,
 // token, old approval or permission to acquire a lock.
 func (o *migrationFlags) reviewCommand(retry []string) string {
-	args := []string{"atmos", "migrate", "plan", "--no-input"}
+	args := []string{"atmos", "migrate", "plan", "--interactive=false"}
 	add := func(flag, value string) {
 		if value != "" {
 			args = append(args, "--"+flag+"='"+strings.ReplaceAll(value, "'", "'\\''")+"'")
@@ -55,6 +55,7 @@ func (o *migrationFlags) reviewCommand(retry []string) string {
 	flag("final-copy", d.Final)
 	flag("token-stdin", o.stdin)
 	flag("metadata-only", o.metadataOnly)
+	flag("state-only", o.stateOnly)
 	flag("all-workspaces", o.filter.Workspaces.All)
 	flag("all-stacks", o.filter.Stacks.All)
 	flag("all-deployments", o.filter.Deployments.All)

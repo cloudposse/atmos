@@ -306,7 +306,7 @@ func TestReExecWithProfile_InjectsPromptedComponentAndStack(t *testing.T) {
 	}
 
 	origArgs := os.Args
-	os.Args = []string{"atmos", "terraform", "plan", "--ui"}
+	os.Args = []string{"atmos", "packer", "build", "--", "-color=false"}
 	t.Cleanup(func() { os.Args = origArgs })
 
 	reExecCtx := ReExecContext{
@@ -318,9 +318,10 @@ func TestReExecWithProfile_InjectsPromptedComponentAndStack(t *testing.T) {
 	err := reExecWithProfile("managers", reExecCtx)
 	require.ErrorIs(t, err, errExecMockCalled)
 
-	assert.Contains(t, gotArgs, "vpc", "prompted component must be injected into the child argv")
-	assert.Contains(t, gotArgs, "--stack", "prompted stack flag must be injected into the child argv")
-	assert.Contains(t, gotArgs, "core-ue2-auto", "prompted stack value must be injected into the child argv")
+	require.Equal(t, []string{"atmos", "--profile", "managers", "packer", "build", "--stack", "core-ue2-auto", "vpc", "--", "-color=false"}, gotArgs)
+	t.Cleanup(reexec.SetOriginalArgs([]string{"atmos", "script", "run", "deploy", "--", "script-arg"}, 2))
+	require.ErrorIs(t, reExecWithProfile("managers", reExecCtx), errExecMockCalled)
+	require.Equal(t, []string{"atmos", "--profile", "managers", "script", "run", "deploy", "--stack", "core-ue2-auto", "vpc", "--", "script-arg"}, gotArgs)
 }
 
 // reExecWithProfile must NOT inject component/stack values the user already

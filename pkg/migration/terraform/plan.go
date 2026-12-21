@@ -66,6 +66,7 @@ type Plan struct {
 	AccountChanges string `json:"account_changes,omitempty"`
 	baseline       string
 	staged         map[string]*stagedRoot
+	siblings       []Target
 	replacement    *localReplacement
 	Replaces       map[string]string `json:"replaces,omitempty"`
 	Failed         []string          `json:"failed,omitempty"`
@@ -134,6 +135,7 @@ func (i *Inventory) Preview(ctx context.Context, project string, filter *Selecti
 		return nil, err
 	}
 	p := &Plan{Schema: 1, Project: project, Source: i.Source, Organization: i.Organization, Endpoint: i.Endpoint, Destination: *d, Files: map[string]string{}}
+	scope := selected
 	selected, inputs, err := filter.narrow(selected)
 	if err != nil {
 		return nil, err
@@ -142,6 +144,9 @@ func (i *Inventory) Preview(ctx context.Context, project string, filter *Selecti
 		return p, err
 	}
 	if err = p.bindInputs(inputs); err != nil {
+		return nil, err
+	}
+	if err = p.reviewSiblings(scope, filter); err != nil {
 		return nil, err
 	}
 	if err = p.render(); err != nil {
@@ -231,6 +236,9 @@ func (p *Plan) render() error {
 		if err := p.addRenderedComponent(t, stacks, names); err != nil {
 			return err
 		}
+	}
+	if err := p.renderSiblings(owners, stacks, names); err != nil {
+		return err
 	}
 	for name, components := range stacks {
 		if err := p.renderStack(name, components); err != nil {
@@ -326,4 +334,72 @@ func validEvidence(s *adoption.Selection, ev *adoption.Evidence) bool {
 	}
 	_, err := hex.DecodeString(ev.Digest)
 	return err == nil
+}
+
+// Reconstruct only the shared manifest from the original reviewed mappings.
+// Siblings never enter the retry's fetch, state, backend or execution sets.
+func (p *Plan) reviewSiblings(scope []adoption.Selection, filter *Selection) error {
+	if len(filter.Retry) == 0 {
+		return nil
+	}
+	stacks, dirs := map[string]bool{}, map[string]bool{}
+	for j := range p.Targets {
+		t := &p.Targets[j]
+		if t.Directory != "" {
+			stacks[stackName(t.Stack, t.Directory)] = true
+			dirs[strings.ToLower(t.Directory)] = true
+		}
+	}
+	for j := range filter.Inputs {
+		m := &filter.Inputs[j]
+		if slices.Contains(filter.Retry, m.Unit) || !stacks[stackName(m.Stack, m.Directory)] {
+			continue
+		}
+		dir := strings.ToLower(m.Directory)
+		if !core.ValidProject(m.Directory) || dirs[dir] {
+			return ErrInputs
+		}
+		dirs[dir] = true
+		if err := p.reviewSibling(scope, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Plan) reviewSibling(scope []adoption.Selection, m *Mapping) error {
+	var unit *adoption.Selection
+	for j := range scope {
+		if scope[j].ID == m.Unit {
+			if unit != nil {
+				return ErrInputs
+			}
+			unit = &scope[j]
+		}
+	}
+	if unit == nil || (unit.Kind == workspaceUnit) != (m.Component == "") || unit.Revision == "" {
+		return ErrInputs
+	}
+	sibling := Plan{Source: p.Source, Endpoint: p.Endpoint, Organization: p.Organization, Destination: p.Destination}
+	if err := sibling.addGroups(map[string][]adoption.Object{m.Component: nil}, unit, ""); err != nil {
+		return err
+	}
+	target := sibling.Targets[0]
+	target.Directory, target.Stack = m.Directory, m.Stack
+	p.siblings = append(p.siblings, target)
+	return nil
+}
+
+func (p *Plan) renderSiblings(owners map[string]bool, stacks map[string]map[string]any, names map[string]string) error {
+	for j := range p.siblings {
+		sibling := &p.siblings[j]
+		if err := p.reserve(sibling, owners); err != nil {
+			return err
+		}
+		if err := p.addRenderedComponent(sibling, stacks, names); err != nil {
+			return err
+		}
+		delete(p.Files, "components/terraform/"+sibling.Directory+"/backend.tf.json")
+	}
+	return nil
 }
