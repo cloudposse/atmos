@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,10 @@ const (
 	GoogleMaxResults = 10
 	// GoogleDefaultBaseURL is the Google Custom Search JSON API URL used when no base URL is configured.
 	GoogleDefaultBaseURL = "https://www.googleapis.com/customsearch/v1"
+	// KeenableMaxResults is the maximum number of results for Keenable Search API.
+	KeenableMaxResults = 20
+	// KeenableDefaultBaseURL is the Keenable Search API URL used when no base URL is configured.
+	KeenableDefaultBaseURL = "https://api.keenable.ai/v1/search"
 )
 
 // SearchResult represents a single search result.
@@ -369,6 +374,108 @@ func normalizeMaxResults(maxResults, defaultMax, absoluteMax int) int {
 	return maxResults
 }
 
+// KeenableEngine implements search using the Keenable Web Search API.
+type KeenableEngine struct {
+	client  *http.Client
+	apiKey  string
+	baseURL string
+}
+
+// NewKeenableEngine creates a new Keenable search engine.
+// An empty baseURL uses KeenableDefaultBaseURL.
+func NewKeenableEngine(apiKey, baseURL string) *KeenableEngine {
+	defer perf.Track(nil, "web.NewKeenableEngine")()
+
+	if baseURL == "" {
+		baseURL = KeenableDefaultBaseURL
+	}
+
+	return &KeenableEngine{
+		client: &http.Client{
+			Timeout:       DefaultHTTPTimeout,
+			CheckRedirect: googleCheckRedirect(apiKey != ""),
+		},
+		apiKey:  apiKey,
+		baseURL: baseURL,
+	}
+}
+
+// keenableResult represents a single item from Keenable Search API.
+type keenableResult struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Snippet string `json:"snippet"`
+}
+
+// Search performs a Keenable web search.
+func (e *KeenableEngine) Search(ctx context.Context, query string, maxResults int) (*SearchResponse, error) {
+	defer perf.Track(nil, "web.KeenableEngine.Search")()
+
+	maxResults = normalizeMaxResults(maxResults, DefaultMaxResults, KeenableMaxResults)
+
+	baseURL := e.baseURL
+	if baseURL == "" {
+		baseURL = KeenableDefaultBaseURL
+	}
+	if strings.Contains(baseURL, "#") {
+		return nil, fmt.Errorf("%w: keenable_base_url must not contain a fragment", errUtils.ErrWebSearchFailed)
+	}
+	if err := base.ValidateProviderBaseURL(baseURL, e.apiKey != ""); err != nil {
+		return nil, err
+	}
+
+	payload, err := json.Marshal(struct {
+		Query      string `json:"query"`
+		NumResults int    `json:"num_results"`
+	}{
+		Query:      query,
+		NumResults: maxResults,
+	})
+	if err != nil {
+		return nil, wrapSearchError(errUtils.ErrWebSearchFailed, err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, wrapSearchError(errUtils.ErrWebSearchFailed, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", e.apiKey)
+
+	resp, err := e.client.Do(req) //nolint:gosec // URL is built from trusted config, not user input.
+	if err != nil {
+		return nil, searchRequestError(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("%w: HTTP %d: %s", errUtils.ErrWebSearchFailed, resp.StatusCode, string(body))
+	}
+
+	var apiResp struct {
+		Results []keenableResult `json:"results"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
+		return nil, wrapSearchError(errUtils.ErrWebSearchParseFailed, err)
+	}
+
+	results := make([]SearchResult, 0, len(apiResp.Results))
+	for _, item := range apiResp.Results {
+		results = append(results, SearchResult{
+			Title:       item.Title,
+			URL:         item.URL,
+			Description: item.Snippet,
+		})
+	}
+
+	return &SearchResponse{
+		Query:   query,
+		Results: results,
+		Count:   len(results),
+	}, nil
+}
+
 // NewSearchEngine creates a search engine based on configuration.
 func NewSearchEngine(atmosConfig *schema.AtmosConfiguration) SearchEngine {
 	defer perf.Track(atmosConfig, "web.NewSearchEngine")()
@@ -381,6 +488,14 @@ func NewSearchEngine(atmosConfig *schema.AtmosConfiguration) SearchEngine {
 			atmosConfig.AI.WebSearch.GoogleAPIKey,
 			atmosConfig.AI.WebSearch.GoogleCSEID,
 			atmosConfig.AI.WebSearch.GoogleBaseURL,
+		)
+	}
+
+	// Check for Keenable Web Search configuration (opt-in Google CSE replacement).
+	if atmosConfig != nil && atmosConfig.AI.WebSearch.KeenableAPIKey != "" {
+		return NewKeenableEngine(
+			atmosConfig.AI.WebSearch.KeenableAPIKey,
+			atmosConfig.AI.WebSearch.KeenableBaseURL,
 		)
 	}
 
