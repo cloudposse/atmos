@@ -50,6 +50,8 @@ func transientDownloadErrors() map[string]error {
 		"connection refused errno": fmt.Errorf("dial: %w", syscall.ECONNREFUSED),
 		"hg service unavailable":   errors.New("hg exited with 255: abort: HTTP Error 503: Service Unavailable"),
 		"hg connection reset":      errors.New("hg exited with 255: abort: error: Connection reset by peer"),
+		"hg dns lookup (linux)":    errors.New("hg exited with 255: abort: error: [Errno -2] Name or service not known"),
+		"hg dns lookup (macos)":    errors.New("hg exited with 255: abort: error: [Errno 8] nodename nor servname provided, or not known"),
 	}
 }
 

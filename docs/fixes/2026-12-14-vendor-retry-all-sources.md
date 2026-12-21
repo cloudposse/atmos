@@ -73,6 +73,22 @@ This changes behavior for existing configurations, so it is gated by the
   already applied to a server cooldown. A delay that ends exactly at the budget is still waited
   out, because an attempt may start at that moment. With this PR, HTTP, S3, Mercurial and OCI
   downloads also use the executor, so a long backoff no longer holds a vendor pull past its budget.
+- `pkg/downloader/retry_getter.go`: an empty policy (`retry: {}`, checked with the new
+  `retry.IsEmpty`) wraps no getter, the same as no policy, so it is plainly a single attempt.
+- `pkg/downloader/retry_classify.go`: Mercurial's text for a failed DNS lookup
+  (`Name or service not known`, `nodename nor servname provided`) is retried like the typed Go DNS
+  error.
+- `pkg/oci/pull.go`: the error from reading a multi-platform image's platform manifest is wrapped
+  with `%w`, so the registry's HTTP status stays readable and a transient `5xx` there is retried.
+- `pkg/vendoring/install/component.go`: a mixin `filename` that resolves outside the private staging
+  directory (for example `../context.tf`) is refused before anything is fetched
+  (`ErrMixinFilenameOutsideComponent`). Such a file was never copied into the component, and a retry
+  must not clean up a directory Atmos does not own.
+- Docs and the edition entry: authentication and certificate failures fail at once only for
+  non-Git downloads; Git keeps its own rules (a rejected credential is retried briefly after Atmos
+  brokered a fresh token, and errors that mention SSL or TLS are retried). `max_elapsed_time` is
+  described as a limit on starting attempts and backoff waits: an attempt already running is not
+  interrupted and is bounded by the fetch timeout.
 - Blog post `website/blog/2026-12-14-vendor-retry-all-sources.mdx` and a vendoring roadmap milestone.
 
 ## Validation
@@ -94,7 +110,9 @@ This changes behavior for existing configurations, so it is gated by the
   `TestRetryingGetterDoesNotRetryIntoAPreexistingFile`,
   `TestRetryingGetterDoesNotRetryIntoAPopulatedDirectory`,
   `TestBackoffDoesNotWaitPastTheElapsedBudget` (with `TestBackoffEndingExactlyAtTheBudgetStillRuns`
-  for the boundary), and
+  for the boundary), `TestProcessImageKeepsTheChildManifestStatus` (a fake registry returns `520`
+  for the platform manifest), `TestInstallMixinRefusesAFilenameOutsideTheComponent` (without the
+  guard the file was written next to the staging directory), and
   `TestHTTPDownloadReportsOnlyTheSuccessfulResponseHeaders` (a failed `503` with an ETag followed by a
   successful response without one returns no ETag).
 - Tests use an injected stepping clock (no sleeping), isolated `HOME`/XDG directories, cleared GitHub

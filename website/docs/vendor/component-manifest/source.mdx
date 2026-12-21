@@ -71,7 +71,7 @@ spec:
   <dd>
     Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
 
-    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures such as network errors, timeouts, and `408`, `429` and `5xx` responses other than `501`. Permanent failures such as `404`, `403` or rejected credentials fail at once, and a partial download is removed before the next attempt. Local paths are never retried. Projects that pin an [edition](/cli/configuration/edition) earlier than `2026-12-14` apply the policy to Git sources only. See [vendor source retries](/vendor/config/sources) for the full rules.
+    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures such as network errors, timeouts, and `408`, `429` and `5xx` responses other than `501`. Permanent failures such as `404` or `403` fail at once, and so do rejected credentials and certificate errors outside Git (Git keeps its own rules for those), and a partial download is removed before the next attempt. Local paths are never retried. Projects that pin an [edition](/cli/configuration/edition) earlier than `2026-12-14` apply the policy to Git sources only. See [vendor source retries](/vendor/config/sources) for the full rules.
 
     ```yaml
     retry:
@@ -104,7 +104,7 @@ spec:
       <dd>Random jitter factor (0.0-1.0) to add randomness to delays. When unset, no jitter is added.</dd>
 
       <dt>`max_elapsed_time`</dt>
-      <dd>Maximum total time for all retry attempts. Atmos does not start a backoff wait that would end past it. When unset, there is no time limit other than the fetch timeout.</dd>
+      <dd>Time limit for starting attempts, counted from the first attempt. Atmos does not start a backoff wait that would end past it, and no new attempt starts once it has passed; an attempt already running is not interrupted and is bounded by the fetch timeout. When unset, there is no time limit other than the fetch timeout.</dd>
     </dl>
   </dd>
 

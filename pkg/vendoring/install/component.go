@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	cp "github.com/otiai10/copy"
 
@@ -153,6 +154,13 @@ func (p *componentVendorInstaller) prepareMixin(ctx context.Context, tempDir str
 	if p.pType == PkgTypeLocal && p.srcURI == "" {
 		return nil, ErrMixinEmpty
 	}
+	// The fetch writes to tempDir/<mixinFile>, and a retried fetch removes what a failed attempt left
+	// there. Keep both inside the private staging directory: a filename such as "../context.tf"
+	// would point them at a directory Atmos does not own (and was never copied into the component).
+	target, err := mixinTarget(tempDir, p.mixinFile)
+	if err != nil {
+		return nil, err
+	}
 
 	// A mixin's remote or local fetch writes to tempDir/<mixinFile> (ClientModeFile for remote,
 	// Target for both); OCI writes directly into tempDir. Either way the whole of tempDir -- not
@@ -161,7 +169,7 @@ func (p *componentVendorInstaller) prepareMixin(ctx context.Context, tempDir str
 	_, metadata, err := fetchToTempDir(ctx, atmosConfig, p.srcURI, p.pType, tempDir, fetchOptions{
 		Progress: progress.bytes, OnRetry: progress.retry,
 		ClientMode: downloader.ClientModeFile,
-		Target:     filepath.Join(tempDir, p.mixinFile),
+		Target:     target,
 		Retry:      p.retry(),
 	})
 	if err != nil {
@@ -205,6 +213,17 @@ func (p *componentVendorInstaller) prepareMixin(ctx context.Context, tempDir str
 
 		return nil
 	}}, nil
+}
+
+// mixinTarget returns where a mixin is fetched to inside the staging directory, refusing a
+// filename that resolves to the staging directory itself or outside it.
+func mixinTarget(tempDir, filename string) (string, error) {
+	target := filepath.Join(tempDir, filename)
+	rel, err := filepath.Rel(tempDir, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%w: %q", ErrMixinFilenameOutsideComponent, filename)
+	}
+	return target, nil
 }
 
 func (p *componentVendorInstaller) dryRunCheck(ctx context.Context, atmosConfig *schema.AtmosConfiguration) error {

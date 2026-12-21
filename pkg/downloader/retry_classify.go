@@ -38,6 +38,14 @@ var permanentMessages = []string{
 	"not found",
 }
 
+// resolverMessages are the operating system's wording for a failed DNS lookup, which Mercurial
+// prints as is ("abort: error: [Errno -2] Name or service not known" on Linux). A typed Go DNS
+// error is already retried (see transientTransport); these cover the same failure as text.
+var resolverMessages = []string{
+	"name or service not known",
+	"nodename nor servname provided",
+}
+
 // transientErrnos are socket failures that a later attempt can clear. They are defined on every
 // supported platform (on Windows they map to the matching WSA codes).
 var transientErrnos = []syscall.Errno{
@@ -143,6 +151,11 @@ func transientMessage(err error) bool {
 	for _, pattern := range permanentMessages {
 		if strings.Contains(message, pattern) {
 			return false
+		}
+	}
+	for _, pattern := range resolverMessages {
+		if strings.Contains(message, pattern) {
+			return true
 		}
 	}
 	return matchesRetryableGitError(err)

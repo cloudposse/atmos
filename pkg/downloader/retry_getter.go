@@ -197,8 +197,9 @@ func (f *goGetterClientFactory) applySourceRetry(ctx context.Context, getters ma
 }
 
 // retryConfigured mirrors the Git getter: no policy, or an explicit single attempt, means no retry.
+// An empty policy (`retry: {}`) sets no field and also makes a single attempt, so it wraps nothing.
 func retryConfigured(config *schema.RetryConfig) bool {
-	return config != nil && (config.MaxAttempts == nil || *config.MaxAttempts != 1)
+	return !retry.IsEmpty(config) && (config.MaxAttempts == nil || *config.MaxAttempts != 1)
 }
 
 // retryAllSources reports whether the active edition retries every remote source. Unpinned

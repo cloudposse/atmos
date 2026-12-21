@@ -63,6 +63,12 @@ func New(config schema.RetryConfig, opts ...Option) *Executor {
 	return e
 }
 
+// IsEmpty reports whether a policy sets no field at all, such as an empty `retry: {}` block. An
+// empty policy means the same as no policy: a single attempt.
+func IsEmpty(config *schema.RetryConfig) bool {
+	return config == nil || emptyConfig(config)
+}
+
 func emptyConfig(config *schema.RetryConfig) bool {
 	return config.MaxAttempts == nil && config.BackoffStrategy == "" &&
 		config.InitialDelay == nil && config.MaxDelay == nil && config.RandomJitter == nil &&

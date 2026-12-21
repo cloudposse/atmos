@@ -222,6 +222,7 @@ func TestApplySourceRetryWrapsOnlyRemoteNonGitGetters(t *testing.T) {
 		"retry policy":            {config: constantRetry(3), want: []string{"gcs", "hg", "http", "https", "oci", "s3"}},
 		"no retry policy":         {config: nil},
 		"single attempt":          {config: constantRetry(1)},
+		"empty retry block":       {config: &schema.RetryConfig{}},
 		"edition before the rule": {config: constantRetry(3), pin: editionBeforeAllSourceRetry},
 	}
 	for name, tc := range cases {
