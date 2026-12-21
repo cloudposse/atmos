@@ -1,7 +1,17 @@
-Show the connection status of all configured MCP servers.
+Show the connection status of configured MCP servers.
 
-Starts each configured server, checks connectivity, counts available tools,
-and displays a summary table. Servers are stopped after the check.
+Starts each configured server (or only the servers named as arguments), checks
+connectivity, counts available tools, and displays a summary table. Servers are
+stopped after the check. An unknown server name is an error.
+
+**Examples:**
+```bash
+# Show the status of every configured server.
+atmos mcp status
+
+# Show the status of specific servers.
+atmos mcp status aws-docs aws-pricing
+```
 
 **Example output:**
 ```

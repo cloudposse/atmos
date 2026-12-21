@@ -23,6 +23,8 @@ The `atmos mcp export` command reads all servers from `mcp.servers` in `atmos.ya
 
 Servers with `identity` are automatically wrapped with `atmos auth exec -i <identity> --` so that credentials are injected when the IDE starts the server process.
 
+Env and header values are written as resolved: env keys keep their spelling from `atmos.yaml` (so `TOKEN` and `token` stay two variables), and values from YAML functions such as `!env` or `!exec` are written as their result. When a value looks like a secret (it matches a known secret pattern, or its name suggests a credential, such as `API_KEY` or `Authorization`), the command still writes it but warns with the server and key names. Do not commit such a file, or replace those values with environment variable references your AI client supports. Prefer `identity` for cloud credentials, so no secret is written at all. `atmos mcp install` shows the same warning for project-scoped client configs.
+
 ## Usage
 
 ```shell

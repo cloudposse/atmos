@@ -124,9 +124,13 @@ func TestNewClient_MCPServers_Captured_WhenConfigured(t *testing.T) {
 	assert.Len(t, client.mcpServers, 1)
 	assert.True(t, client.hasMCPServers)
 
-	// Verify config was written and restore it.
-	defer client.restoreGlobalConfig()
+	// A client that never sends a prompt leaves the global config alone.
 	configPath := codexConfigPath()
+	assert.NoFileExists(t, configPath)
+
+	// Verify config is written for a call and restore it.
+	require.NoError(t, client.installMCPConfig())
+	defer client.restoreGlobalConfig()
 	data, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "[mcp_servers.aws-docs]")
@@ -570,4 +574,22 @@ func TestMCPConfig_FailedReinstallStaysPending(t *testing.T) {
 	require.Error(t, write())
 
 	assert.True(t, client.configRestored, "the next call must try to install the config again")
+}
+
+// TestInstallMCPConfig_FailedWrite verifies Codex runs without the MCP servers when they cannot be
+// written before the first call, and that a failure before a later call is returned.
+func TestInstallMCPConfig_FailedWrite(t *testing.T) {
+	client, path, _ := newFailureClient(t)
+	client.hasMCPServers = true
+	blockPath(t, path)
+	require.NoError(t, client.installMCPConfig())
+	assert.False(t, client.hasMCPServers)
+
+	client, path, _ = newFailureClient(t)
+	client.hasMCPServers = true
+	require.NoError(t, client.installMCPConfig())
+	client.restoreGlobalConfig()
+	blockPath(t, path)
+	require.ErrorIs(t, client.installMCPConfig(), errUtils.ErrMCPConfigWriteFailed)
+	assert.True(t, client.hasMCPServers)
 }

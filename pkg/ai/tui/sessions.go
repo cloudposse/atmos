@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ai"
 	"github.com/cloudposse/atmos/pkg/ai/session"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/ui/theme"
@@ -30,6 +31,8 @@ type sessionListLoadedMsg struct {
 type sessionSwitchedMsg struct {
 	session  *session.Session
 	messages []*session.Message
+	client   ai.Client // The client for the session's provider, or nil to keep the current one.
+	current  string    // The chat's provider when the switch started.
 	err      error
 }
 
@@ -94,11 +97,13 @@ func (m *ChatModel) restoreSkillFromSession(sess *session.Session) {
 	m.currentSkill = skill
 }
 
-// convertSessionMessages converts session messages to chat messages.
+// convertSessionMessages converts session messages to chat messages. Each user and assistant message
+// keeps the provider it was exchanged with, so it is sent only to that provider again. A message that
+// an earlier version stored has none and gets the session's provider.
 func (m *ChatModel) convertSessionMessages(messages []*session.Message, sessionProvider string) {
 	for _, sessionMsg := range messages {
-		provider := ""
-		if sessionMsg.Role == roleAssistant {
+		provider := sessionMsg.Provider
+		if provider == "" && sessionMsg.Role != roleSystem {
 			provider = sessionProvider
 		}
 
@@ -107,32 +112,108 @@ func (m *ChatModel) convertSessionMessages(messages []*session.Message, sessionP
 			Content:  sessionMsg.Content,
 			Time:     sessionMsg.CreatedAt,
 			Provider: provider,
+			save:     savedMessage(sessionMsg.ID),
 		})
 	}
 }
 
-// handleSessionSwitched processes the session switched message.
-func (m *ChatModel) handleSessionSwitched(msg sessionSwitchedMsg) {
+// switchRepeatedMsg is the result of a session switch that was repeated (see needsSessionClient).
+type switchRepeatedMsg struct {
+	result sessionSwitchedMsg
+}
+
+// handleTransition applies the result of a background command that changes the chat's session or
+// client. A result that arrives during a turn is applied when the turn ends: the turn's requests,
+// its compaction and its response belong to the session and the provider it started with.
+func (m *ChatModel) handleTransition(msg tea.Msg) tea.Cmd {
+	if _, repeated := msg.(switchRepeatedMsg); repeated {
+		// The changes that are waiting arrived after the one that was repeated.
+		m.transitions = append([]tea.Msg{msg}, m.transitions...)
+	} else {
+		m.transitions = append(m.transitions, msg)
+	}
+	if m.isLoading {
+		return nil
+	}
+	return m.applyPendingTransitions()
+}
+
+// applyPendingTransitions applies the waiting session and provider changes in the order they
+// arrived. When a session switch has to be repeated, the changes after it wait for its result,
+// so the last change still wins.
+func (m *ChatModel) applyPendingTransitions() tea.Cmd {
+	var cmds []tea.Cmd
+	for len(m.transitions) > 0 {
+		next := m.transitions[0]
+		if repeated, ok := next.(switchRepeatedMsg); ok {
+			m.repeatingSwitch = false
+			next = repeated.result
+		}
+		if m.repeatingSwitch {
+			break
+		}
+		m.transitions = m.transitions[1:]
+		if cmd := m.applyTransition(next); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(cmds...)
+}
+
+// applyTransition applies one session or provider change.
+func (m *ChatModel) applyTransition(msg tea.Msg) tea.Cmd {
+	switch msg := msg.(type) {
+	case sessionSwitchedMsg:
+		return m.handleSessionSwitched(&msg)
+	case sessionCreatedMsg:
+		return m.handleSessionCreated(msg)
+	case sessionDeletedMsg:
+		return m.handleSessionDeleted(msg)
+	case providerSwitchedMsg:
+		m.handleProviderSwitched(msg)
+	}
+	return nil
+}
+
+// handleSessionSwitched processes the session switched message. Selecting the session the chat
+// already has keeps the chat's messages: the loaded ones can be older than a turn that completed
+// since, and do not have the messages that could not be saved.
+func (m *ChatModel) handleSessionSwitched(msg *sessionSwitchedMsg) tea.Cmd {
 	if msg.err != nil {
 		m.sessionListError = msg.err.Error()
-		return
+		return nil
+	}
+	if m.needsSessionClient(msg.session, msg.client, msg.current) {
+		return m.repeatSwitch(msg.session)
 	}
 
+	current := m.isCurrentSession(msg.session)
+	notified := current && m.usesFallbackProvider()
+	if msg.client != nil {
+		m.useClient(msg.client, msg.session.Provider)
+	}
+	if !current {
+		m.messages = make([]ChatMessage, 0)
+		sessionProvider := ""
+		if msg.session != nil {
+			sessionProvider = msg.session.Provider
+		}
+		m.convertSessionMessages(msg.messages, sessionProvider)
+	}
 	m.sess = msg.session
-	m.messages = make([]ChatMessage, 0)
 
 	m.restoreSkillFromSession(msg.session)
-
-	sessionProvider := ""
-	if msg.session != nil {
-		sessionProvider = msg.session.Provider
+	if !notified {
+		m.notifyProviderMismatch()
 	}
-
-	m.convertSessionMessages(msg.messages, sessionProvider)
 	m.updateViewportContent()
 	m.currentView = viewModeChat
 	m.textarea.Focus()
 	m.sessionListError = ""
+	return nil
 }
 
 // sessionListView renders the session list interface.
@@ -308,26 +389,11 @@ func (m *ChatModel) renderFilteredSessionList(content *strings.Builder, styles *
 // getProviderBadge returns the badge and color for a provider.
 // Provider identity colors are a stable palette, independent of semantic status colors.
 func (m *ChatModel) getProviderBadge(provider string) (string, string) {
-	switch provider {
-	case "anthropic":
-		return "[Claude]", theme.ColorCyan
-	case "openai":
-		return "[GPT]", theme.ColorGreen
-	case "gemini":
-		return "[Gemini]", theme.ColorYellow
-	case "github":
-		return "[GitHub]", theme.ColorGray
-	case "grok":
-		return "[Grok]", theme.ColorPink
-	case "ollama":
-		return "[Ollama]", theme.ColorBlue
-	case "bedrock":
-		return "[Bedrock]", theme.ColorOrange
-	case "azureopenai":
-		return "[Azure]", theme.ColorBlue
-	default:
-		return "[AI]", "240"
+	meta, ok := providerCatalog[provider]
+	if !ok {
+		return "[AI]", defaultBadgeColor
 	}
+	return "[" + meta.Label + "]", meta.BadgeColor
 }
 
 // filterSessions filters sessions by the current provider filter.
@@ -347,44 +413,25 @@ func (m *ChatModel) filterSessions(sessions []*session.Session) []*session.Sessi
 
 // getFilterDisplayName returns the display name for a filter.
 func (m *ChatModel) getFilterDisplayName(filter string) string {
-	switch filter {
-	case filterAll:
+	if filter == filterAll {
 		return "All"
-	case "anthropic":
-		return "Claude"
-	case "openai":
-		return "GPT"
-	case "gemini":
-		return "Gemini"
-	case "github":
-		return "GitHub"
-	case "grok":
-		return "Grok"
-	case "ollama":
-		return "Ollama"
-	case "bedrock":
-		return "Bedrock"
-	case "azureopenai":
-		return "Azure"
-	default:
-		return filter
 	}
+	return providerMetaFor(filter).Label
 }
 
-// cycleFilter cycles to the next provider filter.
+// cycleFilter cycles to the next provider filter. The filters are derived from the
+// registered and configured providers, plus the providers of the listed sessions.
 func (m *ChatModel) cycleFilter() {
-	filters := []string{filterAll, "anthropic", "openai", "gemini", "github", "grok", "ollama", "bedrock", "azureopenai"}
+	filters := m.sessionFilters()
+	m.selectedSessionIndex = 0
 	for i, f := range filters {
 		if f == m.sessionFilter {
 			m.sessionFilter = filters[(i+1)%len(filters)]
-			// Reset selection when filter changes
-			m.selectedSessionIndex = 0
 			return
 		}
 	}
-	// Default to "all" if current filter not found
+	// Default to "all" if current filter not found.
 	m.sessionFilter = filterAll
-	m.selectedSessionIndex = 0
 }
 
 // deleteSession deletes the specified session.

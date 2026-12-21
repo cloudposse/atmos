@@ -120,7 +120,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_AppliesEnvBeforeInit(t *te
 	var observed string
 	withStubbedManagerEnvOverrides(t, &observed, nil, &fakeAuthMgrForEnvOverrides{marker: "ok"})
 
-	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{
+	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{
 		"ATMOS_PROFILE": "managers",
 	})
 	require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_RestoresPreviousProfile(t 
 	var observed string
 	withStubbedManagerEnvOverrides(t, &observed, nil, &fakeAuthMgrForEnvOverrides{marker: "ok"})
 
-	_, err := CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{
+	_, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{
 		"ATMOS_PROFILE": "managers",
 	})
 	require.NoError(t, err)
@@ -155,7 +155,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_NilOverrides(t *testing.T)
 	var observed string
 	withStubbedManagerEnvOverrides(t, &observed, nil, &fakeAuthMgrForEnvOverrides{marker: "ok"})
 
-	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(nil)
+	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), nil)
 	require.NoError(t, err)
 	require.NotNil(t, mgr)
 	assert.Empty(t, observed, "no override should have been applied")
@@ -167,7 +167,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_EmptyOverrides(t *testing.
 	var observed string
 	withStubbedManagerEnvOverrides(t, &observed, nil, &fakeAuthMgrForEnvOverrides{marker: "ok"})
 
-	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{})
+	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{})
 	require.NoError(t, err)
 	require.NotNil(t, mgr)
 	assert.Empty(t, observed)
@@ -180,7 +180,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_FiltersNonAtmosKeys(t *tes
 	var observed string
 	withStubbedManagerEnvOverrides(t, &observed, nil, &fakeAuthMgrForEnvOverrides{marker: "ok"})
 
-	_, err := CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{
+	_, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{
 		"ATMOS_PROFILE": "managers",
 		"FOO_BAR":       "should-be-ignored",
 		"AWS_PROFILE":   "should-NOT-be-touched", // not ATMOS_* prefix — must be ignored.
@@ -205,7 +205,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_OnlyNonAtmosKeys_NoMutatio
 
 	// Input contains only non-ATMOS keys — the filter should produce nil and
 	// env.SetWithRestore should be a no-op.
-	_, err := CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{
+	_, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{
 		"SOME_OTHER":    "x",
 		"UNRELATED_VAR": "y",
 	})
@@ -218,7 +218,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_InitConfigError(t *testing
 
 	withStubbedManagerEnvOverrides(t, nil, errTestInitBoom, nil)
 
-	_, err := CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{
+	_, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{
 		"ATMOS_PROFILE": "managers",
 	})
 	require.Error(t, err)
@@ -239,7 +239,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_NilManagerContract(t *test
 	unsetEnvForTest(t, "ATMOS_PROFILE")
 	withStubbedManagerEnvOverrides(t, nil, nil, nil)
 
-	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{
+	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{
 		"ATMOS_PROFILE": "managers",
 	})
 	require.NoError(t, err)
@@ -264,7 +264,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_SetEnvError_ReturnsAndClea
 		return func() { cleanupCalled++ }, errTestSetenvBoom
 	}
 
-	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{
+	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{
 		"ATMOS_PROFILE": "managers",
 	})
 	require.Error(t, err)
@@ -289,7 +289,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_SetEnvError_NilCleanup_NoP
 	}
 
 	assert.NotPanics(t, func() {
-		_, _ = CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{
+		_, _ = CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{
 			"ATMOS_PROFILE": "managers",
 		})
 	})
@@ -369,7 +369,7 @@ func TestCreateAndAuthenticateManagerWithEnvOverrides_ConcurrentSafe(t *testing.
 		want := want // capture per-iteration
 		go func() {
 			defer wg.Done()
-			_, err := CreateAndAuthenticateManagerWithEnvOverrides(map[string]string{
+			_, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{
 				"ATMOS_PROFILE": want,
 			})
 			if err != nil {
@@ -546,4 +546,161 @@ func TestFilterAtmosOverrides(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// TestEnviron_ExcludesScopedOverridesInProgress verifies Environ never returns the ATMOS_*
+// overrides of a scoped authentication still in progress, and does not wait for it: a caller
+// that stopped waiting for a stalled authentication (an MCP server start bounded by its timeout)
+// can start the next child at once, without handing it those overrides.
+func TestEnviron_ExcludesScopedOverridesInProgress(t *testing.T) {
+	unsetEnvForTest(t, "ATMOS_PROFILE")
+	t.Setenv("ATMOS_TEST_ENVIRON_KEPT", "kept")
+	withStubbedManagerEnvOverrides(t, nil, nil, nil)
+
+	applied := make(chan struct{})
+	release := make(chan struct{})
+	createAuthManager = func(_ string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration) (AuthManager, error) {
+		close(applied)
+		<-release
+		return nil, nil
+	}
+
+	authDone := make(chan struct{})
+	go func() {
+		defer close(authDone)
+		_, _ = CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), map[string]string{"ATMOS_PROFILE": "server-a"})
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		<-authDone
+	})
+	<-applied
+	// Precondition: the stalled authentication has its override applied to the process.
+	require.Equal(t, "server-a", os.Getenv("ATMOS_PROFILE"))
+
+	snapshot := make(chan []string, 1)
+	go func() { snapshot <- Environ() }()
+	var env []string
+	select {
+	case env = <-snapshot:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Environ waited for the stalled authentication")
+	}
+	assert.NotContains(t, env, "ATMOS_PROFILE=server-a")
+	assert.Contains(t, env, "ATMOS_TEST_ENVIRON_KEPT=kept", "the rest of the environment is kept")
+
+	// Once the authentication finished, Environ reads the live environment again.
+	close(release)
+	<-authDone
+	t.Setenv("ATMOS_TEST_ENVIRON_LATER", "later")
+	assert.Contains(t, Environ(), "ATMOS_TEST_ENVIRON_LATER=later")
+	assert.NotContains(t, Environ(), "ATMOS_PROFILE=server-a")
+}
+
+// TestCreateAndAuthenticateManagerWithEnvOverrides_CanceledWhileStalled verifies the overrides
+// are removed from the process environment as soon as the caller gives up on a stalled
+// authentication, not when it returns: a child started in between would inherit them. A manager
+// completed after that is not returned.
+func TestCreateAndAuthenticateManagerWithEnvOverrides_CanceledWhileStalled(t *testing.T) {
+	t.Setenv("ATMOS_PROFILE", "original")
+	withStubbedManagerEnvOverrides(t, nil, nil, nil)
+
+	applied := make(chan struct{})
+	release := make(chan struct{})
+	createAuthManager = func(_ string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration) (AuthManager, error) {
+		close(applied)
+		<-release
+		return &fakeAuthMgrForEnvOverrides{marker: "late"}, nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type result struct {
+		mgr AuthManager
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(ctx, map[string]string{"ATMOS_PROFILE": "server-a"})
+		done <- result{mgr, err}
+	}()
+	<-applied
+	require.Equal(t, "server-a", os.Getenv("ATMOS_PROFILE"), "precondition: the override is applied")
+
+	cancel()
+	assert.Eventually(t, func() bool { return os.Getenv("ATMOS_PROFILE") == "original" },
+		5*time.Second, 5*time.Millisecond, "the environment is restored while the authentication is stalled")
+
+	// A later change of the variable survives the end of the abandoned authentication.
+	t.Setenv("ATMOS_PROFILE", "changed-later")
+	close(release)
+	got := <-done
+	require.ErrorIs(t, got.err, context.Canceled)
+	require.ErrorIs(t, got.err, errUtils.ErrAuthManager)
+	assert.Nil(t, got.mgr)
+	assert.Equal(t, "changed-later", os.Getenv("ATMOS_PROFILE"))
+}
+
+// TestCreateAndAuthenticateManagerWithEnvOverrides_CanceledBeforeItsTurn verifies a call whose
+// caller already gave up applies no overrides and loads nothing.
+func TestCreateAndAuthenticateManagerWithEnvOverrides_CanceledBeforeItsTurn(t *testing.T) {
+	withStubbedManagerEnvOverrides(t, nil, nil, &fakeAuthMgrForEnvOverrides{marker: "unused"})
+	setenvCalled, initCalled := false, false
+	origSetenv := setEnvWithRestoreFn
+	t.Cleanup(func() { setEnvWithRestoreFn = origSetenv })
+	setEnvWithRestoreFn = func(map[string]string) (func(), error) {
+		setenvCalled = true
+		return func() {}, nil
+	}
+	initCliConfigFn = func(schema.ConfigAndStacksInfo, bool) (schema.AtmosConfiguration, error) {
+		initCalled = true
+		return schema.AtmosConfiguration{}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(ctx, map[string]string{"ATMOS_PROFILE": "server-a"})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, mgr)
+	assert.False(t, setenvCalled)
+	assert.False(t, initCalled)
+}
+
+// TestCreateAndAuthenticateManagerWithEnvOverrides_CanceledWhileLoadingConfig verifies a
+// configuration read after the caller gave up, which may miss the overrides, is never used to
+// authenticate.
+func TestCreateAndAuthenticateManagerWithEnvOverrides_CanceledWhileLoadingConfig(t *testing.T) {
+	withStubbedManagerEnvOverrides(t, nil, nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	initCliConfigFn = func(schema.ConfigAndStacksInfo, bool) (schema.AtmosConfiguration, error) {
+		cancel()
+		return schema.AtmosConfiguration{}, nil
+	}
+	authenticated := false
+	createAuthManager = func(string, *schema.AuthConfig, string, *schema.AtmosConfiguration) (AuthManager, error) {
+		authenticated = true
+		return nil, nil
+	}
+
+	_, err := CreateAndAuthenticateManagerWithEnvOverrides(ctx, map[string]string{"ATMOS_PROFILE": "server-a"})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, authenticated)
+}
+
+// TestCreateAndAuthenticateManagerWithEnvOverrides_AuthenticationError verifies an
+// authentication error is returned unchanged, without a manager.
+func TestCreateAndAuthenticateManagerWithEnvOverrides_AuthenticationError(t *testing.T) {
+	withStubbedManagerEnvOverrides(t, nil, nil, nil)
+	createAuthManager = func(string, *schema.AuthConfig, string, *schema.AtmosConfiguration) (AuthManager, error) {
+		return nil, errTestInitBoom
+	}
+
+	mgr, err := CreateAndAuthenticateManagerWithEnvOverrides(context.Background(), nil)
+	assert.Equal(t, errTestInitBoom, err)
+	assert.Nil(t, mgr)
 }

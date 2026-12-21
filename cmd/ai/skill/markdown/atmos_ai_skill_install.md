@@ -16,8 +16,8 @@ By default, the skill is also auto-distributed into any detected AI client's
 project-local skill directory (e.g. .github/skills/ for VS Code/Copilot,
 .claude/skills/ for Claude Code, .gemini/skills/ for Gemini) so it's usable
 with zero extra flags. Use --client/--all-clients to control which clients
-receive a copy, or --path to take full manual control of the install
-location instead (this skips auto-distribution).
+receive a copy, or --path to add a manual install directory alongside the
+canonical Atmos copy instead (this skips auto-distribution).
 
 Use --scope user (or --global) to distribute into each client's personal,
 user-level skill directory instead (e.g. ~/.claude/skills/, ~/.copilot/skills/
@@ -53,8 +53,8 @@ Security:
   - Use --yes to skip confirmation (for automation)
 
 Flags:
-  - --path overrides the install directory (default: ~/.atmos/skills); relative
-    paths resolve against the current working directory
+  - --path adds a manual install directory alongside the canonical Atmos copy;
+    relative paths resolve against the current working directory
   - --client (repeatable) distributes the skill to specific AI clients:
     claude-code, vscode, gemini
   - --all-clients distributes the skill to every supported AI client

@@ -302,3 +302,20 @@ func TestDefaultConfig(t *testing.T) {
 	assert.False(t, config.Enabled)
 	assert.Equal(t, "ATMOS.md", config.FilePath)
 }
+
+func TestNewManager_EmptyFilePathDefaultsToAtmosMD(t *testing.T) {
+	t.Parallel()
+
+	basePath := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(basePath, "ATMOS.md"), []byte("# Project\n\nUse staging first."), 0o600))
+
+	config := &Config{Enabled: true}
+	manager := NewManager(basePath, config)
+
+	loaded, err := manager.Load(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, loaded)
+	assert.Equal(t, filepath.Join(basePath, "ATMOS.md"), loaded.FilePath)
+	assert.Contains(t, manager.GetContext(), "Use staging first.")
+	assert.Empty(t, config.FilePath, "the caller's config is not modified")
+}
