@@ -6,13 +6,83 @@ sidebar_class_name: hidden
 description: Advanced stack configuration techniques
 id: stacks
 slug: /stacks
+stackExamples: auto
 ---
 import Intro from '@site/src/components/Intro'
 import DocCardList from '@theme/DocCardList'
 
 <Intro>
-Stacks are YAML files that configure your environments. They define which components to deploy, with what settings, and how they relate to each other. This is where configuration lives—separate from your Terraform code.
+Stack manifests configure your environments. YAML is the default format. They define which components to deploy, with what settings, and how they relate to each other. This is where configuration lives—separate from your Terraform code.
 </Intro>
+
+## Native HCL manifests
+
+Native Atmos HCL stack manifests use the `*.atmos.hcl` suffix. To discover them, add an explicit pattern such as `"deploy/**/*.atmos.hcl"` to `stacks.included_paths`. Keep your existing YAML patterns when using both formats. Both YAML and native HCL manifests can import a `.atmos.hcl` catalog. Import paths are relative to `stacks.base_path`. Each imported HCL file must define a single manifest.
+
+```hcl title="stacks/catalog/network.atmos.hcl"
+vars {
+  network_cidr = "10.40.0.0/16"
+}
+```
+
+The following stacks both inherit `network_cidr` from the HCL catalog and import component definitions from a YAML catalog.
+
+```hcl title="stacks/deploy/environments.atmos.hcl"
+stack "dev" {
+  import = ["catalog/network.atmos.hcl", "catalog/search.yaml"]
+  vars { stage = "dev" }
+}
+
+stack "prod" {
+  import = ["catalog/network.atmos.hcl", "catalog/search.yaml"]
+  vars { stage = "prod" }
+}
+```
+
+Each named block declares a separate Atmos stack. A reusable catalog file can contain a single anonymous `stack` block or plain manifest sections. With Stack Adapter enabled, a native manifest can also import a Terraform Stacks deployment through `tfdeploy://`. See [Using Terraform Stacks HCL](/components/terraform/hcl-stacks).
+
+### Functions in native HCL
+
+Prefix Atmos functions with `atmos::` and replace each dot in the YAML tag name with `::`. Hyphens are preserved, as in `atmos::repo-root()`. Both formats use the same stack function handlers, so imports, overrides, state lookups, and skipped functions follow the same rules.
+
+```yaml
+components:
+  terraform:
+    app:
+      vars:
+        region: !env AWS_REGION
+        vpc_cidr: !terraform.state network production .cidr
+```
+
+Use an Atmos call as an entire value, including a list element or an object field. For complex shell commands or queries, pass the full YAML tag argument text as one HCL string. Functions that accept a YAML sequence or mapping accept the corresponding HCL collection, for example `atmos::append(["private"])`.
+
+Pure functions can be nested and used in Atmos call arguments, for example `atmos::env(upper("aws_region"))`. Pure expressions run while the manifest loads. An Atmos call used inside a pure expression or string interpolation cannot be resolved at that point. Atmos supports these pure functions.
+
+- **Strings** — `format`, `join`, `lower`, `split`, `trimspace`, `upper`.
+- **Collections** — `concat`, `contains`, `distinct`, `flatten`, `keys`, `merge`, `sort`, `values`.
+- **Numbers and JSON** — `min`, `max`, `jsondecode`, `jsonencode`.
+
+## Native Starlark declarations
+
+Add `deploy/**/*.atmos.star` to [`stacks.included_paths`](/cli/configuration/stacks) to discover entries under `stacks/deploy`. Keep any YAML and HCL patterns you still use. Put reusable functions in ordinary `.star` libraries. A library path is relative to the file that loads it. Loading a library cannot declare stacks. Calling its factory from an entry registers the resulting stacks under that entry.
+
+```python title="stacks/deploy/dev.atmos.star"
+dev = stack.new(name="dev", vars={"stage": "dev"})
+network = component.new("network", stack=dev, component="vpc")
+component.new("shop", stack=dev, component="site", vars={"vpc_id": network.output("id")})
+```
+
+### Component declarations
+
+`stack.new` takes a unique name within the entry and optional `vars`. Pass its handle and a component instance name to `component.new`. The optional `kind` defaults to `terraform`. Use `component` to select a different implementation, and `vars` and `settings` for per-instance dictionaries. The constructor copies these values when called.
+
+Use kind-specific arguments directly on `component.new`. For example, `component.new("web", stack=dev, kind="helm", chart=".", values={"replicaCount": 3})` selects a local chart. Kubernetes accepts `paths` and `manifests`, containers accept `image` and `build`, and emulators accept `driver`. Use the exact kind `aws/cloudformation` with `path` and `stack_name` for a CloudFormation template.
+
+For [source provisioning](/cli/commands/terraform/source), use a URI string or a `source` dictionary with `uri` and an optional `version`. Omit the URI's `ref` parameter when specifying a Git version. Set `provision={"workdir": {"enabled": True}}` for [isolated workdirs](/stacks/components/provision/workdir). Declaration does not fetch code or run deployments.
+
+A handle's `output("id")` refers to a Terraform producer in the same stack. Using it in another component records a dependency and a deferred `!terraform.state` lookup. To inspect the declaration without reading state, use `atmos describe component shop -s dev --process-functions=false` or [export the stack](/cli/commands/stack/stack-export).
+
+See the [storefront example](/examples/starlark-stacks) for two entries that reuse one factory.
 
 ## Configuration Sections
 

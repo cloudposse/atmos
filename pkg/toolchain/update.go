@@ -1,6 +1,7 @@
 package toolchain
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -145,6 +146,12 @@ func resolveUpdateTargets(toolVersions *ToolVersions, toolNames []string) ([]str
 	installer := NewInstaller()
 	targets := make([]string, 0, len(toolNames))
 	for _, name := range toolNames {
+		if version, err := pathManifestVersion(GetAtmosConfig(), toolVersions, name); err != nil {
+			return nil, err
+		} else if version == VersionSystem {
+			targets = append(targets, name)
+			continue
+		}
 		resolvedKey, _, found := LookupToolVersion(name, toolVersions, installer.GetResolver())
 		if !found {
 			return nil, fmt.Errorf("%w: tool '%s' not configured in .tool-versions", ErrToolNotFound, name)
@@ -164,6 +171,16 @@ func updateOneTool(tool string, opts UpdateOptions) updateOutcome {
 		return updateOutcome{result: updateResultFailed, message: fmt.Sprintf("%s: failed to load .tool-versions: %v", tool, err)}
 	}
 
+	version, err := pathManifestVersion(GetAtmosConfig(), toolVersions, tool)
+	if err != nil {
+		return updateOutcome{result: updateResultFailed, message: err.Error()}
+	}
+	if version == VersionSystem {
+		if _, err := ResolvePathRequest(GetAtmosConfig(), tool, version); err != nil {
+			return updateOutcome{result: updateResultFailed, message: err.Error()}
+		}
+		return updateOutcome{result: updateResultSkipped, message: tool + ": provided by PATH"}
+	}
 	versions := toolVersions.Tools[tool]
 	if len(versions) == 0 {
 		return updateOutcome{result: updateResultFailed, message: fmt.Sprintf("%s: not configured in .tool-versions", tool)}
@@ -177,7 +194,7 @@ func updateOneTool(tool string, opts UpdateOptions) updateOutcome {
 	}
 
 	installer := NewInstaller()
-	owner, repo, err := installer.ParseToolSpec(tool)
+	installer, owner, repo, err := installer.BindToolSpec(tool, current)
 	if err != nil {
 		return updateOutcome{result: updateResultFailed, message: fmt.Sprintf("%s: failed to resolve tool: %v", tool, err)}
 	}
@@ -186,7 +203,7 @@ func updateOneTool(tool string, opts UpdateOptions) updateOutcome {
 		return updateLatestPinnedTool(tool, opts)
 	}
 
-	return updateExactPinnedTool(tool, owner, repo, current, opts)
+	return updateExactPinnedTool(installer, toolInfo{name: tool, owner: owner, repo: repo, version: current}, opts)
 }
 
 // describeImmutablePin returns a human-readable description and true if
@@ -220,8 +237,9 @@ func updateLatestPinnedTool(tool string, opts UpdateOptions) updateOutcome {
 // updateExactPinnedTool finds the newest available version for a tool pinned
 // to an exact version and, if newer than the current pin, replaces the
 // default version and installs it.
-func updateExactPinnedTool(tool, owner, repo, current string, opts UpdateOptions) updateOutcome {
-	allVersions, err := fetchAllGitHubVersions(owner, repo, defaultVersionLimit)
+func updateExactPinnedTool(installer *Installer, request toolInfo, opts UpdateOptions) updateOutcome {
+	tool, current := request.name, request.version
+	allVersions, err := selectedVersions(installer, &versionOptions{ToolName: tool, Owner: request.owner, Repo: request.repo, Limit: defaultVersionLimit}, current)
 	if err != nil {
 		return updateOutcome{result: updateResultFailed, message: fmt.Sprintf("%s: failed to fetch available versions: %v", tool, err)}
 	}
@@ -247,12 +265,11 @@ func updateExactPinnedTool(tool, owner, repo, current string, opts UpdateOptions
 	// If install fails, the previously-configured (and actually-installed) version must
 	// remain the default -- otherwise which/exec would report a version the user never
 	// asked for as "configured but not installed".
-	installer := NewInstaller()
-	if err := installSingleToolWithInstaller(installer, owner, repo, newest, InstallOptions{
-		ShowProgressBar:    false,
-		ShowInstallDetails: false,
-		ShowHint:           false,
-	}); err != nil {
+	bound, owner, repo, err := installer.BindToolSpec(tool, newest)
+	if err != nil {
+		return updateOutcome{result: updateResultFailed, message: fmt.Sprintf("%s: failed to resolve %s: %v", tool, newest, err)}
+	}
+	if err := installSingleToolWithInstaller(context.Background(), bound, toolInfo{owner: owner, repo: repo, version: newest}, InstallOptions{SkipToolVersionsUpdate: true}); err != nil {
 		return updateOutcome{result: updateResultFailed, message: fmt.Sprintf("%s: failed to install %s: %v", tool, newest, err)}
 	}
 

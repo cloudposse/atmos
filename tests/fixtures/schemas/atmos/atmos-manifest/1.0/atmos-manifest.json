@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "timeout": {
-      "type": ["string", "number"],
+      "$ref": "#/definitions/aws_cloudformation_timeout",
       "description": "Default CloudFormation operation timeout using Atmos duration syntax; bare numbers mean seconds."
     },
     "timeout_in_minutes": {
@@ -613,7 +613,7 @@
               "$ref": "#/definitions/plugins"
             },
             "overrides": {
-              "$ref": "#/definitions/overrides"
+              "$ref": "#/definitions/helmfile_overrides"
             },
             "dependencies": {
               "$ref": "#/definitions/dependencies"
@@ -629,9 +629,50 @@
         }
       ]
     },
+    "helmfile_overrides": {
+      "title": "helmfile_overrides",
+      "description": "Helmfile overrides section. Terraform-only sections such as providers are not accepted.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "secrets": {
+              "$ref": "#/definitions/component_secrets"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
     "plugins": {
       "title": "plugins",
-      "description": "Helm CLI plugins (e.g. helm-diff, helm-secrets) to install into the managed HELM_PLUGINS directory. Each entry is a compact spec: a short alias (e.g. \"diff@3.9.x\"), an \"owner/repo@version\", or a full plugin URL.",
+      "description": "Helm CLI plugins (e.g. helm-diff, helm-secrets) to install into the managed HELM_PLUGINS directory. Each entry is a compact spec: a short alias (e.g. \"diff@v3.9.4\"), an \"owner/repo@version\", or a full plugin URL.",
       "oneOf": [
         {
           "type": "string",
@@ -686,6 +727,22 @@
             },
             "generate": {
               "$ref": "#/definitions/generate"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            },
+            "source": {
+              "$ref": "#/definitions/source"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
+            },
+            "validate": {
+              "type": "boolean",
+              "description": "Default for each Kubernetes component's validate setting. Set to false to opt out of structural manifest validation for every Kubernetes component in the stack."
             }
           },
           "required": []
@@ -841,9 +898,59 @@
             "dependencies": {
               "$ref": "#/definitions/dependencies"
             },
+            "overrides": {
+              "$ref": "#/definitions/kubernetes_overrides"
+            },
             "validate": {
               "type": "boolean",
               "description": "Enables structural validation of this component's manifests (default true). Set to false to opt out of both the implicit apply/deploy auto-gate and the explicit 'atmos kubernetes validate' command for this component; does not affect '--server' dry-run validation against a live cluster."
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "kubernetes_overrides": {
+      "title": "kubernetes_overrides",
+      "description": "Native Kubernetes overrides section",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "secrets": {
+              "$ref": "#/definitions/component_secrets"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "generate": {
+              "$ref": "#/definitions/generate"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
             }
           },
           "required": []
@@ -927,6 +1034,9 @@
             },
             "plugins": {
               "$ref": "#/definitions/plugins"
+            },
+            "create_namespace": {
+              "type": "boolean"
             },
             "repositories": {
               "type": "array",
@@ -1046,7 +1156,7 @@
                   "pattern": "^!include"
                 },
                 {
-                  "type": "object"
+                  "type": ["object", "null"]
                 }
               ]
             },
@@ -1121,7 +1231,7 @@
               "x-atmos-replacement": "timeout (use a duration such as 30m)"
             },
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "region": {
@@ -1179,6 +1289,27 @@
         }
       ]
     },
+    "aws_cloudformation_timeout": {
+      "title": "aws_cloudformation_timeout",
+      "description": "Positive CloudFormation operation deadline using Atmos duration syntax: a Go duration such as 30m or 1h30m, days such as 2d, a keyword (minute, hourly, daily, weekly, monthly, yearly), or an ISO-8601 duration such as PT15M. Bare numbers mean seconds. Zero and negative values are rejected. Go templates and YAML functions are checked after they are evaluated.",
+      "anyOf": [
+        {
+          "type": "string",
+          "allOf": [
+            {
+              "pattern": "^\\s*(?:(?i:minute|hourly|daily|weekly|monthly|yearly)|\\+?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)d)?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))*)|(?i:p(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[ymwd])*(?:t(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[hms])+)?))\\s*$|\\{\\{|^\\s*!"
+            },
+            {
+              "pattern": "[1-9]|^\\s*(?i:minute|hourly|daily|weekly|monthly|yearly)\\s*$|\\{\\{|^\\s*!"
+            }
+          ]
+        },
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      ]
+    },
     "aws_cloudformation_component_manifest": {
       "title": "aws_cloudformation_component_manifest",
       "description": "aws/cloudformation component manifest",
@@ -1192,7 +1323,7 @@
           "additionalProperties": false,
           "properties": {
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "overrides": {
@@ -1240,10 +1371,19 @@
               }
             },
             "tags": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
+              "description": "Stack tags: a map of tag names to scalar values (numbers and booleans are sent as strings), or a YAML function such as !labels or !include that produces one.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*!"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": ["string", "number", "boolean"]
+                  }
+                }
+              ]
             },
             "stack_policy": {
               "type": "object",
@@ -2141,7 +2281,7 @@
               "x-atmos-replacement": "timeout (use a duration such as 30m)"
             },
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "region": {
@@ -2865,9 +3005,6 @@
                     "description": "Name of the declared aws/s3 target used to package a CloudFormation deployment template"
                   }
                 },
-                "required": [
-                  "kind"
-                ],
                 "additionalProperties": true
               }
             }
@@ -2946,10 +3083,7 @@
               "type": "string",
               "description": "Cache time-to-live as a Go duration string (e.g., '24h'). Overrides the global default; a JIT-vendored source cache older than this is re-fetched."
             }
-          },
-          "required": [
-            "uri"
-          ]
+          }
         }
       ]
     },
@@ -3106,9 +3240,20 @@
         }
       ]
     },
+    "dependency_path": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["literal"],
+          "properties": { "literal": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
     "dependencies_files": {
       "title": "dependencies_files",
-      "description": "List of file paths whose changes mark the declaring component as affected by `atmos describe affected`. Each entry is a file path string. Replaces the legacy `kind: file` entries inside `dependencies.components`.",
+      "description": "List of file paths whose changes mark the declaring component as affected by `atmos describe affected`. Use a path pattern or an object with a literal path. Replaces the legacy `kind: file` entries inside `dependencies.components`.",
       "oneOf": [
         {
           "type": "string",
@@ -3116,16 +3261,13 @@
         },
         {
           "type": "array",
-          "items": {
-            "type": "string",
-            "description": "File path (relative to the repository root). Changes to this file mark the declaring component as affected."
-          }
+          "items": { "$ref": "#/definitions/dependency_path" }
         }
       ]
     },
     "dependencies_folders": {
       "title": "dependencies_folders",
-      "description": "List of folder paths whose contents (recursive) mark the declaring component as affected by `atmos describe affected`. Each entry is a folder path string. Replaces the legacy `kind: folder` entries inside `dependencies.components`.",
+      "description": "List of folder paths whose contents (recursive) mark the declaring component as affected by `atmos describe affected`. Use a path pattern or an object with a literal path. Replaces the legacy `kind: folder` entries inside `dependencies.components`.",
       "oneOf": [
         {
           "type": "string",
@@ -3133,10 +3275,7 @@
         },
         {
           "type": "array",
-          "items": {
-            "type": "string",
-            "description": "Folder path (relative to the repository root). Changes to any file under this folder mark the declaring component as affected."
-          }
+          "items": { "$ref": "#/definitions/dependency_path" }
         }
       ]
     },

@@ -15,7 +15,11 @@ import EmbedExample from '@site/src/components/EmbedExample'
 Atmos natively supports opinionated workflows for [HashiCorp Packer](https://www.packer.io/). Packer automates the creation of machine images for multiple platforms, enabling you to build immutable infrastructure with consistent, versioned images.
 </Intro>
 
+[Build your first local image](/quick-start/try-your-tool#packer).
+
 For a complete list of supported commands, please see the Atmos [packer](/cli/commands/packer/usage) documentation.
+
+For noninteractive deployment selection, pass `--ci` and supply the component and stack explicitly, for example `atmos packer validate image -s dev --ci`.
 
 ## Why Use Packer with Atmos?
 

@@ -17,7 +17,7 @@ import (
 var execParser *flags.StandardParser
 
 var execCmd = &cobra.Command{
-	Use:   "exec <tool@version> [-- args...]",
+	Use:   "exec <tool>[@version] [-- args...]",
 	Short: "Execute a tool with specified version",
 	Long: `Execute a tool with a specific version, installing it if necessary.
 

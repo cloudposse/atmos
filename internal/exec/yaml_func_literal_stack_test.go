@@ -235,6 +235,7 @@ components:
 	_, err = file.WriteString("    delimiters: ['<<', '>>']\n    evaluations: 2\n")
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
+	t.Setenv("ATMOS_STACKS_NAME_TEMPLATE", "<< .vars.stage >>")
 	got, err := ExecuteDescribeComponent(&ExecuteDescribeComponentParams{
 		Component: "app", Stack: "dev", ProcessTemplates: true, ProcessYamlFunctions: true,
 	})

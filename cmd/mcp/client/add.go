@@ -35,23 +35,30 @@ var addCmd = &cobra.Command{
 
 var addParser *flags.StandardParser
 
+// autoStartFlag is the deprecated `atmos mcp add --auto-start` flag.
+const autoStartFlag = "auto-start"
+
 func init() {
 	addParser = flags.NewStandardParser(
 		flags.WithStringFlag("name", "n", "", "Server name (auto-inferred if not provided)"),
-		flags.WithStringFlag("transport", "t", "", "Transport for a URL target: http (default: inferred)"),
+		flags.WithStringFlag("transport", "t", "", "Server transport: http for a URL target, stdio for a command (default: inferred from the target)"),
 		flags.WithValidValues("transport", schema.MCPTransportHTTP, schema.MCPTransportStdio),
 		flags.WithStringSliceFlag("env", "", nil, "Environment variable for a stdio server (repeatable, KEY=VALUE)"),
 		flags.WithStringSliceFlag("header", "H", nil, `HTTP header for a remote server (repeatable, "Key: Value")`),
 		flags.WithStringFlag("description", "", "", "Human-readable description"),
 		flags.WithStringFlag("identity", "", "", "Atmos Auth identity for credential injection"),
 		flags.WithStringFlag("timeout", "", "", "Connection timeout (e.g. 30s)"),
-		flags.WithBoolFlag("auto-start", "", false, "Start the server automatically when Atmos starts"),
+		flags.WithBoolFlag(autoStartFlag, "", false, "Deprecated: has no effect"),
 		flags.WithBoolFlag("install", "", false, "Also install into detected AI clients immediately after adding"),
 		flags.WithBoolFlag(yesFlag, "y", false, "Skip confirmation prompts"),
 		flags.WithEnvVars(yesFlag, "ATMOS_YES"),
 		flags.WithBoolFlag("force", "", false, "Overwrite an existing entry without prompting"),
 	)
 	addParser.RegisterFlags(addCmd)
+	// The --auto-start flag is deprecated: no code ever started servers from it. It is hidden
+	// from help and still accepted, so existing scripts keep working; warnDeprecatedAddFlags
+	// reports its use on stderr.
+	_ = addCmd.Flags().MarkHidden(autoStartFlag)
 	if err := addParser.BindToViper(viper.GetViper()); err != nil {
 		panic(err)
 	}
@@ -68,6 +75,8 @@ func executeMCPAdd(cmd *cobra.Command, args []string) error {
 	if err := addParser.BindFlagsToViper(cmd, v); err != nil {
 		return err
 	}
+
+	warnDeprecatedAddFlags(cmd)
 
 	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
 	if err != nil {
@@ -107,6 +116,13 @@ func executeMCPAdd(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// warnDeprecatedAddFlags reports deprecated flags the user passed on the UI channel (stderr).
+func warnDeprecatedAddFlags(cmd *cobra.Command) {
+	if cmd != nil && cmd.Flags().Changed(autoStartFlag) {
+		ui.Warningf("Flag --%s is deprecated and has no effect: Atmos starts MCP servers when a command needs them", autoStartFlag)
+	}
+}
+
 // addInputs bundles the parsed positional target, resolved server name and
 // config, and the atmos.yaml file to write -- returned as a single struct
 // (rather than five return values) per Atmos's function-result-limit
@@ -140,7 +156,6 @@ func resolveAddInputs(
 		Timeout:     v.GetString("timeout"),
 		Env:         v.GetStringSlice("env"),
 		Headers:     v.GetStringSlice("header"),
-		AutoStart:   v.GetBool("auto-start"),
 	})
 	if err != nil {
 		return addInputs{}, err

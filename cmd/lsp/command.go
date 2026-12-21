@@ -52,7 +52,7 @@ func NewLSPCommand() *cobra.Command {
 		Use:                "lsp",
 		Short:              "Language Server Protocol commands",
 		Long:               "Start and manage the Atmos Language Server Protocol (LSP) server for IDE integration",
-		FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	}
 
 	cmd.AddCommand(NewLSPStartCommand())
@@ -74,7 +74,6 @@ The LSP server enables IDE integration for Atmos stack files, providing:
 - Syntax validation and diagnostics
 - Auto-completion for Atmos keywords and components
 - Hover documentation for Atmos-specific syntax
-- Go to definition for stack references
 
 The server can use different transports:
 - stdio: Standard input/output (default, for IDE integration)

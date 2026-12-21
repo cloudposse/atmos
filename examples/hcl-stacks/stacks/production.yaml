@@ -1,0 +1,4 @@
+name: production
+import:
+  - path: tfdeploy://payments
+    deployment: prod

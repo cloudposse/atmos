@@ -33,15 +33,21 @@ func startFake(t *testing.T, ctx context.Context, mode string, opts ...Option) (
 	return handle, directory
 }
 
-// runHanging starts a command that never returns and reports the recorded process ids.
-func runHanging(t *testing.T, handle *Handle, directory string, ctx context.Context) (pids []int, result <-chan error) {
-	t.Helper()
+// invokeHanging starts a command that never returns and returns the channel its result arrives on.
+func invokeHanging(handle *Handle, ctx context.Context) <-chan error {
 	done := make(chan error, 1)
 	go func() {
 		done <- handle.Invoke(ctx, bridge.Invocation{Namespace: "test"}, func(ctx context.Context, invocation *pluginv1.Invocation) error {
 			return handle.Command(ctx, &pluginv1.CommandRequest{Invocation: invocation, Name: "hang"}, nopWriter{}, nopWriter{})
 		})
 	}()
+	return done
+}
+
+// runHanging starts a command that never returns and reports the recorded process ids.
+func runHanging(t *testing.T, handle *Handle, directory string, ctx context.Context) (pids []int, result <-chan error) {
+	t.Helper()
+	done := invokeHanging(handle, ctx)
 	require.Eventually(t, func() bool {
 		recorded, err := fakeplugin.PIDs(directory)
 		return err == nil && len(recorded) > 0

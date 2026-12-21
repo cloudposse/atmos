@@ -30,7 +30,7 @@ git:
           email: portal@localhost
 
 commands:
-  - name: portal
+  - name: backstage
     description: Manage the local Backstage container with Atmos
     commands:
       - name: up

@@ -14,6 +14,7 @@ import (
 	e "github.com/cloudposse/atmos/internal/exec"
 	"github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
+	"github.com/cloudposse/atmos/pkg/component/custom"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/data"
 	"github.com/cloudposse/atmos/pkg/edition"
@@ -326,11 +327,8 @@ func metadataEnabled(metadata map[string]any) bool {
 // Only an explicit boolean false disables; a missing or non-boolean value
 // (e.g. the string "true") defaults to true, matching the Atmos Pro server-side
 // default. The caller is responsible for confirming a pro block exists.
-func proSettingEnabled(pro map[string]any) bool {
-	if enabled, ok := pro[enabledKey].(bool); ok {
-		return enabled
-	}
-	return true
+func proSettingEnabled(proBlock map[string]any) bool {
+	return pro.BlockEnabled(proBlock)
 }
 
 // driftSettingEnabled reads settings.pro.drift_detection.enabled, defaulting to
@@ -660,9 +658,12 @@ func processInstancesWithDeps(
 		labelsFilter,
 		evalSections,
 	)
+	return instancesFromDescription(atmosConfig, stacksMap, stackPattern, err)
+}
+
+func instancesFromDescription(atmosConfig *schema.AtmosConfiguration, stacksMap map[string]any, stackPattern string, err error) ([]schema.Instance, map[string]any, error) {
 	if err != nil {
-		log.Error(errUtils.ErrExecuteDescribeStacks.Error(), "error", err)
-		return nil, nil, errors.Join(errUtils.ErrExecuteDescribeStacks, err)
+		return nil, nil, instanceError(errUtils.ErrExecuteDescribeStacks, err)
 	}
 
 	// Collect instances, applying the --stack glob filter when present.
@@ -848,19 +849,21 @@ func processInstances(
 	labelsFilter map[string]string,
 	evalSections []string,
 ) ([]schema.Instance, map[string]any, error) {
-	return processInstancesWithDeps(
-		atmosConfig,
-		&e.DefaultStacksProcessor{},
-		authManager,
-		processTemplates,
-		processYamlFunctions,
-		skip,
-		stackPattern,
-		authDisabled,
-		tagsFilter,
-		labelsFilter,
-		evalSections,
-	)
+	kinds, err := custom.RegisterDeclaredKinds(atmosConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(kinds) == 0 {
+		return processInstancesWithDeps(atmosConfig, &e.DefaultStacksProcessor{}, authManager,
+			processTemplates, processYamlFunctions, skip, stackPattern, authDisabled, tagsFilter, labelsFilter, evalSections)
+	}
+	if authDisabled && !authdeferred.AuthDisabled(authManager) {
+		authManager = authdeferred.NewManager(authdeferred.AuthOptions{Disabled: true})
+	}
+	stacksMap, err := e.ExecuteDescribeStacksWithEvalSections(atmosConfig, "", nil, nil, nil,
+		false, processTemplates, processYamlFunctions, false, skip, authManager, tagsFilter, labelsFilter,
+		e.DescribeStacksErrorOptions{ExtraComponentTypes: kinds}, evalSections)
+	return instancesFromDescription(atmosConfig, stacksMap, stackPattern, err)
 }
 
 // applyConfigDefaultedInstancesFormat applies list.instances.format from atmos.yaml when
@@ -981,8 +984,7 @@ func ExecuteListInstancesCmd(opts *InstancesCommandOptions) error {
 			opts.AuthManager,
 		)
 		if err != nil {
-			log.Error(errUtils.ErrExecuteDescribeStacks.Error(), "error", err)
-			return errors.Join(errUtils.ErrExecuteDescribeStacks, err)
+			return instanceError(errUtils.ErrExecuteDescribeStacks, err)
 		}
 
 		// Apply --stack glob filter before provenance resolution so the tree
@@ -1054,8 +1056,7 @@ func ExecuteListInstancesCmd(opts *InstancesCommandOptions) error {
 		)
 	}
 	if err != nil {
-		log.Error(errUtils.ErrProcessInstances.Error(), "error", err)
-		return errors.Join(errUtils.ErrProcessInstances, err)
+		return instanceError(errUtils.ErrProcessInstances, err)
 	}
 
 	// Extract instances into renderer-compatible format with metadata fields.
@@ -1215,8 +1216,7 @@ func executeMatrixFormat(atmosConfig *schema.AtmosConfiguration, opts *Instances
 		opts.AuthManager,
 	)
 	if err != nil {
-		log.Error(errUtils.ErrExecuteDescribeStacks.Error(), "error", err)
-		return errors.Join(errUtils.ErrExecuteDescribeStacks, err)
+		return instanceError(errUtils.ErrExecuteDescribeStacks, err)
 	}
 
 	// Apply --stack glob filter before flattening so matrix entries only

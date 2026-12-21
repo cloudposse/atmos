@@ -2,11 +2,18 @@ package executor
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ai/formatter"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	"github.com/cloudposse/atmos/pkg/ai/types"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -81,8 +88,8 @@ func TestResponseStyle_ToolSystemPrompt(t *testing.T) {
 	assert.Contains(t, toolSystemPrompt, "Prefer specific tools over generic ones", "the tool guidance is kept")
 }
 
-func TestWithResponseStyle(t *testing.T) {
-	got := withResponseStyle("hello")
+func TestWithSystemGuidance(t *testing.T) {
+	got := withSystemGuidance(responseStylePrompt, "hello")
 
 	assert.True(t, len(got) > len("hello"))
 	assert.Equal(t, "hello", got[len(got)-len("hello"):])
@@ -116,4 +123,96 @@ func TestResponseStyle_ProviderWithSystemPromptGetsItThere(t *testing.T) {
 	assert.Equal(t, "and in core?", client.gotMessages[2].Content, "the question is sent unchanged")
 	assert.Empty(t, client.plainPrompts, "the message-prefix fallback is not used")
 	assert.Empty(t, client.historyPrompt, "the message-prefix fallback is not used")
+}
+
+const testProjectInstructions = "Always deploy to staging first."
+
+// instructionsConfig returns an Atmos configuration whose base path holds an ATMOS.md file.
+func instructionsConfig(t *testing.T, enabled bool) *schema.AtmosConfiguration {
+	t.Helper()
+
+	basePath := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(basePath, "ATMOS.md"), []byte(testProjectInstructions), 0o600))
+
+	atmosConfig := &schema.AtmosConfiguration{BasePath: basePath}
+	atmosConfig.AI.Instructions.Enabled = enabled
+	return atmosConfig
+}
+
+func TestExecuteSimple_IncludesProjectInstructions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("plain provider gets them in the message", func(t *testing.T) {
+		t.Parallel()
+
+		client := &recordingClient{}
+		result := NewExecutor(client, nil, instructionsConfig(t, true)).Execute(t.Context(), Options{Prompt: "how many stacks?"})
+
+		require.True(t, result.Success)
+		require.Len(t, client.plainPrompts, 1)
+		assert.Contains(t, client.plainPrompts[0], testProjectInstructions)
+		assert.Contains(t, client.plainPrompts[0], "GitHub-flavored Markdown")
+		assert.Contains(t, client.plainPrompts[0], "---\n\nhow many stacks?")
+	})
+
+	t.Run("system prompt provider gets them in the system prompt", func(t *testing.T) {
+		t.Parallel()
+
+		client := &systemPromptClient{}
+		result := NewExecutor(client, nil, instructionsConfig(t, true)).Execute(t.Context(), Options{Prompt: "how many stacks?"})
+
+		require.True(t, result.Success)
+		assert.Contains(t, client.gotSystemPrompt, testProjectInstructions)
+		assert.Contains(t, client.gotSystemPrompt, "GitHub-flavored Markdown")
+		require.Len(t, client.gotMessages, 1)
+		assert.Equal(t, "how many stacks?", client.gotMessages[0].Content)
+	})
+
+	t.Run("instructions disabled are not sent", func(t *testing.T) {
+		t.Parallel()
+
+		client := &recordingClient{}
+		result := NewExecutor(client, nil, instructionsConfig(t, false)).Execute(t.Context(), Options{Prompt: "how many stacks?"})
+
+		require.True(t, result.Success)
+		require.Len(t, client.plainPrompts, 1)
+		assert.NotContains(t, client.plainPrompts[0], testProjectInstructions)
+	})
+}
+
+func TestWithProjectInstructions(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "system", withProjectInstructions("system", ""))
+	assert.Equal(t, "system\n\nproject", withProjectInstructions("system", "project"))
+}
+
+// TestExecuteTools_UnknownOutcomeIsNotFailed verifies the model is told that the outcome of a tool
+// call without a result is unknown, while another unsuccessful call is still reported as failed.
+func TestExecuteTools_UnknownOutcomeIsNotFailed(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		err     error
+		unknown bool
+	}{
+		{fmt.Errorf("%w: %w", errUtils.ErrMCPToolResultUnknown, context.DeadlineExceeded), true},
+		{context.DeadlineExceeded, false},
+	} {
+		registry := tools.NewRegistry()
+		require.NoError(t, registry.Register(&mockTool{name: "deploy", executeFunc: func(context.Context, map[string]interface{}) (*tools.Result, error) {
+			return &tools.Result{Success: false, Error: tt.err}, nil
+		}}))
+		executor := NewExecutor(&mockClient{}, tools.NewExecutor(registry, nil, time.Minute), &schema.AtmosConfiguration{})
+
+		results, err := executor.executeTools(t.Context(), []types.ToolCall{{Name: "deploy"}}, &formatter.ExecutionResult{})
+
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+		assert.False(t, results[0].Success)
+		text := formatToolResults(results)
+		assert.Equal(t, tt.unknown, strings.Contains(text, "Status: ❓ Outcome unknown"))
+		assert.Equal(t, !tt.unknown, strings.Contains(text, "Status: ❌ Failed"))
+		assert.Contains(t, text, tt.err.Error())
+	}
 }

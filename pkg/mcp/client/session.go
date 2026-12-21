@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -9,10 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/auth"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -39,6 +42,8 @@ type Session struct {
 	config         *ParsedConfig
 	client         *mcpsdk.Client
 	session        *mcpsdk.ClientSession
+	conn           mcpsdk.Connection   // Transport connection under session, closed if Close is stuck.
+	httpTransport  *headerRoundTripper // HTTP requests of session, nil for a stdio server.
 	tools          []*mcpsdk.Tool
 	status         SessionStatus
 	lastError      error
@@ -113,17 +118,34 @@ func (s *Session) Start(ctx context.Context, opts ...StartOption) error {
 		return nil
 	}
 
+	// One timeout covers the whole start: closing an earlier session, credential resolution,
+	// handshake and tool listing.
+	startCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
+
+	// An earlier stop was not confirmed. Confirm it first: the new session replaces the old one, and
+	// then nothing could stop the old one anymore.
+	if s.session != nil {
+		if err := s.stopLocked(startCtx); errors.Is(err, errUtils.ErrMCPServerStopUnconfirmed) {
+			return fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerStartFailed, s.name, err)
+		}
+	}
+
 	s.status = StatusStarting
 	log.Debug("Starting MCP server", logFieldName, s.name, "command", s.config.Command)
 
-	env, err := prepareEnv(ctx, s.config, opts)
+	// runWithin bounds credential resolution even when an identity step does not honor its
+	// context.
+	env, err := runWithin(startCtx, func() ([]string, error) {
+		return prepareEnv(startCtx, s.config, opts)
+	})
 	if err != nil {
 		s.status = StatusError
 		s.lastError = err
 		return fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerStartFailed, s.name, err)
 	}
 
-	if err := s.connectAndDiscover(ctx, env); err != nil {
+	if err := s.connectAndDiscover(startCtx, env); err != nil {
 		return err
 	}
 
@@ -158,27 +180,50 @@ func listAllTools(ctx context.Context, session *mcpsdk.ClientSession) ([]*mcpsdk
 }
 
 // connectAndDiscover spawns the MCP server, performs the handshake, and lists tools.
+//
+// The handshake and the tool listing are limited by ctx, which carries what is left of the
+// server's start timeout. The subprocess is not tied to ctx: callers start servers under a
+// short-lived context and call their tools later, so the process lives until Stop closes the
+// session.
 func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	s.client = mcpsdk.NewClient(&mcpsdk.Implementation{
 		Name:    "atmos",
 		Version: version.Version,
 	}, nil)
 
-	transport := s.buildTransport(ctx, env)
-	session, err := s.client.Connect(ctx, transport, nil)
+	transport := &recordingTransport{Transport: s.buildTransport(context.WithoutCancel(ctx), env)}
+	return s.handshakeAndListTools(ctx, transport)
+}
+
+// handshakeAndListTools connects through transport and lists the server's tools, both within
+// ctx. Start holds the session lock while this runs, so neither step may outlast ctx: a stdio
+// write to a server that stopped reading does not honor its context once it started, so the
+// listing runs under runWithin and a failed start closes the connection, which ends the stuck
+// write and stops a stdio child.
+func (s *Session) handshakeAndListTools(ctx context.Context, transport *recordingTransport) error {
+	session, err := connectWithin(ctx, s.client, transport)
 	if err != nil {
 		s.status = StatusError
 		s.lastError = fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerStartFailed, s.name, err)
 		return s.lastError
 	}
+	conn := transport.connection()
+	// The session is kept from here on, also when the listing fails, so that it can be closed.
 	s.session = session
+	s.conn = conn
 
-	tools, err := listAllTools(ctx, s.session)
+	tools, err := runWithin(ctx, func() ([]*mcpsdk.Tool, error) {
+		return listAllTools(ctx, session)
+	})
 	if err != nil {
 		s.status = StatusError
 		s.lastError = fmt.Errorf("%w: %s: %w", errUtils.ErrMCPServerToolListFailed, s.name, err)
-		_ = s.session.Close()
-		s.session = nil
+		// Close in the background: closing an unresponsive HTTP server's session can block
+		// past the timeout that just expired, and a stuck listing holds the session open until
+		// closeSession closes the connection under it. Stop, or the next Start, waits for this
+		// close, and repeats a closing request that the server did not confirm.
+		closeCtx := context.WithoutCancel(ctx)
+		go func() { _ = closeSession(closeCtx, session, conn, stopGrace) }()
 		return s.lastError
 	}
 
@@ -188,11 +233,89 @@ func (s *Session) connectAndDiscover(ctx context.Context, env []string) error {
 	return nil
 }
 
+// connectResult carries the outcome of a Connect call made in a goroutine.
+type connectResult struct {
+	session *mcpsdk.ClientSession
+	err     error
+}
+
+// connectWithin runs the MCP handshake and returns when it finishes or when ctx is done,
+// whichever comes first. The SDK cleans up a failed handshake by closing the connection,
+// which for an unresponsive HTTP server can block well past the deadline; that cleanup
+// continues in the background so the timeout is honored. A session that connects after
+// the deadline is closed.
+//
+// The SDK does not close the connection on every failure (an unsupported protocol version
+// returns with the connection open). The transport is not tied to the caller's context, so
+// a stdio child would outlive the failed start; the connection is therefore recorded and
+// closed whenever the handshake fails, also after the deadline.
+func connectWithin(ctx context.Context, client *mcpsdk.Client, transport *recordingTransport) (*mcpsdk.ClientSession, error) {
+	done := make(chan connectResult, 1)
+	go func() {
+		session, err := client.Connect(ctx, transport, nil)
+		if err != nil {
+			// Closing a connection the SDK already closed is a harmless no-op.
+			go transport.closeConnection()
+		}
+		done <- connectResult{session: session, err: err}
+	}()
+	select {
+	case result := <-done:
+		return result.session, result.err
+	case <-ctx.Done():
+		// A handshake stuck writing to a server that stopped reading does not return at the
+		// deadline. Closing the connection makes that write fail and stops a stdio child.
+		go transport.closeConnection()
+		go func() {
+			if late := <-done; late.session != nil {
+				_ = late.session.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
+// recordingTransport wraps a transport and keeps the connection it opens, so a failed
+// handshake can close it.
+type recordingTransport struct {
+	mcpsdk.Transport
+
+	mu   sync.Mutex
+	conn mcpsdk.Connection
+}
+
+// Connect opens the connection through the wrapped transport and records it.
+func (t *recordingTransport) Connect(ctx context.Context) (mcpsdk.Connection, error) {
+	conn, err := t.Transport.Connect(ctx)
+	if err == nil {
+		t.mu.Lock()
+		t.conn = conn
+		t.mu.Unlock()
+	}
+	return conn, err
+}
+
+// connection returns the recorded connection, or nil when none was opened.
+func (t *recordingTransport) connection() mcpsdk.Connection {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.conn
+}
+
+// closeConnection closes the recorded connection, if any. For a stdio server this closes
+// its stdin and, if it does not exit, terminates it.
+func (t *recordingTransport) closeConnection() {
+	if conn := t.connection(); conn != nil {
+		_ = conn.Close()
+	}
+}
+
 func (s *Session) buildTransport(ctx context.Context, env []string) mcpsdk.Transport {
 	if s.config.Type == schema.MCPTransportHTTP {
+		s.httpTransport = newHeaderRoundTripper(s.config.Headers)
 		return &mcpsdk.StreamableClientTransport{
 			Endpoint:   s.config.URL,
-			HTTPClient: httpClientWithHeaders(s.config.Headers),
+			HTTPClient: &http.Client{Transport: s.httpTransport},
 		}
 	}
 
@@ -205,81 +328,197 @@ func (s *Session) buildTransport(ctx context.Context, env []string) mcpsdk.Trans
 	if !s.suppressStderr {
 		cmd.Stderr = os.Stderr
 	}
-	return &mcpsdk.CommandTransport{Command: cmd}
+	return &mcpsdk.CommandTransport{Command: cmd, TerminateDuration: stdioTerminateGrace}
 }
 
-func httpClientWithHeaders(headers map[string]string) *http.Client {
-	if len(headers) == 0 {
-		return nil
-	}
-	return &http.Client{
-		Transport: headerRoundTripper{
-			headers: headers,
-			base:    http.DefaultTransport,
-		},
-	}
-}
-
-type headerRoundTripper struct {
-	headers map[string]string
-	base    http.RoundTripper
-}
-
-func (h headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	cloned := req.Clone(req.Context())
-	for k, v := range h.headers {
-		cloned.Header.Set(k, v)
-	}
-	return h.base.RoundTrip(cloned)
-}
-
-// Stop gracefully shuts down the MCP server subprocess.
+// Stop gracefully shuts down the MCP server subprocess. When the server does not confirm the close in
+// time, it returns ErrMCPServerStopUnconfirmed and the session is in StatusError, not StatusStopped: the
+// server may still run. The session is kept then, so a later Stop or Start closes it again.
 func (s *Session) Stop() error {
 	defer perf.Track(nil, "mcp.client.Session.Stop")()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	return s.stopLocked(context.Background())
+}
+
+// isOpen reports whether the session is connected, or was not confirmed to be closed.
+func (s *Session) isOpen() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return s.session != nil
+}
+
+// stopLocked implements Stop. The caller holds the lock. When ctx ends first, the stop is unconfirmed.
+func (s *Session) stopLocked(ctx context.Context) error {
 	if s.session == nil {
 		s.status = StatusStopped
 		return nil
 	}
 
 	log.Debug("Stopping MCP server", logFieldName, s.name)
-	err := s.session.Close()
-	s.session = nil
-	s.client = nil
+	retried, err := s.httpTransport.retryDelete(ctx)
+	if !retried {
+		err = closeSession(ctx, s.session, s.conn, stopGrace)
+	}
+	if s.httpTransport.isUnconfirmed() && !errors.Is(err, errUtils.ErrMCPServerStopUnconfirmed) {
+		// The HTTP client gave up on a redirected request.
+		err = errors.Join(errUtils.ErrMCPServerStopUnconfirmed, err)
+	}
 	s.tools = nil
+	if errors.Is(err, errUtils.ErrMCPServerStopUnconfirmed) {
+		s.status = StatusError
+		s.lastError = err
+		return err
+	}
+	s.session = nil
+	s.conn = nil
+	s.httpTransport = nil
+	s.client = nil
 	s.status = StatusStopped
 	return err
 }
 
-// CallTool calls a tool on the MCP server.
+// stopGrace is how long Stop waits for the SDK to close a session gracefully before it closes
+// the transport connection under it, and again before it gives up.
+const stopGrace = 2 * time.Second
+
+// stdioTerminateGrace is how long closing a stdio connection waits for the server to exit after
+// its stdin is closed, and again after SIGTERM, before it kills the server. The SDK default
+// (5s) exceeds Stop's budget, so a server that ignores stdin EOF would outlive Stop and, when
+// Atmos exits right after, keep running. Two waits stay below stopGrace, so the server is
+// killed before Stop returns, also when the connection is closed only after the first grace.
+const stdioTerminateGrace = stopGrace / 4
+
+// requestGrace is how long a request whose deadline passed may still take to return. The SDK
+// returns promptly once the context is done, after telling the server to cancel the request;
+// waiting for that keeps the server from running a canceled request. Only a request stuck
+// writing to a server that stopped reading takes longer, and it is abandoned.
+const requestGrace = time.Second
+
+// closeSession closes cs. The SDK closes the transport only after every in-flight request
+// finishes, so a request stuck writing to a server that stopped reading would block the close
+// forever. When the graceful close does not finish within grace, the transport connection
+// is closed directly: the stuck write then fails and the session close completes. For a stdio
+// server, closing the connection closes its stdin and terminates it if it does not exit. Stop
+// never waits longer than twice grace, or until ctx ends.
+func closeSession(ctx context.Context, cs *mcpsdk.ClientSession, conn mcpsdk.Connection, grace time.Duration) error {
+	done := make(chan error, 1)
+	go func() { done <- cs.Close() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(grace):
+	case <-ctx.Done():
+	}
+	if conn != nil {
+		// Closing can block too (an HTTP connection sends a DELETE request), so it runs in
+		// the background.
+		go func() { _ = conn.Close() }()
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(grace):
+		return errUtils.ErrMCPServerStopUnconfirmed
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", errUtils.ErrMCPServerStopUnconfirmed, ctx.Err())
+	}
+}
+
+// CallTool calls a tool on the MCP server. When the call ends without a result because its time is
+// up or it was canceled, the error is ErrMCPToolResultUnknown: the server may have received the
+// request, or may still receive it, so the caller cannot tell whether the tool ran.
 func (s *Session) CallTool(ctx context.Context, toolName string, args map[string]any) (*mcpsdk.CallToolResult, error) {
 	defer perf.Track(nil, "mcp.client.Session.CallTool")()
+
+	session, err := s.runningSession()
+	if err != nil {
+		return nil, err
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
+	result, err := runWithin(callCtx, func() (*mcpsdk.CallToolResult, error) {
+		return session.CallTool(callCtx, &mcpsdk.CallToolParams{
+			Name:      toolName,
+			Arguments: args,
+		})
+	})
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return nil, fmt.Errorf("%w: %w", errUtils.ErrMCPToolResultUnknown, err)
+	}
+	return result, err
+}
+
+// Ping checks connectivity to the MCP server.
+func (s *Session) Ping(ctx context.Context) error {
+	defer perf.Track(nil, "mcp.client.Session.Ping")()
+
+	session, err := s.runningSession()
+	if err != nil {
+		return err
+	}
+
+	pingCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
+	_, err = runWithin(pingCtx, func() (struct{}, error) {
+		return struct{}{}, session.Ping(pingCtx, nil)
+	})
+	return err
+}
+
+// runningSession returns the connected session, or ErrMCPServerNotRunning. The lock is held
+// only to read the session: a request in flight must not block Stop, which closes the
+// connection and so also ends a request stuck writing to a server that stopped reading.
+func (s *Session) runningSession() (*mcpsdk.ClientSession, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	if s.status != StatusRunning || s.session == nil {
 		return nil, fmt.Errorf("%w: %s", errUtils.ErrMCPServerNotRunning, s.name)
 	}
-
-	return s.session.CallTool(ctx, &mcpsdk.CallToolParams{
-		Name:      toolName,
-		Arguments: args,
-	})
+	return s.session, nil
 }
 
-// Ping checks connectivity to the MCP server.
-func (s *Session) Ping(ctx context.Context) error {
-	defer perf.Track(nil, "mcp.client.Session.Ping")()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	if s.status != StatusRunning || s.session == nil {
-		return fmt.Errorf("%w: %s", errUtils.ErrMCPServerNotRunning, s.name)
+// runWithin runs fn and returns its result, or ctx's error when fn has not returned
+// requestGrace after ctx is done. The SDK checks the context before writing a request but
+// not during the write, so a server that stops reading its input would otherwise block the
+// caller past the request timeout. Such a request is left to finish in the background; it
+// ends when the server reads or the session closes.
+func runWithin[T any](ctx context.Context, fn func() (T, error)) (T, error) {
+	type result struct {
+		value T
+		err   error
 	}
+	done := make(chan result, 1)
+	go func() {
+		value, err := fn()
+		done <- result{value: value, err: err}
+	}()
+	select {
+	case r := <-done:
+		return r.value, r.err
+	case <-ctx.Done():
+	}
+	select {
+	case r := <-done:
+		return r.value, r.err
+	case <-time.After(requestGrace):
+		var zero T
+		return zero, ctx.Err()
+	}
+}
 
-	return s.session.Ping(ctx, nil)
+// requestTimeout returns the server's configured timeout, or the default when none is set.
+// It limits the start handshake and each request (tool call, ping); a shorter deadline
+// already on the caller's context still applies.
+func (s *Session) requestTimeout() time.Duration {
+	if s.config == nil || s.config.Timeout <= 0 {
+		return defaultTimeout
+	}
+	return s.config.Timeout
 }
 
 // StartOption is a function that modifies the subprocess environment before starting.
@@ -446,7 +685,10 @@ func findExecutable(dir, command string, extensions []string) string {
 // buildEnv creates the environment variable list for the subprocess.
 // It starts with the current process environment and appends the configured vars.
 func buildEnv(env map[string]string) []string {
-	result := os.Environ()
+	// auth.Environ leaves out the ATMOS_* overrides a scoped authentication still in progress
+	// (possibly another server's stalled start) applied to the process, so they never reach
+	// this server, and it does not wait for that authentication.
+	result := auth.Environ()
 	for k, v := range env {
 		result = append(result, fmt.Sprintf("%s=%s", k, v))
 	}

@@ -197,12 +197,31 @@ func (h *Handle) budgetTimeoutError(work *budget) error {
 // deadlineExceeded reports whether a failed call ran out of time. The plugin's gRPC server can
 // cancel the stream at the propagated deadline slightly before the caller's own context reports
 // expiry, so a DeadlineExceeded status counts whenever the call carried a deadline.
+//
+// The server can also end the stream itself: grpc-go closes it with RST_STREAM(CANCEL) when the
+// propagated deadline passes, which the client reports as Canceled. That status counts as a
+// timeout only once the deadline has passed and the caller has not cancelled the call, so a
+// cancellation before the deadline is still reported as one.
+//
+// Err is read once: the host's deadline timer can fire at any moment, and a second read could
+// report DeadlineExceeded after the first saw nil, which must still count as a timeout.
 func deadlineExceeded(callCtx context.Context, err error) bool {
-	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+	ctxErr := callCtx.Err()
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
 		return true
 	}
-	_, hasDeadline := callCtx.Deadline()
-	return hasDeadline && status.Code(err) == codes.DeadlineExceeded
+	deadline, hasDeadline := callCtx.Deadline()
+	if !hasDeadline {
+		return false
+	}
+	switch status.Code(err) {
+	case codes.DeadlineExceeded:
+		return true
+	case codes.Canceled:
+		return ctxErr == nil && !time.Now().Before(deadline)
+	default:
+		return false
+	}
 }
 
 func timeoutError(deadline time.Time, known bool) error {

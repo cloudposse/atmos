@@ -1,0 +1,46 @@
+---
+slug: atlantis-projects-from-stacks
+title: "Generate Atlantis projects from your Atmos stacks"
+authors: [osterman]
+tags: [feature, dx]
+cast: "/casts/examples/demo-atlantis/repo-config.cast"
+castTitle: "Atlantis calls Atmos to plan and apply"
+---
+
+We updated the Atmos config generator because it had fallen behind newer releases of Atlantis. Run [`atmos atlantis generate repo-config`](/cli/commands/atlantis/generate-repo-config) to generate Atlantis projects from the deployments in your stacks. The default workflow now calls Atmos to plan each deployment and apply the exact plan you reviewed in Atlantis.
+
+<!--truncate-->
+
+import CastEmbed from '@site/src/components/CastEmbed'
+
+<CastEmbed src="/casts/examples/demo-atlantis/repo-config.cast" title="Atlantis calls Atmos to plan and apply" chrome controls scrubber />
+
+[View the full example](/examples/demo-atlantis)
+
+## How Atlantis selects the deployment
+
+The old generator required a config template and a project template. It copied workflow templates only if you supplied them. You can now generate a working configuration without supplying any templates.
+
+The built-in workflow passes both the component and the stack to Atmos. That distinction matters when two stacks use the same Terraform workspace name, such as `default`. Atmos selects the variables, backend and workspace just as it would for a local plan.
+
+If your project template selects a custom workflow, Atlantis still runs the commands in that workflow. It can call Terraform directly.
+
+## How to use it
+
+Run the generator from the Atmos project directory to preview the YAML.
+
+```shell
+atmos atlantis generate repo-config
+```
+
+To give Atlantis a subset of your deployments, add `atlantis: "true"` to their `metadata.labels`. Write the filtered configuration to the repository file and commit it so Atlantis can discover the projects.
+
+```shell
+atmos atlantis generate repo-config --label=atlantis:true --output-path atlantis.yaml
+```
+
+Put Atmos on the runner and configure Atlantis to allow the generated workflow and approval requirement. [Atlantis setup guide](/cli/configuration/integrations/atlantis)
+
+## Get involved
+
+Which Atlantis workflows does your team customize? Share your example in [Atmos discussions](https://github.com/cloudposse/atmos/discussions).

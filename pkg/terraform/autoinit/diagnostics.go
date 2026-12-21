@@ -119,7 +119,7 @@ func ShouldRecover(
 	}
 	if d.ReconfigureRequired && reconfigure == schema.TerraformInitReconfigureNever {
 		return Recovery{}, errUtils.Build(errUtils.ErrTerraformInitReconfigureRequired).
-			WithHint("Run `atmos terraform init <component> -s <stack> -- -reconfigure`, or set `components.terraform.init.reconfigure: auto` so Atmos reconfigures automatically.").
+			WithHint("Inspect the existing state and the new backend settings. If you intend to use the new backend without migrating state, run `atmos terraform init <component> -s <stack> -- -reconfigure`.").
 			Err()
 	}
 

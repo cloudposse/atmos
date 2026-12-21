@@ -97,15 +97,16 @@ func NewClient(atmosConfig *schema.AtmosConfiguration) (*Client, error) {
 	// Capture MCP servers for pass-through (only if configured).
 	// Codex CLI only reads MCP servers from ~/.codex/config.toml (global config).
 	// -c flag overrides do NOT register MCP servers as tools. We must write to
-	// the global config and restore it after the session.
+	// the global config and restore it after each call (see installMCPConfig).
 	if len(atmosConfig.MCP.Servers) > 0 {
 		client.mcpServers = atmosConfig.MCP.Servers
 		client.toolchainPATH = base.ResolveToolchainPATH(atmosConfig)
-		if err := client.writeMCPToGlobalConfig(); err != nil {
-			ui.Warning(fmt.Sprintf("Failed to write MCP config: %s", err))
-		} else {
-			client.hasMCPServers = true
-			ui.Info(fmt.Sprintf("MCP servers configured: %d (in ~/.codex/config.toml)", len(client.mcpServers)))
+		client.hasMCPServers = true
+		ui.Info(fmt.Sprintf("MCP servers configured: %d (in ~/.codex/config.toml)", len(client.mcpServers)))
+		if !client.fullAuto {
+			ui.Info("Codex keeps its approval policy and sandbox, which can refuse MCP tool calls in non-interactive runs. " +
+				"Set `ai.providers.codex-cli.full_auto: true` to auto-approve them (this also turns off the Codex sandbox). " +
+				"The Atmos MCP server still applies `ai.tools` to each call.")
 		}
 	}
 
@@ -118,25 +119,24 @@ func (c *Client) buildArgs() []string {
 	if c.model != "" && c.model != ProviderName {
 		args = append(args, "-m", c.model)
 	}
-	// When MCP servers are configured, use --dangerously-bypass-approvals-and-sandbox
-	// because --full-auto only auto-approves file writes, not MCP tool calls.
-	if c.hasMCPServers {
-		args = append(args, "--dangerously-bypass-approvals-and-sandbox")
-	} else if c.fullAuto {
-		args = append(args, "--full-auto")
+	// Approvals and the sandbox stay on unless the user opts in with full_auto.
+	if !c.fullAuto {
+		return args
 	}
-	return args
+	// With MCP servers, use --dangerously-bypass-approvals-and-sandbox because
+	// --full-auto only auto-approves file writes, not MCP tool calls.
+	if c.hasMCPServers {
+		return append(args, "--dangerously-bypass-approvals-and-sandbox")
+	}
+	return append(args, "--full-auto")
 }
 
 // SendMessage sends a prompt to Codex CLI and returns the response.
 func (c *Client) SendMessage(ctx context.Context, message string) (string, error) {
 	defer perf.Track(nil, "codexcli.Client.SendMessage")()
 
-	// The config is restored after every call, so a later turn must write it again.
-	if c.hasMCPServers && c.configRestored {
-		if err := c.writeMCPToGlobalConfig(); err != nil {
-			return "", err
-		}
+	if err := c.installMCPConfig(); err != nil {
+		return "", err
 	}
 
 	args := c.buildArgs()
@@ -304,6 +304,24 @@ func collectAtmosEnvVars() map[string]string {
 func codexConfigPath() string {
 	home, _ := homedir.Dir()
 	return filepath.Join(home, ".codex", "config.toml")
+}
+
+// installMCPConfig writes the MCP servers to the global config for one call. The config is restored
+// after every call, and it is not written before the first one, because a client that never sends
+// a prompt, such as one that the chat replaces, would leave the servers in the user's config.
+// When the first write fails, Codex runs without the MCP servers.
+func (c *Client) installMCPConfig() error {
+	if !c.hasMCPServers {
+		return nil
+	}
+	firstCall := !c.configRestored
+	err := c.writeMCPToGlobalConfig()
+	if err != nil && firstCall {
+		ui.Warning(fmt.Sprintf("Failed to write MCP config: %s", err))
+		c.hasMCPServers = false
+		return nil
+	}
+	return err
 }
 
 // writeMCPToGlobalConfig writes MCP servers to ~/.codex/config.toml.

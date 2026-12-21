@@ -652,6 +652,10 @@ func WatchPaths(config *schema.AtmosConfiguration, settings map[string]any, deps
 	}
 	for i := range deps {
 		if !filepath.IsAbs(deps[i].Path) {
+			// The checkout directory itself may contain glob characters.
+			if !schema.HasDependencyGlob(deps[i].Path) {
+				deps[i].LiteralPath = true
+			}
 			deps[i].Path = filepath.Join(config.BasePathAbsolute, deps[i].Path)
 		}
 	}

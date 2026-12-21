@@ -23,17 +23,17 @@ func TestLockUpdatePreservesExistingEntry(t *testing.T) {
 	i := &Installer{useLockFile: true, verifyAgainstLock: true, lockFilePath: filepath.Join(t.TempDir(), "toolchain.lock.yaml")}
 	tool := &registry.Tool{RepoOwner: "owner", RepoName: "tool"}
 	result := &verification.Result{Checksum: "original", ChecksumAlgorithm: "sha256"}
-	require.NoError(t, i.updateLockFile(tool, "1.0.0", "https://example.com/original", result))
+	require.NoError(t, i.updateLockFile(t.Context(), tool, "1.0.0", "https://example.com/original", result))
 	before, err := os.ReadFile(i.lockFilePath)
 	require.NoError(t, err)
-	require.NoError(t, i.updateLockFile(tool, "1.0.0", "https://example.com/mirror", result))
+	require.NoError(t, i.updateLockFile(t.Context(), tool, "1.0.0", "https://example.com/mirror", result))
 	after, err := os.ReadFile(i.lockFilePath)
 	require.NoError(t, err)
 	require.Equal(t, before, after, "reinstalling must not rewrite an existing lock entry")
 
 	// Recheck inside the write lock: another installer may have recorded an entry
 	// after the pre-extraction check completed.
-	err = i.updateLockFile(tool, "1.0.0", "https://example.com/mirror", &verification.Result{Checksum: "changed"})
+	err = i.updateLockFile(t.Context(), tool, "1.0.0", "https://example.com/mirror", &verification.Result{Checksum: "changed"})
 	require.ErrorIs(t, err, ErrLockfileChecksumMismatch)
 }
 
@@ -46,7 +46,7 @@ func TestFrozenLockUpdateRequiresVerifiedArtifact(t *testing.T) {
 	require.NoError(t, err)
 	tool := &registry.Tool{RepoOwner: "owner", RepoName: "tool"}
 	for _, result := range []*verification.Result{nil, {}, {Checksum: "changed"}, {Checksum: "locked"}} {
-		err := i.updateLockFile(tool, "1.0.0", "https://example.com/mirror", result)
+		err := i.updateLockFile(t.Context(), tool, "1.0.0", "https://example.com/mirror", result)
 		switch {
 		case result == nil || result.Checksum == "":
 			require.ErrorIs(t, err, errUtils.ErrFrozenLockfile)
@@ -102,7 +102,7 @@ func TestFrozenInstall(t *testing.T) {
 			}
 			before, _ := os.ReadFile(i.lockFilePath)
 			i.frozenLockFile = true
-			binary, err := i.installFromTool(tool, "1.0.0")
+			binary, err := i.installFromTool(t.Context(), tool, "1.0.0")
 			switch scenario {
 			case "complete":
 				require.NoError(t, err)

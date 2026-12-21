@@ -31,6 +31,9 @@ message Credentials {
   google.protobuf.Timestamp expires_at = 2;
   google.protobuf.Struct data = 3;
   repeated string sensitive_keys = 4;
+  // Optional, non-secret target the plugin verified for these exact credentials.
+  // Omit if verification was unavailable. The host supplies source provenance.
+  VerifiedCredentialTarget verified_target = 5;
 }
 
 message ServiceVersionRange { string service = 1; uint32 min = 2; uint32 max = 3; }
@@ -276,6 +279,10 @@ message ComponentDependency {
   enum Kind { KIND_UNSPECIFIED = 0; ORDER = 1; OUTPUT = 2; }
   ComponentAddress target = 1;
   Kind kind = 2;
+  // On an OUTPUT edge, Atmos resolves component_output_inputs using the producer's
+  // state. If the provider also reads that producer it must report a separate
+  // OUTPUT edge with host_reads_output unset for the provider's state guard.
+  bool host_reads_output = 3;
 }
 message DiscoveredComponent {
   ComponentAddress address = 1;
@@ -529,4 +536,9 @@ message ResolveComponentStateResponse {
 // writing generated files, or reading unrelated dependency outputs.
 service ComponentState {
   rpc Resolve(ComponentRequest) returns (ResolveComponentStateResponse);
+}
+
+message VerifiedCredentialTarget {
+  string kind = 1;
+  string id = 2;
 }

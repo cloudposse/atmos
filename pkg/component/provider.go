@@ -105,7 +105,9 @@ type ExecuteDescribeComponentParams struct {
 	Skip                 []string
 	AuthManager          auth.AuthManager
 	AuthDisabled         bool
-	ErrorOptions         DescribeStacksErrorOptions
+	// StaticTemplatesOnly renders Go templates without template functions that read live data.
+	StaticTemplatesOnly bool
+	ErrorOptions        DescribeStacksErrorOptions
 	// CommandPath names the CLI command that needs the component, such as
 	// ["secret", "shell"], for component admission. Empty means `describe component`.
 	CommandPath []string
@@ -220,6 +222,8 @@ type ExecutionOptions struct {
 	StdoutOverride io.Writer
 	Streams        *process.Streams
 	Ctx            context.Context
+	// Launch optionally authorizes the final environment before subprocess execution.
+	Launch func(context.Context, []string, func([]string) error) error
 	// ProcessEnv replaces os.Environ() as the process environment.
 	// When set, ExecuteShellCommand uses this instead of re-reading os.Environ().
 	// This is used when auth has already sanitized the environment (e.g., removed IRSA vars).

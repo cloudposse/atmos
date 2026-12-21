@@ -16,8 +16,6 @@ import (
 	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
-	atmosTools "github.com/cloudposse/atmos/pkg/ai/tools/atmos"
-	"github.com/cloudposse/atmos/pkg/ai/tools/permission"
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/aws/identity"
 	pkgsecurity "github.com/cloudposse/atmos/pkg/aws/security"
@@ -310,7 +308,7 @@ func init() {
 	securityParser = flags.NewStandardParser(
 		flags.WithStringFlag("stack", "s", "", "Target stack to analyze"),
 		flags.WithStringFlag("component", "c", "", "Target component within the stack"),
-		flags.WithStringFlag("severity", "", "critical,high", "Comma-separated severity filter"),
+		flags.WithStringFlag("severity", "", "", "Comma-separated severity filter (default: aws.security.default_severity, or critical,high)"),
 		flags.WithStringFlag("source", "", "all", "Finding source: security-hub, config, inspector, guardduty, macie, access-analyzer, all"),
 		flags.WithStringFlag("framework", "", "", "Compliance framework filter"),
 		flags.WithStringFlag("format", "f", "markdown", "Output format: markdown, json, yaml, csv, sarif, ocsf"),
@@ -545,24 +543,6 @@ func filterByStackAndComponent(findings []Finding, stack, component string) []Fi
 
 // nameSep is the separator for stack name prefix matching.
 const nameSep = "-"
-
-// initReadOnlyTools creates a read-only tool registry and executor for AI security analysis.
-// Returns nil, nil if tool setup fails (analysis falls back to single-prompt mode).
-func initReadOnlyTools(atmosConfig *schema.AtmosConfiguration) (*tools.Registry, *tools.Executor) {
-	registry := tools.NewRegistry()
-	if err := atmosTools.RegisterTools(registry, atmosConfig, nil); err != nil {
-		log.Debug("Failed to register tools for security analysis", "error", err)
-		return nil, nil
-	}
-
-	// Read-only tools don't require permissions.
-	permConfig := &permission.Config{Mode: permission.ModeAllow}
-	permChecker := permission.NewChecker(permConfig, nil)
-	executor := tools.NewExecutor(registry, permChecker, tools.DefaultTimeout)
-
-	log.Debug("Initialized tools for security analysis", "count", registry.Count())
-	return registry, executor
-}
 
 // authenticateAndResolveAWS authenticates an Atmos Auth identity and returns the AWSAuthContext.
 // Uses the standard auth flow (same as Terraform, S3 backend): authenticate → read AuthContext.AWS.

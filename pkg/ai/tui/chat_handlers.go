@@ -85,7 +85,8 @@ func (m *ChatModel) handleMessage(msg tea.Msg, cmds *[]tea.Cmd) (bool, tea.Cmd) 
 		return m.handleSendMessage(msg)
 
 	case aiResponseMsg, aiErrorMsg:
-		return m.handleAIMessage(msg), nil
+		handled := m.handleAIMessage(msg)
+		return handled, m.applyPendingTransitions()
 
 	case compactStatusMsg:
 		return m.handleCompactStatus(msg), nil
@@ -97,23 +98,11 @@ func (m *ChatModel) handleMessage(msg tea.Msg, cmds *[]tea.Cmd) (bool, tea.Cmd) 
 		m.handleSessionListLoaded(msg)
 		return true, nil
 
-	case sessionSwitchedMsg:
-		m.handleSessionSwitched(msg)
-		return true, nil
-
-	case sessionCreatedMsg:
-		m.handleSessionCreated(msg)
-		return true, nil
-
-	case sessionDeletedMsg:
-		return true, m.handleSessionDeleted(msg)
+	case sessionSwitchedMsg, sessionCreatedMsg, sessionDeletedMsg, providerSwitchedMsg, switchRepeatedMsg:
+		return true, m.handleTransition(msg)
 
 	case sessionRenamedMsg:
 		return true, m.handleSessionRenamed(msg)
-
-	case providerSwitchedMsg:
-		m.handleProviderSwitched(msg)
-		return true, nil
 
 	case statusMsg:
 		m.loadingText = string(msg)
@@ -176,6 +165,16 @@ func (m *ChatModel) focusCreateFormField(focusName bool) {
 
 // handleSendMessage handles user message sending.
 func (m *ChatModel) handleSendMessage(msg sendMessageMsg) (bool, tea.Cmd) {
+	// Create cancellable context for this AI request.
+	// Providers managing their own timeout exclude approval waits from the deadline.
+	// User can still cancel manually with Esc key if needed.
+	ctx, cancel := m.requestContext()
+	m.cancelFunc = cancel
+
+	// Build the request before adding the message to the chat: it takes the conversation so
+	// far and adds the message itself, so the message would otherwise be sent twice.
+	request := m.getAIResponseWithContext(string(msg), ctx)
+
 	m.addMessage(roleUser, string(msg))
 	// Add to message history for navigation.
 	m.messageHistory = append(m.messageHistory, string(msg))
@@ -187,17 +186,8 @@ func (m *ChatModel) handleSendMessage(msg sendMessageMsg) (bool, tea.Cmd) {
 	m.turnSteps = m.turnSteps[:0] // Reuse backing array; new turn starts with an empty step log.
 	m.isCancelling = false
 
-	// Create cancellable context for this AI request.
-	// Providers managing their own timeout exclude approval waits from the deadline.
-	// User can still cancel manually with Esc key if needed.
-	ctx, cancel := m.requestContext()
-	m.cancelFunc = cancel
-
 	m.updateViewportContent()
-	return true, tea.Batch(
-		m.spinner.Tick,
-		m.getAIResponseWithContext(string(msg), ctx),
-	)
+	return true, tea.Batch(m.spinner.Tick, request)
 }
 
 // handleAIMessage handles AI response and error messages.
@@ -260,25 +250,25 @@ func (m *ChatModel) handleAIErrorMsg(msg aiErrorMsg) {
 	}
 }
 
-// handleCompactStatus handles conversation compaction status updates.
+// handleCompactStatus handles conversation compaction status updates. Compaction runs inside a
+// turn, before its provider request: it only reports progress and never changes isLoading, which
+// locks input and session switching until the turn's response arrives (handleAIMessage).
+// Releasing it here would let the response be added to a session switched to in between.
 func (m *ChatModel) handleCompactStatus(msg compactStatusMsg) bool {
 	switch msg.stage {
 	case "starting":
 		// Show compacting message with spinner.
-		m.isLoading = true
 		compactMsg := fmt.Sprintf("Compacting conversation (%d messages)...", msg.messageCount)
 		m.addMessage(roleSystem, compactMsg)
 
 	case "completed":
 		// Show completion message.
-		m.isLoading = false
 		successMsg := fmt.Sprintf("Conversation compacted successfully (%d messages summarized, ~%d tokens saved)",
 			msg.messageCount, msg.savings)
 		m.addMessage(roleSystem, successMsg)
 
 	case "failed":
 		// Show error message.
-		m.isLoading = false
 		if msg.err != nil {
 			m.addMessage(roleSystem, fmt.Sprintf("Compaction failed: %v", msg.err))
 		} else {
@@ -329,13 +319,15 @@ func (m *ChatModel) handleProviderSwitched(msg providerSwitchedMsg) {
 		return
 	}
 
-	// Replace the client.
-	m.client = msg.newClient
+	// Replace the client, and make the provider the default for later client creation.
+	m.useClient(msg.newClient, msg.provider)
+	// Provider settings may be omitted (for example `claude-code: null`): use the client's model.
+	model := providerModel(msg.providerConfig, msg.newClient)
 
 	// Update session if available.
 	if m.sess != nil {
 		m.sess.Provider = msg.provider
-		m.sess.Model = msg.providerConfig.Model
+		m.sess.Model = model
 
 		// Persist session update asynchronously.
 		if m.manager != nil {
@@ -352,17 +344,19 @@ func (m *ChatModel) handleProviderSwitched(msg providerSwitchedMsg) {
 	}
 
 	// Add system message indicating the switch.
-	providerName := msg.provider
-	for _, p := range availableProviders {
-		if p.Name == msg.provider {
-			providerName = p.Description
-			break
-		}
-	}
-	m.addMessage(roleSystem, fmt.Sprintf("\U0001f504 Switched to %s (model: %s)\n\nStarting fresh conversation with this provider.", providerName, msg.providerConfig.Model))
+	providerName := providerMetaFor(msg.provider).Description
+	m.addMessage(roleSystem, fmt.Sprintf("\U0001f504 Switched to %s (model: %s)\n\n%s", providerName, model, m.switchNotice()))
 
 	// Force viewport update to show the message immediately.
 	m.updateViewportContent()
+}
+
+// switchNotice tells what the provider the chat switched to gets of the conversation so far.
+func (m *ChatModel) switchNotice() string {
+	if m.autoCompactEnabled() {
+		return "Starting fresh conversation with this provider. Auto-compact is enabled, so it can get a summary of the earlier messages."
+	}
+	return "Starting fresh conversation with this provider."
 }
 
 // handleWindowResize processes window size changes and adjusts UI components.

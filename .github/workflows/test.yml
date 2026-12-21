@@ -183,7 +183,7 @@ jobs:
         timeout-minutes: 15
         id: go
 
-      # Hosted Intel AMX CPUs can overrun Go 1.26.11's exception reserve.
+      # Hosted Intel AMX CPUs can overrun Go 1.26.12's exception reserve.
       # Compile every Windows CI artifact with the same guarded workaround,
       # including binaries later consumed by a different runner CPU model.
       - name: Reserve Windows exception-stack space
@@ -229,6 +229,20 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: go test ./pkg/component/terraform -run '^TestPlanBindingPrivateACLUnderPermissiveParent$' -count=1 -v
+
+      - name: Verify Windows atomic file replacement
+        if: matrix.target == 'windows' && ! github.event.pull_request.draft
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: go test -p 1 -count=1 -timeout=5m -v ./pkg/filesystem -run '^Test(WindowsReplacementPreservesLivePointer|WriteFileAtomicWindows.*)$'
+
+      - name: Verify Windows system executable exposure
+        if: matrix.target == 'windows' && ! github.event.pull_request.draft
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: go test -p 1 -count=1 -timeout=5m -v ./pkg/toolchain -run '^TestWindows(IsolatedExecutableWithoutSymlinkPrivilege|ExposureCacheBoundaries)$'
 
       # Mage keeps the cross-platform acceptance orchestration in typed,
       # unit-tested Go code while the workflow remains a one-command dispatch.
@@ -1006,23 +1020,22 @@ jobs:
 
       - name: Install Linux build dependencies (libudev-dev for CGO_ENABLED=1 -- see comment above)
         run: |
-          # The DEB822 /etc/apt/sources.list.d/ubuntu.sources file (and the
-          # direct Azure URL or mirror+file URI it contains) is runner-specific;
-          # only rewrite the mirror if that file actually exists, so this
-          # step works across runner image variations.
-          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-            sudo sed -i \
-              -e 's|mirror+file:/etc/apt/apt-mirrors\.txt|http://archive.ubuntu.com/ubuntu|g' \
-              -e 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' \
-              /etc/apt/sources.list.d/ubuntu.sources
-          fi
-          # Chrome is preinstalled on some runner images but is not needed by
-          # this libudev-only step. Its mutable apt index intermittently
-          # returns a hash mismatch, failing the entire race suite before it
-          # reaches the tests.
-          sudo rm -f /etc/apt/sources.list.d/google-chrome.list
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libudev-dev pkg-config
+          # Fetch the CGO build dependencies from a signed Ubuntu archive. Fall back
+          # to a second mirror if fetching either the indexes or the packages fails.
+          source /etc/os-release
+          sources="$RUNNER_TEMP/race-build-deps.list"
+          apt_options=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-
+                       -o APT::Update::Error-Mode=any -o Acquire::https::Timeout=30)
+          for mirror in https://archive.ubuntu.com/ubuntu https://mirrors.mit.edu/ubuntu; do
+            printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] %s %s main universe\n' \
+              "$mirror" "$VERSION_CODENAME" "$mirror" "$VERSION_CODENAME-updates" \
+              "$mirror" "$VERSION_CODENAME-security" > "$sources"
+            if sudo apt-get "${apt_options[@]}" update &&
+               sudo apt-get "${apt_options[@]}" install -y --no-install-recommends libudev-dev pkg-config; then
+              exit 0
+            fi
+          done
+          exit 1
 
       # Install before concurrent test processes can trigger competing lazy
       # installs. Match the other test jobs: restore the shared cache, retry
@@ -1242,7 +1255,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           # This job was skipped in the only sampled run (upstream test matrix
           # had a failed shard), so there's no observed egress data to build an
@@ -1321,7 +1334,7 @@ jobs:
           printf 'mode: set\n' > plugins-coverage.out
           for module in plugins/*/go.mod; do
             directory="$(dirname "$module")"
-            go -C "$directory" test -coverprofile=coverage.out ./...
+            go -C "$directory" test -coverpkg=./... -coverprofile=coverage.out ./...
             tail -n +2 "$directory/coverage.out" >> plugins-coverage.out
           done
 
@@ -1405,7 +1418,7 @@ jobs:
       # file -- evicting the PR from the queue for a result nobody consumes.
       # The same commit was already scanned on the PR run.
       - name: Upload SARIF file
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always() && github.event_name != 'merge_group'
         with:
           # Path to SARIF file relative to the root of the repository
@@ -1428,7 +1441,7 @@ jobs:
 
       - name: Upload Trivy config scan results
         if: always() && github.event_name != 'merge_group'
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-config.sarif
           category: trivy-config
@@ -1627,8 +1640,6 @@ jobs:
     runs-on: ${{ matrix.flavor.os }}
     env:
       ATMOS_LOGS_LEVEL: Debug
-      HOMEBREW_NO_AUTO_UPDATE: "1"
-      HOMEBREW_NO_INSTALL_CLEANUP: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -1699,7 +1710,7 @@ jobs:
       - name: Start Docker-compatible runtime on macOS
         if: matrix.flavor.target == 'macos'
         # setup-colima is vz-only; qemu failed on this Intel runner (see
-        # docs/fixes/2026-07-01-macos-k3s-runner-research.md). Budget for brew
+        # docs/fixes/2026-07-01-macos-k3s-runner-research.md). Budget for tool downloads
         # (7m), cleanup (1.5m), two start/info attempts (14m each), diagnostics
         # and intermediate cleanup (~4m), verification plus the VM DNS
         # readiness gate (3m), and two image pulls with backoff (10.5m). The

@@ -82,7 +82,7 @@ components:
 
   <dt>`base_path`</dt>
   <dd>
-    Directory containing Helmfile component directories. Supports absolute and relative paths.
+    Directory containing Helmfile component directories. Supports absolute and relative paths. When `atmos.yaml` omits it, Atmos uses `components/helmfile`. Projects pinned to an [edition](/cli/configuration/edition) before `2026-12-14` leave `base_path` empty when `atmos.yaml` exists, and Helmfile commands fail until you set it (for example `base_path: components/helmfile`). Without an `atmos.yaml`, the default stays `components/helmfile` for every edition.
 
     **Environment variable:** `ATMOS_COMPONENTS_HELMFILE_BASE_PATH`
     **Command-line flag:** `--helmfile-dir`
@@ -98,7 +98,10 @@ components:
 
   <dt>`kubeconfig_path`</dt>
   <dd>
-    Directory where Atmos stores generated kubeconfig files. Required when `use_eks` is `true`. Using `/dev/shm` (shared memory) is recommended for security as files are not persisted to disk.
+    The meaning depends on `use_eks`:
+
+    - When `use_eks` is `true`, a directory where Atmos stores the kubeconfig files it generates for each EKS cluster. Required in this mode. Using `/dev/shm` (shared memory) is recommended for security as files are not persisted to disk.
+    - When `use_eks` is `false`, the path of a kubeconfig file. Atmos exports it to Helmfile as `KUBECONFIG` verbatim. Leave `kubeconfig_path` unset to keep the `KUBECONFIG` already set in your environment.
 
     **Environment variable:** `ATMOS_COMPONENTS_HELMFILE_KUBECONFIG_PATH`
   </dd>

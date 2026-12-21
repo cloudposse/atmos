@@ -33,6 +33,8 @@ ai:
     ```
 </Terminal>
 
+The provider's `api_key` must reference that variable, for example `api_key: !env "ANTHROPIC_API_KEY"`.
+
 <Terminal title="Test connectivity">
     ```bash
     atmos ai ask "test"
@@ -47,7 +49,17 @@ Add `ai.enabled: true` to your `atmos.yaml`.
 
 ### "API key not found"
 
-Export the key for your provider:
+Atmos reads the API key only from the provider's `api_key` setting. It does not pick up provider
+environment variables on its own, so reference the variable with the `!env` YAML function:
+
+```yaml
+ai:
+  providers:
+    anthropic:
+      api_key: !env "ANTHROPIC_API_KEY"
+```
+
+Then export the key for your provider:
 
 <Tabs>
   <TabItem value="anthropic" label="Anthropic" default>
@@ -360,11 +372,10 @@ The MCP server is disabled by default and must be explicitly enabled:
 ```yaml
 mcp:
   enabled: true
-ai:
-  enabled: true
-  tools:
-    enabled: true
 ```
+
+`ai.enabled` and `ai.tools.enabled` are not required for the MCP server: they control `atmos ai chat`, `ask` and
+`exec`.
 
 ### Not Starting
 

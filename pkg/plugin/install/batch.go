@@ -32,12 +32,16 @@ func (s *Service) PrepareBatch(ctx context.Context, requests map[string]*Request
 	if len(requests) == 0 {
 		return map[string]pluginlock.Entry{}, nil
 	}
+	options := []batch.Option{batch.WithDownloadProgress(), batch.WithHeldResults(batchFailureNotice)}
+	if s.DeferSuccess {
+		options = append(options, batch.WithDeferredSuccess())
+	}
 	var entries map[string]pluginlock.Entry
 	err := batch.Run(len(requests), func(observe batch.Observer) error {
 		var err error
 		entries, err = s.prepareBatch(ctx, requests, observe)
 		return err
-	}, batch.WithToolchainStyle(), batch.WithHeldResults(batchFailureNotice))
+	}, options...)
 	return entries, err
 }
 
@@ -91,11 +95,12 @@ func (s *Service) prepareBatch(ctx context.Context, requests map[string]*Request
 
 func (s *Service) prepareJob(ctx context.Context, id int, alias string, request *Request, observe batch.Observer) (*pluginlock.Entry, error) {
 	outcome := "installed"
-	entry, err := s.prepare(ctx, request, func(phase string) {
-		if phase == "Cached" {
+	entry, err := s.prepare(ctx, request, func(event batch.Event) {
+		if event.Phase == "Cached" {
 			outcome = "skipped"
 		}
-		observe(batch.Event{ID: id, Label: alias, Phase: phase})
+		event.ID, event.Label = id, alias
+		observe(event)
 	})
 	version := ""
 	if entry != nil {
@@ -107,7 +112,14 @@ func (s *Service) prepareJob(ctx context.Context, id int, alias string, request 
 	} else {
 		err = preparationError(err, alias, request.Constraint)
 	}
-	observe(batch.Event{ID: id, Label: label, Version: version, Done: true, Outcome: outcome, Err: err})
+	done := batch.Event{ID: id, Label: label, Version: version, Done: true, Outcome: outcome, Err: err}
+	if err == nil && entry != nil && request.Previous == nil && outcome == "installed" {
+		done.LiveSuccess = fmt.Sprintf("Installed `%s` %s", alias, version)
+		if entry.Verification.Signature == "verified" {
+			done.LiveSuccess += " · signature verified"
+		}
+	}
+	observe(done)
 	return entry, err
 }
 

@@ -3,6 +3,7 @@ package toolchain
 import (
 	"fmt"
 	"os"
+	"path"
 	"sort"
 
 	"github.com/Masterminds/semver/v3"
@@ -10,13 +11,6 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/ui"
 )
-
-// toolIdentity holds the resolved owner, repo, and alias for a tool.
-type toolIdentity struct {
-	owner string
-	repo  string
-	alias string
-}
 
 // toolRowInfo holds basic information about a tool for building a row.
 type toolRowInfo struct {
@@ -48,76 +42,21 @@ func handleToolVersionsLoadError(err error, toolVersionsFile string) error {
 	return fmt.Errorf("failed to load .tool-versions: %w", err)
 }
 
-// buildToolRows creates toolRow entries for all tools and their versions.
-func buildToolRows(toolVersions *ToolVersions, installer *Installer) []toolRow {
+// buildToolRows binds each pin independently: one mise shorthand may move between upstream tools.
+func buildToolRows(versions *ToolVersions, inst *Installer) []toolRow {
 	var rows []toolRow
-
-	for toolName, versions := range toolVersions.Tools {
-		if len(versions) == 0 {
-			continue
-		}
-
-		// Resolve tool information.
-		id, err := resolveToolInfo(toolName, toolVersions, installer)
-		if err != nil {
-			ui.Warningf("Could not resolve tool '%s': %v", toolName, err)
-			continue
-		}
-
-		// Add row for default version (first in list).
-		row := buildToolRow(installer, toolRowInfo{
-			owner:     id.owner,
-			repo:      id.repo,
-			alias:     id.alias,
-			version:   versions[0],
-			isDefault: true,
-		})
-		rows = append(rows, row)
-
-		// Add rows for additional versions.
-		for i := 1; i < len(versions); i++ {
-			row := buildToolRow(installer, toolRowInfo{
-				owner:     id.owner,
-				repo:      id.repo,
-				alias:     id.alias,
-				version:   versions[i],
-				isDefault: false,
-			})
-			rows = append(rows, row)
+	for name, pins := range versions.Tools {
+		for index, pin := range pins {
+			scoped, owner, repo, err := inst.BindToolSpec(name, pin)
+			if err != nil {
+				ui.Warningf("Could not resolve tool '%s@%s': %v", name, pin, err)
+				continue
+			}
+			alias := findAliasForTool(owner, repo)
+			rows = append(rows, buildToolRow(scoped, toolRowInfo{owner: owner, repo: repo, alias: alias, version: pin, isDefault: index == 0}))
 		}
 	}
-
 	return rows
-}
-
-// resolveToolInfo resolves owner, repo, and alias for a tool name.
-func resolveToolInfo(toolName string, toolVersions *ToolVersions, installer *Installer) (toolIdentity, error) {
-	// Use existing infrastructure to resolve tool.
-	resolvedKey, _, found := LookupToolVersion(toolName, toolVersions, installer.GetResolver())
-	if !found {
-		return toolIdentity{}, fmt.Errorf("%w: %s", ErrToolNotFound, toolName)
-	}
-
-	// Get owner/repo from resolved key.
-	owner, repo, err := installer.GetResolver().Resolve(resolvedKey)
-	if err != nil {
-		return toolIdentity{}, err
-	}
-
-	// Determine alias - first check if entry differs from resolved key.
-	alias := ""
-	if resolvedKey != toolName {
-		alias = toolName
-	} else {
-		// Reverse lookup: find any alias configured in atmos.yaml.
-		alias = findAliasForTool(owner, repo)
-	}
-
-	return toolIdentity{
-		owner: owner,
-		repo:  repo,
-		alias: alias,
-	}, nil
 }
 
 // findAliasForTool finds a configured alias that maps to the given owner/repo.
@@ -143,7 +82,7 @@ func findAliasForTool(owner, repo string) string {
 // buildToolRow creates a single toolRow for a specific tool version.
 func buildToolRow(installer *Installer, info toolRowInfo) toolRow {
 	// Binary name defaults to repo name.
-	binaryName := info.repo
+	binaryName := path.Base(info.repo)
 
 	// Check installation status.
 	binaryPath, err := installer.FindBinaryPath(info.owner, info.repo, info.version)

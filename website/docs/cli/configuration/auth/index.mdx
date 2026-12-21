@@ -57,7 +57,7 @@ auth:
     spec: {}                       # Type-specific configuration
 
   console:
-    isolated_sessions: false       # Enable isolated browser sessions per identity
+    isolated: false                # Enable isolated browser sessions per identity
 
   providers:
     <provider-name>:               # Named provider configurations
@@ -72,7 +72,7 @@ auth:
 
   integrations:
     <integration-name>:            # Named integration configurations
-      kind: <integration-kind>     # aws/ecr, aws/eks, gcp/gke, github/sts
+      kind: <integration-kind>     # aws/ecr, aws/ecr-public, aws/eks, azure/acr, azure/aks, gcp/gke, github/sts
       via:
         identity: <identity-name>  # or provider: <provider-name>
       spec: {}                     # Kind-specific configuration
@@ -92,7 +92,10 @@ Integrations are client-only credential materializations that derive from identi
 
 **Supported integration kinds:**
 - `aws/ecr` — Login to AWS Elastic Container Registry. See [ECR Authentication Tutorial](/tutorials/ecr-authentication).
+- `aws/ecr-public` - Login to Amazon ECR Public (`public.ecr.aws`). See [`atmos aws ecr-login`](/cli/commands/aws/ecr-login).
 - `aws/eks` — Generate EKS kubeconfig for kubectl access. See [EKS Kubeconfig Authentication Tutorial](/tutorials/eks-kubeconfig-authentication).
+- `azure/acr` - Login to Azure Container Registry. See [`atmos azure acr-login`](/cli/commands/azure/acr-login).
+- `azure/aks` - Generate AKS kubeconfig for kubectl access. See [`atmos azure aks update-kubeconfig`](/cli/commands/azure/aks/update-kubeconfig).
 - `gcp/gke` — Generate GKE kubeconfig with dynamic Atmos exec credentials. See [GKE Kubeconfig Authentication](/cli/commands/gcp/gke).
 - `github/sts` — Mint just-in-time, least-privilege GitHub tokens (via Atmos Pro) for private module/source/vendor access in CI. See [GitHub STS](#github-sts-atmos-pro) below.
 
@@ -265,7 +268,7 @@ auth:
     type: system
 
   console:
-    isolated_sessions: true        # Open each identity in its own browser session
+    isolated: true                 # Open each identity in its own browser session
 
   providers:
     company-sso:

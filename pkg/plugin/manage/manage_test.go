@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -80,6 +81,11 @@ func TestOfflineRestoreAndRequiredSignatureFailClosed(t *testing.T) {
 
 func setup(t *testing.T) (*manage.Manager, string, string) {
 	t.Helper()
+	return setupRegistry(t, func(h http.Handler) http.Handler { return h })
+}
+
+func setupRegistry(t *testing.T, wrap func(http.Handler) http.Handler) (*manage.Manager, string, string) {
+	t.Helper()
 	project, packageDir := t.TempDir(), t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(project, "atmos.yaml"), []byte("# keep this comment\nunrelated: preserved\n"), 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Join(packageDir, "bin"), 0o755))
@@ -90,7 +96,7 @@ func setup(t *testing.T) (*manage.Manager, string, string) {
 	require.NoError(t, descriptors.Register(extension.Descriptor{Capability: "fixture", Path: []string{"fixtures"}, Version: 1, Validate: func(extension.Binding) error { return nil }}))
 	index, err := pluginoci.BuildIndex(packageDir, descriptors)
 	require.NoError(t, err)
-	server := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
+	server := httptest.NewServer(wrap(registry.New(registry.Logger(log.New(io.Discard, "", 0)))))
 	t.Cleanup(server.Close)
 	source := strings.TrimPrefix(server.URL, "http://") + "/acme/plugin"
 	repository, err := name.NewRepository(source)

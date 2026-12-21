@@ -116,7 +116,6 @@ Atmos can act as an agent harness in its own right — `atmos ai chat`, `ask`, a
 | OpenAI        | `openai`      | `OPENAI_API_KEY`       |
 | Google Gemini | `gemini`      | `GEMINI_API_KEY`       |
 | Grok (xAI)    | `grok`        | `XAI_API_KEY`          |
-| GitHub Models | `github`      | `GITHUB_TOKEN`         |
 | OpenRouter    | `openrouter`  | `OPENROUTER_API_KEY`   |
 | DeepSeek      | `deepseek`    | `DEEPSEEK_API_KEY`     |
 | Z.AI (GLM)    | `zai`         | `ZAI_API_KEY`          |
@@ -137,7 +136,7 @@ The CLI tool manages its own tool execution loop, and MCP servers are passed thr
 
 :::tip When to use which
 - **Interactive development with MCP** — `claude-code`, `codex-cli`, `copilot-cli`, or `opencode` (subscription, full MCP), or any of the API providers
-- **CI/CD pipelines** — API providers (env var auth, no interactive login); `github` is zero-secret in GitHub Actions (built-in `GITHUB_TOKEN` with `permissions: models: read`)
+- **CI/CD pipelines** — API providers (env var auth, no interactive login)
 - **Cost-conscious** — `gemini-cli` (free tier, prompt-only)
 - **Enterprise** — `bedrock` or `azureopenai` (compliance, audit trails)
 :::

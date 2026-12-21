@@ -29,7 +29,7 @@ Use "atmos list editions" to see the journal of default changes.`,
 	Example: "atmos describe edition\n" +
 		"atmos describe edition --format=json\n" +
 		"atmos --edition=2026-01 describe edition",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := describeEditionParser.BindFlagsToViper(cmd, viper.GetViper()); err != nil {

@@ -31,7 +31,7 @@ Inspect process exits after running a command:
 
 ```shell
 atmos terraform plan vpc -s plat-ue2-dev
-jq 'select(.type == "process.exit")' .atmos/diagnostics.jsonl
+jq 'select(.type == "process.end")' .atmos/diagnostics.jsonl
 ```
 
 ## Configuration Reference

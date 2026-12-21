@@ -1,15 +1,22 @@
 package cmd
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/policy/admission"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/taskgraph/adapters"
 )
 
 // TestCustomCommand_IdentityFlagNoOptDefVal verifies custom commands register --identity via
@@ -69,7 +76,8 @@ func TestPrepareCustomCommandAuth_SelectValue(t *testing.T) {
 		Auth: schema.AuthConfig{Identities: map[string]schema.Identity{"resolved-identity": {Kind: "aws/user"}}},
 	}
 
-	result, resolvedIdentity := prepareCustomCommandAuth(atmosConfig, cfg.IdentityFlagSelectValue, "ci-build", true)
+	result, resolvedIdentity, err := prepareCustomCommandAuth(atmosConfig, cfg.IdentityFlagSelectValue, "ci-build", true)
+	require.NoError(t, err)
 
 	require.NotNil(t, result)
 	assert.Same(t, mgr, result)
@@ -85,7 +93,43 @@ func TestPrepareCustomCommandAuth_DisabledIdentity(t *testing.T) {
 		return nil, nil
 	}
 	t.Cleanup(func() { newCustomCommandAuthManagerFn = previous })
-	manager, identity := prepareCustomCommandAuth(&schema.AtmosConfiguration{}, cfg.IdentityFlagDisabledValue, "deploy", true)
+	manager, identity, err := prepareCustomCommandAuth(&schema.AtmosConfiguration{}, cfg.IdentityFlagDisabledValue, "deploy", true)
+	require.NoError(t, err)
 	assert.Nil(t, manager)
 	assert.Empty(t, identity, "a disabled identity must not be forwarded to control-step children")
+}
+
+func TestCustomCommandCachedCredentialDenialReportsToDependencySink(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "credentials.yaml"), []byte(`apiVersion: atmos/v1
+kind: Policy
+metadata: {name: cached}
+spec:
+  policies:
+    deny-identity:
+      on: credentials
+      action: deny
+      rule: "true"
+`), 0o600))
+	t.Setenv("ATMOS_POLICY_DIR", dir)
+	restore, err := admission.BeginInvocation()
+	require.NoError(t, err)
+	t.Cleanup(restore)
+	denial := guard.Credentials(t.Context(), &guard.CredentialsInput{Delivery: guard.CredentialIdentityDelivery})
+	require.ErrorIs(t, denial, errUtils.ErrPolicyDenied)
+	require.True(t, guard.IsCredentialPolicyFailure(denial))
+
+	mgr := types.NewMockAuthManager(gomock.NewController(t))
+	mgr.EXPECT().GetCachedCredentials(gomock.Any(), "operator").Return(nil, denial)
+	previous := newCustomCommandAuthManagerFn
+	newCustomCommandAuthManagerFn = func(*schema.AuthConfig, types.CredentialStore, types.Validator, *schema.ConfigAndStacksInfo, string) (types.AuthManager, error) {
+		return mgr, nil
+	}
+	t.Cleanup(func() { newCustomCommandAuthManagerFn = previous })
+
+	config := &schema.Command{Name: "cached-denial", Identity: "operator", Steps: schema.Tasks{{Type: "shell", Command: "true"}}}
+	command := &cobra.Command{Use: config.Name, Annotations: map[string]string{}}
+	command.SetContext(dependencyContext(t).Context())
+	executeCustomCommand(schema.AtmosConfiguration{BasePath: dir}, command, nil, &cobra.Command{Use: "atmos"}, config)
+	require.ErrorIs(t, adapters.DependencyError(command), errUtils.ErrPolicyDenied)
 }

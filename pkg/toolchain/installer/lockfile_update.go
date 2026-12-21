@@ -70,7 +70,8 @@ func resolveDefaultInstallPath(installPath string) string {
 // tree by the time the error is returned -- exactly the supply-chain guarantee use_lock_file
 // exists to provide. See docs/fixes for the incident this closes.
 func (i *Installer) checkLockFileChecksumMismatch(tool *registry.Tool, version string, result *verification.Result) error {
-	if err := i.requireFrozenEntry(tool.RepoOwner, tool.RepoName, version); err != nil {
+	owner, repo := tool.PackageCoordinates()
+	if err := i.requireFrozenEntry(owner, repo, version); err != nil {
 		return err
 	}
 	if i.frozenLockFile && (result == nil || result.Checksum == "") {
@@ -86,7 +87,7 @@ func (i *Installer) checkLockFileChecksumMismatch(tool *registry.Tool, version s
 		}
 		return fmt.Errorf("load installer lockfile: %w", err)
 	}
-	toolName := tool.RepoOwner + "/" + tool.RepoName
+	toolName := packageLockID(tool)
 	platform := runtime.GOOS + "_" + runtime.GOARCH
 	existingChecksum := lookupLockedChecksum(lf, toolName, version, platform)
 	if existingChecksum == "" || existingChecksum == result.Checksum {
@@ -125,7 +126,7 @@ func lookupLockedChecksum(lf *installerLockFile, toolName, version, platform str
 // toolchain.lock.yaml. Callers must check before extraction; the check is repeated
 // under the write lock to preserve entries added concurrently. Matching entries
 // are left unchanged, and frozen installs never acquire a write lock.
-func (i *Installer) updateLockFile(tool *registry.Tool, version, assetURL string, result *verification.Result) error {
+func (i *Installer) updateLockFile(ctx context.Context, tool *registry.Tool, version, assetURL string, result *verification.Result) error {
 	if i.frozenLockFile {
 		return i.checkLockFileChecksumMismatch(tool, version, result)
 	}
@@ -136,40 +137,44 @@ func (i *Installer) updateLockFile(tool *registry.Tool, version, assetURL string
 		return fmt.Errorf("%w: mkdir %s: %w", ErrLockfileIO, filepath.Dir(i.lockFilePath), err)
 	}
 	lock := filelock.New(i.lockFilePath + ".lock")
-	return lock.WithExclusive(context.Background(), func() error {
-		lf, err := loadInstallerLockFile(i.lockFilePath)
-		if err != nil {
-			if !errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("load installer lockfile: %w", err)
-			}
-			lf = newInstallerLockFile()
-		}
-		toolName := tool.RepoOwner + "/" + tool.RepoName
-		if i.verifyAgainstLock {
-			existing := lookupLockedChecksum(lf, toolName, version, runtime.GOOS+"_"+runtime.GOARCH)
-			if existing != "" {
-				if existing != result.Checksum {
-					return fmt.Errorf("%w: %s@%s", ErrLockfileChecksumMismatch, toolName, version)
-				}
-				return nil
-			}
-		}
-		versionEntry := getOrCreateInstallerToolVersion(lf, toolName, version)
-		platform := runtime.GOOS + "_" + runtime.GOARCH
-		versionEntry.Source = tool.Registry
-		versionEntry.BinaryName = tool.BinaryName
-		versionEntry.Platforms[platform] = &toolchainlock.PlatformEntry{
-			URL:               assetURL,
-			Checksum:          result.Checksum,
-			Size:              result.AssetSize,
-			ChecksumAlgorithm: result.ChecksumAlgorithm,
-			Verification:      result.SignatureMethods,
-		}
-		if err := saveInstallerLockFile(i.lockFilePath, lf); err != nil {
-			return fmt.Errorf("save installer lockfile: %w", err)
-		}
-		return nil
+	return lock.WithExclusive(ctx, func() error {
+		return i.writeVerifiedLockEntry(tool, version, assetURL, result)
 	})
+}
+
+func (i *Installer) writeVerifiedLockEntry(tool *registry.Tool, version, assetURL string, result *verification.Result) error {
+	lf, err := loadInstallerLockFile(i.lockFilePath)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("load installer lockfile: %w", err)
+		}
+		lf = newInstallerLockFile()
+	}
+	toolName := packageLockID(tool)
+	if i.verifyAgainstLock {
+		existing := lookupLockedChecksum(lf, toolName, version, runtime.GOOS+"_"+runtime.GOARCH)
+		if existing != "" {
+			if existing != result.Checksum {
+				return fmt.Errorf("%w: %s@%s", ErrLockfileChecksumMismatch, toolName, version)
+			}
+			return nil
+		}
+	}
+	versionEntry := getOrCreateInstallerToolVersion(lf, toolName, version)
+	platform := runtime.GOOS + "_" + runtime.GOARCH
+	versionEntry.Source = tool.Registry
+	versionEntry.BinaryName = tool.BinaryName
+	versionEntry.Platforms[platform] = &toolchainlock.PlatformEntry{
+		URL:               assetURL,
+		Checksum:          result.Checksum,
+		Size:              result.AssetSize,
+		ChecksumAlgorithm: result.ChecksumAlgorithm,
+		Verification:      result.SignatureMethods,
+	}
+	if err := saveInstallerLockFile(i.lockFilePath, lf); err != nil {
+		return fmt.Errorf("save installer lockfile: %w", err)
+	}
+	return nil
 }
 
 type (

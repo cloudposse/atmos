@@ -340,10 +340,11 @@ When `provision.backend.enabled: true`:
 ### S3 Backend Provisioning Defaults
 
 - Versioning: Enabled
-- Encryption: AES-256 (AWS-managed keys)
+- Encryption: AES-256 (AWS-managed keys) on new buckets and on existing buckets without default encryption; an
+  existing default encryption configuration (for example SSE-KMS) is kept
 - Public access: All four settings blocked
 - Locking: Native S3 locking (Terraform 1.10+)
-- Tags: `Name`, `ManagedBy=Atmos`
+- Tags: `Name`, `ManagedBy=Atmos` (merged into the existing tags of an existing bucket; other tags are kept)
 
 ## Manual Generation Commands
 

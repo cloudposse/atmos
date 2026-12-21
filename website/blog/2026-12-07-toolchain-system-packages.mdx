@@ -1,0 +1,30 @@
+---
+slug: toolchain-system-packages
+title: "Manage system packages alongside Atmos tools"
+authors: [osterman]
+tags: [feature]
+---
+
+When we built the [Atmos toolchain](/cli/commands/toolchain/usage), we made a deliberate choice to install tools in a directory Atmos manages. That way, each project can pin the versions it needs without changing what’s installed system-wide. Sometimes you’d rather use your [system’s package manager](/cli/commands/toolchain/packages). Now you can choose who manages each dependency and keep the whole list in one [`.tool-versions` file](/cli/commands/toolchain/usage#version-file).
+
+<!--truncate-->
+
+## Pin Terraform and let the system supply Git
+
+```text
+hashicorp/terraform 1.15.8
+system:git present
+```
+
+Atmos installs Terraform 1.15.8 for the project. For Git, `present` means any installed version will do. Atmos [prefers the host package manager](/cli/commands/toolchain/packages#provider-selection), such as Homebrew on macOS or apt on Debian. If the manager already has Git installed, Atmos reuses it. If the manager can’t satisfy the request, Atmos can fall back to a managed binary when the package supports it.
+
+Check which package manager Atmos selected and preview what it would run for missing packages.
+
+```shell
+atmos toolchain packages status
+atmos toolchain packages install --dry-run
+```
+
+Run [`atmos toolchain install`](/cli/commands/toolchain/install) to install the whole list. If your CI image already puts Git on `PATH`, use [`git system`](/cli/commands/toolchain/packages#use-a-tool-already-on-path) instead of `system:git present`. Atmos skips installation for that entry.
+
+We took inspiration from how [mise declares system packages](https://mise.jdx.dev/bootstrap/packages/). In Atmos, your system’s package manager supplies those packages. Separately, the [`mise:jq` registry shorthand](/cli/commands/toolchain/registry/usage#mise-registry) selects an Aqua recipe for Atmos to install.

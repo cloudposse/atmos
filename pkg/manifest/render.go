@@ -76,8 +76,16 @@ func WriteObjects(objects []*unstructured.Unstructured, options RenderOptions) e
 	}
 }
 
+// documentStart opens every YAML stream written to stdout. Bulk renders write one
+// stream per component, so the marker keeps the concatenated output a valid
+// multi-document YAML stream.
+const documentStart = "---\n"
+
 func writeManifestStdout(manifests []byte, atmosConfig *schema.AtmosConfiguration) error {
-	output := string(manifests)
+	if len(manifests) == 0 {
+		return nil
+	}
+	output := documentStart + string(manifests)
 	if highlighted, err := u.HighlightCodeWithConfig(atmosConfig, output, "yaml"); err == nil {
 		output = highlighted
 	}

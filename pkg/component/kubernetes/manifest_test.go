@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 )
@@ -246,4 +247,106 @@ func TestManifestPathHelpers(t *testing.T) {
 	strSlice, err := asStringSlice([]any{"one", "", 2})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"one"}, strSlice)
+}
+
+func TestManifestRelativeWorkdir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	root := filepath.Join(".workdir", "kubernetes", "dev-demo")
+	for _, dir := range []string{filepath.Join(root, "files", "nested"), filepath.Join(root, root)} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	for path, name := range map[string]string{
+		"files/demo.yaml": "selected", "files/nested/two.json": "nested", filepath.Join(root, "stale.yaml"): "stale",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, path), []byte(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"`+name+`"}}`), 0o600))
+	}
+	absolute, err := filepath.Abs(root)
+	require.NoError(t, err)
+	for _, dir := range []string{root, absolute} {
+		objects, err := (manifestLoader{componentPath: dir}).Load(nil)
+		require.NoError(t, err)
+		require.Len(t, objects, 2)
+		assert.Equal(t, "selected", objects[0].GetName())
+		assert.Equal(t, "nested", objects[1].GetName())
+	}
+}
+
+func TestManifestDiscoveryExcludesAtmosMetadata(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{".atmos", "nested"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, dir, "metadata.json"), []byte("{}"), 0o600))
+	}
+	files, err := manifestFilesInDir(root)
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(root, "nested", "metadata.json")}, files)
+}
+
+// TestManifestLoaderWarnsAboutKustomizationFileWithKubectl verifies that a
+// Kustomization file walked by the kubectl provider produces a warning that
+// suggests provider kustomize, and that the kustomize provider does not warn.
+func TestManifestLoaderWarnsAboutKustomizationFileWithKubectl(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "configmap.yaml"), []byte(`
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "kustomization.yaml"), []byte(`
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - configmap.yaml
+`), 0o644))
+
+	var objects []*unstructured.Unstructured
+	_, stderr := captureKubernetesOutput(t, func() {
+		var err error
+		objects, err = (manifestLoader{componentPath: dir, provider: ProviderKubectl}).Load(map[string]any{})
+		require.NoError(t, err)
+	})
+	require.Len(t, objects, 2)
+	assert.Equal(t, "ConfigMap", objects[0].GetKind())
+	assert.Equal(t, "Kustomization", objects[1].GetKind())
+	assert.Contains(t, stderr, "kustomization.yaml")
+	assert.Contains(t, stderr, "provider: kustomize")
+
+	_, stderr = captureKubernetesOutput(t, func() {
+		objects, err := (manifestLoader{componentPath: dir, provider: ProviderKustomize}).Load(map[string]any{})
+		require.NoError(t, err)
+		require.Len(t, objects, 1)
+		assert.Equal(t, "ConfigMap", objects[0].GetKind())
+	})
+	assert.NotContains(t, stderr, "provider: kustomize")
+}
+
+// TestWarnKustomizationFiles verifies which walked files trigger the warning: only
+// Kustomize root file names, and never with the kustomize provider.
+func TestWarnKustomizationFiles(t *testing.T) {
+	dir := t.TempDir()
+	tests := []struct {
+		name     string
+		files    []string
+		provider string
+		wantWarn bool
+	}{
+		{name: "kustomization.yaml with kubectl", files: []string{filepath.Join(dir, "kustomization.yaml")}, provider: ProviderKubectl, wantWarn: true},
+		{name: "kustomization.yml with kubectl", files: []string{filepath.Join(dir, "kustomization.yml")}, provider: ProviderKubectl, wantWarn: true},
+		{name: "Kustomization with kubectl", files: []string{filepath.Join(dir, "Kustomization")}, provider: ProviderKubectl, wantWarn: true},
+		{name: "plain manifest with kubectl", files: []string{filepath.Join(dir, "deployment.yaml")}, provider: ProviderKubectl},
+		{name: "kustomization with kustomize provider", files: []string{filepath.Join(dir, "kustomization.yaml")}, provider: ProviderKustomize},
+		{name: "no files", provider: ProviderKubectl},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, stderr := captureKubernetesOutput(t, func() { warnKustomizationFiles(tt.files, tt.provider) })
+			if tt.wantWarn {
+				assert.Contains(t, stderr, filepath.Base(tt.files[0]))
+				assert.Contains(t, stderr, "provider: kustomize")
+				return
+			}
+			assert.NotContains(t, stderr, "provider: kustomize")
+		})
+	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/go-getter"
 	yaml "gopkg.in/yaml.v3"
 
+	atmosyq "github.com/cloudposse/atmos/internal/yq"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/filetype"
@@ -310,7 +311,7 @@ func spliceYAMLText(atmosConfig *schema.AtmosConfiguration, node *yaml.Node, yam
 	// A yq query can yield a bare scalar whose text the YAML parser would
 	// misread (a trailing colon, a leading '#'); keep it as the string it is,
 	// exactly as EvaluateYqExpression does.
-	if query != "" && isScalarString(trimmed) {
+	if query != "" && atmosyq.IsScalarString(trimmed) {
 		setStringScalar(node, trimmed)
 		return nil
 	}
@@ -319,7 +320,7 @@ func spliceYAMLText(atmosConfig *schema.AtmosConfiguration, node *yaml.Node, yam
 	if err != nil {
 		return err
 	}
-	if query != "" && isMisinterpretedScalar(contentNode, trimmed) {
+	if query != "" && atmosyq.IsMisinterpretedScalar(contentNode, trimmed) {
 		setStringScalar(node, trimmed)
 		return nil
 	}

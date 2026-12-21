@@ -1,14 +1,19 @@
 package session
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
@@ -121,32 +126,49 @@ func (m *Manager) ListSessions(ctx context.Context) ([]*Session, error) {
 	return sessions, nil
 }
 
-// AddMessage adds a message to a session.
+// AddMessage adds a message exchanged with the session's provider to a session.
 func (m *Manager) AddMessage(ctx context.Context, sessionID, role, content string) error {
+	return m.SaveMessage(ctx, &Message{SessionID: sessionID, Role: role, Content: content})
+}
+
+// SaveMessage adds a message to its session and sets its storage ID. A message without a creation
+// time gets the current one, and one without a provider belongs to the provider the session has now.
+// Messages are read in the order of their creation times: set them when messages are saved
+// concurrently.
+func (m *Manager) SaveMessage(ctx context.Context, message *Message) error {
+	defer perf.Track(m.atmosConfig, "session.Manager.SaveMessage")()
+
 	// Verify session exists.
-	if _, err := m.storage.GetSession(ctx, sessionID); err != nil {
+	session, err := m.storage.GetSession(ctx, message.SessionID)
+	if err != nil {
 		return errUtils.ErrAISessionNotFound
 	}
 
-	message := &Message{
-		SessionID: sessionID,
-		Role:      role,
-		Content:   content,
-		CreatedAt: time.Now(),
+	message.Provider = messageProvider(message.Role, message.Provider, session)
+	if message.CreatedAt.IsZero() {
+		message.CreatedAt = time.Now()
 	}
-
 	if err := m.storage.AddMessage(ctx, message); err != nil {
 		return fmt.Errorf("failed to add message: %w", err)
 	}
 
 	// Update session timestamp.
-	session, err := m.storage.GetSession(ctx, sessionID)
+	session, err = m.storage.GetSession(ctx, message.SessionID)
 	if err == nil && session != nil {
 		session.UpdatedAt = time.Now()
 		_ = m.storage.UpdateSession(ctx, session)
 	}
 
 	return nil
+}
+
+// messageProvider returns the provider to store with a message of session: its own one, or the
+// session's when it has none. System messages are not exchanged with a provider.
+func messageProvider(role, provider string, session *Session) string {
+	if provider != "" || role == RoleSystem || session == nil {
+		return provider
+	}
+	return session.Provider
 }
 
 // GetMessages retrieves messages for a session.
@@ -176,10 +198,24 @@ func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID strin
 	}
 
 	// Run compaction if needed and reload data.
-	activeMessages, summaries = m.runCompactionIfNeeded(ctx, sessionID, activeMessages, summaries, compactConfig)
+	activeMessages, summaries, err = m.runCompactionIfNeeded(ctx, sessionID, activeMessages, summaries, compactConfig)
+	if err != nil {
+		return nil, err
+	}
 
-	// Combine summaries and active messages.
-	combinedMessages := m.combineMessagesAndSummaries(summaries, activeMessages, compactConfig)
+	// Load all messages, for their order and for the archived ones. They are read last, so they
+	// include every active message and every message that a summary replaces, also those that
+	// another process saved or compacted in the meantime.
+	storedMessages, err := m.storage.GetMessages(ctx, sessionID, 0)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get messages: %w", err)
+	}
+
+	// Combine summaries and active messages. Archived messages without a usable summary are
+	// kept as they are.
+	summaries = usableSummaries(summaries, activeMessages)
+	uncovered := uncoveredMessages(storedMessages, activeMessages, summaries)
+	combinedMessages := combineConversation(storedMessages, summaryMessages(summaries, compactConfig), uncovered, activeMessages)
 
 	// Apply limit if specified.
 	if limit > 0 && len(combinedMessages) > limit {
@@ -190,34 +226,48 @@ func (m *Manager) GetMessagesWithCompaction(ctx context.Context, sessionID strin
 }
 
 // runCompactionIfNeeded checks if compaction is needed and performs it, returning updated messages and summaries.
-func (m *Manager) runCompactionIfNeeded(ctx context.Context, sessionID string, activeMessages []*Message, summaries []*Summary, config *CompactConfig) ([]*Message, []*Summary) {
+//
+// A failed compaction keeps the messages as they were. After a successful one, the compacted
+// messages are archived and only their new summary carries them, so the messages and the
+// summaries are both reloaded and a failed reload is returned as an error: the new active
+// messages with the old summaries would silently drop the compacted conversation, and the old
+// active messages with the new summaries would send it twice.
+func (m *Manager) runCompactionIfNeeded(ctx context.Context, sessionID string, activeMessages []*Message, summaries []*Summary, config *CompactConfig) ([]*Message, []*Summary, error) {
 	maxMessages := m.getMaxMessages()
 	shouldCompact, plan := m.compactor.ShouldCompact(activeMessages, maxMessages, config)
 	if !shouldCompact {
-		return activeMessages, summaries
+		return activeMessages, summaries, nil
 	}
 
 	plan.SessionID = sessionID
 	m.notifyCompactStatus("starting", len(plan.MessagesToCompact), plan.EstimatedSavings, nil)
 
 	result, err := m.compactor.Compact(ctx, plan, config)
-	if err != nil {
+	switch {
+	case errors.Is(err, errUtils.ErrAICompactConflict):
+		// Another process compacted this session first: nothing was written here, and the
+		// reload below picks up its result.
+		m.notifyCompactStatus("failed", len(plan.MessagesToCompact), 0, err)
+	case err != nil:
 		m.notifyCompactStatus("failed", len(plan.MessagesToCompact), 0, err)
 		ui.Warningf("auto-compact failed: %v", err)
-		return activeMessages, summaries
+		return activeMessages, summaries, nil
+	default:
+		m.notifyCompactStatus("completed", len(plan.MessagesToCompact), result.TokenCount, nil)
 	}
 
-	m.notifyCompactStatus("completed", len(plan.MessagesToCompact), result.TokenCount, nil)
-
-	// Reload data after successful compaction.
-	if reloaded, reloadErr := m.storage.GetActiveMessages(ctx, sessionID, 0); reloadErr == nil {
-		activeMessages = reloaded
+	// Reload data after compaction. The messages are read before the summaries, so a
+	// compaction committed in between leaves its messages active and its summary unused.
+	reloadedMessages, err := m.storage.GetActiveMessages(ctx, sessionID, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to reload active messages after compaction: %w", err)
 	}
-	if reloaded, reloadErr := m.storage.GetSummaries(ctx, sessionID); reloadErr == nil {
-		summaries = reloaded
+	reloadedSummaries, err := m.storage.GetSummaries(ctx, sessionID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to reload summaries after compaction: %w", err)
 	}
 
-	return activeMessages, summaries
+	return reloadedMessages, reloadedSummaries, nil
 }
 
 // notifyCompactStatus sends a compaction status update if a callback is registered.
@@ -233,11 +283,110 @@ func (m *Manager) notifyCompactStatus(stage string, messageCount, estimatedSavin
 	})
 }
 
-// combineMessagesAndSummaries combines summaries and active messages in chronological order.
-func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, messages []*Message, config *CompactConfig) []*Message {
-	var combined []*Message
+// usableSummaries returns the summaries a conversation is built from, in their stored order.
+//
+// Earlier versions stored a summary and then archived the messages it replaces, in two writes.
+// When the second write failed (a database error, or a cancellation between them), the summary
+// stayed stored while its messages were still active, and a later compaction could summarize
+// the same messages again. A compaction committed by another process between reading the
+// messages and reading the summaries looks the same. Using every stored summary would send
+// that part of the conversation twice. A summary is therefore used only when none of its
+// messages is still active (the active messages carry that conversation), and only when no
+// newer usable summary already covers any of its messages. The archived messages that then have
+// no summary are sent as they are (see uncoveredMessages). This holds for any partial state,
+// including sessions stored before.
+func usableSummaries(summaries []*Summary, activeMessages []*Message) []*Summary {
+	if len(summaries) == 0 {
+		return summaries
+	}
+	active := messageIDSet(activeMessages)
 
-	// Add summaries as special assistant messages.
+	keep := make([]bool, len(summaries))
+	covered := make(map[int64]bool)
+	for _, i := range newestFirst(summaries) {
+		ids := summaries[i].OriginalMessageIDs
+		if anyMessageIn(ids, active) || anyMessageIn(ids, covered) {
+			continue
+		}
+		keep[i] = true
+		for _, id := range ids {
+			covered[id] = true
+		}
+	}
+	return keptSummaries(summaries, keep)
+}
+
+// uncoveredMessages returns the archived messages that no summary covers, in their stored order:
+// the stored messages that are neither active nor in a summary. Overlapping compactions of
+// earlier versions leave such messages when only one of their summaries is used.
+func uncoveredMessages(stored, active []*Message, summaries []*Summary) []*Message {
+	carried := messageIDSet(active)
+	for _, summary := range summaries {
+		for _, id := range summary.OriginalMessageIDs {
+			carried[id] = true
+		}
+	}
+	var uncovered []*Message
+	for _, msg := range stored {
+		if !carried[msg.ID] {
+			uncovered = append(uncovered, msg)
+		}
+	}
+	return uncovered
+}
+
+// messageIDSet returns the IDs of messages as a set.
+func messageIDSet(messages []*Message) map[int64]bool {
+	set := make(map[int64]bool, len(messages))
+	for _, msg := range messages {
+		set[msg.ID] = true
+	}
+	return set
+}
+
+// newestFirst returns the indexes of summaries ordered newest first, so a summary written again
+// for the same messages wins over the older one. Summaries are stored oldest first, so of two
+// with the same time the later one is newer.
+func newestFirst(summaries []*Summary) []int {
+	order := make([]int, len(summaries))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool {
+		ta, tb := summaries[order[a]].CompactedAt, summaries[order[b]].CompactedAt
+		if ta.Equal(tb) {
+			return order[a] > order[b]
+		}
+		return ta.After(tb)
+	})
+	return order
+}
+
+// keptSummaries returns the summaries whose keep flag is set, in their stored order.
+func keptSummaries(summaries []*Summary, keep []bool) []*Summary {
+	kept := make([]*Summary, 0, len(summaries))
+	for i, summary := range summaries {
+		if keep[i] {
+			kept = append(kept, summary)
+		}
+	}
+	return kept
+}
+
+// anyMessageIn reports whether any of ids is in set.
+func anyMessageIn(ids []int64, set map[int64]bool) bool {
+	for _, id := range ids {
+		if set[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// summaryMessages returns the summaries as labeled user messages. A summary is a user message,
+// because Anthropic models reject a conversation that starts with an assistant message.
+func summaryMessages(summaries []*Summary, config *CompactConfig) []*Message {
+	messages := make([]*Message, 0, len(summaries))
 	for _, summary := range summaries {
 		content := summary.SummaryContent
 
@@ -245,28 +394,64 @@ func (m *Manager) combineMessagesAndSummaries(summaries []*Summary, messages []*
 		if config.ShowSummaryMarkers {
 			content = fmt.Sprintf("[SUMMARY: %s]\n\n%s\n\n[END SUMMARY]",
 				summary.MessageRange, summary.SummaryContent)
+		} else if !strings.HasPrefix(content, summaryHeader) {
+			content = summaryHeader + content
 		}
 
-		combined = append(combined, &Message{
-			ID:        -1, // Negative ID to indicate it's a summary.
-			SessionID: summary.SessionID,
-			Role:      RoleAssistant,
-			Content:   content,
-			CreatedAt: summary.CompactedAt,
-			Archived:  false,
-			IsSummary: true,
+		messages = append(messages, &Message{
+			ID:         -1, // Negative ID to indicate it's a summary.
+			SessionID:  summary.SessionID,
+			Role:       RoleUser,
+			Content:    content,
+			CreatedAt:  summary.CompactedAt,
+			Archived:   false,
+			IsSummary:  true,
+			Summarizes: summary.OriginalMessageIDs,
 		})
 	}
+	return messages
+}
 
-	// Add active messages.
-	combined = append(combined, messages...)
+// combineConversation combines summary messages, archived messages without a summary, and active
+// messages in conversation order: each one is placed by its position in stored, the stored
+// messages in conversation order, and a summary by the first message it replaces. Messages that
+// are not in stored, and summaries of only such messages, come last.
+//
+// Summaries cannot be ordered by time, because a summary is written after the recent messages
+// that the compaction kept, nor by message ID, because messages saved at the same time can get
+// their IDs in another order. An active message can come before a summary when it was saved
+// after later messages were already compacted.
+func combineConversation(stored, summaries, uncovered, active []*Message) []*Message {
+	storedAt := make(map[int64]int, len(stored))
+	for i, msg := range stored {
+		storedAt[msg.ID] = i
+	}
+	position := func(msg *Message) int {
+		if msg.IsSummary {
+			return firstPosition(msg.Summarizes, storedAt, len(stored))
+		}
+		if at, ok := storedAt[msg.ID]; ok {
+			return at
+		}
+		return len(stored)
+	}
 
-	// Sort by timestamp.
-	sort.Slice(combined, func(i, j int) bool {
-		return combined[i].CreatedAt.Before(combined[j].CreatedAt)
+	combined := slices.Concat(summaries, uncovered, active)
+	slices.SortStableFunc(combined, func(a, b *Message) int {
+		return cmp.Compare(position(a), position(b))
 	})
-
 	return combined
+}
+
+// firstPosition returns the first place of any of ids in storedAt, or end when none is stored.
+func firstPosition(ids []int64, storedAt map[int64]int, end int) int {
+	first := end
+	for _, id := range ids {
+		if at, ok := storedAt[id]; ok {
+			first = min(first, at)
+		}
+	}
+	return first
 }
 
 // getCompactConfig returns the auto-compact configuration.
@@ -284,7 +469,7 @@ func (m *Manager) getCompactConfig() *CompactConfig {
 		TriggerThreshold:   getOrDefault(config.TriggerThreshold, defaultTriggerThreshold),
 		CompactRatio:       getOrDefault(config.CompactRatio, defaultCompactRatio),
 		PreserveRecent:     getOrDefaultInt(config.PreserveRecent, defaultMinMessages),
-		UseAISummary:       getOrDefaultBool(config.UseAISummary, true),
+		UseAISummary:       config.UseAISummary, // Off unless atmos.yaml enables it.
 		ShowSummaryMarkers: config.ShowSummaryMarkers,
 	}
 }
@@ -310,12 +495,6 @@ func getOrDefaultInt(value int, defaultValue int) int {
 	if value == 0 {
 		return defaultValue
 	}
-	return value
-}
-
-func getOrDefaultBool(value bool, defaultValue bool) bool {
-	// Note: false is the zero value, so we can't distinguish between false and unset.
-	// For now, we'll use the provided value directly.
 	return value
 }
 

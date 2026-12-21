@@ -27,12 +27,17 @@ const (
 type VendorSourceOption func(*vendorSourceOptions)
 
 type vendorSourceOptions struct {
-	replaceTarget   bool
-	baseDir         string
-	preserveRuntime bool
-	componentConfig map[string]any
-	artifact        *downloader.ResolvedArtifact
-	metadata        func(string) error
+	beforeCopy             func()
+	replaceTarget          bool
+	baseDir                string
+	policy                 publicationPolicy
+	componentConfig        map[string]any
+	artifact               *downloader.ResolvedArtifact
+	metadata               func(string) error
+	checkout               *Target
+	stack                  string
+	force                  bool
+	repairGeneratedReceipt bool
 }
 
 // WithReplaceTarget controls whether VendorSource may replace an existing target directory.
@@ -71,7 +76,7 @@ func VendorSource(
 		option(&vendorOpts)
 	}
 
-	if vendorOpts.preserveRuntime {
+	if vendorOpts.policy != directCopy || vendorOpts.metadata != nil {
 		return vendorSourcePreserving(ctx, atmosConfig, sourceSpec, targetDir, vendorOpts)
 	}
 	return vendorSource(ctx, atmosConfig, sourceSpec, targetDir, vendorOpts)
@@ -96,6 +101,10 @@ func vendorSource(ctx context.Context, atmosConfig *schema.AtmosConfiguration, s
 		return vendorOpts.captureArtifact(ctx, atmosConfig, uri, targetDir, downloader.FetchMetadata{})
 	}
 
+	// Never let the getter reinterpret a vanished literal directory as a query or fragment.
+	if vendorOpts.checkout != nil && vendor.IsLocalPath(uri) && strings.ContainsAny(uri, "?#") {
+		return errUtils.ErrSourceInvalidSpec
+	}
 	return vendorRemoteSource(ctx, atmosConfig, sourceSpec, targetDir, vendorResolvedOptions{vendorSourceOptions: vendorOpts, uri: uri})
 }
 
@@ -515,12 +524,14 @@ func handleExistingVendorTarget(targetDir string, vendorOpts vendorSourceOptions
 	return nil
 }
 
-// resolveSourceURI resolves the source URI with version if specified.
+// resolveSourceURI resolves the source URI with version if specified. The version is appended as
+// a Git ref only for Git sources; for any other source (S3, GCS, HTTP downloads, OCI, local paths)
+// the version must already be part of the URI, so the URI is returned unchanged.
 func resolveSourceURI(sourceSpec *schema.VendorComponentSource) string {
 	uri := sourceSpec.Uri
 
-	// If version is specified separately, append it to the URI.
-	if sourceSpec.Version != "" && !strings.Contains(uri, "?ref=") && !strings.Contains(uri, "&ref=") {
+	// If version is specified separately, append it to the URI as the Git ref.
+	if sourceSpec.Version != "" && usesGitRef(uri) && !strings.Contains(uri, "?ref=") && !strings.Contains(uri, "&ref=") {
 		if strings.Contains(uri, "?") {
 			uri = uri + "&ref=" + sourceSpec.Version
 		} else {

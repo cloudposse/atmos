@@ -58,7 +58,7 @@ commands:
 # Steps can render markdown, spinners, tables, and status toasts directly —
 # no echo or external tools required. See also .atmos.d/interactive.yaml for
 # interactive step types (choose, confirm, input, ...).
-- name: deploy-status
+- name: deploy status
   description: Show a styled deployment status using native step types
   steps:
     - name: banner

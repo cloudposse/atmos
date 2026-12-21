@@ -12,11 +12,15 @@ import (
 	"github.com/cloudposse/atmos/pkg/ai/agent/anthropic"
 	"github.com/cloudposse/atmos/pkg/ai/agent/azureopenai"
 	"github.com/cloudposse/atmos/pkg/ai/agent/bedrock"
+	"github.com/cloudposse/atmos/pkg/ai/agent/deepseek"
 	"github.com/cloudposse/atmos/pkg/ai/agent/gemini"
 	"github.com/cloudposse/atmos/pkg/ai/agent/github"
 	"github.com/cloudposse/atmos/pkg/ai/agent/grok"
 	"github.com/cloudposse/atmos/pkg/ai/agent/ollama"
 	"github.com/cloudposse/atmos/pkg/ai/agent/openai"
+	"github.com/cloudposse/atmos/pkg/ai/agent/openrouter"
+	"github.com/cloudposse/atmos/pkg/ai/agent/zai"
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -57,16 +61,20 @@ var clientFactory func(cfg *schema.AtmosConfiguration) (messageSender, error) = 
 var systemPrompt string
 
 // providerHintDefaults maps known providers to example model names and API key env vars.
-// Models come from each provider's DefaultModel so the hints don't drift from it.
+// Models and env var names come from each provider's DefaultModel and DefaultAPIKeyEnvVar,
+// so the hints don't drift from the clients.
 var providerHintDefaults = map[string]struct{ model, envVar string }{
-	"anthropic":   {model: anthropic.DefaultModel, envVar: "ANTHROPIC_API_KEY"},
-	"openai":      {model: openai.DefaultModel, envVar: "OPENAI_API_KEY"},
-	"gemini":      {model: gemini.DefaultModel, envVar: "GEMINI_API_KEY"},
+	"anthropic":   {model: anthropic.DefaultModel, envVar: anthropic.DefaultAPIKeyEnvVar},
+	"openai":      {model: openai.DefaultModel, envVar: openai.DefaultAPIKeyEnvVar},
+	"gemini":      {model: gemini.DefaultModel, envVar: gemini.DefaultAPIKeyEnvVar},
 	"bedrock":     {model: bedrock.DefaultModel, envVar: "AWS_ACCESS_KEY_ID"},
-	"azureopenai": {model: azureopenai.DefaultModel, envVar: "AZURE_OPENAI_API_KEY"},
-	"ollama":      {model: ollama.DefaultModel, envVar: "OLLAMA_API_KEY"},
-	"grok":        {model: grok.DefaultModel, envVar: "GROK_API_KEY"},
-	"github":      {model: github.DefaultModel, envVar: "GITHUB_TOKEN"},
+	"azureopenai": {model: azureopenai.DefaultModel, envVar: azureopenai.DefaultAPIKeyEnvVar},
+	"ollama":      {model: ollama.DefaultModel, envVar: ollama.DefaultAPIKeyEnvVar},
+	"grok":        {model: grok.DefaultModel, envVar: grok.DefaultAPIKeyEnvVar},
+	"github":      {model: github.DefaultModel, envVar: github.DefaultAPIKeyEnvVar},
+	"openrouter":  {model: openrouter.DefaultModel, envVar: openrouter.DefaultAPIKeyEnvVar},
+	"deepseek":    {model: deepseek.DefaultModel, envVar: deepseek.DefaultAPIKeyEnvVar},
+	"zai":         {model: zai.DefaultModel, envVar: zai.DefaultAPIKeyEnvVar},
 }
 
 // hintModel returns an example model name for the given provider.
@@ -122,7 +130,7 @@ func ValidateAIConfig(atmosConfig *schema.AtmosConfiguration) error {
 		return errUtils.Build(errUtils.ErrAIAPIKeyNotFound).
 			WithExplanationf("The --ai flag requires an API key for provider %q, but none was found.", provider).
 			WithHintf("Set the API key in your atmos.yaml using the !env function:\n\n```yaml\nai:\n  providers:\n    %s:\n      api_key: !env %s\n```", provider, envVar).
-			WithHintf("Or set the environment variable directly: export %s=your-key", envVar).
+			WithHintf("Then export the variable in your shell (export %s=your-key). Atmos reads the key only through `api_key`, not from the environment on its own.", envVar).
 			Err()
 	}
 
@@ -219,7 +227,7 @@ func successMessage(skillNames []string) string {
 	return "AI analysis complete"
 }
 
-// buildAnalysisPrompt constructs the prompt for AI analysis.
+// buildAnalysisPrompt constructs the prompt for AI analysis, with secrets masked.
 func buildAnalysisPrompt(input *AnalysisInput) string {
 	defer perf.Track(nil, "analyze.buildAnalysisPrompt")()
 
@@ -233,8 +241,10 @@ func buildAnalysisPrompt(input *AnalysisInput) string {
 	if strings.TrimSpace(input.Stdout) != "" && strings.TrimSpace(input.Stderr) != "" {
 		perStreamBudget = outputBudget / 2 //nolint:mnd // Half budget per stream when both present.
 	}
-	stdout := truncateOutput(input.Stdout, perStreamBudget)
-	stderr := truncateOutput(input.Stderr, perStreamBudget)
+	// Mask each stream before truncating it so a secret that crosses the cut is masked whole
+	// instead of leaving a prefix the masker no longer recognizes.
+	stdout := truncateOutput(iolib.MaskString(input.Stdout), perStreamBudget)
+	stderr := truncateOutput(iolib.MaskString(input.Stderr), perStreamBudget)
 
 	// Skip if there's nothing meaningful to analyze.
 	if strings.TrimSpace(stdout) == "" && strings.TrimSpace(stderr) == "" && input.CmdErr == nil {
@@ -273,7 +283,9 @@ func buildAnalysisPrompt(input *AnalysisInput) string {
 		b.WriteString("Please provide a concise summary and analysis of the command output above.\n")
 	}
 
-	return b.String()
+	// Mask the whole prompt once before it leaves the process. Captured output, the command
+	// line, and the error text can all carry secrets, and the terminal copy was masked separately.
+	return iolib.MaskString(b.String())
 }
 
 // writeStream writes a labeled code block to the builder if the stream has non-whitespace content.

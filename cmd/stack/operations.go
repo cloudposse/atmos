@@ -18,7 +18,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 	pkgstack "github.com/cloudposse/atmos/pkg/stack"
 	"github.com/cloudposse/atmos/pkg/ui"
-	u "github.com/cloudposse/atmos/pkg/utils"
 	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
@@ -146,6 +145,9 @@ func runStackGet(args []string) error {
 func runStackSet(args []string) error {
 	tgt, err := resolveEditTarget(args[0], true)
 	if err != nil {
+		return err
+	}
+	if err := checkEditableSource(tgt.file); err != nil {
 		return err
 	}
 	warnIfSharedFile(tgt)
@@ -326,6 +328,9 @@ func runStackDelete(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkEditableSource(tgt.file); err != nil {
+		return err
+	}
 	warnIfSharedFile(tgt)
 	existed, err := atmosyaml.DeleteFile(tgt.file, tgt.yqPath)
 	if err != nil {
@@ -345,6 +350,9 @@ func runStackFormat() error {
 		return err
 	}
 	for _, file := range files {
+		if err := checkEditableSource(file); err != nil {
+			return err
+		}
 		if err := atmosyaml.FormatFile(file); err != nil {
 			return err
 		}
@@ -427,7 +435,7 @@ func resolveEditTarget(dotPath string, requireEditable bool) (*editTarget, error
 	// its type -- this is the only place a --file target's type inference can
 	// draw on an *inherited* value, since GetFileType only ever sees the
 	// literal target file's own bytes.
-	if sectionYAML, convErr := u.ConvertToYAML(result.ComponentSection); convErr == nil {
+	if sectionYAML, convErr := atmosyaml.ConvertToYAMLWithFunctionExpressions(result.ComponentSection); convErr == nil {
 		tgt.valueContent, tgt.valuePath = []byte(sectionYAML), dotPath
 		if v, getErr := atmosyaml.Get([]byte(sectionYAML), dotPath); getErr == nil {
 			tgt.value = v
@@ -558,4 +566,11 @@ func resolveTargetByProvenance(atmosConfig *schema.AtmosConfiguration, result *e
 	tgt.file = absFile
 	tgt.sharedFile = !isTopLevelStackFile(atmosConfig, tgt.file)
 	return tgt, nil
+}
+
+func checkEditableSource(file string) error {
+	if filepath.Ext(file) == ".star" {
+		return fmt.Errorf("%w: edit the Starlark declaration in %s directly", errUtils.ErrInvalidStackManifest, file)
+	}
+	return nil
 }

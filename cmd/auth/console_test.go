@@ -331,6 +331,14 @@ func TestGetConsoleProvider(t *testing.T) {
 			expectedError: nil,
 		},
 		{
+			name: "Azure interactive provider",
+			setupMock: func(m *authTypes.MockAuthManager) {
+				m.EXPECT().GetProviderKindForIdentity("azure-browser").Return(authTypes.ProviderKindAzureInteractive, nil)
+			},
+			identityName:  "azure-browser",
+			expectedError: nil,
+		},
+		{
 			name: "GCP OIDC provider not supported",
 			setupMock: func(m *authTypes.MockAuthManager) {
 				m.EXPECT().GetProviderKindForIdentity("gcp-prod").Return(authTypes.ProviderKindGCPOIDC, nil)

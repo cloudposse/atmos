@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -85,10 +86,19 @@ func beginPolicyExplanation(args []string) (func(), error) {
 		rules = bundle.Rules
 	}
 	restore := policy.BeginExplanation(func(event policy.Explanation) {
-		ui.Writef("policy: %s %s: %s\n", event.Kind, event.Rule, event.Status)
+		ui.Writeln(formatPolicyExplanation(event))
 	}, rules)
 	return func() {
 		restore()
 		restoreEnv()
 	}, nil
+}
+
+// formatPolicyExplanation renders one explanation line. Gate events carry no rule
+// name, so the rule segment is omitted rather than printed as an empty field.
+func formatPolicyExplanation(event policy.Explanation) string {
+	if event.Rule == "" {
+		return fmt.Sprintf("policy: %s: %s", event.Kind, event.Status)
+	}
+	return fmt.Sprintf("policy: %s %s: %s", event.Kind, event.Rule, event.Status)
 }

@@ -1,0 +1,39 @@
+---
+slug: toolchain-download-idle-timeout
+title: "Large tool downloads can finish on slow connections"
+authors: [osterman]
+tags: [enhancement, dx]
+---
+
+We thought we’d fixed slow downloads when we changed how Atmos downloads development builds. Tagged releases still had a 30-second deadline, so Atmos could discard a partial download and start over even while data kept arriving. In Atmos 1.236.0, release downloads use an [idle timeout](/cli/configuration/toolchain#download-idle-timeout) too. A steady transfer can take as long as it needs.
+
+<!--truncate-->
+
+## How long Atmos waits
+
+Each time Atmos receives data, the timer starts again. By default, Atmos retries a release
+download after **30 seconds** without data. Development builds selected by pull request,
+branch or commit default to **five minutes**. An explicit timeout replaces both defaults.
+
+## How to Use It
+
+The default works for slow, steady transfers. If your connection also pauses for long stretches,
+set the idle timeout in `atmos.yaml`. This example sets it to 45 seconds for both releases and development builds.
+
+```yaml
+toolchain:
+  download_idle_timeout: 45s
+```
+
+To allow a full minute of inactivity for one install, override the project setting on the command line.
+
+```shell
+ATMOS_TOOLCHAIN_DOWNLOAD_IDLE_TIMEOUT=1m atmos toolchain install atmos@1.235.1
+```
+
+See the [toolchain configuration reference](/cli/configuration/toolchain#download-idle-timeout) for supported durations.
+
+## Get Involved
+
+If a download still times out while receiving data, report the tool version and the timeout
+message in [Atmos issues](https://github.com/cloudposse/atmos/issues).

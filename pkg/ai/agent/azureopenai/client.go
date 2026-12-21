@@ -69,8 +69,8 @@ func NewClient(atmosConfig *schema.AtmosConfiguration) (*Client, error) {
 			Err()
 	}
 
-	// Get API version (Azure-specific, use default).
-	apiVersion := DefaultAPIVersion
+	// The API version comes from the provider's api_version setting, or the default.
+	apiVersion := resolveAPIVersion(atmosConfig)
 
 	// Create OpenAI client configured for Azure with timeout.
 	requestTimeout := base.DefaultRequestTimeout
@@ -81,6 +81,8 @@ func NewClient(atmosConfig *schema.AtmosConfiguration) (*Client, error) {
 		option.WithAPIKey(apiKey),
 		option.WithBaseURL(config.BaseURL),
 		option.WithHeader("api-version", apiVersion),
+		// Azure OpenAI reads the API version from the `api-version` query parameter.
+		option.WithQueryAdd("api-version", apiVersion),
 		option.WithRequestTimeout(requestTimeout),
 	)
 
@@ -89,6 +91,17 @@ func NewClient(atmosConfig *schema.AtmosConfiguration) (*Client, error) {
 		config:     config,
 		apiVersion: apiVersion,
 	}, nil
+}
+
+// resolveAPIVersion returns the configured api_version for this provider, or DefaultAPIVersion.
+func resolveAPIVersion(atmosConfig *schema.AtmosConfiguration) string {
+	if atmosConfig == nil {
+		return DefaultAPIVersion
+	}
+	if providerConfig := base.GetProviderConfig(atmosConfig, ProviderName); providerConfig != nil && providerConfig.APIVersion != "" {
+		return providerConfig.APIVersion
+	}
+	return DefaultAPIVersion
 }
 
 // SendMessage sends a message to Azure OpenAI and returns the response.

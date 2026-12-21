@@ -21,12 +21,27 @@ import (
 // requests, on top of the publish fixtures.
 type runAPI struct {
 	*qualityGraphAPI
-	slow  string
+	slow string
+	// delay makes the slow path answer after this long instead of hanging.
+	delay time.Duration
+	// stall reports whether a request hangs until its context ends.
+	stall func(method, path string) bool
 	after func(path string)
 }
 
 func (r *runAPI) DoWithContext(ctx context.Context, method, path string, body io.Reader, response interface{}) error {
+	// As the real client does, reject a request whose context has ended.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if method == http.MethodGet && r.slow != "" && strings.HasSuffix(path, r.slow) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-r.delayed():
+		}
+	}
+	if r.stall != nil && r.stall(method, path) {
 		<-ctx.Done()
 		return ctx.Err()
 	}
@@ -35,6 +50,14 @@ func (r *runAPI) DoWithContext(ctx context.Context, method, path string, body io
 		r.after(path)
 	}
 	return err
+}
+
+// delayed fires after delay, or never when no delay is set.
+func (r *runAPI) delayed() <-chan time.Time {
+	if r.delay <= 0 {
+		return nil
+	}
+	return time.After(r.delay)
 }
 
 type runFixture struct {
@@ -86,6 +109,49 @@ func TestQualityReconcileAllContinuesAfterFailures(t *testing.T) {
 	require.Contains(t, fixture.requests[len(fixture.requests)-1], "42")
 }
 
+func TestQualityReconcileAllExplicitPRUsesRunBudget(t *testing.T) {
+	// The PR read answers after the per-PR timeout. Only an explicitly named PR
+	// (quality:reportPR) may outlast that timeout; the run budget still bounds it.
+	slowClient := func(ctx context.Context, explicit bool) (*qualityClient, *runFixture) {
+		q, fixture := newRunClient(ctx, t, "/pulls/42", nil)
+		q.api.(*runAPI).delay = 300 * time.Millisecond
+		q.explicitPR = explicit
+		return q, fixture
+	}
+	published := []string{
+		"POST repos/" + githubtest.Repo + "/issues/42/labels",
+		"POST repos/" + githubtest.Repo + "/issues/42/comments",
+	}
+
+	t.Run("explicit single PR gets the run budget", func(t *testing.T) {
+		q, fixture := slowClient(context.Background(), true)
+		require.NoError(t, q.reconcileAll([]int{42}))
+		require.Equal(t, published, fixture.writes)
+	})
+	t.Run("scheduled run that selects one PR keeps the per-PR deadline", func(t *testing.T) {
+		q, fixture := slowClient(context.Background(), false)
+		err := q.reconcileAll([]int{42})
+		require.ErrorContains(t, err, "PR #42")
+		require.ErrorContains(t, err, "deadline exceeded")
+		require.Empty(t, fixture.writes)
+	})
+	t.Run("multi-PR run keeps the per-PR deadline", func(t *testing.T) {
+		q, fixture := slowClient(context.Background(), false)
+		err := q.reconcileAll([]int{42, 41})
+		require.ErrorContains(t, err, "PR #42")
+		require.ErrorContains(t, err, "deadline exceeded")
+		require.Empty(t, fixture.writes)
+	})
+	t.Run("explicit PR is still bounded by the run budget", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		q, fixture := slowClient(ctx, true)
+		err := q.reconcileAll([]int{42})
+		require.ErrorContains(t, err, "deadline exceeded")
+		require.Empty(t, fixture.writes)
+	})
+}
+
 func TestQualityReconcileAllFailsOnlyWhenEveryPRFailed(t *testing.T) {
 	q, _ := newRunClient(context.Background(), t, "/pulls/40", nil)
 	err := q.reconcileAll([]int{41, 40, 39})
@@ -108,7 +174,8 @@ func TestQualityReconcileAllRunBudget(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		q, fixture := newRunClient(ctx, t, "", func(path string) {
-			if strings.HasSuffix(path, "/pulls/42") {
+			// The comment is the last write for PR 42.
+			if strings.HasSuffix(path, "/issues/42/comments") {
 				cancel()
 			}
 		})

@@ -103,7 +103,7 @@ func TestNewLSPStartCommand(t *testing.T) {
 	assert.Contains(t, cmd.Long, "Syntax validation")
 	assert.Contains(t, cmd.Long, "Auto-completion")
 	assert.Contains(t, cmd.Long, "Hover documentation")
-	assert.Contains(t, cmd.Long, "Go to definition")
+	assert.NotContains(t, cmd.Long, "Go to definition", "definition lookup is not implemented")
 	assert.Contains(t, cmd.Long, "stdio")
 	assert.Contains(t, cmd.Long, "tcp")
 	assert.Contains(t, cmd.Long, "websocket")
@@ -502,7 +502,6 @@ func TestLSPCommand_LongDescriptionContent(t *testing.T) {
 		"Syntax validation",
 		"Auto-completion",
 		"Hover documentation",
-		"Go to definition",
 		"stdio",
 		"tcp",
 		"websocket",

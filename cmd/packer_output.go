@@ -27,7 +27,7 @@ var packerOutputCmd = &cobra.Command{
 	Aliases:            []string{},
 	Short:              packerOutputShort,
 	Long:               packerOutputLong,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: true},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return packerRun(cmd, "output", args)
 	},

@@ -53,7 +53,7 @@ func newAuthTestProvider(t *testing.T, spec map[string]any) *samlProvider {
 	require.NoError(t, err)
 	p, ok := pAny.(*samlProvider)
 	require.True(t, ok)
-	p.RoleToAssumeFromAssertion = "AWS-Admin-CloudOPSNonProd"
+	p.RoleToAssumeFromAssertion = "arn:aws:iam::123123123123:role/AWS-Admin-CloudOPSNonProd"
 	return p
 }
 
@@ -105,6 +105,16 @@ func TestSAMLProviderAuthenticateFailures(t *testing.T) {
 			name:       "assertion is not base64",
 			client:     stubSAMLClient{assertion: "%%%not-base64%%%"},
 			wantErr:    errUtils.ErrAwsSAMLDecodeFailed,
+			wantClient: true,
+		},
+		{
+			// Before exact matching, this prefix of two role ARNs silently selected the first one.
+			name: "role to assume is not in the assertion",
+			mutate: func(p *samlProvider) {
+				p.RoleToAssumeFromAssertion = "arn:aws:iam::123123123123:role/AWS-Admin-CloudOPS"
+			},
+			client:     stubSAMLClient{assertion: validAssertionB64(t)},
+			wantErr:    errUtils.ErrSAMLRoleNotInAssertion,
 			wantClient: true,
 		},
 		{

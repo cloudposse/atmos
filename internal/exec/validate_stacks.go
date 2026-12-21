@@ -2,23 +2,21 @@ package exec
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	componentcfg "github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/custom"
 	cfg "github.com/cloudposse/atmos/pkg/config"
-	"github.com/cloudposse/atmos/pkg/datafetcher"
-	"github.com/cloudposse/atmos/pkg/downloader"
 	log "github.com/cloudposse/atmos/pkg/logger"
-	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/spinner"
 	u "github.com/cloudposse/atmos/pkg/utils"
@@ -99,6 +97,18 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 		return err
 	}
 
+	if _, err := custom.RegisterDeclaredKinds(atmosConfig); err != nil {
+		return err
+	}
+	known := componentSectionSearchOrder()
+	for file, raw := range stacksMap {
+		stack, _ := raw.(map[string]any)
+		components, _ := stack[cfg.ComponentsSectionName].(map[string]any)
+		if err := componentcfg.ValidateComponentKinds(file, components, known); err != nil {
+			return err
+		}
+	}
+
 	terraformComponentStackMap, err := createComponentStackMap(atmosConfig, stacksMap, cfg.TerraformSectionName)
 	if err != nil {
 		return err
@@ -120,6 +130,13 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 		return err
 	}
 	validationErrorMessages = append(validationErrorMessages, errorList...)
+
+	// Run the native component providers' checks (for example Helm release lifecycle
+	// policies) on the merged helm and kubernetes components of every stack.
+	validationErrorMessages = append(validationErrorMessages, validateStackComponentsWithProviders(stacksMap, atmosConfig.Templates.Settings.Delimiters)...)
+
+	// Check dependency entries and store references that only fail later, at describe time.
+	validationErrorMessages = append(validationErrorMessages, validateComponentReferences(atmosConfig, stacksMap)...)
 
 	// Additional manifests may contain imports absent from the selected stacks. Give
 	// those reads a validation view so they cannot alter the discovered inventory.
@@ -170,7 +187,11 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 	if err != nil {
 		return err
 	}
-	warnDeprecatedStackFields(atmosConfig, atmosManifestJsonSchemaFilePath, stackConfigFilesAbsolutePaths)
+	inputs, err := expandManifestInputs(stackConfigFilesAbsolutePaths, atmosConfig.TrackProvenance, false, nil)
+	if err != nil {
+		return err
+	}
+	warnDeprecatedStackFields(atmosConfig, atmosManifestJsonSchemaFilePath, inputs)
 
 	log.Debug("Validating all YAML files in the folder and all subfolders (excluding template files)",
 		"folder", filepath.Join(atmosConfig.BasePath, atmosConfig.Stacks.BasePath))
@@ -181,23 +202,8 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 	allImportsConfig := make(map[string]map[string]any)
 
 	// First pass: identify all imported files
-	for _, filePath := range stackConfigFilesAbsolutePaths {
-		firstPassResult, err := ProcessYAMLConfigFile(
-			atmosConfig,
-			atmosConfig.StacksBaseAbsolutePath,
-			filePath,
-			map[string]map[string]any{},
-			nil,
-			true, // ignoreMissingFiles for first pass
-			false,
-			atmosConfig.Templates.Settings.IgnoreMissingTemplateValues,
-			false,
-			map[string]any{},
-			map[string]any{},
-			map[string]any{},
-			map[string]any{},
-			atmosManifestJsonSchemaFilePath,
-		)
+	for _, input := range inputs {
+		firstPassResult, err := validateManifestInput(atmosConfig, input, true, atmosManifestJsonSchemaFilePath)
 		// The first pass is best-effort import discovery; processing errors are
 		// reported by the second pass.
 		if err != nil {
@@ -213,7 +219,8 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 
 	// Second pass: process every top-level file for schema validation. The
 	// earlier FindStacksMap call resolves component inheritance as logical groups.
-	for _, filePath := range stackConfigFilesAbsolutePaths {
+	for _, input := range inputs {
+		filePath := input.path
 		relativeFilePath := u.TrimBasePathFromPath(atmosConfig.StacksBaseAbsolutePath+"/", filePath)
 
 		// Normalize the path to match how imports are stored (without extension)
@@ -228,26 +235,7 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 			log.Debug("Skipping imported file (will be processed via parent)", "file", relativeFilePath)
 			continue
 		}
-		// Create a new merge context to track import chain for better error messages
-		mergeContext := m.NewMergeContext()
-
-		_, _, err := ProcessYAMLConfigFileWithContext(
-			atmosConfig,
-			atmosConfig.StacksBaseAbsolutePath,
-			filePath,
-			map[string]map[string]any{},
-			nil,
-			false,
-			false,
-			atmosConfig.Templates.Settings.IgnoreMissingTemplateValues,
-			false,
-			map[string]any{},
-			map[string]any{},
-			map[string]any{},
-			map[string]any{},
-			atmosManifestJsonSchemaFilePath,
-			mergeContext,
-		)
+		_, err := validateManifestInput(atmosConfig, input, false, atmosManifestJsonSchemaFilePath)
 		if err != nil {
 			// Collect the error from ProcessYAMLConfigFile
 			validationErrorMessages = append(validationErrorMessages, err.Error())
@@ -265,6 +253,11 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 	}
 
 	return nil
+}
+
+func validateManifestInput(config *schema.AtmosConfiguration, input stackManifestInput, ignoreMissing bool, schemaPath string) (*schema.StackManifestProcessingResult, error) {
+	options := input.options(&StackLoadOptions{IgnoreMissingFiles: ignoreMissing})
+	return processManifestWithOptions(config, config.StacksBaseAbsolutePath, input.path, options, schemaPath)
 }
 
 // stackManifestsToValidate returns the YAML manifests whose schema is validated.
@@ -297,28 +290,36 @@ func stackManifestsToValidate(atmosConfig *schema.AtmosConfiguration, stacksDirM
 		return nil, err
 	}
 
+	for _, path := range atmosConfig.StackConfigFilesAbsolutePaths {
+		if manifest.IsNative(path) {
+			includeStackAbsPaths = append(includeStackAbsPaths, path)
+		}
+	}
 	stackConfigFilesAbsolutePaths, _, err := cfg.FindAllStackConfigsInPaths(atmosConfig, includeStackAbsPaths, excludedPaths)
 	return stackConfigFilesAbsolutePaths, err
 }
 
-func warnDeprecatedStackFields(atmosConfig *schema.AtmosConfiguration, schemaPath string, files []string) {
+func warnDeprecatedStackFields(atmosConfig *schema.AtmosConfiguration, schemaPath string, inputs []stackManifestInput) {
 	deprecatedSchema, err := validator.LoadDeprecatedYAMLSchema(atmosConfig, schemaPath)
 	if err != nil {
 		log.Warn("Unable to load schema for deprecated-field warnings", "schema", schemaPath, "error", err)
 		return
 	}
-	for _, file := range files {
-		content, err := os.ReadFile(file)
+	for _, input := range inputs {
+		file := input.path
+		content, positions, err := manifestSource(file, true, input.options(nil))
 		if err != nil {
 			log.Warn("Unable to read stack file for deprecated-field warnings", "file", file, "error", err)
 			continue
 		}
-		fields, err := deprecatedSchema.FindYAMLFields(content)
+		fields, err := deprecatedSchema.FindYAMLFields([]byte(content))
 		if err != nil {
 			log.Warn("Unable to scan stack file for deprecated-field warnings", "file", file, "error", err)
 			continue
 		}
-		positions := schemaFilePositions(file)
+		if positions == nil {
+			positions = schemaFilePositions(file)
+		}
 		for _, field := range fields {
 			position := u.GetYAMLPosition(positions, validator.NormalizeSchemaPath(field.Path))
 			message := validator.FormatDeprecatedField(field)
@@ -506,7 +507,7 @@ func checkDuplicateComponentConfig(
 		componentConfigs = append(componentConfigs, componentConfig)
 	}
 
-	if componentConfigsEqual(componentConfigs) {
+	if componentcfg.ConfigsEqual(componentConfigs) {
 		return "", nil
 	}
 
@@ -578,59 +579,4 @@ func validationComponentTypeError(componentType string) error {
 	default:
 		return errUtils.ErrInvalidComponentsSection
 	}
-}
-
-// downloadSchemaFromURL downloads the Atmos JSON Schema file from the provided URL.
-func downloadSchemaFromURL(atmosConfig *schema.AtmosConfiguration) (string, error) {
-	defer perf.Track(atmosConfig, "exec.downloadSchemaFromURL")()
-
-	manifestSchema := atmosConfig.GetSchemaRegistry("atmos")
-	manifestURL := manifestSchema.Manifest
-	parsedURL, err := url.Parse(manifestURL)
-	if err != nil {
-		return "", fmt.Errorf("invalid URL '%s': %w", manifestURL, err)
-	}
-
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return "", fmt.Errorf("unsupported URL scheme '%s' for schema manifest", parsedURL.Scheme)
-	}
-
-	tempDir := os.TempDir()
-	fileName, err := u.GetFileNameFromURL(manifestURL)
-	if err != nil || fileName == "" {
-		return "", fmt.Errorf("failed to get the file name from the URL '%s': %w", manifestURL, err)
-	}
-
-	atmosManifestJsonSchemaFilePath := filepath.Join(tempDir, fileName)
-
-	if err = downloader.NewGoGetterDownloader(atmosConfig).Fetch(manifestURL, atmosManifestJsonSchemaFilePath, downloader.ClientModeFile, 30*time.Second); err != nil {
-		return "", fmt.Errorf("failed to download the Atmos JSON Schema file '%s' from the URL '%s': %w", fileName, manifestURL, err)
-	}
-
-	return atmosManifestJsonSchemaFilePath, nil
-}
-
-func getEmbeddedSchemaPath(atmosConfig *schema.AtmosConfiguration) (string, error) {
-	defer perf.Track(atmosConfig, "exec.getEmbeddedSchemaPath")()
-
-	fetcher := datafetcher.NewDataFetcher(atmosConfig)
-	embedded, err := fetcher.GetData("atmos://schema/atmos/manifest/1.0")
-	if err != nil {
-		return "", err
-	}
-
-	tempDir := os.TempDir()
-	atmosManifestJsonSchemaFilePath := filepath.Join(tempDir, atmosManifestDefaultFileName)
-
-	err = u.EnsureDir(atmosManifestJsonSchemaFilePath)
-	if err != nil {
-		return "", err
-	}
-
-	err = os.WriteFile(atmosManifestJsonSchemaFilePath, embedded, 0o644)
-	if err != nil {
-		return "", err
-	}
-
-	return atmosManifestJsonSchemaFilePath, nil
 }

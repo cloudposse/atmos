@@ -106,6 +106,7 @@ var (
 	ErrIntegrationNotFound    = errors.New("integration not found")
 	ErrUnknownIntegrationKind = errors.New("unknown integration kind")
 	ErrIntegrationFailed      = errors.New("integration execution failed")
+	ErrIntegrationWrongKind   = errors.New("integration kind not supported by this command")
 	ErrNoLinkedIntegrations   = errors.New("identity has no linked integrations")
 
 	// ECR authentication errors.
@@ -258,6 +259,7 @@ var (
 	ErrAINoResponseContent          = errors.New("no content in response")
 	ErrAIResponseNotText            = errors.New("response part does not contain text")
 	ErrAINoResponseChoices          = errors.New("no response choices returned")
+	ErrAITokenLimitReached          = errors.New("the AI model reached the max_tokens limit before it answered")
 	ErrAISessionNotFound            = errors.New("AI session not found")
 	ErrAISessionAlreadyExists       = errors.New("AI session already exists")
 	ErrAIToolNotFound               = errors.New("AI tool not found")
@@ -318,6 +320,9 @@ var (
 
 	// AI session checkpoint/compaction errors.
 	ErrAICompactPlanNil               = errors.New("compact plan is nil")
+	ErrAICompactConflict              = errors.New("the conversation was already compacted by another process")
+	ErrAISessionImportUnsupported     = errors.New("the session storage does not support imports")
+	ErrAISessionChanged               = errors.New("the AI session changed")
 	ErrAIUnsupportedExportFormat      = errors.New("unsupported export format")
 	ErrAICheckpointNil                = errors.New("checkpoint is nil")
 	ErrAICheckpointVersionMissing     = errors.New("checkpoint version is missing")
@@ -383,6 +388,8 @@ var (
 	ErrMCPServerInvalidTimeout  = errors.New("MCP server timeout is invalid")
 	ErrMCPServerToolListFailed  = errors.New("failed to list tools from MCP server")
 	ErrMCPServerToolError       = errors.New("MCP server returned error for tool")
+	ErrMCPToolResultUnknown     = errors.New("no result from the MCP tool call, which may still take effect; check the current state before calling the tool again")
+	ErrMCPServerStopUnconfirmed = errors.New("MCP server did not confirm that it stopped")
 	ErrMCPConfigWriteFailed     = errors.New("failed to write MCP config file")
 	ErrMCPConfigPermsFailed     = errors.New("failed to set MCP config file permissions")
 	ErrMCPConfigMarshalFailed   = errors.New("failed to marshal MCP config")

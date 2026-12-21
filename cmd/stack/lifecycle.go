@@ -247,6 +247,9 @@ func runLifecycle(cmd *cobra.Command, opts *lifecycleOptions) error {
 	if err != nil {
 		return err
 	}
+	if opts.affected && len(config.ScriptStacks) != 0 {
+		return fmt.Errorf("%w: --affected requires revision-backed stack declarations; standalone computed stacks are scoped to this invocation", errUtils.ErrInvalidFlag)
+	}
 	manager := authdeferred.NewManager(authdeferred.AuthOptions{Config: &config, Disabled: opts.identity == cfg.IdentityFlagDisabledValue || opts.dryRun})
 	// Only graph selectors are needed now. Vars, hooks, and runtime output
 	// references remain unevaluated until the selected child starts. Custom

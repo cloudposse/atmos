@@ -388,6 +388,39 @@ locals:
 	})
 }
 
+func TestDescribeLocalsStackNameDelimiters(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, edition, source, stage, selected, rejected string
+	}{
+		{"inactive braces", "", "{{ .vars.missing }}-[[ .vars.stage ]]", "dev", "{{ .vars.missing }}-dev", ""},
+		{"unresolved custom expression", "", "[[ .vars.stage ]]", "[[ .locals.unknown ]]", "physical", "[[ .locals.unknown ]]"},
+		{"old pin", "2026-12-12", "{{ .vars.stage }}-[[ .vars.missing ]]", "dev", "dev-[[ .vars.missing ]]", ""},
+		{"unresolved old expression", "2026-12-12", "{{ .vars.stage }}", "{{ .locals.unknown }}", "physical", "{{ .locals.unknown }}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "physical.yaml")
+			manifest := fmt.Sprintf("vars: {stage: %q}\nlocals: {marker: found}\n", tc.stage)
+			require.NoError(t, os.WriteFile(path, []byte(manifest), 0o600))
+			config := &schema.AtmosConfiguration{
+				Edition: tc.edition, StacksBaseAbsolutePath: dir, StackConfigFilesAbsolutePaths: []string{path},
+			}
+			config.Stacks.NameTemplate = tc.source
+			config.Templates.Settings.Delimiters = []string{"[[", "]]"}
+			result, err := ExecuteDescribeLocals(config, tc.selected)
+			require.NoError(t, err)
+			require.Equal(t, map[string]any{"marker": "found"}, result["locals"])
+			if tc.rejected != "" {
+				_, err = ExecuteDescribeLocals(config, tc.rejected)
+				require.ErrorIs(t, err, errUtils.ErrStackNotFound)
+			}
+		})
+	}
+}
+
 func TestDeriveStackNameWithTemplate(t *testing.T) {
 	t.Parallel()
 

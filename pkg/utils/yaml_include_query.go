@@ -3,6 +3,7 @@ package utils
 import (
 	yaml "gopkg.in/yaml.v3"
 
+	atmosyq "github.com/cloudposse/atmos/internal/yq"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -21,7 +22,7 @@ func evaluateIncludeQuery(atmosConfig *schema.AtmosConfiguration, text, query st
 	if err != nil {
 		return "", err
 	}
-	return evaluateYqToYAML(atmosConfig, string(encoded), query)
+	return atmosyq.EvaluateToYAML(atmosConfig, string(encoded), query)
 }
 
 // includeQueryBlockStyle normalizes collections without changing scalar quoting,

@@ -1066,6 +1066,53 @@ func TestCreateAndAuthenticateAuthManagerWithDeps_NilAuthManager(t *testing.T) {
 	assert.Nil(t, result)
 }
 
+func TestCreateAndAuthenticateAuthManagerWithDeps_AuthDisabledSkipsComponentAuthMerge(t *testing.T) {
+	// A component default identity that is missing from the global auth config is an
+	// error when Atmos authenticates, but must not block a run with auth disabled
+	// (--identity=false / ATMOS_IDENTITY=false): no identity is used, so none is resolved.
+	// The disabled state is also recorded on info, so YAML functions such as !terraform.state
+	// evaluated later in the run skip the target component's own auth section.
+	cases := map[string]*schema.ConfigAndStacksInfo{}
+	for _, disabled := range []string{"false", "FALSE", "0", "no", "off"} {
+		cases[disabled] = &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", Identity: disabled}
+	}
+	cases["AuthDisabled"] = &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", AuthDisabled: true}
+	for name, info := range cases {
+		t.Run(name, func(t *testing.T) {
+			atmosConfig := &schema.AtmosConfiguration{
+				Auth: schema.AuthConfig{
+					Identities: map[string]schema.Identity{
+						"defined": {Kind: "aws/assume-role"},
+					},
+				},
+			}
+
+			fetcherCalled := false
+			mockFetcher := func(_ *ExecuteDescribeComponentParams) (map[string]any, error) {
+				fetcherCalled = true
+				return map[string]any{
+					cfg.AuthSectionName: map[string]any{
+						"identities": map[string]any{
+							"undefined-in-global-auth": map[string]any{"default": true},
+						},
+					},
+				}, nil
+			}
+
+			mockCreator := func(_ string, _ *schema.AuthConfig, _ string, _ *schema.AtmosConfiguration, _ auth.ReExecContext) (auth.AuthManager, error) {
+				t.Fatal("auth manager creator must not be called when auth is disabled")
+				return nil, nil
+			}
+
+			result, err := createAndAuthenticateAuthManagerWithDeps(atmosConfig, info, mockFetcher, mockCreator)
+			require.NoError(t, err)
+			assert.Nil(t, result)
+			assert.False(t, fetcherCalled, "component auth config must not be fetched when auth is disabled")
+			assert.True(t, info.AuthDisabled, "disabled auth must be recorded on info")
+		})
+	}
+}
+
 func TestGetMergedAuthConfigWithFetcher_RealmPropagated(t *testing.T) {
 	// Verify realm is propagated through CopyGlobalAuthConfig when no component auth exists.
 	// This is the --all path: each component iteration must preserve the realm.

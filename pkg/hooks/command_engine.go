@@ -20,6 +20,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/provisioner/source"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 	u "github.com/cloudposse/atmos/pkg/utils"
@@ -756,6 +757,12 @@ func ComponentPath(ctx *ExecContext) string {
 // provisionable component types.
 func resolveProvisionedWorkdir(ctx *ExecContext, componentType string) (string, bool) {
 	switch componentType {
+	case cfg.KubernetesComponentType, cfg.HelmComponentType, cfg.CloudFormationComponentType:
+		// A leftover workdir must not redirect a local component's hooks.
+		if !source.HasSource(ctx.Info.ComponentSection) {
+			return "", false
+		}
+		fallthrough
 	case cfg.TerraformComponentType, cfg.HelmfileComponentType, cfg.PackerComponentType, cfg.AnsibleComponentType:
 		if path, exists, err := component.BuildAndResolveWorkdirPath(ctx.AtmosConfig, ctx.Info, componentType); err == nil && exists && path != "" {
 			return path, true
@@ -999,16 +1006,13 @@ func hookDisplayName(ctx *ExecContext) string {
 	return fmt.Sprintf("%q", ctx.Hook.Kind)
 }
 
-// applyOnFailure returns nil or an error depending on the configured failure
-// mode. "warn" (default) logs and returns nil; "fail" propagates the error;
-// "ignore" drops it entirely.
+// applyOnFailure returns nil or an error depending on the effective failure
+// mode (see EffectiveOnFailure). "warn" (the default for most kinds) logs and returns nil;
+// "fail" propagates the error; "ignore" drops it entirely.
 func applyOnFailure(ctx *ExecContext, runErr error) error {
-	mode := ctx.Hook.OnFailure
-	if mode == "" && ctx.Kind != nil {
-		mode = ctx.Kind.OnFailure
-	}
-	if mode == "" {
-		mode = OnFailureWarn
+	mode, err := EffectiveOnFailure(ctx.Hook, ctx.Kind, ctx.Event, editionPin(ctx.AtmosConfig))
+	if err != nil {
+		return errors.Join(runErr, err)
 	}
 	switch mode {
 	case OnFailureFail:

@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"gopkg.in/yaml.v3"
 
 	"github.com/cloudposse/atmos/sdk/api"
 	pluginv1 "github.com/cloudposse/atmos/sdk/proto/atmos/plugin/v1"
@@ -195,9 +196,17 @@ func TestNilRequestsFailWithoutPanicking(t *testing.T) {
 }
 
 func TestDescriptionUsesManifestIdentityAndExports(t *testing.T) {
+	var manifest struct {
+		Metadata struct {
+			Version string `yaml:"version"`
+		} `yaml:"metadata"`
+	}
+	require.NoError(t, yaml.Unmarshal(manifestData, &manifest))
+	require.NotEmpty(t, manifest.Metadata.Version)
+
 	info := description()
 	require.Equal(t, "cloudposse/auth-secrets", info.PluginName)
-	require.Equal(t, "1.1.3", info.PluginVersion)
+	require.Equal(t, manifest.Metadata.Version, info.PluginVersion)
 	require.Len(t, info.Services, 2)
 	require.Equal(t, "secrets/store", info.Exports[0].Kind)
 	require.Equal(t, "secrets/env", info.Exports[1].Kind)

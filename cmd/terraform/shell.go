@@ -26,7 +26,7 @@ In this shell, you can execute all native Terraform commands directly without th
 to use Atmos-specific arguments and flags. This allows you to interact with Terraform
 as you would in a typical setup, but within the configured Atmos environment.`,
 	Args:               cobra.MaximumNArgs(1),
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var component string
 		if len(args) > 0 {

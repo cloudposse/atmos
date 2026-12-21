@@ -18,3 +18,15 @@ pkg/io/masker_test.go:private-key:272
 pkg/env/output_test.go:github-oauth:209
 # A fake Docker auth value (base64 of user:token) in the bind-mount config test.
 pkg/auth/cloud/docker/config_inplace_test.go:generic-api-key:40
+# Fake unsigned workload JWTs in tests of the workload-jwt/v1 credential contract (#3855). The current
+# lines carry gitleaks:allow; these commit-scoped fingerprints cover the earlier PR commits.
+8b1a0f157a0c2a9af09a4bb3133aa91aa9ff3f3d:pkg/plugin/adapter/auth/workload_jwt_test.go:generic-api-key:36
+8ba8d52f533b7083496691635476f5534461b4e9:pkg/plugin/credential/workload_jwt_test.go:generic-api-key:84
+# A fake PEM block in the AI context redaction test (commit 41d0f4f26a); the test now builds the
+# PEM armor lines by concatenation, but the earlier commit's diff still contains the literal.
+41d0f4f26a5f3ffa4fabe7be4108fef1db8b43ae:pkg/ai/context_security_test.go:private-key:142
+# A fake unprefixed PEM block in the same test (commit 592571cd36); the test now builds those armor
+# lines by concatenation too, but the earlier commit's diff still contains the literal.
+592571cd36672f6864fd11612fde62f75496e6be:pkg/ai/context_security_test.go:private-key:151
+# Documentation example of format-aware masking (not a credential), in a docs commit.
+5e061761d32d75963f7292af5249cd0e673cfd07:website/docs/cli/configuration/settings/mask.mdx:generic-api-key:232

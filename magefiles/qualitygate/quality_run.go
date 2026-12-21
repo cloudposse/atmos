@@ -16,6 +16,9 @@ const (
 	// Per-PR timeout so a slow or hung PR cannot spend the shared budget and
 	// turn every later PR into a deadline error.
 	qualityPRTimeout = 3 * time.Minute
+	// Time kept back from a PR's benchmark report, and from its wait for shared
+	// release data, to publish the other gates when either runs out of time.
+	qualityPublishReserve = 45 * time.Second
 )
 
 // reconcileAll reconciles each PR under its own deadline and keeps going after
@@ -40,7 +43,7 @@ func (q *qualityClient) reconcileAll(numbers []int) error {
 			break
 		}
 		attempted++
-		prCtx, cancel := context.WithTimeout(q.ctx, timeout)
+		prCtx, cancel := q.prContext(timeout)
 		scoped := *q
 		scoped.ctx = prCtx
 		err := scoped.reconcile(number)
@@ -62,6 +65,19 @@ func (q *qualityClient) reconcileAll(numbers []int) error {
 		fmt.Printf("Quality report: %d of %d PRs failed; the next run retries them\n", len(failures), attempted)
 	}
 	return nil
+}
+
+// prContext bounds one PR's reconcile. A run that explicitly names one PR
+// (quality:reportPR) has no queue behind it to protect, so that PR gets the
+// whole run budget: recovering its benchmark report can walk a long baseline
+// history, for example after a runner CPU change makes recent baselines
+// incompatible. Event-selected and scheduled runs keep the per-PR deadline even
+// when they select a single PR, so a slow PR still cannot starve a true-up.
+func (q *qualityClient) prContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	if q.explicitPR {
+		return context.WithCancel(q.ctx)
+	}
+	return context.WithTimeout(q.ctx, timeout)
 }
 
 // qualityAnnotation escapes a workflow command message.

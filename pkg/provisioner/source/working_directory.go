@@ -43,13 +43,24 @@ func sourceWorkdirOverride(config *schema.AtmosConfiguration, section map[string
 	if err != nil {
 		return "", err
 	}
-	if override == old {
-		return override, nil
+	if sameWorkdir(override, old) {
+		// Publish through the generated path, leaving the alias untouched.
+		return old, nil
 	}
 	if err := checkSourceWorkdirMigration(old, override); err != nil {
 		return "", err
 	}
 	return override, nil
+}
+
+// sameWorkdir recognizes aliases only when both paths resolve to the same directory.
+func sameWorkdir(left, right string) bool {
+	if left == right {
+		return true
+	}
+	leftInfo, leftErr := os.Stat(left)
+	rightInfo, rightErr := os.Stat(right)
+	return leftErr == nil && rightErr == nil && leftInfo.IsDir() && rightInfo.IsDir() && os.SameFile(leftInfo, rightInfo)
 }
 
 // checkSourceWorkdirMigration prevents switching away from an existing runtime directory.

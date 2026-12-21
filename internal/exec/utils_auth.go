@@ -14,13 +14,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	auth "github.com/cloudposse/atmos/pkg/auth"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	envpkg "github.com/cloudposse/atmos/pkg/env"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -105,6 +108,18 @@ func createAndAuthenticateAuthManagerWithDeps(
 	// Deny before login: policy admission must not depend on valid credentials.
 	if err := AdmitComponent(atmosConfig, info, nil); err != nil {
 		return nil, err
+	}
+
+	// Auth explicitly disabled (--identity=false / ATMOS_IDENTITY=false): no identity is
+	// authenticated, so skip resolving the component auth section. Resolving it would reject a
+	// component default identity that is absent from the global auth config, failing a run
+	// that never uses that identity. AuthDisabled is recorded on info so YAML functions such as
+	// !terraform.state, evaluated later in the run, skip the target component's auth too.
+	if info.AuthDisabled || cfg.NormalizeIdentityValue(info.Identity) == cfg.IdentityFlagDisabledValue {
+		log.Debug("Authentication disabled, skipping component auth config resolution",
+			"stack", info.Stack, "component", info.ComponentFromArg)
+		info.AuthDisabled = true
+		return nil, nil
 	}
 
 	// Get merged auth config (global + component-specific if available).
@@ -312,6 +327,55 @@ func resolveDefaultIdentity(authManager auth.AuthManager, requested string) (str
 	return requested, nil
 }
 
+// StepCredentialContext reflects environment layers reapplied by the shell
+// and nested Atmos launchers. Host credential files cannot prove a container target.
+func StepCredentialContext(ctx context.Context, step *schema.WorkflowStep, stepType string, globalEnv map[string]string, containerStep bool) context.Context {
+	defer perf.Track(nil, "exec.StepCredentialContext")()
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	switch stepType {
+	case "container":
+		return auth.WithUnverifiedCredentialEnvironment(ctx)
+	case schema.TaskTypeShell:
+		return shellCredentialContext(ctx, step, containerStep)
+	case schema.TaskTypeScript:
+		// ScriptHandler resolves and reapplies the declared env at execution.
+		// A credential selector in that layer can replace the prepared profile.
+		if containerStep {
+			return auth.WithUnverifiedCredentialEnvironment(ctx)
+		}
+		return auth.WithCredentialEnvironmentOverrides(ctx, step.Env)
+	case schema.TaskTypeAtmos:
+		return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.SliceToMap(envpkg.MergeGlobalEnv(os.Environ(), globalEnv)))
+	}
+	return ctx
+}
+
+func shellCredentialContext(ctx context.Context, step *schema.WorkflowStep, containerStep bool) context.Context {
+	if containerStep {
+		return auth.WithUnverifiedCredentialEnvironment(ctx)
+	}
+	// Background shells consume the prepared environment without restoring host variables.
+	if step.BackgroundAsync || step.Tty || step.Interactive {
+		return ctx
+	}
+	return auth.WithCredentialEnvironmentDefaults(ctx, envpkg.EnvironToMap())
+}
+
+// StepDeliversEnvironment reports steps that receive a child environment.
+func StepDeliversEnvironment(stepType string) bool {
+	defer perf.Track(nil, "exec.StepDeliversEnvironment")()
+
+	switch stepType {
+	case schema.TaskTypeShell, schema.TaskTypeAtmos, schema.TaskTypeExec, schema.TaskTypeScript, "container":
+		return true
+	default:
+		return false
+	}
+}
+
 // prepareComponentAuthEnvironment augments envVars with the auth credentials for the
 // resolved identity so a component subprocess (helmfile, packer, etc.) inherits
 // file-based credentials (AWS_PROFILE/AWS_SHARED_CREDENTIALS_FILE), regions, and
@@ -320,9 +384,9 @@ func resolveDefaultIdentity(authManager auth.AuthManager, requested string) (str
 // It is a no-op when there is no auth manager or when auth is explicitly disabled,
 // mirroring the terraform pre-hook's disabled-identity short-circuit. An empty or
 // "select" identity falls back to the stack's default identity.
-func prepareComponentAuthEnvironment(authManager auth.AuthManager, identity string, envVars []string) ([]string, error) {
+func prepareComponentAuthEnvironment(authManager auth.AuthManager, identity string, envVars []string, globalEnv ...map[string]string) ([]string, error) {
 	if authManager == nil {
-		return envVars, nil
+		return envVars, guard.UnmanagedEnvironment(context.Background())
 	}
 	if identity == "" || identity == cfg.IdentityFlagSelectValue {
 		resolved, err := resolveDefaultIdentity(authManager, identity)
@@ -332,9 +396,17 @@ func prepareComponentAuthEnvironment(authManager auth.AuthManager, identity stri
 		identity = resolved
 	}
 	if identity == "" || identity == cfg.IdentityFlagDisabledValue {
-		return envVars, nil
+		return envVars, guard.UnmanagedEnvironment(context.Background())
 	}
-	preparedEnv, err := authManager.PrepareShellEnvironment(context.Background(), identity, envVars)
+	ctx := context.Background()
+	if len(globalEnv) > 0 {
+		defaults := envpkg.EnvironToMap()
+		for k, v := range globalEnv[0] {
+			defaults[envpkg.CanonicalEnvKey(k)] = v
+		}
+		ctx = auth.WithCredentialEnvironmentDefaults(ctx, defaults)
+	}
+	preparedEnv, err := authManager.PrepareShellEnvironment(ctx, identity, envVars)
 	if err != nil {
 		return nil, fmt.Errorf("%w: prepare component environment for identity %q: %w", errUtils.ErrAuthenticationFailed, identity, err)
 	}

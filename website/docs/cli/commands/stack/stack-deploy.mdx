@@ -73,6 +73,8 @@ Component packages register handlers for a fixed set of lifecycle events: `build
 `test`, `deploy`, `destroy`, and `validate`. This command invokes only registered
 `deploy` handlers:
 
+- Packer runs `atmos packer build`.
+- Ansible runs `atmos ansible playbook`.
 - Terraform runs `atmos terraform deploy`.
 - Helmfile runs `atmos helmfile apply`, because Helmfile has no `deploy` command.
   `helmfile apply` requires the `helm-diff` plugin and only upgrades releases that
@@ -87,8 +89,38 @@ Component packages register handlers for a fixed set of lifecycle events: `build
   and stack. Ambiguous handlers and required inputs without defaults fail before
   execution.
 
-Packer and other kinds without a `deploy` handler are excluded with a notice. Packer
-`build` and Ansible `playbook` are never treated as deployment handlers.
+:::caution[Upgrading an existing stack]
+Earlier versions skipped Packer and Ansible unless you configured custom deployment
+commands. A whole-stack deploy can now build images and change hosts. Preview the
+selection with `atmos stack deploy -s dev --dry-run` before running it in automation.
+An existing custom `deploy` command for either kind takes precedence over its native
+handler. Neither kind gains a native `destroy` handler.
+:::
+
+If an Ansible playbook needs a newly built image, declare the dependency on the
+Packer component. The names alone do not establish an order.
+
+```yaml
+components:
+  packer:
+    image:
+      vars: {}
+  ansible:
+    configure:
+      settings:
+        ansible:
+          playbook: site.yml
+          inventory: inventory.ini
+      dependencies:
+        components:
+          - kind: packer
+            component: image
+```
+
+To select the playbook and build its prerequisites, run
+`atmos stack deploy -s dev --component=configure --include-dependencies`.
+If the build fails, Atmos skips the dependent playbook. Kinds without a
+`deploy` handler are excluded with a notice.
 
 Each handler invokes the existing component command in a separate Atmos process,
 preserving its authentication, hooks, plan verification, and approval behavior.

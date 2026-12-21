@@ -47,7 +47,7 @@ components:
           - source: .atmos/ci/state
             target: /state
         run_args: [--init]
-    # Build-only development component used by `portal up --runner-from-source`. It
+    # Build-only development component used by `backstage up --runner-from-source`. It
     # produces the same image tag as backstage-runner, with Atmos built from this checkout.
     backstage-runner-source:
       metadata:

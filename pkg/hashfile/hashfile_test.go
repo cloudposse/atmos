@@ -2,6 +2,7 @@ package hashfile
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -204,4 +205,22 @@ func TestHashFiles_LargeFileStreamsWithoutError(t *testing.T) {
 
 	assert.Equal(t, h1, h2)
 	assert.NotEmpty(t, h1)
+}
+
+func TestHashNamedFileMatchesPathAndPreservesOffset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "installed.exe")
+	require.NoError(t, os.WriteFile(path, []byte("binary contents"), 0o600))
+	want, err := HashNamedFiles(map[string]string{"alias.exe": path}, nil)
+	require.NoError(t, err)
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+	_, err = f.Seek(3, io.SeekStart)
+	require.NoError(t, err)
+	got, err := HashNamedFile("alias.exe", f)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	offset, err := f.Seek(0, io.SeekCurrent)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, offset)
 }

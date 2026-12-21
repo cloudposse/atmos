@@ -56,6 +56,10 @@ type ToolCallResult struct {
 
 	// Error contains error information (if failed).
 	Error string `json:"error,omitempty"`
+
+	// OutcomeUnknown indicates that the call ended without a result and may still have taken effect.
+	// It is only used to tell the model; Error says so too.
+	OutcomeUnknown bool `json:"-"`
 }
 
 // TokenUsage contains token usage statistics.

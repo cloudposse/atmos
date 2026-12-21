@@ -25,7 +25,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
 	templatepolicy "github.com/cloudposse/atmos/pkg/template/policy"
 	"github.com/cloudposse/atmos/pkg/template/render"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 const (
@@ -60,6 +60,22 @@ func ProcessTmpl(
 	defer perf.Track(atmosConfig, "exec.ProcessTmpl")()
 
 	return processTmpl(atmosConfig, &tmplInput{name: tmplName, value: tmplValue, data: tmplData, ignoreMissing: ignoreMissingTemplateValues})
+}
+
+// ProcessStackNameTmpl renders a stack name with the project's naming delimiters.
+func ProcessStackNameTmpl(config *schema.AtmosConfiguration, name, source string, data any, ignoreMissing bool) (string, error) {
+	defer perf.Track(config, "exec.ProcessStackNameTmpl")()
+
+	return renderStackNameTemplate(config, &tmplInput{name: name, value: source, data: data, ignoreMissing: ignoreMissing})
+}
+
+func renderStackNameTemplate(config *schema.AtmosConfiguration, input *tmplInput) (string, error) {
+	delims, err := delimiters.ForStackName(config)
+	if err != nil {
+		return "", err
+	}
+	input.delims = delims
+	return processTmpl(config, input)
 }
 
 // ProcessTmplFromFile is ProcessTmpl for a template read from file: the file names the template
@@ -189,7 +205,7 @@ func renderTemplate(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rend
 	result, err := render.New().Render(ctx, &render.Request{
 		Name:       in.name,
 		Text:       protectedSource,
-		Data:       literalsource.Restore(in.data),
+		Data:       templateData(in.data, true),
 		Funcs:      templateAtmosFuncs(tmplConfig, ctx, sources, in.manifestLoadFile),
 		LeftDelim:  effectiveDelims.Left,
 		RightDelim: effectiveDelims.Right,
@@ -543,7 +559,7 @@ func ProcessTmplWithDatasources(
 			generatedAuthRestorers = append(generatedAuthRestorers, restoreGeneratedAuth)
 			result = protectedAuthResult
 		}
-		resultMap, err := u.UnmarshalYAML[schema.AtmosSectionMapType](result)
+		resultMap, err := atmosyaml.UnmarshalWithSources[schema.AtmosSectionMapType](result)
 		if err != nil {
 			return "", err
 		}
@@ -648,7 +664,7 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 	rendered, err := engine.Render(scope.ctx, &render.Request{
 		Name:       pass.name,
 		Text:       protectedText,
-		Data:       literalsource.Restore(pass.data),
+		Data:       templateData(pass.data, gomplateEnabled),
 		Funcs:      FuncMap(pass.atmosConfig, pass.configAndStacksInfo, context.TODO(), scope.sources),
 		LeftDelim:  leftDelimiter,
 		RightDelim: rightDelimiter,
@@ -656,13 +672,23 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 		Sources:    scope.sources,
 		// A pass renders component configuration merged from several manifests, so it has no
 		// single source file: its calls have unknown provenance. pass.name is only a label.
-		WrapFuncs: templatepolicy.FuncsWrapper(""),
+		WrapFuncs: passFuncsWrapper(pass.configAndStacksInfo),
 	})
 	if err != nil {
 		return "", err
 	}
 
 	return restoreDelimiterSettings(restoreLiterals(rendered)), nil
+}
+
+// passFuncsWrapper returns the policy wrapper for a pass, restricted to functions that read no
+// live data when the render is static.
+func passFuncsWrapper(info *schema.ConfigAndStacksInfo) render.FuncsWrapper {
+	wrapper := templatepolicy.FuncsWrapper("")
+	if info != nil && info.StaticTemplatesOnly {
+		return templatepolicy.StaticWrapper(wrapper)
+	}
+	return wrapper
 }
 
 // passScope is the render context and the stack's datasources for one evaluation pass.

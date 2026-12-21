@@ -2,6 +2,7 @@ package exec
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -9,12 +10,13 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
 	"github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/custom"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/degradation"
 	"github.com/cloudposse/atmos/pkg/pager"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
-	u "github.com/cloudposse/atmos/pkg/utils"
+	atmosYaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
 // ErrInvalidErrorMode is retained as an exec-level alias for callers while the shared
@@ -114,7 +116,7 @@ func (d *describeStacksExec) Execute(atmosConfig *schema.AtmosConfiguration, arg
 	var res any
 
 	if args.Query != "" {
-		res, err = u.EvaluateYqExpression(atmosConfig, finalStacksMap, args.Query)
+		res, err = atmosYaml.EvaluateYqExpressionWithSources(atmosConfig, finalStacksMap, args.Query)
 		if err != nil {
 			return err
 		}
@@ -474,6 +476,10 @@ func executeDescribeStacks(
 		injectDescribeComponentStoreAuthResolver(atmosConfig, authManager)
 	}
 
+	declared, err := custom.RegisterDeclaredKinds(atmosConfig)
+	if err != nil {
+		return nil, err
+	}
 	stacksMap, rawStackConfigs, deferredContexts, err := findDescribeStacksMap(atmosConfig, filterByStack, ignoreMissingFiles, errOptions.StaticOnly)
 	if err != nil {
 		return nil, err
@@ -494,7 +500,7 @@ func executeDescribeStacks(
 	processor.tagsFilter = tagsFilter
 	processor.labelsFilter = labelsFilter
 	processor.evalSections = evalSections
-	processor.extraComponentTypes = errOptions.ExtraComponentTypes
+	processor.extraComponentTypes = slices.Concat(declared, errOptions.ExtraComponentTypes)
 	processor.evalPaths = errOptions.EvaluationPaths
 	if processor.evalPaths == nil {
 		processor.evalPaths = atmosConfig.ListEvaluationPaths
@@ -510,6 +516,7 @@ func executeDescribeStacks(
 		}
 	}
 
+	knownKinds, _ := processor.componentTypeOrder()
 	totalStackFiles := len(stacksMap)
 	stackFileIndex := 0
 	for stackFileName, stackSection := range stacksMap {
@@ -521,6 +528,13 @@ func executeDescribeStacks(
 		stackMap, ok := stackSection.(map[string]any)
 		if !ok {
 			continue
+		}
+
+		// Check before skipping empty stacks. A stack containing only a typo
+		// has no registered components, but must still produce a diagnostic.
+		declaredComponents, _ := stackMap[cfg.ComponentsSectionName].(map[string]any)
+		if err := component.ValidateComponentKinds(stackFileName, declaredComponents, knownKinds); err != nil {
+			return nil, err
 		}
 
 		// Skip stacks without components or imports when includeEmptyStacks is false.

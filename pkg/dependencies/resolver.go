@@ -77,7 +77,7 @@ func (r *Resolver) ResolveComponentDependencies(
 	// Scope 1: Global dependencies (top-level dependencies in stack config).
 	if globalDeps := ExtractDependenciesFromConfig(stackConfig); globalDeps != nil {
 		var err error
-		merged, err = MergeDependencies(merged, globalDeps)
+		merged, err = r.mergeScope(merged, globalDeps)
 		if err != nil {
 			return nil, fmt.Errorf("%w: failed to merge global dependencies: %w", errUtils.ErrDependencyResolution, err)
 		}
@@ -86,7 +86,7 @@ func (r *Resolver) ResolveComponentDependencies(
 	// Scope 2: Component type dependencies (terraform.dependencies in stack config).
 	if componentType != "" {
 		var err error
-		merged, err = mergeComponentTypeDeps(merged, stackConfig, componentType)
+		merged, err = r.mergeComponentTypeDeps(merged, stackConfig, componentType)
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +95,7 @@ func (r *Resolver) ResolveComponentDependencies(
 	// Scope 3: Component instance dependencies (components.terraform.vpc.dependencies).
 	if componentDeps := ExtractDependenciesFromConfig(componentConfig); componentDeps != nil {
 		var err error
-		merged, err = MergeDependencies(merged, componentDeps)
+		merged, err = r.mergeScope(merged, componentDeps)
 		if err != nil {
 			return nil, fmt.Errorf("%w: failed to merge component instance dependencies: %w", errUtils.ErrDependencyResolution, err)
 		}
@@ -105,7 +105,7 @@ func (r *Resolver) ResolveComponentDependencies(
 }
 
 // mergeComponentTypeDeps merges component type dependencies from the stack config.
-func mergeComponentTypeDeps(merged map[string]string, stackConfig map[string]any, componentType string) (map[string]string, error) {
+func (r *Resolver) mergeComponentTypeDeps(merged map[string]string, stackConfig map[string]any, componentType string) (map[string]string, error) {
 	typeConfig, hasType := stackConfig[componentType].(map[string]any)
 	if !hasType {
 		return merged, nil
@@ -116,7 +116,7 @@ func mergeComponentTypeDeps(merged map[string]string, stackConfig map[string]any
 		return merged, nil
 	}
 
-	result, err := MergeDependencies(merged, typeDeps)
+	result, err := r.mergeScope(merged, typeDeps)
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to merge %s component type dependencies: %w", errUtils.ErrDependencyResolution, componentType, err)
 	}
@@ -190,4 +190,8 @@ func LoadToolVersionsDependencies(atmosConfig *schema.AtmosConfiguration) (map[s
 	}
 
 	return deps, nil
+}
+
+func (r *Resolver) mergeScope(parent, child map[string]string) (map[string]string, error) {
+	return newToolIdentity(r.atmosConfig, &envConfig{}).mergeScope(parent, child)
 }

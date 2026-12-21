@@ -125,7 +125,7 @@ Configure PATH in CI/CD:
 ```yaml
 # GitHub Actions
 - name: Setup Toolchain PATH
-  run: echo "$(atmos toolchain path)" >> $GITHUB_PATH
+  run: atmos toolchain env --format github
 
 # GitLab CI
 before_script:

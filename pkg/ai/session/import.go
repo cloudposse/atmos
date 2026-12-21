@@ -25,25 +25,50 @@ func (m *Manager) ImportSession(ctx context.Context, checkpointPath string, opts
 	sessionName := resolveImportName(opts.Name, checkpoint.Session.Name)
 	projectPath := resolveImportPath(opts.ProjectPath, m.projectPath)
 
-	// Handle existing session conflicts.
-	if err := m.handleExistingSession(ctx, projectPath, sessionName, opts.OverwriteExisting); err != nil {
+	importer, ok := m.storage.(sessionImporter)
+	if !ok {
+		return nil, errUtils.ErrAISessionImportUnsupported
+	}
+	// Handle existing session conflicts. An existing session is replaced only together with the
+	// complete import, so a failed import leaves it intact.
+	existing, err := importer.SnapshotSession(ctx, projectPath, sessionName)
+	if err != nil {
 		return nil, err
 	}
-
-	// Create and persist session.
-	session := m.buildImportedSession(sessionName, projectPath, checkpoint)
-	if err := m.storage.CreateSession(ctx, session); err != nil {
-		return nil, fmt.Errorf("failed to create session: %w", err)
+	if existing != nil && !opts.OverwriteExisting {
+		return nil, fmt.Errorf("%w: session '%s' already exists in project '%s'", errUtils.ErrAISessionAlreadyExists, sessionName, projectPath)
 	}
-
-	// Import messages.
-	if err := m.importMessages(ctx, session.ID, checkpoint.Messages); err != nil {
-		_ = m.storage.DeleteSession(ctx, session.ID)
+	session := m.buildImportedSession(sessionName, projectPath, checkpoint)
+	var contextItems []*ContextItem
+	if opts.IncludeContext {
+		contextItems = importedContext(session.ID, checkpoint.Context)
+	}
+	if err := importer.ImportSession(ctx, session, importedMessages(session, checkpoint.Messages), contextItems, existing); err != nil {
 		return nil, err
 	}
 
 	session.MessageCount = len(checkpoint.Messages)
 	return session, nil
+}
+
+// sessionSnapshot identifies a stored session and the state it had when it was read.
+type sessionSnapshot struct {
+	id    string
+	name  string
+	state string // All the stored data of the session that a change can affect, see sessionStateColumns.
+}
+
+// sessionImporter is implemented by storage that can import a session in one step.
+type sessionImporter interface {
+	// SnapshotSession returns the session with the given name, or nil when there is none. It reads the
+	// whole state at one point in time.
+	SnapshotSession(ctx context.Context, projectPath, name string) (*sessionSnapshot, error)
+
+	// ImportSession stores a session with its messages and context, and deletes the session it replaces,
+	// if any, in one transaction. Other processes then never see or use a partial session, also when the
+	// import fails or is interrupted. It fails with ErrAISessionChanged when the replaced session is not
+	// in the given state anymore, so a change that another process made meanwhile is not deleted unseen.
+	ImportSession(ctx context.Context, session *Session, messages []*Message, contextItems []*ContextItem, replaced *sessionSnapshot) error
 }
 
 // loadAndValidateCheckpoint loads and validates a checkpoint file.
@@ -74,21 +99,6 @@ func resolveImportPath(override, fallback string) string {
 	return fallback
 }
 
-// handleExistingSession checks for an existing session and deletes it if overwrite is allowed.
-func (m *Manager) handleExistingSession(ctx context.Context, projectPath, sessionName string, overwrite bool) error {
-	existing, err := m.storage.GetSessionByName(ctx, projectPath, sessionName)
-	if err != nil || existing == nil {
-		return nil //nolint:nilerr // If lookup fails, treat as no existing session.
-	}
-	if !overwrite {
-		return fmt.Errorf("%w: session '%s' already exists in project '%s'", errUtils.ErrAISessionAlreadyExists, sessionName, projectPath)
-	}
-	if err := m.storage.DeleteSession(ctx, existing.ID); err != nil {
-		return fmt.Errorf("failed to delete existing session: %w", err)
-	}
-	return nil
-}
-
 // buildImportedSession creates a Session from checkpoint data.
 func (m *Manager) buildImportedSession(name, projectPath string, checkpoint *Checkpoint) *Session {
 	return &Session{
@@ -104,21 +114,21 @@ func (m *Manager) buildImportedSession(name, projectPath string, checkpoint *Che
 	}
 }
 
-// importMessages imports checkpoint messages into storage for a session.
-func (m *Manager) importMessages(ctx context.Context, sessionID string, checkpointMsgs []CheckpointMessage) error {
+// importedMessages returns the messages of a checkpoint for a session. A message without a provider,
+// from a checkpoint of an earlier version, gets the session's provider.
+func importedMessages(session *Session, checkpointMsgs []CheckpointMessage) []*Message {
+	messages := make([]*Message, 0, len(checkpointMsgs))
 	for _, checkpointMsg := range checkpointMsgs {
-		msg := &Message{
-			SessionID: sessionID,
+		messages = append(messages, &Message{
+			SessionID: session.ID,
 			Role:      checkpointMsg.Role,
 			Content:   checkpointMsg.Content,
+			Provider:  messageProvider(checkpointMsg.Role, checkpointMsg.Provider, session),
 			CreatedAt: checkpointMsg.CreatedAt,
 			Archived:  checkpointMsg.Archived,
-		}
-		if err := m.storage.AddMessage(ctx, msg); err != nil {
-			return fmt.Errorf("failed to import message: %w", err)
-		}
+		})
 	}
-	return nil
+	return messages
 }
 
 // loadCheckpoint loads a checkpoint from a file.
@@ -228,4 +238,27 @@ func ValidateCheckpointFile(path string) error {
 	}
 
 	return validateCheckpoint(checkpoint)
+}
+
+// importedContext returns the project context of a checkpoint for a session.
+func importedContext(sessionID string, checkpointContext *CheckpointContext) []*ContextItem {
+	if checkpointContext == nil {
+		return nil
+	}
+
+	items := make([]*ContextItem, 0, len(checkpointContext.FilesAccessed)+2)
+	if checkpointContext.ProjectInstructions != "" {
+		items = append(items, &ContextItem{ContextType: ContextTypeATMOSMD, ContextKey: ContextKeyProjectInstructions, ContextValue: checkpointContext.ProjectInstructions})
+	}
+	if checkpointContext.WorkingDirectory != "" {
+		items = append(items, &ContextItem{ContextType: ContextTypeSetting, ContextKey: ContextKeyWorkingDirectory, ContextValue: checkpointContext.WorkingDirectory})
+	}
+	for _, file := range checkpointContext.FilesAccessed {
+		items = append(items, &ContextItem{ContextType: ContextTypeFileAccessed, ContextKey: file, ContextValue: file})
+	}
+
+	for _, item := range items {
+		item.SessionID = sessionID
+	}
+	return items
 }

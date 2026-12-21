@@ -129,3 +129,18 @@ func TestBenchReportOmitsEmptyTablesAndWarnings(t *testing.T) {
 		require.NotContains(t, body, absent)
 	}
 }
+
+// TestBenchReportNotesStoppedSearch verifies a history search that ran out of time is noted above the tables, so the
+// note survives when the PR comment cuts off the report.
+func TestBenchReportNotesStoppedSearch(t *testing.T) {
+	candidate := benchTestSnapshot(120)
+	report := benchReport{Candidate: &candidate.Manifest, Threshold: 10, Comparisons: []benchComparison{benchCompareSnapshots(benchTestSnapshot(100), candidate, 10)}}
+	require.NotContains(t, benchMarkdown(&report), SearchStopped)
+
+	report.Unavailable = []string{SearchStopped + " with 1 of 10 compatible snapshots", "Run 9: artifact missing or expired"}
+	body := benchMarkdown(&report)
+	note, table := strings.Index(body, SearchStopped), strings.Index(body, "| Benchmark")
+	require.Positive(t, note)
+	require.Greater(t, table, note)
+	require.Contains(t, TruncateReport(body, table), SearchStopped+" with 1 of 10 compatible snapshots.")
+}

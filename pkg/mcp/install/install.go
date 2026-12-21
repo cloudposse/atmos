@@ -18,6 +18,7 @@ import (
 	yaml "gopkg.in/yaml.v3"
 
 	"github.com/cloudposse/atmos/pkg/config/homedir"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	mcpclient "github.com/cloudposse/atmos/pkg/mcp/client"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/utils"
@@ -170,6 +171,10 @@ type Result struct {
 	// content and were overwritten (confirmed or --force), formatted
 	// "<client>:<name>".
 	UpdatedServers []string
+	// WrittenServers lists the added and updated entries whose target file was written,
+	// formatted "<client>:<name>". It is empty for a dry run, and when Install fails it holds
+	// only the entries of the targets written before the failure.
+	WrittenServers []string
 	// UnchangedServers lists server entries that already existed with
 	// identical content, so nothing was written and no overwrite
 	// confirmation was asked for, formatted "<client>:<name>".
@@ -182,6 +187,10 @@ type Result struct {
 	// distinct from SkippedServers, which means a declined overwrite
 	// confirmation during Install.
 	NotFoundServers []string
+	// SkippedClients lists clients that --all-clients selected but that have
+	// no config at the requested scope (user-scope-only clients during a
+	// project-scope install), so nothing was written for them.
+	SkippedClients []string
 }
 
 type Installer struct {
@@ -366,13 +375,19 @@ func (i *Installer) Install(servers map[string]schema.MCPServerConfig) (*Result,
 		return nil, errNoMCPServersSelected
 	}
 	result := &Result{}
-	targets, err := i.targets()
+	targets, err := i.targets(result)
 	if err != nil {
 		return result, err
 	}
 	for _, target := range targets {
+		added, updated := len(result.AddedServers), len(result.UpdatedServers)
 		if err := i.installTarget(target, servers, result); err != nil {
 			return result, err
+		}
+		// The target's file is written: its added and updated entries are now on disk.
+		if !i.opts.DryRun {
+			result.WrittenServers = append(result.WrittenServers, result.AddedServers[added:]...)
+			result.WrittenServers = append(result.WrittenServers, result.UpdatedServers[updated:]...)
 		}
 	}
 	if i.opts.Gitignore && i.opts.Scope == ScopeProject && !i.opts.DryRun {
@@ -396,7 +411,7 @@ func (i *Installer) Uninstall(names []string) (*Result, error) {
 		return nil, errNoMCPServersSelected
 	}
 	result := &Result{}
-	targets, err := i.targets()
+	targets, err := i.targets(result)
 	if err != nil {
 		return result, err
 	}
@@ -408,15 +423,25 @@ func (i *Installer) Uninstall(names []string) (*Result, error) {
 	return result, nil
 }
 
-func (i *Installer) targets() ([]Target, error) {
+// targets resolves the config file of every selected client. With AllClients,
+// a client that has no config at the requested scope (a user-scope-only client
+// during a project-scope install) is skipped and recorded in
+// result.SkippedClients instead of failing the whole run; an explicitly named
+// client still fails with a hint to use --scope user.
+func (i *Installer) targets(result *Result) ([]Target, error) {
 	targets := make([]Target, 0, len(i.opts.Clients))
 	for _, client := range i.opts.Clients {
+		if i.opts.AllClients && i.opts.Scope == ScopeProject && globalOnlyClients[client] {
+			result.SkippedClients = append(result.SkippedClients, client)
+			continue
+		}
 		target, err := ResolveTarget(i.opts.BasePath, i.opts.HomeDir, i.opts.Scope, client)
 		if err != nil {
 			return nil, err
 		}
 		targets = append(targets, target)
 	}
+	sort.Strings(result.SkippedClients)
 	return targets, nil
 }
 
@@ -779,18 +804,14 @@ func readYAMLConfig(path string) (map[string]any, error) {
 	return readConfigFile(path, func(data []byte, v any) error { return yaml.Unmarshal(data, v) })
 }
 
-// writeYAMLConfigFile mirrors writeConfigFile's create-dir + write +
-// enforce-permissions behavior, built on utils.WriteToFileAsYAML rather
-// than a raw os.WriteFile since the payload here is a Go value, not
-// pre-marshaled bytes.
+// writeYAMLConfigFile marshals data as utils.WriteToFileAsYAML does and writes it through
+// writeConfigFile, so a YAML config is replaced atomically like JSON and TOML ones.
 func writeYAMLConfigFile(path string, data map[string]any) error {
-	if err := os.MkdirAll(filepath.Dir(path), configDirMode); err != nil {
+	y, err := utils.ConvertToYAML(data, utils.YAMLOptions{Indent: utils.DefaultYAMLIndent, EmbeddedFunctionExpressions: true})
+	if err != nil {
 		return err
 	}
-	if err := utils.WriteToFileAsYAML(path, data, configFileMode); err != nil {
-		return err
-	}
-	return os.Chmod(path, configFileMode)
+	return writeConfigFile(path, []byte(y))
 }
 
 // extractServerMap returns the map[string]any stored under key in root
@@ -1149,14 +1170,26 @@ func (i *Installer) confirmConflict(target Target, serverName string) (bool, err
 	return i.opts.OnConflict(target, serverName)
 }
 
+// writeConfigFile replaces a client config file with data, which can hold credentials.
+//
+// The file is replaced atomically (temporary file and rename), so a write that fails leaves the
+// previous file and never a partial one holding part of a secret, and an install that fails
+// reports exactly the configs it wrote. A new file is created with configFileMode. The replace
+// keeps an existing file's permissions, so an existing config is restricted to configFileMode
+// first; when that fails, nothing is written. A symlinked config (a managed dotfile) keeps its
+// link: the file it points to is replaced. A config mounted as a single file, where the rename
+// is refused, is written in place instead.
 func writeConfigFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), configDirMode); err != nil {
+	target := filesystem.ResolveSymlinkTarget(path)
+	if err := os.MkdirAll(filepath.Dir(target), configDirMode); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, data, configFileMode); err != nil {
-		return err
+	if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() {
+		if err := os.Chmod(target, configFileMode); err != nil {
+			return err
+		}
 	}
-	return os.Chmod(path, configFileMode)
+	return filesystem.WriteFileAtomicOrInPlace(filesystem.NewOSFileSystem(), target, data, configFileMode)
 }
 
 func recordFileResult(result *Result, path string, existed bool) {

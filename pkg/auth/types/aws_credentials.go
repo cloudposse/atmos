@@ -16,6 +16,14 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 )
 
+// AWSPermissionSetTarget records the effective target of an IAM Identity Center
+// GetRoleCredentials request. AccountName is the original name selector, if used.
+type AWSPermissionSetTarget struct {
+	AccountID     string
+	PermissionSet string
+	AccountName   string
+}
+
 // AWSCredentials defines AWS-specific credential fields.
 type AWSCredentials struct {
 	AccessKeyID     string `json:"access_key_id,omitempty"`
@@ -25,6 +33,8 @@ type AWSCredentials struct {
 	Expiration      string `json:"expiration,omitempty"`
 	MfaArn          string `json:"mfa_arn,omitempty"`
 	SessionDuration string `json:"session_duration,omitempty"` // Duration string (e.g., "12h", "24h")
+
+	PermissionSetTarget *AWSPermissionSetTarget `json:"-"`
 
 	// validationEndpoint is the STS endpoint Validate calls (see SetValidationEndpoint).
 	// It is runtime-only and never serialized.

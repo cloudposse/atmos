@@ -60,6 +60,7 @@ func (s *cacheTestStore) SetAuthContext(resolver store.AuthContextResolver, iden
 		s.identity = identityName
 	}
 }
+
 func (s *cacheTestStore) ResetAuthContext()                       { s.identity, s.resolver = "", nil }
 func (s *cacheTestStore) IdentityName() string                    { return s.identity }
 func (s *cacheTestStore) AuthResolver() store.AuthContextResolver { return s.resolver }
@@ -80,6 +81,7 @@ func (s *unboundCacheTestStore) Get(_, _, _ string) (any, error) {
 	s.reads++
 	return "value", nil
 }
+
 func (s *unboundCacheTestStore) GetKey(_ string) (any, error)                     { return nil, nil }
 func (s *unboundCacheTestStore) SetAuthContext(store.AuthContextResolver, string) {}
 func (s *unboundCacheTestStore) ResetAuthContext()                                {}

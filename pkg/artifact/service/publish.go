@@ -173,7 +173,9 @@ func mergeMetadata(defaults, explicit artifact.Metadata) artifact.Metadata {
 		merged.Description = defaults.Description
 	}
 	if len(defaults.Labels) > 0 || len(explicit.Labels) > 0 {
-		merged.Labels = make(map[string]string, len(defaults.Labels)+len(explicit.Labels))
+		// Size from a single len(): a summed allocation size could overflow (CodeQL go/allocation-size-overflow).
+		// The map grows for explicit labels that are not defaults.
+		merged.Labels = make(map[string]string, len(defaults.Labels))
 		for key, value := range defaults.Labels {
 			merged.Labels[key] = value
 		}
