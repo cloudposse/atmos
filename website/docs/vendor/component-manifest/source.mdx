@@ -71,7 +71,7 @@ spec:
   <dd>
     Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
 
-    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries only transient failures. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only. See [vendor source retries](/vendor/config/sources#retry) for which failures count.
+    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries transient failures (Git decides from its error text). Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only. See [vendor source retries](/vendor/config/sources#retry) for which failures count.
 
     ```yaml
     retry:
