@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -161,9 +162,18 @@ func TestUpWithRuntime_StartFailureCleansUp(t *testing.T) {
 		rt.EXPECT().List(gomock.Any(), gomock.Any()).Return([]Info{}, nil),
 		rt.EXPECT().Create(gomock.Any(), gomock.Any()).Return("cid", nil),
 		rt.EXPECT().Start(gomock.Any(), "cid").Return(assert.AnError),
-		rt.EXPECT().Remove(gomock.Any(), "cid", true).Return(nil),
+		rt.EXPECT().Remove(gomock.Any(), "cid", true).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
+			require.NoError(t, ctx.Err())
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok)
+			require.Positive(t, time.Until(deadline))
+			require.LessOrEqual(t, time.Until(deadline), failedStartCleanupTimeout)
+			return nil
+		}),
 	)
-	_, err := upWithRuntime(context.Background(), rt, cfg, "name")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := upWithRuntime(ctx, rt, cfg, "name")
 	require.Error(t, err)
 }
 

@@ -181,7 +181,7 @@ func TestExecuteAtlantisGenerateRepoConfigStackOverrides(t *testing.T) {
 
 func TestExecuteAtlantisGenerateRepoConfigAffectedOnly(t *testing.T) {
 	repo := t.TempDir()
-	require.NoError(t, os.CopyFS(repo, os.DirFS(filepath.Join("..", "examples", "demo-atlantis"))))
+	require.NoError(t, os.CopyFS(repo, os.DirFS(filepath.Join("..", "examples", "atlantis"))))
 	t.Chdir(repo)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", ".")
 	t.Setenv("ATMOS_BASE_PATH", ".")

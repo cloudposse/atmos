@@ -3,12 +3,14 @@ package tests
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
 	"github.com/cloudposse/atmos/pkg/ansi"
+	"github.com/cloudposse/atmos/pkg/atlantis"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -66,6 +68,38 @@ components:
 		require.NoError(t, yaml.Unmarshal(contents, &config))
 		return config
 	}
+	assertSelection := func(t *testing.T, want []string, scoped bool) {
+		t.Helper()
+		got := readConfig(t)
+		var names []string
+		for _, project := range got.Projects {
+			names = append(names, project.Name)
+			require.Equal(t, "atmos", project.Workflow, project.Name)
+		}
+		require.ElementsMatch(t, want, names)
+		if len(want) == 0 {
+			require.Empty(t, got.Workflows)
+			require.NotNil(t, got.Autodiscover)
+			require.Equal(t, "disabled", got.Autodiscover.Mode)
+			return
+		}
+		workflow := make(map[string]any, 2)
+		for _, action := range []string{"plan", "apply"} {
+			var steps []any
+			if scoped {
+				// In this fixture a non-empty selector selects exactly one app deployment.
+				require.Len(t, want, 1)
+				stack, found := strings.CutSuffix(want[0], "-app")
+				require.True(t, found)
+				steps = append(steps, map[string]any{"env": map[string]any{
+					"name": atlantis.ProjectScopeEnv, "value": `[["` + stack + `","app","deploy/` + stack + `"]]`,
+				}})
+			}
+			steps = append(steps, map[string]any{"run": "atmos terraform " + action})
+			workflow[action] = map[string]any{"steps": steps}
+		}
+		require.Equal(t, map[string]any{"atmos": workflow}, got.Workflows)
+	}
 	for _, tc := range []struct {
 		name     string
 		flags    []string
@@ -83,18 +117,7 @@ components:
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := run(tc.flags...)
 			require.NoError(t, err, "%s", out)
-			got := readConfig(t)
-			var names []string
-			for _, project := range got.Projects {
-				names = append(names, project.Name)
-				require.Contains(t, got.Workflows, project.Workflow)
-			}
-			require.ElementsMatch(t, tc.projects, names)
-			require.Len(t, got.Workflows, len(tc.projects))
-			if len(tc.projects) == 0 {
-				require.NotNil(t, got.Autodiscover)
-				require.Equal(t, "disabled", got.Autodiscover.Mode)
-			}
+			assertSelection(t, tc.projects, len(tc.flags) > 0)
 		})
 	}
 	t.Run("affected changes intersect labels", func(t *testing.T) {
@@ -113,11 +136,7 @@ components:
 			write("atlantis.yaml", "version: 3\nprojects: [{name: stale, dir: .}]\n")
 			out, err := run(flags...)
 			require.NoError(t, err, "%s", out)
-			empty := readConfig(t)
-			require.Empty(t, empty.Projects)
-			require.Empty(t, empty.Workflows)
-			require.NotNil(t, empty.Autodiscover)
-			require.Equal(t, "disabled", empty.Autodiscover.Mode)
+			assertSelection(t, nil, true)
 		}
 
 		write("stacks/deploy/dev.yaml", "name: dev\nimport: [catalog/app]\nvars: {replicas: 2}\n")
@@ -132,12 +151,7 @@ components:
 		} {
 			out, err := run("--affected-only", "--repo-path", base, "--label", tc.label)
 			require.NoError(t, err, "%s", out)
-			got := readConfig(t)
-			var names []string
-			for _, project := range got.Projects {
-				names = append(names, project.Name)
-			}
-			require.ElementsMatch(t, tc.want, names)
+			assertSelection(t, tc.want, true)
 		}
 	})
 	t.Run("invalid selector preserves file", func(t *testing.T) {

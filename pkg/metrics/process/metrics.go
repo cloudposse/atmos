@@ -187,19 +187,16 @@ func AccumulatedTotal() ProcessMetrics {
 	return accumulatedTotal
 }
 
-// metricsEnabled reports whether the local resource-usage display (ui.Info)
-// is enabled per settings.metrics.enabled. Nil/unset — including a nil
-// atmosConfig — means enabled (default true). This setting only gates local
-// display; it never gates the Atmos Pro exec-metadata upload.
+// metricsEnabled gates only local output. CI and Atmos Pro reporting are independent.
 func metricsEnabled(atmosConfig *schema.AtmosConfiguration) bool {
 	if atmosConfig == nil || atmosConfig.Settings.Metrics.Enabled == nil {
-		return true
+		return false
 	}
 	return *atmosConfig.Settings.Metrics.Enabled
 }
 
 // DisplaySummary prints a one-line local resource-usage summary via
-// ui.Info, gated by settings.metrics.enabled (default true). Label
+// ui.Info, gated by settings.metrics.enabled (default false). Label
 // identifies the scope of the measurement (e.g. "Completed", "Total").
 // This message is rendered as markdown (see pkg/ui/formatter.go's
 // toastMarkdown), so the two numbers most relevant to sizing a CI runner —
