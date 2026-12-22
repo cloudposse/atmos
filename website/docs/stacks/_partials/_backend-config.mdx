@@ -225,10 +225,9 @@ For Terraform Cloud or Enterprise:
             name: "{{ .vars.namespace }}-{{ .vars.environment }}-{{ .vars.stage }}-{{ .component }}"
     ```
 
-    For the `cloud` backend, Atmos also replaces the `{terraform_workspace}` token anywhere in the `backend.cloud`
-    section with the component's Terraform workspace in the stack (the same value Atmos selects with
-    `terraform workspace`). For example, `name: "{terraform_workspace}"` maps each component and stack to its own
-    Terraform Cloud workspace:
+    To give each component and stack its own Terraform Cloud workspace, use the `workspace` template value. It holds
+    the component's Terraform workspace in the stack, the same value Atmos selects with `terraform workspace`,
+    including overrides from `metadata.terraform_workspace`:
 
     ```yaml
     terraform:
@@ -237,8 +236,11 @@ For Terraform Cloud or Enterprise:
         cloud:
           organization: acme
           workspaces:
-            name: "{terraform_workspace}"
+            name: "{{ .workspace }}"
     ```
+
+    The legacy `{terraform_workspace}` token still works in the `backend.cloud` section. Atmos replaces it only when
+    it generates the backend file, so `atmos describe component` shows the token instead of the workspace name.
   </TabItem>
   <TabItem value="json" label="Generated File">
     ```json title="components/terraform/vpc/backend.tf.json"
