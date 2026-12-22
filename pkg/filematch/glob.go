@@ -30,21 +30,24 @@ func (c *defaultGlobCompiler) Compile(pattern string) (compiledGlob, error) {
 	return &defaultGlob{compiledGlobs}, nil
 }
 
+// bracePattern matches the innermost brace group in a glob pattern.
+var bracePattern = regexp.MustCompile(`\{([^{}]+)\}`)
+
 // expandBraces expands patterns like "*.y{ml,aml}" into multiple patterns ["*.yml", "*.yaml"]
 // If no braces are found, it returns the original pattern in a slice.
 func (c *defaultGlobCompiler) expandBraces(pattern string) []string {
-	re := regexp.MustCompile(`\{([^}]+)\}`)
-	matches := re.FindStringSubmatch(pattern)
-
-	if len(matches) == 0 {
-		return []string{pattern} // No braces found, return original pattern
+	loc := bracePattern.FindStringSubmatchIndex(pattern)
+	if loc == nil {
+		return []string{pattern} // No braces found, return original pattern.
 	}
 
-	options := strings.Split(matches[1], ",")
+	prefix := pattern[:loc[0]]
+	suffix := pattern[loc[1]:]
+	options := strings.Split(pattern[loc[2]:loc[3]], ",")
 	var expanded []string
 
 	for _, opt := range options {
-		expanded = append(expanded, re.ReplaceAllString(pattern, opt))
+		expanded = append(expanded, c.expandBraces(prefix+opt+suffix)...)
 	}
 
 	return expanded
