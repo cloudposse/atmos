@@ -7,6 +7,8 @@ Performs a full connectivity check:
 4. Sends a ping to verify responsiveness
 5. Reports results with success/failure indicators
 
+The command exits with status 1 when any check fails, so it can be used as a CI gate.
+
 **Examples:**
 ```bash
 # Test an AWS EKS server.

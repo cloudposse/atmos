@@ -65,7 +65,11 @@ ai:
     mode: require_confirmation   # require_confirmation (default) | allow | yolo
 ```
 
-`ai.tools.mode` controls tool approval. `require_confirmation` prompts, `allow` never prompts
+API keys are read only from each provider's `api_key` setting, typically `api_key: !env
+"ANTHROPIC_API_KEY"`; Atmos does not pick up provider environment variables on its own. The
+request timeout is the global `ai.timeout_seconds`; providers have no timeout of their own.
+
+`ai.tools.mode` (case-insensitive) controls tool approval. `require_confirmation` prompts, `allow` never prompts
 (`ai.tools.blocked` still applies), and `yolo` bypasses blocked/restricted checks. The older
 `yolo_mode` and `require_confirmation` booleans are deprecated aliases; `mode` wins when set.
 With `claude-code`, `atmos ai chat`, `ask`, and `exec` show an approval prompt in the terminal and continue in the
@@ -83,16 +87,14 @@ Atmos MCP has two separate capabilities:
 - **External MCP connections**: `mcp.servers` lets Atmos or an AI CLI use AWS, cloud, database,
   or custom MCP servers.
 
-The Atmos MCP server is disabled by default. Enabling AI does not enable MCP.
+The Atmos MCP server is disabled by default. Enabling AI does not enable MCP. `mcp.enabled: true`
+is its only requirement: `ai.enabled` and `ai.tools.enabled` control `atmos ai chat`/`ask`/`exec`,
+not the MCP server. The `ai.tools` permission settings (`allowed`, `restricted`, `blocked`,
+`mode`) still apply to MCP tool calls. The HTTP transport is Streamable HTTP.
 
 ```yaml
 mcp:
   enabled: true
-
-ai:
-  enabled: true
-  tools:
-    enabled: true
 ```
 
 Use Atmos Agent Skills with MCP. MCP provides live tools; skills provide Atmos-native knowledge
@@ -123,20 +125,22 @@ atmos ai skill list                          # Browse the bundled catalog + what
 atmos ai skill install atmos-terraform       # Bundled skill, offline, no network/Git needed
 atmos ai skill install github.com/user/repo  # Community skill from GitHub
 atmos ai skill install                       # Install every bundled skill at once
-atmos ai skill update                        # Refresh installed bundled skills to the latest catalog version
+atmos ai skill update                        # Refresh installed skills from their recorded sources
 atmos ai skill uninstall atmos-terraform
 ```
 
 Installing a bundled skill copies its content at that point in time -- upgrading the `atmos`
 binary alone doesn't refresh a skill you already installed. Run `atmos ai skill update` after
-upgrading Atmos to pick up any bundled skill content that shipped since you installed it. Skills
-installed from GitHub aren't covered by `update` yet; re-run `install <source> --force` for those.
+upgrading Atmos to pick up any bundled skill content that shipped since you installed it. Update
+also re-reads local sources and resolves moving Git refs for skills installed from GitHub. Only
+skills installed by older Atmos releases, which have no recorded source, need a one-time
+`install <source> --force`.
 
 By default the skill is copied into every detected client's project-local skill directory
 (`.claude/skills/`, `.github/skills/` for VS Code/Copilot, `.gemini/skills/`) with zero extra
 flags. Use `--client`/`--all-clients` to target specific clients, `--scope user`/`--global` to
-install into each client's user-level directory instead of the project one, or `--path` to take
-full manual control of the install location (this skips auto-distribution to clients). See
+install into each client's user-level directory instead of the project one, or `--path` to add a
+manual destination alongside the canonical Atmos copy (this skips auto-distribution to clients). See
 [`atmos ai skill`](https://atmos.tools/cli/commands/ai/skill) for the full flag reference.
 
 ### Declarative skill sources and version tracks
@@ -335,7 +339,12 @@ Exported configs preserve two critical behaviors:
 - The exported server `env.PATH` includes the Atmos toolchain PATH so tools like `uvx` and
   `npx` resolve even when the AI client does not inherit the user's shell environment.
 
-Inspect and test exported configurations:
+Exported files contain the resolved `env` and header values. Export warns when a value looks like
+a secret (for example a resolved `!env` credential); reference the variable instead, or keep the
+file out of version control.
+
+Inspect and test exported configurations. `atmos mcp test` exits nonzero when a check fails, and
+`atmos mcp status <name>` checks only the named servers:
 
 ```bash
 atmos mcp list

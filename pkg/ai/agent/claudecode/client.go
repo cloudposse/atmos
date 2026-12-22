@@ -194,6 +194,12 @@ func (c *Client) buildArgs(systemPrompt string) []string {
 		args = append(args, "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
 	}
 
+	// The configured model, if any. The placeholder default (the provider name) means
+	// "use Claude Code's own default model", so no flag is passed for it.
+	if c.model != "" && c.model != ProviderName {
+		args = append(args, "--model", c.model)
+	}
+
 	if c.maxBudget > 0 {
 		args = append(args, "--max-budget-usd", fmt.Sprintf("%.2f", c.maxBudget))
 	}

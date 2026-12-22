@@ -31,6 +31,10 @@ type AIProviderConfig struct {
 	BaseURL   string           `yaml:"base_url,omitempty" json:"base_url,omitempty" mapstructure:"base_url"` // For Ollama or custom endpoints
 	Cache     *AICacheSettings `yaml:"cache,omitempty" json:"cache,omitempty" mapstructure:"cache"`          // Token caching settings
 
+	// APIVersion is the Azure OpenAI REST API version (for example `2025-04-01-preview`). Used only by the
+	// azureopenai provider; when omitted, the provider's default version is used.
+	APIVersion string `yaml:"api_version,omitempty" json:"api_version,omitempty" mapstructure:"api_version"`
+
 	// CLI provider fields (for claude-code, codex-cli, copilot-cli, gemini-cli).
 	Binary       string   `yaml:"binary,omitempty" json:"binary,omitempty" mapstructure:"binary"`
 	MaxTurns     int      `yaml:"max_turns,omitempty" json:"max_turns,omitempty" mapstructure:"max_turns"`
@@ -42,14 +46,32 @@ type AIProviderConfig struct {
 // AICacheSettings contains token caching configuration.
 type AICacheSettings struct {
 	Enabled                  *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`                                                          // Enable token caching (default: true when omitted)
-	CacheSystemPrompt        bool  `yaml:"cache_system_prompt,omitempty" json:"cache_system_prompt,omitempty" mapstructure:"cache_system_prompt"`                      // Cache system prompt (Anthropic and Bedrock)
-	CacheProjectInstructions bool  `yaml:"cache_project_instructions,omitempty" json:"cache_project_instructions,omitempty" mapstructure:"cache_project_instructions"` // Cache ATMOS.md content (Anthropic and Bedrock)
+	CacheSystemPrompt        *bool `yaml:"cache_system_prompt,omitempty" json:"cache_system_prompt,omitempty" mapstructure:"cache_system_prompt"`                      // Cache system prompt (Anthropic and Bedrock, default: true when omitted)
+	CacheProjectInstructions *bool `yaml:"cache_project_instructions,omitempty" json:"cache_project_instructions,omitempty" mapstructure:"cache_project_instructions"` // Cache ATMOS.md content (Anthropic and Bedrock, default: true when omitted)
 }
 
 // IsEnabled reports whether token caching is enabled.
 // A nil receiver or an omitted `enabled` value means enabled; only an explicit `false` disables caching.
 func (c *AICacheSettings) IsEnabled() bool {
 	return c == nil || c.Enabled == nil || *c.Enabled
+}
+
+// CachesSystemPrompt reports whether the system prompt is cached. It is false when caching is
+// disabled; otherwise an omitted `cache_system_prompt` means true.
+func (c *AICacheSettings) CachesSystemPrompt() bool {
+	if !c.IsEnabled() {
+		return false
+	}
+	return c == nil || c.CacheSystemPrompt == nil || *c.CacheSystemPrompt
+}
+
+// CachesProjectInstructions reports whether the ATMOS.md content is cached. It is false when
+// caching is disabled; otherwise an omitted `cache_project_instructions` means true.
+func (c *AICacheSettings) CachesProjectInstructions() bool {
+	if !c.IsEnabled() {
+		return false
+	}
+	return c == nil || c.CacheProjectInstructions == nil || *c.CacheProjectInstructions
 }
 
 // AISessionSettings contains session management configuration.
@@ -79,8 +101,9 @@ type AIToolSettings struct {
 	// Mode selects how tool execution is approved: `require_confirmation` (default) prompts
 	// for tools that need approval, `allow` never prompts but still honors `blocked`, and
 	// `yolo` bypasses every check including `blocked`. When set, it takes precedence over the
-	// deprecated `require_confirmation` and `yolo_mode` settings.
-	Mode string `yaml:"mode,omitempty" json:"mode,omitempty" mapstructure:"mode" jsonschema:"enum=,enum=require_confirmation,enum=allow,enum=yolo"`
+	// deprecated `require_confirmation` and `yolo_mode` settings. The value is case-insensitive
+	// and surrounding whitespace is ignored, so the schema pattern accepts any letter case.
+	Mode string `yaml:"mode,omitempty" json:"mode,omitempty" mapstructure:"mode" jsonschema:"pattern=^\\s*(|[Rr][Ee][Qq][Uu][Ii][Rr][Ee]_[Cc][Oo][Nn][Ff][Ii][Rr][Mm][Aa][Tt][Ii][Oo][Nn]|[Aa][Ll][Ll][Oo][Ww]|[Yy][Oo][Ll][Oo])\\s*$"`
 	// Deprecated: use `mode` instead (`mode: allow` replaces `require_confirmation: false`).
 	// Ignored when `mode` is set.
 	RequireConfirmation *bool `yaml:"require_confirmation,omitempty" json:"require_confirmation,omitempty" mapstructure:"require_confirmation" jsonschema_extras:"deprecated=true,x-atmos-replacement=ai.tools.mode"`

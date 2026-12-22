@@ -4,6 +4,10 @@ This enables Claude Code, Cursor, and other MCP-compatible IDEs to use the same
 servers. Servers with `identity` are wrapped with `atmos auth exec` for automatic
 credential injection.
 
+Env and header values are written as resolved (for example, the result of `!env`).
+When a value looks like a secret, the command warns with the server and key names;
+do not commit such a file.
+
 **Examples:**
 ```bash
 # Export .mcp.json in the current directory.

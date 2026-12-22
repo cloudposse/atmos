@@ -24,16 +24,26 @@ type runAPI struct {
 	slow string
 	// delay makes the slow path answer after this long instead of hanging.
 	delay time.Duration
+	// stall reports whether a request hangs until its context ends.
+	stall func(method, path string) bool
 	after func(path string)
 }
 
 func (r *runAPI) DoWithContext(ctx context.Context, method, path string, body io.Reader, response interface{}) error {
+	// As the real client does, reject a request whose context has ended.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if method == http.MethodGet && r.slow != "" && strings.HasSuffix(path, r.slow) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-r.delayed():
 		}
+	}
+	if r.stall != nil && r.stall(method, path) {
+		<-ctx.Done()
+		return ctx.Err()
 	}
 	err := r.qualityGraphAPI.DoWithContext(ctx, method, path, body, response)
 	if r.after != nil {
@@ -164,7 +174,8 @@ func TestQualityReconcileAllRunBudget(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		q, fixture := newRunClient(ctx, t, "", func(path string) {
-			if strings.HasSuffix(path, "/pulls/42") {
+			// The comment is the last write for PR 42.
+			if strings.HasSuffix(path, "/issues/42/comments") {
 				cancel()
 			}
 		})

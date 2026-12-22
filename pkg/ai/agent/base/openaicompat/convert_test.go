@@ -99,8 +99,7 @@ func TestConvertToolsToOpenAIFormat_Empty(t *testing.T) {
 
 	result := ConvertToolsToOpenAIFormat(availableTools)
 
-	assert.NotNil(t, result)
-	assert.Empty(t, result)
+	assert.Nil(t, result, "a request without tools has no tools field")
 }
 
 func TestConvertToolsToOpenAIFormat_SingleTool(t *testing.T) {

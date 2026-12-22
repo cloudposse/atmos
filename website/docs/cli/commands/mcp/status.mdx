@@ -3,14 +3,14 @@ title: atmos mcp status
 sidebar_label: status
 sidebar_class_name: command
 id: status
-description: Show status of all configured MCP servers
+description: Show status of configured MCP servers
 ---
 import Intro from '@site/src/components/Intro'
 import Experimental from '@site/src/components/Experimental'
 import CastPlayer from '@site/src/components/CastPlayer'
 
 <Intro>
-Use this command to check the live connection status of all configured MCP servers. Each server is started, tested for connectivity, and its tool count is displayed.
+Use this command to check the live connection status of configured MCP servers. Each server is started, tested for connectivity, and its tool count is displayed.
 </Intro>
 
 <Experimental />
@@ -20,12 +20,24 @@ Use this command to check the live connection status of all configured MCP serve
 ## Usage
 
 ```shell
-atmos mcp status
+atmos mcp status [name...]
 ```
+
+### Arguments
+
+<dl>
+  <dt>`name...`</dt>
+  <dd>Optional names of servers to check (as shown in `atmos mcp list`). When omitted, every configured server is checked. An unknown name is an error.</dd>
+</dl>
+
+Each server's start and ping are limited by its [`timeout`](/cli/configuration/mcp#atmos-extensions) setting.
 
 ### Examples
 
 ```shell
+# Show status of specific servers
+atmos mcp status aws-docs aws-pricing
+
 # Show status of all servers
 atmos mcp status
 

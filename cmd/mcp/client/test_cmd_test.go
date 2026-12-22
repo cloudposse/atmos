@@ -2,19 +2,29 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	stdio "io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	iolib "github.com/cloudposse/atmos/pkg/io"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	mcpclient "github.com/cloudposse/atmos/pkg/mcp/client"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -167,27 +177,11 @@ func TestTestCmd_Registration(t *testing.T) {
 	assert.NotNil(t, testCmd.RunE)
 }
 
-// TestExecuteMCPTest_ReturnsNilEvenOnFailure is the regression guard for
-// issue #9 in docs/fixes/2026-05-15-mcp-review-fixes.md.
-//
-// Pre-fix, executeMCPTest returned result.Error to cobra after
-// printTestResult had already called ui.Error on it — so main.go's
-// errUtils.Format pipeline printed the same message a second time.
-// Post-fix, the command always returns nil; the ✓/✗ markers from
-// printTestResult are the single source of stderr output.
-//
-// We exercise this contract via the structural assertion that the
-// RunE function reaches a "return nil" point even when the underlying
-// Test result carries an Error. The cleanest way to do that without
-// driving the full cobra+config pipeline is to build a fake MCP
-// server config that points at a known-bad command (so manager.Test
-// returns an error), invoke executeMCPTest with the test cobra
-// command, and assert the returned error is nil.
-//
-// We use t.Chdir to point InitCliConfig at a temp dir with a
-// minimal atmos.yaml — this keeps the test hermetic and CWD-
-// independent (per the CLAUDE.md fixture guidance).
-func TestExecuteMCPTest_ReturnsNilEvenOnFailure(t *testing.T) {
+// TestExecuteMCPTest_FailsWithSilentExitCode verifies a failed connectivity test makes the
+// command exit non-zero, so `atmos mcp test` works as a CI gate. The error is silent:
+// printTestResult already showed the failure, so main.go must not render it a second time.
+func TestExecuteMCPTest_FailsWithSilentExitCode(t *testing.T) {
+	isolateUserDirs(t)
 	tempDir := t.TempDir()
 	atmosYAML := `
 mcp:
@@ -200,17 +194,46 @@ mcp:
 		os.WriteFile(filepath.Join(tempDir, "atmos.yaml"), []byte(atmosYAML), 0o644))
 	t.Chdir(tempDir)
 
-	// Build a cobra command that mirrors the production registration so
-	// executeMCPTest can pull its name from positional args.
 	cmd := newTestCobraCmdForMCPTest(t)
 	err := executeMCPTest(cmd, []string{"broken"})
+	require.Error(t, err)
 
-	// The headline assertion: even though `broken` cannot start, RunE
-	// must return nil so main.go's formatter doesn't re-print the error.
-	assert.NoError(t, err,
-		"executeMCPTest MUST return nil even when the test fails — "+
-			"otherwise main.go's errUtils.Format prints a second copy of "+
-			"the message that printTestResult already showed (issue #9)")
+	var exitErr errUtils.ExitCodeError
+	require.True(t, errors.As(err, &exitErr), "expected an ExitCodeError, got %T", err)
+	assert.Equal(t, 1, exitErr.Code)
+	assert.True(t, exitErr.Silent, "the failure was already printed; the error must not be rendered again")
+	assert.Equal(t, 1, errUtils.GetExitCode(err))
+}
+
+func TestTestResultError(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		result  *mcpclient.TestResult
+		wantErr bool
+	}{
+		{"all checks passed", &mcpclient.TestResult{ServerStarted: true, Initialized: true, ToolCount: 2, PingOK: true}, false},
+		{"passed with no tools", &mcpclient.TestResult{ServerStarted: true, Initialized: true, PingOK: true}, false},
+		{"start failed", &mcpclient.TestResult{Error: errors.New("boom")}, true},
+		{"ping failed", &mcpclient.TestResult{ServerStarted: true, Initialized: true, Error: errors.New("timeout")}, true},
+		{"ping not ok without error", &mcpclient.TestResult{ServerStarted: true}, true},
+		{"nil result", nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := testResultError(tt.result)
+			if !tt.wantErr {
+				assert.NoError(t, err)
+				return
+			}
+			var exitErr errUtils.ExitCodeError
+			require.True(t, errors.As(err, &exitErr))
+			assert.Equal(t, 1, exitErr.Code)
+			assert.True(t, exitErr.Silent)
+		})
+	}
 }
 
 // newTestCobraCmdForMCPTest builds a cobra command with the minimal
@@ -223,4 +246,113 @@ func newTestCobraCmdForMCPTest(t *testing.T) *cobra.Command {
 		Use:  "test <name>",
 		Args: cobra.ExactArgs(1),
 	}
+}
+
+// TestRestartServer_ReportsStop verifies `atmos mcp restart` reports success only when the server
+// confirmed that it stopped.
+func TestRestartServer_ReportsStop(t *testing.T) {
+	tests := []struct {
+		name    string
+		onClose func(http.ResponseWriter, *http.Request) // Answers the request that closes the session.
+		wantErr error
+	}{
+		{name: "confirmed stop"},
+		{
+			name: "connection dropped on close",
+			onClose: func(http.ResponseWriter, *http.Request) {
+				panic(http.ErrAbortHandler)
+			},
+			wantErr: errUtils.ErrMCPServerStopUnconfirmed,
+		},
+		{
+			name:    "close rejected",
+			onClose: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
+			wantErr: errUtils.ErrMCPServerStopUnconfirmed,
+		},
+		{
+			name:    "close not answered",
+			onClose: func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+			wantErr: errUtils.ErrMCPServerStopUnconfirmed,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stderr := setupCapturedUI(t)
+			mcpServer := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "demo", Version: "1"}, nil)
+			handler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return mcpServer }, nil)
+			var closed atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					closed.Store(true)
+					if tt.onClose != nil {
+						tt.onClose(w, r)
+						return
+					}
+				}
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(server.Close)
+			mgr, err := mcpclient.NewManager(map[string]schema.MCPServerConfig{"demo": {Type: schema.MCPTransportHTTP, URL: server.URL}})
+			require.NoError(t, err)
+
+			err = restartServer(context.Background(), mgr, "demo")
+			output := stripANSI(stderr.String())
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.NotContains(t, output, "Restarted", "an unconfirmed stop is not a clean restart")
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, output, "Restarted MCP server")
+			assert.True(t, closed.Load(), "the server was stopped")
+		})
+	}
+}
+
+// TestRestartServer_FailedListingStopsServer verifies `atmos mcp restart` closes a server that connected but
+// did not list its tools before the command ends, and warns when the server does not confirm the close.
+func TestRestartServer_FailedListingStopsServer(t *testing.T) {
+	for status, wantWarning := range map[int]bool{http.StatusNoContent: false, http.StatusInternalServerError: true} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			setupCapturedUI(t)
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			mcpServer := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "demo", Version: "1"}, nil)
+			handler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return mcpServer }, nil)
+			var closed atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := stdio.ReadAll(r.Body)
+				switch {
+				case r.Method == http.MethodDelete:
+					// The command must wait for a server that takes a moment to close the session.
+					time.Sleep(200 * time.Millisecond)
+					closed.Store(true)
+					w.WriteHeader(status)
+				case bytes.Contains(body, []byte(`"tools/list"`)):
+					w.WriteHeader(http.StatusInternalServerError)
+				default:
+					r.Body = stdio.NopCloser(bytes.NewReader(body))
+					handler.ServeHTTP(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			mgr, err := mcpclient.NewManager(map[string]schema.MCPServerConfig{"demo": {Type: schema.MCPTransportHTTP, URL: server.URL}})
+			require.NoError(t, err)
+
+			require.ErrorIs(t, restartServer(context.Background(), mgr, "demo"), errUtils.ErrMCPServerToolListFailed)
+			assert.True(t, closed.Load(), "the session was closed before the command ended")
+			assert.Equal(t, wantWarning, strings.Contains(logs.String(), "keep its session open"), logs.String())
+		})
+	}
+}
+
+// TestRestartServer_FailedStart verifies a server that does not start is an error.
+func TestRestartServer_FailedStart(t *testing.T) {
+	stderr := setupCapturedUI(t)
+	mgr, err := mcpclient.NewManager(map[string]schema.MCPServerConfig{"demo": {Command: "nonexistent-binary-that-does-not-exist-xyz"}})
+	require.NoError(t, err)
+
+	require.ErrorIs(t, restartServer(context.Background(), mgr, "demo"), errUtils.ErrMCPServerStartFailed)
+	assert.NotContains(t, stripANSI(stderr.String()), "Restarted")
 }

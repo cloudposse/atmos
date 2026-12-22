@@ -108,6 +108,12 @@ type Masker interface {
 	// display masking is enabled via --mask.
 	ContainsSecret(value string) bool
 
+	// MatchesSecret reports whether the input contains a registered secret literal or matches
+	// a registered secret pattern (for example a GitHub token). Like ContainsSecret, it is NOT
+	// gated on the enabled flag: it is used to warn about secrets written to disk even when
+	// display masking is disabled via --mask=false.
+	MatchesSecret(value string) bool
+
 	// Clear removes all registered masks.
 	Clear()
 
