@@ -1,0 +1,4 @@
+repos:
+  - id: gitea/author/hello
+    allowed_overrides: [workflow, apply_requirements]
+    allow_custom_workflows: true

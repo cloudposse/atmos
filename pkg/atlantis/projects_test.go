@@ -64,12 +64,13 @@ func TestAtlantisDefaultProjects(t *testing.T) {
 	assert.Equal(t, "deploy", p.Dir)
 	assert.Equal(t, "default", p.Workspace)
 	assert.Equal(t, []string{"approved"}, p.ApplyRequirements)
-	assert.ElementsMatch(t, []string{"../components/terraform/shared/app/**/*", "../stacks/orgs/dev.yaml", "../stacks/common.yml", "atmos.yaml", "../atlantis.yaml", "atmos.d/**/*", ".atmos.d/**/*", "../atmos.d/**/*", "../.atmos.d/**/*"}, p.Autoplan.WhenModified)
-	assert.Equal(t, atlantisWorkflow("web/app", "Dev & QA"), out.Workflows[p.Workflow])
-	assert.Contains(t, out.Workflows[p.Workflow].(map[string]any)["plan"].(map[string]any)["steps"].([]any)[0].(map[string]any)["run"], "'Dev & QA'")
+	assert.ElementsMatch(t, []string{"../components/terraform/shared/app/**/*", "../stacks/orgs/dev.yaml", "../stacks/common.yml"}, p.Autoplan.WhenModified)
+	require.Len(t, out.Workflows, 1)
+	assert.Equal(t, "atmos", p.Workflow)
+	assert.Equal(t, atlantisWorkflow(), out.Workflows[p.Workflow])
 	assert.Equal(t, "orgs-prod-hello", out.Projects[1].Name)
 	assert.Equal(t, "default", out.Projects[1].Workspace)
-	assert.Equal(t, atlantisWorkflow("hello", "orgs/prod"), out.Workflows[out.Projects[1].Workflow])
+	assert.Equal(t, p.Workflow, out.Projects[1].Workflow)
 	require.NoError(t, first.AddManifest("extra", nil))
 	assert.Contains(t, gen.RepoConfig().Projects[0].Autoplan.WhenModified, "../stacks/extra.yaml")
 	assert.NotContains(t, gen.RepoConfig().Projects[1].Autoplan.WhenModified, "../stacks/extra.yaml")
@@ -88,6 +89,12 @@ func TestAtlantisSelectedWorkflowTemplates(t *testing.T) {
 	out, err := generateProjects(config, paths, TemplateOptions{}, dev, qa)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"dev-workflow": "dev", "qa-workflow": "global"}, out.Workflows)
+	references := make(map[string]string, len(out.Projects))
+	for _, project := range out.Projects {
+		references[project.Name] = project.Workflow
+	}
+	require.Len(t, out.Projects, 2)
+	assert.Equal(t, map[string]string{"dev-app": "dev-workflow", "qa-app": "qa-workflow"}, references)
 	assert.True(t, out.ParallelPlan)
 	assert.Equal(t, "components/terraform/app", out.Projects[0].Dir)
 	assert.Equal(t, []string{"components/terraform/app/*.tf"}, out.Projects[0].Autoplan.WhenModified)
@@ -231,6 +238,7 @@ func TestAtlantisFragmentDirectoryRetarget(t *testing.T) {
 		{paths.repository, "atmos.d", "../"}, {paths.commandDir, ".atmos.d", ""},
 	} {
 		t.Run(link.name, func(t *testing.T) {
+			paths.configDirs = []string{link.dir}
 			path := filepath.Join(link.dir, link.name)
 			if err := os.Symlink(filepath.Join(paths.repository, "first"), path); err != nil {
 				t.Skipf("creating a directory symlink requires symlink support: %v", err)
@@ -297,10 +305,11 @@ func TestExplicitConfigPaths(t *testing.T) {
 	watches, err := paths.watchConfigs([]string{target, external})
 	require.NoError(t, err)
 	require.Equal(t, []string{"../inputs.yaml"}, watches)
+	paths.configDirs = []string{paths.repository}
 	paths.configWatches = []string{"../inputs.yaml", "../.atmos.d/ops/team.yaml"}
 	patterns, err := paths.watchPaths("components/app", "dev", nil)
 	require.NoError(t, err)
-	require.Contains(t, patterns, "atmos.yaml")
+	require.NotContains(t, patterns, "atmos.yaml")
 	require.Contains(t, patterns, "../inputs.yaml")
 	require.Contains(t, patterns, "../.atmos.d/**/*")
 	require.NotContains(t, patterns, "../.atmos.d/ops/team.yaml")

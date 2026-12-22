@@ -21,6 +21,6 @@ func init() {
 	internal.RegisterCommandMetadata(
 		atlantisCmd,
 		internal.WithDocumentationURL("https://atmos.tools/cli/commands/atlantis/usage"),
-		internal.WithExample("examples/demo-atlantis", "Atlantis"),
+		internal.WithExample("examples/atlantis", "Atlantis"),
 	)
 }
