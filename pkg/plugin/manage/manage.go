@@ -17,6 +17,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/plugin/catalog"
 	"github.com/cloudposse/atmos/pkg/plugin/config"
 	"github.com/cloudposse/atmos/pkg/plugin/install"
 	pluginlock "github.com/cloudposse/atmos/pkg/plugin/lock"
@@ -177,10 +178,12 @@ func readOptional(path string) ([]byte, error) {
 
 // RestoreOptions controls locked restoration and explicit version advancement.
 type RestoreOptions struct {
-	Frozen bool
-	Update bool
-	Alias  string
-	Layout string
+	// CatalogPins pins first installs to the discovered index. A concurrent lock always wins.
+	CatalogPins map[string]catalog.Version
+	Frozen      bool
+	Update      bool
+	Alias       string
+	Layout      string
 }
 
 // Restore materializes declarations; frozen restores never rewrite either file.
@@ -240,6 +243,8 @@ func (m *Manager) prepareDeclared(ctx context.Context, file *pluginlock.File, op
 			} else {
 				request.Locked = &previous
 			}
+		} else if pin, ok := options.CatalogPins[alias]; ok {
+			request.PinnedDigest, request.SelectedVersion = pin.Digest, pin.Version
 		}
 		requests[alias] = request
 	}
@@ -296,8 +301,15 @@ func enabledLock(file *pluginlock.File, declarations map[string]schema.PluginPac
 	view := *file
 	view.Spec.Packages = make(map[string]pluginlock.Entry, len(file.Spec.Packages))
 	for alias := range file.Spec.Packages {
-		if declaration, found := declarations[alias]; !found || !disabled(&declaration) {
-			view.Spec.Packages[alias] = file.Spec.Packages[alias]
+		declaration, found := declarations[alias]
+		entry := file.Spec.Packages[alias]
+		// The built-in store locks its optional desktop dependency on first use.
+		// Frozen restores of declared packages must still work on headless CI.
+		if !found && alias == config.DesktopAlias && entry.Plugin == config.DesktopName && entry.Source == config.DesktopSource && entry.Constraint == config.DesktopVersion {
+			continue
+		}
+		if !found || !disabled(&declaration) {
+			view.Spec.Packages[alias] = entry
 		}
 	}
 	return &view

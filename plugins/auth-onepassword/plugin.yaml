@@ -1,0 +1,27 @@
+apiVersion: atmos/v1
+kind: AtmosPluginConfig
+metadata:
+  name: cloudposse/auth-onepassword
+  version: 0.1.0
+  display_name: 1Password desktop
+  description: Resolve secret references with 1Password desktop authorization
+  author: Cloud Posse
+  repository: https://github.com/cloudposse/atmos
+spec:
+  runtime:
+    type: native
+    protocol: 1
+    executable: bin/plugin
+  platforms:
+    darwin/arm64:
+      executable: bin/darwin-arm64/plugin
+  compatibility:
+    protocol: '>=1 <2'
+    contracts:
+      auth.provider: '>=1'
+  capabilities:
+    auth:
+      providers:
+        onepassword/desktop:
+          schema: schemas/provider.json
+          credentials: [secret-values/v1]

@@ -158,6 +158,12 @@ func ReadFile(directory, name string) ([]byte, error) {
 	return raw, nil
 }
 
+// Compatible reports whether catalog metadata matches the same host requirements as the manifest.
+func (compatibility Compatibility) Compatible() bool {
+	defer perf.Track(nil, "manifest.Compatibility.Compatible")()
+	return checkCompatibility(compatibility) == nil
+}
+
 func checkCompatibility(compatibility Compatibility) error {
 	if err := supportsV1(compatibility.Protocol); err != nil {
 		return err

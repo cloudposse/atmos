@@ -95,7 +95,7 @@ var (
 
 	// 1Password specific errors.
 	ErrOnePasswordNoAuth            = errors.New("no 1Password credentials found: set OP_SERVICE_ACCOUNT_TOKEN (or options.token), or OP_CONNECT_HOST + OP_CONNECT_TOKEN (or options.connect_host/connect_token)")
-	ErrOnePasswordUnknownMode       = errors.New("unknown 1Password mode (expected auto, connect, or service-account)")
+	ErrOnePasswordUnknownMode       = errors.New("unknown 1Password mode (expected auto, connect, service-account, or desktop-app)")
 	ErrOnePasswordClientInit        = errors.New("failed to initialize 1Password client")
 	ErrOnePasswordResolve           = errors.New("failed to resolve 1Password reference")
 	ErrOnePasswordWrite             = errors.New("failed to write 1Password secret")

@@ -480,3 +480,40 @@ func TestNewOnePasswordClient_ExplicitConnectDoesNotFallbackToServiceAccount(t *
 	_, err := newOnePasswordClient(&OnePasswordStoreOptions{Mode: opModeConnect})
 	assert.ErrorIs(t, err, store.ErrOnePasswordNoAuth)
 }
+
+func TestDesktopSelection(t *testing.T) {
+	t.Setenv("OP_ACCOUNT", "env-account")
+	t.Setenv("OP_CONNECT_HOST", "")
+	t.Setenv("OP_CONNECT_TOKEN", "")
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "")
+	var accounts []string
+	t.Cleanup(RegisterDesktopResolver(func(_ context.Context, account, ref string) (string, error) {
+		accounts = append(accounts, account)
+		return ref, nil
+	}))
+	opts := OnePasswordStoreOptions{Vault: "Shared"}
+	s, err := NewOnePasswordStore(&opts)
+	require.NoError(t, err)
+	value, err := s.Get("dev", "api", "{{ .atmos_component }}/key")
+	require.NoError(t, err)
+	require.Equal(t, "op://Shared/api/key", value)
+	require.ErrorIs(t, s.Set("dev", "api", "api/key", "test"), errDesktopReadOnly)
+	t.Setenv("OP_CONNECT_HOST", "https://connect.invalid")
+	_, err = newOnePasswordClient(&opts)
+	require.ErrorIs(t, err, store.ErrOnePasswordNoAuth)
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "synthetic")
+	client, err := newOnePasswordClient(&opts)
+	require.NoError(t, err)
+	require.IsType(t, &sdkClient{}, client)
+	t.Setenv("OP_CONNECT_TOKEN", "synthetic")
+	client, err = newOnePasswordClient(&opts)
+	require.NoError(t, err)
+	require.IsType(t, &connectClient{}, client)
+	opts.Mode = opModeDesktop
+	opts.Account = "selected"
+	s, err = NewOnePasswordStore(&opts)
+	require.NoError(t, err)
+	_, err = s.GetKey("api/key")
+	require.NoError(t, err)
+	require.Equal(t, []string{"env-account", "selected"}, accounts)
+}

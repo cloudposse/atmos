@@ -52,7 +52,12 @@ func Prepare(ctx context.Context, atmos *schema.AtmosConfiguration, options ...O
 		return nil, err
 	}
 	temporary()
-	return registerSelected(ctx, atmos, state, options...)
+	cleanup, err := registerSelected(ctx, atmos, state, options...)
+	if err != nil {
+		return nil, err
+	}
+	closeDesktop := prepareDesktop(ctx, atmos)
+	return func() { closeDesktop(); cleanup() }, nil
 }
 
 func registerSelected(ctx context.Context, atmos *schema.AtmosConfiguration, state *config.Selections, options ...Option) (func(), error) {

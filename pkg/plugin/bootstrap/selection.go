@@ -28,7 +28,7 @@ func selectedPackages(ctx context.Context, atmos *schema.AtmosConfiguration, ali
 	if err := admitLocal(ctx, atmos, state); err != nil {
 		return nil, err
 	}
-	return selectLockedPackages(ctx, atmos, state)
+	return selectLockedPackages(ctx, atmos, state, nil)
 }
 
 // readSelections validates the configuration and resolves the packages that run from a local path.
@@ -82,7 +82,7 @@ func applySelections(atmos *schema.AtmosConfiguration, state *config.Selections,
 	return state, nil
 }
 
-func selectLockedPackages(ctx context.Context, atmos *schema.AtmosConfiguration, state *config.Selections) (*config.Selections, error) {
+func selectLockedPackages(ctx context.Context, atmos *schema.AtmosConfiguration, state *config.Selections, implicit *catalogPackage) (*config.Selections, error) {
 	declarations := activeDeclarations(atmos, state)
 	if len(declarations) == 0 {
 		return state, nil
@@ -95,7 +95,11 @@ func selectLockedPackages(ctx context.Context, atmos *schema.AtmosConfiguration,
 	if err != nil {
 		return nil, err
 	}
-	if err := ensureSelections(ctx, atmos, declarations, file, cache); err != nil {
+	pending, unlocked, err := missingSelections(atmos, declarations, file, cache)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureSelections(ctx, atmos, pending, unlocked, implicit); err != nil {
 		return nil, err
 	}
 	file, err = pluginlock.Load(ProjectDirectory(atmos))

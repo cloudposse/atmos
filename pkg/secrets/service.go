@@ -191,6 +191,9 @@ func (s *Service) Get(name string, opts ResolveOptions) (any, error) {
 
 	value, err := provider.Get(coord)
 	if err != nil {
+		if backendFailure(err) {
+			return nil, err
+		}
 		if opts.Default != nil {
 			return *opts.Default, nil
 		}
