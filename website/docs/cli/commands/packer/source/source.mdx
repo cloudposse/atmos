@@ -154,7 +154,16 @@ source:
 
   All fields are optional. Recommended: `max_attempts`, `initial_delay`, `max_delay`, `backoff_strategy` (`exponential`, `linear`, `constant`). Additional options: `multiplier`, `random_jitter`, `max_elapsed_time`.
 
-  When `retry` is omitted, remote downloads (Git, HTTP and HTTPS, S3, Mercurial and OCI) still retry transient failures (a DNS lookup that fails, a connection refused or reset, a timeout, a TLS handshake error, or a `408`, `429` or `5xx` response other than `501`) up to 3 attempts per request, with exponential backoff (1s initial delay, 8s maximum, multiplier 2.0, 20% random jitter). A `retry` block replaces these defaults as a whole rather than adjusting them field by field: a field it leaves out is not taken from the defaults, so an omitted `max_attempts` means no attempt limit (the download still ends at the fetch timeout) and an omitted `backoff_strategy` waits a constant `initial_delay`. An empty `retry: {}` sets no field and makes a single attempt. Set every field you rely on. For HTTP, S3, Mercurial and OCI downloads, a partial download is removed before the next attempt, `404` and `403` responses are never retried, and authentication and certificate failures fail fast (an OCI pull whose credentials are rejected also tries once without credentials, which works for a public image; that fallback is not a policy retry). The attempt limit applies to each request: an S3 source whose kind (file or directory) Atmos must first look up gets its own attempts for that lookup and then for the download. Git keeps its own rules. It retries each failed Git command in place, with no staging cleanup, and decides from the words in the command's whole error output, the repository URL included: any error whose text contains one of its transient patterns, such as `timeout`, `ssl` or `tls`, is retried, whatever the HTTP status and including certificate errors. A rejected credential is retried on that same basis when its output contains one of those patterns; beyond that, Git retries a rejected credential only when Atmos brokered a fresh token for it (for example a GitHub App installation token): within the same limits as any other retry, which are the built-in defaults above when `retry` is omitted. Set `max_attempts: 1` to make a single attempt; an OCI pull still retries its own manifest and layer reads. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` apply these retries to Git sources only.
+  When `retry` is omitted, remote downloads retry transient failures with these defaults:
+
+  - Up to 3 attempts per request.
+  - Exponential backoff from `1s` to `8s` (multiplier `2.0`, 20% jitter).
+
+  A `retry` block replaces these defaults as a whole, so set every field you need. Set `max_attempts: 1` to turn retries off. See [vendor source retries](/vendor/config/sources#retry) for which failures are retried.
+
+  :::note
+  Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
+  :::
   </dd>
 </dl>
 

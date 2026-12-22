@@ -68,6 +68,9 @@ This changes behavior for existing configurations, so it is gated by the
   defaults as a whole, and the field lists describe what an unset field does (for example, an unset
   `max_attempts` means no attempt limit in a policy that sets any other field, while an empty
   `retry: {}` makes a single attempt) instead of listing defaults that do not apply.
+  After review, the retry text was shortened: the vendor sources page keeps the one description of
+  which failures are retried, as a short list per source kind, and the other pages give the
+  defaults in a few lines and link to it.
 - `pkg/retry/retry.go`: an ordinary backoff delay that would end past `max_elapsed_time` now ends
   the run with the budget error and the last failure, instead of waiting first; the same check
   already applied to a server cooldown. A delay that ends exactly at the budget is still waited
