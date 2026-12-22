@@ -116,7 +116,75 @@ func (s *SQLiteStorage) Migrate() error {
 			return fmt.Errorf("migration failed: %w", err)
 		}
 	}
+	if err := s.addMessageProvider(); err != nil {
+		return fmt.Errorf("migration failed: %w", err)
+	}
+	// A database that already had the column, such as a new one, gets the trigger here.
+	if _, err := s.db.Exec(messageProviderTrigger); err != nil {
+		return fmt.Errorf("migration failed: %w", err)
+	}
 	return nil
+}
+
+// messageProviderTrigger sets the provider of a message that an earlier version adds to a database
+// with the provider column. That version does not store it, so the message gets the provider its
+// session has at that moment, and a later provider switch does not change whose message it is.
+const messageProviderTrigger = `CREATE TRIGGER IF NOT EXISTS set_message_provider AFTER INSERT ON messages
+	WHEN NEW.provider = '' AND NEW.role <> 'system'
+	BEGIN
+		UPDATE messages
+		SET provider = COALESCE((SELECT provider FROM sessions WHERE id = NEW.session_id), '')
+		WHERE id = NEW.id;
+	END`
+
+// addMessageProvider adds the provider of messages to a database that an earlier version created.
+func (s *SQLiteStorage) addMessageProvider() error {
+	exists, err := s.hasMessageProvider()
+	if err != nil || exists {
+		return err
+	}
+	return s.createMessageProvider()
+}
+
+// createMessageProvider adds the provider column to messages. The stored messages get the provider
+// their session has now: which other providers a session used was not stored. The column, these
+// providers and the trigger are committed together, so no process sees the column without the
+// providers of the stored messages, or adds a message to it that gets none.
+func (s *SQLiteStorage) createMessageProvider() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // No-op after a commit.
+
+	if _, err := tx.Exec(`ALTER TABLE messages ADD COLUMN provider TEXT NOT NULL DEFAULT ''`); err != nil {
+		// Another process that opened the database at the same time added the column first.
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+			return nil
+		}
+		return fmt.Errorf("failed to add the provider of messages: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE messages
+	          SET provider = COALESCE((SELECT provider FROM sessions WHERE sessions.id = messages.session_id), '')
+	          WHERE role <> ?`, RoleSystem); err != nil {
+		return fmt.Errorf("failed to set the provider of messages: %w", err)
+	}
+	if _, err := tx.Exec(messageProviderTrigger); err != nil {
+		return fmt.Errorf("failed to create the trigger for the provider of messages: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit the provider of messages: %w", err)
+	}
+	return nil
+}
+
+// hasMessageProvider reports whether the messages table has the provider column.
+func (s *SQLiteStorage) hasMessageProvider() (bool, error) {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name = 'provider'`).Scan(&count); err != nil {
+		return false, fmt.Errorf("failed to read the columns of messages: %w", err)
+	}
+	return count > 0, nil
 }
 
 // schemaMigrations returns the ordered list of DDL statements for the database schema.
@@ -142,6 +210,7 @@ func schemaMigrations() []string {
 			session_id TEXT NOT NULL,
 			role TEXT NOT NULL,
 			content TEXT NOT NULL,
+			provider TEXT NOT NULL DEFAULT '',
 			created_at TIMESTAMP NOT NULL,
 			archived BOOLEAN DEFAULT 0,
 			FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -179,31 +248,7 @@ func schemaMigrations() []string {
 
 // CreateSession creates a new session.
 func (s *SQLiteStorage) CreateSession(ctx context.Context, session *Session) error {
-	metadataJSON, err := json.Marshal(session.Metadata)
-	if err != nil {
-		return fmt.Errorf("failed to marshal metadata: %w", err)
-	}
-
-	query := `INSERT INTO sessions (id, name, project_path, model, provider, skill, created_at, updated_at, metadata)
-	          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-
-	_, err = s.db.ExecContext(
-		ctx, query,
-		session.ID,
-		session.Name,
-		session.ProjectPath,
-		session.Model,
-		session.Provider,
-		session.Skill,
-		session.CreatedAt,
-		session.UpdatedAt,
-		string(metadataJSON),
-	)
-	if err != nil {
-		return fmt.Errorf("failed to insert session: %w", err)
-	}
-
-	return nil
+	return insertSession(ctx, s.db, session)
 }
 
 // GetSession retrieves a session by ID.
@@ -375,9 +420,14 @@ func (s *SQLiteStorage) UpdateSession(ctx context.Context, session *Session) err
 
 // DeleteSession deletes a session.
 func (s *SQLiteStorage) DeleteSession(ctx context.Context, id string) error {
+	return deleteSession(ctx, s.db, id)
+}
+
+// deleteSession deletes a session on the database or inside a transaction.
+func deleteSession(ctx context.Context, db sqlExecer, id string) error {
 	query := `DELETE FROM sessions WHERE id = ?`
 
-	result, err := s.db.ExecContext(ctx, query, id)
+	result, err := db.ExecContext(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("failed to delete session: %w", err)
 	}
@@ -413,29 +463,7 @@ func (s *SQLiteStorage) DeleteOldSessions(ctx context.Context, olderThan time.Ti
 
 // AddMessage adds a message to a session.
 func (s *SQLiteStorage) AddMessage(ctx context.Context, message *Message) error {
-	query := `INSERT INTO messages (session_id, role, content, created_at)
-	          VALUES (?, ?, ?, ?)`
-
-	result, err := s.db.ExecContext(
-		ctx, query,
-		message.SessionID,
-		message.Role,
-		message.Content,
-		message.CreatedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to insert message: %w", err)
-	}
-
-	// Get the inserted ID.
-	id, err := result.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("failed to get last insert ID: %w", err)
-	}
-
-	message.ID = id
-
-	return nil
+	return insertMessage(ctx, s.db, message)
 }
 
 // GetMessages retrieves messages for a session.
@@ -445,12 +473,12 @@ func (s *SQLiteStorage) GetMessages(ctx context.Context, sessionID string, limit
 
 	if limit > 0 {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT id, session_id, role, content, created_at
+			`SELECT id, session_id, role, content, provider, created_at
 			 FROM messages WHERE session_id = ?
 			 ORDER BY created_at ASC LIMIT ?`, sessionID, limit)
 	} else {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT id, session_id, role, content, created_at
+			`SELECT id, session_id, role, content, provider, created_at
 			 FROM messages WHERE session_id = ?
 			 ORDER BY created_at ASC`, sessionID)
 	}
@@ -469,6 +497,7 @@ func (s *SQLiteStorage) GetMessages(ctx context.Context, sessionID string, limit
 			&message.SessionID,
 			&message.Role,
 			&message.Content,
+			&message.Provider,
 			&message.CreatedAt,
 		)
 		if err != nil {

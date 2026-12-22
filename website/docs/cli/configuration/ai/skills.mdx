@@ -68,6 +68,9 @@ Each skill in the `skills` map supports the following settings:
   <dd>Skill category for organization: `general`, `analysis`, `refactor`, `security`, `validation`, or `optimization`.</dd>
 </dl>
 
+An inline skill (one without a `source`) that leaves `description` or `system_prompt` empty is not loaded. Atmos
+logs a warning that names the skill and the missing settings.
+
 ## Global Skill Settings
 
 <dl>

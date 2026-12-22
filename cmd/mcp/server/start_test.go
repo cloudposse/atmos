@@ -27,9 +27,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/cmd/internal"
+	"github.com/cloudposse/atmos/cmd/internal/commandtree"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	atmosTools "github.com/cloudposse/atmos/pkg/ai/tools/atmos"
+	"github.com/cloudposse/atmos/pkg/flags"
+	"github.com/cloudposse/atmos/pkg/flags/compat"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/mcp"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -833,7 +837,9 @@ func TestStartCmd_LongDescriptionComprehensive(t *testing.T) {
 
 	// Check for key information in long description.
 	assert.Contains(t, cmd.Long, "Claude Desktop", "long description should mention Claude Desktop")
-	assert.Contains(t, cmd.Long, "Server-Sent Events", "long description should mention SSE")
+	assert.Contains(t, cmd.Long, "Streamable HTTP", "long description should name the HTTP transport")
+	assert.NotContains(t, cmd.Long, "Server-Sent Events", "the HTTP transport is Streamable HTTP, not the SSE transport")
+	assert.NotContains(t, cmd.Long, "`ai.tools.enabled: true`", "ai.tools.enabled is not required by the MCP server")
 	assert.Contains(t, cmd.Long, "Ctrl+C", "long description should mention interrupt signal")
 }
 
@@ -2159,7 +2165,7 @@ func TestStartHTTPServer_HighPort(t *testing.T) {
 	}
 }
 
-// TestLogServerInfo_HTTPTransportDetails tests that HTTP transport logs include SSE and message endpoints.
+// TestLogServerInfo_HTTPTransportDetails tests that HTTP transport logs include the MCP and health endpoints.
 func TestLogServerInfo_HTTPTransportDetails(t *testing.T) {
 	registry := tools.NewRegistry()
 	executor := tools.NewExecutor(registry, nil, tools.DefaultTimeout)
@@ -2167,7 +2173,7 @@ func TestLogServerInfo_HTTPTransportDetails(t *testing.T) {
 	server := mcp.NewServer(adapter)
 
 	// This test verifies that logServerInfo handles HTTP transport correctly.
-	// The function logs SSE and message endpoints for HTTP transport.
+	// The function logs the MCP and health endpoints for HTTP transport.
 	addresses := []string{
 		"localhost:8080",
 		"0.0.0.0:3000",
@@ -2851,17 +2857,24 @@ func TestSetupMCPServer_MCPNotEnabled(t *testing.T) {
 	assert.True(t, errors.Is(err, errUtils.ErrMCPNotEnabled))
 }
 
-// TestSetupMCPServer_AINotEnabled tests setupMCPServer when AI is not enabled.
+// TestSetupMCPServer_AINotEnabled tests that setupMCPServer starts when ai.enabled is false:
+// mcp.enabled is the MCP server's own, sufficient opt-in.
 func TestSetupMCPServer_AINotEnabled(t *testing.T) {
-	tmpDir := createTestAtmosDirWithMCP(t, true, false, true)
+	tmpDir := createTestAtmosDirWithMCP(t, true, false, false)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
 
-	// setupMCPServer should return error because AI is not enabled.
 	server, err := setupMCPServer()
 
-	assert.Error(t, err)
-	assert.Nil(t, server)
-	assert.True(t, errors.Is(err, errUtils.ErrAINotEnabled))
+	require.NoError(t, err)
+	require.NotNil(t, server)
+	assert.Equal(t, "atmos-mcp-server", server.ServerInfo().Name)
+
+	// Tools are registered even though ai.enabled and ai.tools.enabled are false.
+	registryRaw, _, err := initializeAIComponents(&schema.AtmosConfiguration{})
+	require.NoError(t, err)
+	registry, ok := registryRaw.(*tools.Registry)
+	require.True(t, ok)
+	assert.Positive(t, registry.Count())
 }
 
 func TestSetupMCPServer_StartsWithoutStackManifests(t *testing.T) {
@@ -2956,9 +2969,9 @@ func TestExecuteMCPServer_ConfigLoadError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to load configuration")
 }
 
-// TestExecuteMCPServer_AINotEnabledError tests executeMCPServer when AI is not enabled.
-func TestExecuteMCPServer_AINotEnabledError(t *testing.T) {
-	tmpDir := createTestAtmosDir(t, false, true)
+// TestExecuteMCPServer_MCPNotEnabledError tests executeMCPServer when the MCP server is not enabled.
+func TestExecuteMCPServer_MCPNotEnabledError(t *testing.T) {
+	tmpDir := createTestAtmosDirWithMCP(t, false, true, true)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
 
 	// Create a command with valid transport.
@@ -2969,14 +2982,14 @@ func TestExecuteMCPServer_AINotEnabledError(t *testing.T) {
 
 	err := executeMCPServer(cmd, nil)
 
-	// Should fail because AI is not enabled.
+	// Should fail because the MCP server is not enabled.
 	assert.Error(t, err)
-	assert.True(t, errors.Is(err, errUtils.ErrAINotEnabled))
+	assert.True(t, errors.Is(err, errUtils.ErrMCPNotEnabled))
 }
 
 func TestExecuteMCPServer_DoesNotPrintStoppedWhenSetupFails(t *testing.T) {
 	stderr := setupMCPServerCapturedUI(t)
-	tmpDir := createTestAtmosDir(t, false, true)
+	tmpDir := createTestAtmosDirWithMCP(t, false, true, true)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
 
 	cmd := &cobra.Command{}
@@ -2987,7 +3000,7 @@ func TestExecuteMCPServer_DoesNotPrintStoppedWhenSetupFails(t *testing.T) {
 	err := executeMCPServer(cmd, nil)
 
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, errUtils.ErrAINotEnabled))
+	assert.True(t, errors.Is(err, errUtils.ErrMCPNotEnabled))
 	assert.NotContains(t, stderr.String(), "MCP server stopped")
 }
 
@@ -3357,4 +3370,57 @@ func requireMCPStdioReadiness(t *testing.T, stdin stdio.Writer, stdout stdio.Rea
 	require.NoError(t, json.Unmarshal(line, &response))
 	require.Equal(t, 1, response.ID)
 	require.Equal(t, "atmos-mcp-server", response.Result.ServerInfo.Name, "child must complete the real MCP initialization handshake")
+}
+
+// The fakeCommandProvider type registers a small command tree for the test binary.
+type fakeCommandProvider struct{ cmd *cobra.Command }
+
+func (p *fakeCommandProvider) GetCommand() *cobra.Command { return p.cmd }
+
+func (p *fakeCommandProvider) GetName() string { return p.cmd.Name() }
+
+func (p *fakeCommandProvider) GetGroup() string { return "Test Group" }
+
+func (p *fakeCommandProvider) GetFlagsBuilder() flags.Builder { return nil }
+
+func (p *fakeCommandProvider) GetPositionalArgsBuilder() *flags.PositionalArgsBuilder { return nil }
+
+func (p *fakeCommandProvider) GetCompatibilityFlags() map[string]compat.CompatibilityFlag { return nil }
+
+func (p *fakeCommandProvider) GetAliases() []internal.CommandAlias { return nil }
+
+func (p *fakeCommandProvider) IsExperimental() bool { return false }
+
+// TestCommandTree_ProvidesRegisteredCommands verifies the server's command tools see the commands in
+// the command registry.
+func TestCommandTree_ProvidesRegisteredCommands(t *testing.T) {
+	// Start from an empty registry and leave one behind, so repeated runs (-count=2) do not
+	// fail with a duplicate registration of the fake provider.
+	internal.Reset()
+	t.Cleanup(internal.Reset)
+
+	root := &cobra.Command{Use: "commandtree-fake", Short: "Fake root"}
+	root.AddCommand(&cobra.Command{Use: "child", Short: "Fake child"})
+	require.NoError(t, internal.TryRegister(&fakeCommandProvider{cmd: root}))
+
+	nodes := commandtree.Nodes()
+	var found *atmosTools.CommandNode
+	for _, node := range nodes {
+		if node.Name == "commandtree-fake" {
+			found = node
+		}
+	}
+	require.NotNil(t, found, "the registered command is in the tree")
+	assert.Equal(t, "Test Group", found.Group)
+	require.Len(t, found.Subcommands, 1)
+	assert.Equal(t, "child", found.Subcommands[0].Name)
+
+	atmosTools.SetCommandTreeProvider(nil)
+	t.Cleanup(func() { atmosTools.SetCommandTreeProvider(nil) })
+	commandtree.Install()
+
+	tool := atmosTools.NewListCommandsTool(&schema.AtmosConfiguration{})
+	result, err := tool.Execute(context.Background(), map[string]interface{}{})
+	require.NoError(t, err)
+	assert.Contains(t, result.Output, "commandtree-fake")
 }

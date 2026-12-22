@@ -433,3 +433,19 @@ func TestInvalidatingRuntime_SetEnv(t *testing.T) {
 		assert.NotPanics(t, func() { wrapped.SetEnv([]string{"FOO=bar"}) })
 	})
 }
+
+func TestCachedDockerPreservesManagedBridge(t *testing.T) {
+	isolateRuntimeSelectionCache(t)
+	cache, err := cachepkg.NewFileCache(runtimeCacheSubpath)
+	require.NoError(t, err)
+	storeCachedRuntime(cache, runtimeSelectionCacheKey(""), ctr.NewDockerRuntime())
+
+	resolution, err := resolveRuntimeForContainerCommand(t.Context(), "", true)
+	require.NoError(t, err)
+	require.True(t, resolution.cached)
+	require.Implements(t, (*ctr.ManagedBridgeRuntime)(nil), resolution.runtime)
+	require.Implements(t, (*ctr.EnvSetter)(nil), resolution.runtime)
+
+	_, supported := wrapCachedRuntime(ctr.NewPodmanRuntime(), nil).(ctr.ManagedBridgeRuntime)
+	require.False(t, supported)
+}

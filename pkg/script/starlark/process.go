@@ -218,7 +218,7 @@ func (s *session) runProcess(thread *starlark.Thread, call *processCall) (starla
 // of using the viewport, because their output is attributed line by line and one terminal cannot
 // host several viewports.
 func (s *session) withProcessOutput(thread *starlark.Thread, viewport bool, label string, fn func(stdout, stderr io.Writer) error) error {
-	if viewport && s.spec.Viewport != nil && thread.Local(outputKey) == nil {
+	if viewport && s.spec.Viewport != nil && thread.Local(outputKey) == nil && thread.Local(activeSpinnerKey) == nil {
 		return s.spec.Viewport(label, fn)
 	}
 	return fn(s.writer(thread, stdoutStream), s.writer(thread, stderrStream))

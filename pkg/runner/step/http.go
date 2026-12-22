@@ -143,6 +143,7 @@ func (h *HTTPHandler) Validate(step *schema.WorkflowStep) error {
 
 // httpPlan is the resolved configuration of one http step execution.
 type httpPlan struct {
+	signer     *s3ReadSigner
 	req        *httpRequest
 	expect     *httpExpect
 	perAttempt time.Duration
@@ -169,6 +170,10 @@ func (h *HTTPHandler) Execute(ctx context.Context, step *schema.WorkflowStep, va
 
 	outcome := runHTTPAttempts(ctx, step, plan)
 	if outcome.err != nil {
+		// A rejected S3 response can contain object data. Never attach it to diagnostics.
+		if plan.signer != nil {
+			return nil, errUtils.ErrHTTPStepRequestFailed
+		}
 		if !httpCheckEnabled(step) && ctx.Err() == nil {
 			if probe := httpProbeResult(outcome); probe != nil {
 				return probe, nil
@@ -177,7 +182,7 @@ func (h *HTTPHandler) Execute(ctx context.Context, step *schema.WorkflowStep, va
 		return outcome.result, buildHTTPError(step, plan.req, outcome.err, outcome.attempts)
 	}
 
-	if outcome.result != nil {
+	if outcome.result != nil && plan.signer == nil && step.Output != "none" {
 		vars.UI().Infof(
 			"Webhook %q sent %s request to %s and received HTTP %v",
 			step.Name,
@@ -197,6 +202,10 @@ func (h *HTTPHandler) prepareHTTP(step *schema.WorkflowStep, vars *Variables) (*
 		return nil, err
 	}
 
+	signer, err := prepareS3Read(step, req, vars)
+	if err != nil {
+		return nil, err
+	}
 	expect, err := compileHTTPExpect(step.Expect)
 	if err != nil {
 		return nil, err
@@ -212,12 +221,16 @@ func (h *HTTPHandler) prepareHTTP(step *schema.WorkflowStep, vars *Variables) (*
 		return nil, err
 	}
 
-	return &httpPlan{req: req, expect: expect, perAttempt: perAttempt, sink: sink, limit: httpMaxResponseBodyBytes}, nil
+	return &httpPlan{signer: signer, req: req, expect: expect, perAttempt: perAttempt, sink: sink, limit: httpMaxResponseBodyBytes}, nil
 }
 
 // runHTTPAttempts runs the request under the step's retry policy.
 func runHTTPAttempts(ctx context.Context, step *schema.WorkflowStep, plan *httpPlan) httpOutcome {
 	client := newHTTPClient()
+	if step.FollowRedirects != nil && !*step.FollowRedirects {
+		// Return the original response so expect.status can check it directly.
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 
 	var outcome httpOutcome
 	start := time.Now()
@@ -263,11 +276,19 @@ func performHTTPRequest(ctx context.Context, client *http.Client, plan *httpPlan
 		httpReq.Header.Set(key, value)
 	}
 
+	if plan.signer != nil {
+		if err := plan.signer.Sign(ctx, httpReq); err != nil {
+			return nil, errUtils.ErrHTTPStepRequestFailed
+		}
+	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, &httpError{transport: true, cause: err}
 	}
 	defer resp.Body.Close()
+	if plan.signer != nil && resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
+		return nil, errUtils.ErrHTTPStepRequestFailed
+	}
 
 	if plan.sink != nil {
 		return streamHTTPResponse(resp, plan.expect, plan.sink)

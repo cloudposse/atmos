@@ -263,3 +263,22 @@ func TestReadPrivateRejectsReplacementAndGrowth(t *testing.T) {
 	_, err = readPrivate(first, info, info.Size()-1)
 	require.ErrorIs(t, err, ErrCollision)
 }
+
+func TestPreviewRejectsAmbiguousSharedStackInputs(t *testing.T) {
+	i := workspaceInventory()
+	d := Destination{Backend: localBackend, Engine: "terraform"}
+	fetch := func(_ context.Context, q *adoption.Request) (*adoption.Evidence, error) {
+		return &adoption.Evidence{Revision: q.Selection.Revision, State: &adoption.StateVersion{ID: q.Selection.Revision}, Digest: strings.Repeat("a", 64)}, nil
+	}
+	s := Selection{Workspaces: Filter{IDs: []string{"ws-a", "ws-b"}}, Inputs: []Mapping{{Unit: "ws-a", Directory: "api", Stack: "dev"}, {Unit: "ws-b", Directory: "api", Stack: "dev"}}}
+	for _, retry := range [][]string{nil, {"ws-a"}} {
+		s.Retry = retry
+		_, err := i.Preview(t.Context(), "demo", &s, &d, fetch)
+		require.Error(t, err)
+	}
+	s.Retry = nil
+	s.Inputs[1].Directory = "worker"
+	s.Inputs[1].Stack = "Dev"
+	_, err := i.Preview(t.Context(), "demo", &s, &d, fetch)
+	require.Error(t, err)
+}

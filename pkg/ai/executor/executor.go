@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -105,21 +107,25 @@ func (e *Executor) Execute(ctx context.Context, opts Options) *formatter.Executi
 // executeSimple executes a prompt without tool support. When history is
 // non-empty (a resumed session), it is sent along with the prompt so the
 // model has the prior conversation as context.
+//
+// The project instructions (ATMOS.md) are included as well, as they are with tools.
 func (e *Executor) executeSimple(ctx context.Context, prompt string, history []types.Message, result *formatter.ExecutionResult) {
+	systemPrompt := withProjectInstructions(responseStylePrompt, e.loadAtmosInstructions(ctx))
+
 	var response string
 	var err error
 	if sender, ok := e.client.(systemPromptSender); ok {
 		messages := make([]types.Message, 0, len(history)+1)
 		messages = append(messages, history...)
 		messages = append(messages, types.Message{Role: types.RoleUser, Content: prompt})
-		response, err = sender.SendMessageWithSystemPrompt(ctx, responseStylePrompt, messages)
+		response, err = sender.SendMessageWithSystemPrompt(ctx, systemPrompt, messages)
 	} else if len(history) > 0 {
 		messages := make([]types.Message, 0, len(history)+1)
 		messages = append(messages, history...)
-		messages = append(messages, types.Message{Role: types.RoleUser, Content: withResponseStyle(prompt)})
+		messages = append(messages, types.Message{Role: types.RoleUser, Content: withSystemGuidance(systemPrompt, prompt)})
 		response, err = e.client.SendMessageWithHistory(ctx, messages)
 	} else {
-		response, err = e.client.SendMessage(ctx, withResponseStyle(prompt))
+		response, err = e.client.SendMessage(ctx, withSystemGuidance(systemPrompt, prompt))
 	}
 	if err != nil {
 		result.Success = false
@@ -154,17 +160,17 @@ func (e *Executor) loadAtmosInstructions(ctx context.Context) string {
 }
 
 // handleToolCalls executes tool calls and appends results to the message list.
-// The returned error is non-nil only for an infrastructure-level tool failure
-// (see isInfrastructureToolError) that the caller should treat as fatal rather
-// than feeding back to the model for another round.
+// Every failure, including a call to a tool name that is not registered, goes
+// back to the model as a failed tool result, so the model can correct its next
+// call. The loop ends only when the model answers or the iteration limit is reached.
 func (e *Executor) handleToolCalls(
 	ctx context.Context,
 	response *types.Response,
 	messages []types.Message,
 	accumulatedResponse string,
 	result *formatter.ExecutionResult,
-) ([]types.Message, string, error) {
-	toolResults, infraErr := e.executeTools(ctx, response.ToolCalls, result)
+) ([]types.Message, string) {
+	toolResults := e.executeTools(ctx, response.ToolCalls, result)
 	toolResultsText := formatToolResults(toolResults)
 
 	if response.Content != "" {
@@ -180,7 +186,7 @@ func (e *Executor) handleToolCalls(
 		Content: fmt.Sprintf("Tool execution results:\n\n%s\n\nPlease provide your response based on these results.", toolResultsText),
 	})
 
-	return messages, accumulatedResponse, infraErr
+	return messages, accumulatedResponse
 }
 
 // setFinalResult sets the final response and token usage on the result.
@@ -238,11 +244,20 @@ type systemPromptSender interface {
 	SendMessageWithSystemPrompt(ctx context.Context, systemPrompt string, messages []types.Message) (string, error)
 }
 
-// withResponseStyle prefixes a prompt with the response style. Providers without a plain
-// system-prompt method (see systemPromptSender) get the guidance in the message instead,
-// because not every provider accepts an empty tool list alongside a system prompt.
-func withResponseStyle(prompt string) string {
-	return responseStylePrompt + "\n\n---\n\n" + prompt
+// withSystemGuidance prefixes a prompt with system guidance (the response style and the project
+// instructions). Providers without a plain system-prompt method (see systemPromptSender) get the
+// guidance in the message instead, because not every provider accepts an empty tool list
+// alongside a system prompt.
+func withSystemGuidance(guidance, prompt string) string {
+	return guidance + "\n\n---\n\n" + prompt
+}
+
+// withProjectInstructions appends the project instructions (ATMOS.md) to a system prompt.
+func withProjectInstructions(systemPrompt, projectInstructions string) string {
+	if projectInstructions == "" {
+		return systemPrompt
+	}
+	return systemPrompt + "\n\n" + projectInstructions
 }
 
 // executeWithTools executes a prompt with tool support, handling multiple tool execution rounds.
@@ -281,20 +296,7 @@ func (e *Executor) executeWithTools(ctx context.Context, prompt string, history 
 		totalUsage = combineUsage(totalUsage, response.Usage)
 
 		if response.StopReason == types.StopReasonToolUse && len(response.ToolCalls) > 0 {
-			var infraErr error
-			messages, accumulatedResponse, infraErr = e.handleToolCalls(ctx, response, messages, accumulatedResponse, result)
-			if infraErr != nil {
-				// Infrastructure-level failure (e.g. an unregistered tool name): the
-				// model can't meaningfully retry around this, so stop immediately
-				// instead of waiting for MaxToolIterations to exhaust.
-				result.Success = false
-				result.Error = &formatter.ErrorInfo{
-					Message: infraErr.Error(),
-					Type:    "tool_error",
-				}
-				setResponseAndUsage(result, accumulatedResponse, totalUsage)
-				return
-			}
+			messages, accumulatedResponse = e.handleToolCalls(ctx, response, messages, accumulatedResponse, result)
 			continue
 		}
 
@@ -310,13 +312,9 @@ func (e *Executor) executeWithTools(ctx context.Context, prompt string, history 
 	setResponseAndUsage(result, accumulatedResponse, totalUsage)
 }
 
-// executeTools executes a batch of tool calls and records results. It returns
-// the per-call results and, if any call failed at the infrastructure level
-// (e.g. an unregistered tool name), the first such error — distinct from an
-// application-level error the model can see and potentially recover from.
-func (e *Executor) executeTools(ctx context.Context, toolCalls []types.ToolCall, result *formatter.ExecutionResult) ([]formatter.ToolCallResult, error) {
+// executeTools executes a batch of tool calls and records results.
+func (e *Executor) executeTools(ctx context.Context, toolCalls []types.ToolCall, result *formatter.ExecutionResult) []formatter.ToolCallResult {
 	results := make([]formatter.ToolCallResult, len(toolCalls))
-	var infraErr error
 
 	for i, call := range toolCalls {
 		startTime := time.Now()
@@ -332,16 +330,14 @@ func (e *Executor) executeTools(ctx context.Context, toolCalls []types.ToolCall,
 
 		if err != nil {
 			results[i].Success = false
-			results[i].Error = err.Error()
-			if infraErr == nil && isInfrastructureToolError(err) {
-				infraErr = fmt.Errorf("tool %q: %w", call.Name, err)
-			}
+			results[i].Error = e.toolErrorText(call.Name, err)
 		} else if toolResult != nil {
 			results[i].Success = toolResult.Success
 			results[i].Result = toolResult.Data
 
 			if toolResult.Error != nil {
 				results[i].Error = toolResult.Error.Error()
+				results[i].OutcomeUnknown = errors.Is(toolResult.Error, errUtils.ErrMCPToolResultUnknown)
 			}
 		}
 	}
@@ -349,18 +345,25 @@ func (e *Executor) executeTools(ctx context.Context, toolCalls []types.ToolCall,
 	// Append to result's tool calls.
 	result.ToolCalls = append(result.ToolCalls, results...)
 
-	return results, infraErr
+	return results
 }
 
-// isInfrastructureToolError reports whether err represents a failure to even
-// invoke the requested tool — e.g. the model asked for a tool name that isn't
-// registered — rather than an application-level error the tool itself
-// returned. The model can meaningfully retry around an application-level
-// error (it sees the failure and can adjust its next call); it cannot retry
-// around an infrastructure-level one, so callers should stop immediately
-// instead of exhausting MaxToolIterations.
-func isInfrastructureToolError(err error) bool {
-	return errors.Is(err, errUtils.ErrAIToolNotFound)
+// toolErrorText returns the error text the model sees for a failed tool call. When the
+// model asked for a tool that is not registered, the text names that tool and lists the
+// registered ones, so the model can pick a valid tool on its next call.
+func (e *Executor) toolErrorText(toolName string, err error) string {
+	if !errors.Is(err, errUtils.ErrAIToolNotFound) {
+		return err.Error()
+	}
+
+	available := e.toolExecutor.ListTools()
+	names := make([]string, 0, len(available))
+	for _, tool := range available {
+		names = append(names, tool.Name())
+	}
+	sort.Strings(names)
+
+	return fmt.Sprintf("%s: %q. Available tools: %s", err.Error(), toolName, strings.Join(names, ", "))
 }
 
 // formatToolResults formats tool execution results for the AI.
@@ -368,10 +371,14 @@ func formatToolResults(results []formatter.ToolCallResult) string {
 	var text string
 	for i, result := range results {
 		text += fmt.Sprintf("Tool %d: %s\n", i+1, result.Tool)
-		if result.Success {
+		switch {
+		case result.Success:
 			text += "Status: ✅ Success\n"
 			text += fmt.Sprintf("Result: %v\n", result.Result)
-		} else {
+		case result.OutcomeUnknown:
+			text += "Status: ❓ Outcome unknown\n"
+			text += fmt.Sprintf("Error: %s\n", result.Error)
+		default:
 			text += "Status: ❌ Failed\n"
 			text += fmt.Sprintf("Error: %s\n", result.Error)
 		}

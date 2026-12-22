@@ -253,6 +253,22 @@ func TestTasks_UnmarshalYAML_InvalidStructuredDecode(t *testing.T) {
 	assert.Contains(t, err.Error(), `unknown retry field "delay"`)
 }
 
+func TestTaskSignedReadRoundTrip(t *testing.T) {
+	follow := false
+	task := Task{S3Read: "FLOCI", FollowRedirects: &follow}
+	step := task.ToWorkflowStep()
+	assert.Equal(t, "FLOCI", step.S3Read)
+	require.NotNil(t, step.FollowRedirects)
+	assert.False(t, *step.FollowRedirects)
+
+	restored := TaskFromWorkflowStep(&step)
+	assert.Equal(t, "FLOCI", restored.S3Read)
+	require.NotNil(t, restored.FollowRedirects)
+	assert.False(t, *restored.FollowRedirects)
+
+	assert.Nil(t, TaskFromWorkflowStep(&WorkflowStep{}).FollowRedirects)
+}
+
 func TestTask_ToWorkflowStep(t *testing.T) {
 	maxAttempts := 3
 	export := false

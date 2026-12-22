@@ -1,6 +1,8 @@
 package skills
 
 import (
+	"strings"
+
 	log "github.com/charmbracelet/log"
 
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -29,6 +31,10 @@ func LoadSkills(atmosConfig *schema.AtmosConfiguration, marketplaceLoader ...Ski
 			if config == nil || config.Source != "" {
 				continue
 			}
+			if missing := missingInlineFields(config); len(missing) > 0 {
+				log.Warnf("Skipping inline skill %q: missing required %s", name, strings.Join(missing, " and "))
+				continue
+			}
 			skill := FromConfig(name, config)
 			if err := registry.Register(skill); err != nil {
 				log.Warnf("Shadowed or invalid inline skill %q: %v", name, err)
@@ -38,6 +44,19 @@ func LoadSkills(atmosConfig *schema.AtmosConfiguration, marketplaceLoader ...Ski
 	}
 
 	return registry, nil
+}
+
+// missingInlineFields returns the required settings an inline skill (one defined in
+// ai.skills without a source) leaves empty: description and system_prompt.
+func missingInlineFields(config *schema.AISkillConfig) []string {
+	var missing []string
+	if strings.TrimSpace(config.Description) == "" {
+		missing = append(missing, "description")
+	}
+	if strings.TrimSpace(config.SystemPrompt) == "" {
+		missing = append(missing, "system_prompt")
+	}
+	return missing
 }
 
 // GetDefaultSkill returns the name of the default skill from configuration.

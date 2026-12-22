@@ -140,3 +140,51 @@ func TestRetryResolvesEachIDOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, units[2:], got)
 }
+
+func TestArchiveSelectionAndStateIdentity(t *testing.T) {
+	ctx := t.Context()
+	selection := adoption.Selection{ID: "ws-a", Kind: workspaceUnit, Revision: "current"}
+	older := adoption.StateVersion{ID: "older", Serial: 1}
+	newer := adoption.StateVersion{ID: "previous", Serial: 2}
+	ev := adoption.Evidence{State: &adoption.StateVersion{ID: "current"}, Identity: "serial-and-lineage", History: []adoption.StateVersion{newer, older}}
+	p := Plan{Organization: "org", Destination: Destination{History: true}, Targets: []Target{{Name: "live", Selection: selection}}}
+	var requests []string
+	fetch := func(_ context.Context, q *adoption.Request) (*adoption.Evidence, error) {
+		requests = append(requests, q.Archive)
+		state := older
+		if q.Archive == newer.ID {
+			state = newer
+		}
+		return &adoption.Evidence{Digest: strings.Repeat("a", 64), Revision: selection.Revision, State: &state, Identity: "source-sha256"}, nil
+	}
+	require.NoError(t, p.archives(ctx, &selection, &ev, fetch))
+	require.Equal(t, []string{older.ID, newer.ID}, requests)
+	require.Len(t, p.Targets, 3)
+	require.NotEqual(t, p.Targets[1].Name, p.Targets[2].Name)
+	require.Equal(t, "serial-and-lineage", p.Targets[0].Identity)
+	require.Equal(t, archiveMethod, p.Targets[1].Method)
+	require.Equal(t, older.ID, p.Targets[1].request("org", true).Archive)
+	require.Equal(t, newer.ID, p.Targets[2].request("org", false).Archive)
+	require.Equal(t, "source-sha256", p.Targets[2].Identity)
+}
+
+func TestReviewInvalidScopeAndDuplicateStackNames(t *testing.T) {
+	ctx := t.Context()
+	dest := Destination{Backend: localBackend, Engine: "tofu"}
+	inv := workspaceInventory()
+	_, err := inv.Preview(ctx, "../outside", &Selection{}, &dest, nil)
+	require.ErrorIs(t, err, ErrTarget)
+	_, err = inv.Preview(ctx, "demo", &Selection{Workspaces: Filter{IDs: []string{"unknown"}}}, &dest, nil)
+	require.Error(t, err)
+	p := Plan{Destination: dest, Files: map[string]string{}, Targets: []Target{
+		{Name: "one", Directory: "api", Stack: "Prod", Key: "one.tfstate"},
+		{Name: "two", Directory: "web", Stack: "prod", Key: "two.tfstate"},
+	}}
+	require.ErrorIs(t, p.render(), ErrCollision)
+	p.Files = map[string]string{}
+	p.Targets = p.Targets[:1]
+	p.Destination = Destination{Backend: azureBackend, Engine: "tofu", Account: "store", ResourceGroup: "group", Subscription: "sub", Container: "container"}
+	require.NoError(t, p.render())
+	require.Equal(t, azureProtection, p.AccountChanges)
+	require.Contains(t, p.Files["components/terraform/api/backend.tf.json"], "use_azuread_auth")
+}

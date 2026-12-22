@@ -88,6 +88,9 @@ func checkWizard(t *testing.T, dir string, executable []byte) {
 	require.Contains(t, out.String(), "Prepared the file and state preview.")
 	require.NotContains(t, out.String(), "synthetic-read-token")
 	require.NoFileExists(t, filepath.Join(base, "atmos.yaml"))
+	w, out = prompts(t, base, "y")
+	require.NoError(t, w.cmd.Flags().Set("state-only", "true"))
+	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migration.ErrCollision, out.String())
 	w, out = prompts(t, base, "y", "n")
 	require.ErrorIs(t, migrate.RunGuide(w.cmd, w.cfg, Adapter()), migrate.ErrPaused, out.String())
 	require.Contains(t, out.String(), "No saved approval")
@@ -818,4 +821,123 @@ func TestExportPathReviewGuards(t *testing.T) {
 	require.Contains(t, out.String(), "protect")
 	require.ErrorIs(t, w.approveDestinationWrite(p, &migration.Run{}), migrate.ErrPaused)
 	require.Contains(t, out.String(), "Write state to the reviewed destination and create storage if needed?")
+}
+
+func TestResumeAfterGeneratedFilesPublished(t *testing.T) {
+	base := t.TempDir()
+	src, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	const config = "terraform {}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(src, "main.tf"), []byte(config), 0o600))
+	component := filepath.Join(base, "components", "terraform", "app")
+	require.NoError(t, os.MkdirAll(component, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(component, "main.tf"), []byte(config), 0o600))
+	w, _ := prompts(t, base)
+	w.previousEvaluation = &migration.Session{Phase: phaseVerified}
+	w.replaceEvaluation = true
+	w.session = &migration.Session{Phase: phaseReplacing, Previous: w.previousEvaluation, Originals: []migration.Original{{Unit: "ws", Path: src, Directory: "app"}}}
+	plan := &migration.Plan{Files: map[string]string{}, Targets: []migration.Target{{Directory: "app", Selection: adoption.Selection{ID: "ws"}}}}
+	require.NoError(t, w.bindReviewedOriginals(plan))
+	require.Equal(t, phasePublished, w.session.Phase)
+	require.Nil(t, w.previousEvaluation)
+	require.Nil(t, w.session.Previous)
+	require.False(t, w.replaceEvaluation)
+	require.NotEmpty(t, plan.Digest)
+	require.Equal(t, plan.Digest, w.session.Observed)
+}
+
+func TestWizardCollisionRecoveryGuidance(t *testing.T) {
+	w, _ := prompts(t, t.TempDir())
+	w.session = &migration.Session{}
+	require.ErrorIs(t, w.destinationError(migration.ErrTarget), migration.ErrTarget)
+	for _, tc := range []struct {
+		phase     string
+		replacing bool
+		hint      string
+	}{
+		{"", false, "recovery records"}, {phaseVerified, false, "separate empty destination"}, {phaseReplacing, true, "Keep the prior state"},
+	} {
+		w.session.Phase = tc.phase
+		w.replaceEvaluation = tc.replacing
+		err := w.destinationError(migration.ErrCollision)
+		require.ErrorIs(t, err, migration.ErrCollision)
+		require.Contains(t, strings.Join(errUtils.AllHints(err), " "), tc.hint)
+	}
+	w.previousEvaluation = &migration.Session{}
+	require.ErrorIs(t, w.bindReviewedOriginals(&migration.Plan{Files: map[string]string{"unpublished.tf": "expected"}}), migration.ErrCollision)
+}
+
+func TestWizardRejectsChangedTrustBeforeDiscovery(t *testing.T) {
+	base := t.TempDir()
+	w, _ := prompts(t, base)
+	saved := migration.Session{Pin: "original", Organization: "acme", StateOnly: true}
+	require.NoError(t, saved.Save(base))
+	require.ErrorIs(t, guide(w.cmd, w.cfg, &bootstrap.MigrationSource{}), bootstrap.ErrMigrationTrust)
+	saved.Phase = phaseReplacing
+	require.NoError(t, saved.Save(base))
+	require.ErrorIs(t, guide(w.cmd, w.cfg, &bootstrap.MigrationSource{}), core.ErrInvalid)
+}
+
+func checkDiscoveryOnlyGuide(t *testing.T, cfg *schema.AtmosConfiguration) {
+	t.Helper()
+	for _, org := range []string{"../outside", "acme"} {
+		w, out := prompts(t, cfg.BasePath, org)
+		err := migrate.RunGuide(w.cmd, cfg, Adapter())
+		if org != "acme" {
+			require.ErrorIs(t, err, migrate.ErrMigrationScope)
+			continue
+		}
+		require.NoError(t, err, out.String())
+		require.Contains(t, out.String(), "Discovery only")
+	}
+}
+
+func TestRejectedWizardDestinations(t *testing.T) {
+	base := t.TempDir()
+	w, out := prompts(t, base)
+	_, err := runAssessment(t, w.cfg, "workspace-access", "--project", "absent")
+	require.Error(t, err)
+	o := migrationFlags{approve: "match"}
+	o.filter.Stacks.All = true
+	require.ErrorIs(t, o.settings(w.cmd, &migration.Inventory{}, base), errStackScope)
+	plan := &migration.Plan{Digest: o.approve, Targets: []migration.Target{{State: &adoption.StateVersion{ID: "sv-a"}, Identity: "legacy-md5-only"}}}
+	require.ErrorIs(t, o.execute(w.cmd, w.cfg, plan, base, nil), migration.ErrIdentity)
+	require.True(t, json.Valid(out.Bytes()))
+	_, err = w.browseOriginalDirectory(filepath.Join(base, "missing"))
+	require.ErrorIs(t, err, migration.ErrInputs)
+	require.NoError(t, os.WriteFile(filepath.Join(base, "main.tf"), []byte("terraform {}"), 0o600))
+	w, _ = prompts(t, base, "1")
+	root, err := w.browseOriginalDirectory(base)
+	require.NoError(t, err)
+	resolved, err := filepath.EvalSymlinks(base)
+	require.NoError(t, err)
+	require.Equal(t, resolved, root)
+	w, _ = prompts(t, base, "2", base)
+	root, err = w.browseOriginalDirectory(t.TempDir())
+	require.NoError(t, err)
+	require.Equal(t, resolved, root)
+}
+
+func TestRecoveryRequiresAffirmativeChoice(t *testing.T) {
+	base := t.TempDir()
+	w, out := prompts(t, base, "n")
+	w.session = &migration.Session{Phase: "copying", Observed: "prior", Destination: migration.Destination{Backend: "local"}}
+	require.NoError(t, w.session.Save(base))
+	require.ErrorIs(t, w.restartChangedReview(), migrate.ErrPaused)
+	require.Equal(t, "copying", w.session.Phase)
+	require.Equal(t, "prior", w.session.Observed)
+	w.verificationSummary(&migration.Plan{Destination: migration.Destination{Final: true}})
+	require.Contains(t, out.String(), "Source locks retained")
+	w.previousEvaluation = w.session
+	w.base = filepath.Join(base, "missing")
+	require.Error(t, w.saveCopyCheckpoint(&migration.Plan{}))
+}
+
+func TestErrorReportPreservesWriteFailure(t *testing.T) {
+	w, _ := prompts(t, t.TempDir())
+	file, err := os.CreateTemp(w.base, "report")
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	w.cmd.SetOut(file)
+	require.ErrorIs(t, w.options.report(w.cmd, &migration.Plan{}, &migration.Run{}, migration.ErrChanged), os.ErrClosed)
 }

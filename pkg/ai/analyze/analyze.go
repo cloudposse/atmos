@@ -12,11 +12,14 @@ import (
 	"github.com/cloudposse/atmos/pkg/ai/agent/anthropic"
 	"github.com/cloudposse/atmos/pkg/ai/agent/azureopenai"
 	"github.com/cloudposse/atmos/pkg/ai/agent/bedrock"
+	"github.com/cloudposse/atmos/pkg/ai/agent/deepseek"
 	"github.com/cloudposse/atmos/pkg/ai/agent/gemini"
 	"github.com/cloudposse/atmos/pkg/ai/agent/github"
 	"github.com/cloudposse/atmos/pkg/ai/agent/grok"
 	"github.com/cloudposse/atmos/pkg/ai/agent/ollama"
 	"github.com/cloudposse/atmos/pkg/ai/agent/openai"
+	"github.com/cloudposse/atmos/pkg/ai/agent/openrouter"
+	"github.com/cloudposse/atmos/pkg/ai/agent/zai"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -58,16 +61,20 @@ var clientFactory func(cfg *schema.AtmosConfiguration) (messageSender, error) = 
 var systemPrompt string
 
 // providerHintDefaults maps known providers to example model names and API key env vars.
-// Models come from each provider's DefaultModel so the hints don't drift from it.
+// Models and env var names come from each provider's DefaultModel and DefaultAPIKeyEnvVar,
+// so the hints don't drift from the clients.
 var providerHintDefaults = map[string]struct{ model, envVar string }{
-	"anthropic":   {model: anthropic.DefaultModel, envVar: "ANTHROPIC_API_KEY"},
-	"openai":      {model: openai.DefaultModel, envVar: "OPENAI_API_KEY"},
-	"gemini":      {model: gemini.DefaultModel, envVar: "GEMINI_API_KEY"},
+	"anthropic":   {model: anthropic.DefaultModel, envVar: anthropic.DefaultAPIKeyEnvVar},
+	"openai":      {model: openai.DefaultModel, envVar: openai.DefaultAPIKeyEnvVar},
+	"gemini":      {model: gemini.DefaultModel, envVar: gemini.DefaultAPIKeyEnvVar},
 	"bedrock":     {model: bedrock.DefaultModel, envVar: "AWS_ACCESS_KEY_ID"},
-	"azureopenai": {model: azureopenai.DefaultModel, envVar: "AZURE_OPENAI_API_KEY"},
-	"ollama":      {model: ollama.DefaultModel, envVar: "OLLAMA_API_KEY"},
-	"grok":        {model: grok.DefaultModel, envVar: "GROK_API_KEY"},
-	"github":      {model: github.DefaultModel, envVar: "GITHUB_TOKEN"},
+	"azureopenai": {model: azureopenai.DefaultModel, envVar: azureopenai.DefaultAPIKeyEnvVar},
+	"ollama":      {model: ollama.DefaultModel, envVar: ollama.DefaultAPIKeyEnvVar},
+	"grok":        {model: grok.DefaultModel, envVar: grok.DefaultAPIKeyEnvVar},
+	"github":      {model: github.DefaultModel, envVar: github.DefaultAPIKeyEnvVar},
+	"openrouter":  {model: openrouter.DefaultModel, envVar: openrouter.DefaultAPIKeyEnvVar},
+	"deepseek":    {model: deepseek.DefaultModel, envVar: deepseek.DefaultAPIKeyEnvVar},
+	"zai":         {model: zai.DefaultModel, envVar: zai.DefaultAPIKeyEnvVar},
 }
 
 // hintModel returns an example model name for the given provider.
@@ -123,7 +130,7 @@ func ValidateAIConfig(atmosConfig *schema.AtmosConfiguration) error {
 		return errUtils.Build(errUtils.ErrAIAPIKeyNotFound).
 			WithExplanationf("The --ai flag requires an API key for provider %q, but none was found.", provider).
 			WithHintf("Set the API key in your atmos.yaml using the !env function:\n\n```yaml\nai:\n  providers:\n    %s:\n      api_key: !env %s\n```", provider, envVar).
-			WithHintf("Or set the environment variable directly: export %s=your-key", envVar).
+			WithHintf("Then export the variable in your shell (export %s=your-key). Atmos reads the key only through `api_key`, not from the environment on its own.", envVar).
 			Err()
 	}
 

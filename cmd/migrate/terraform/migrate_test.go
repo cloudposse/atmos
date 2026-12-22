@@ -115,6 +115,9 @@ func TestMigrationNativeSources(t *testing.T) {
 			require.Equal(t, tc.name == "sites", i.Complete)
 			if tc.name == "sites" {
 				require.Equal(t, "site-a", i.Units[0].ID)
+				_, accessErr := runAssessment(t, cfg, "workspace-access", "--project", "demo")
+				require.ErrorIs(t, accessErr, migrate.ErrUnsupportedAdapter)
+				checkDiscoveryOnlyGuide(t, cfg)
 				for _, step := range []string{"plan", "rehearse", "adopt", "verify"} {
 					args := []string{step, "--project", "demo", "--no-input"}
 					if step != "plan" {
@@ -137,6 +140,12 @@ func TestMigrationNativeSources(t *testing.T) {
 				require.NotContains(t, access, "secret")
 				require.NotContains(t, access, "ws-a")
 				checkGuidedCLI(t, cfg)
+				for _, args := range [][]string{
+					{"--workspace", "ws-missing"}, {"--workspace", "ws-z", "--host", "untrusted.invalid"}, {"--workspace", "ws-z", "--all-workspaces"},
+				} {
+					_, accessErr := runAssessment(t, cfg, append([]string{"workspace-access", "--project", "demo"}, args...)...)
+					require.Error(t, accessErr)
+				}
 				wrong := strings.Replace(pin, "app.terraform.io", "other.invalid", 1)
 				require.NoError(t, os.WriteFile(filepath.Join(config, "migration.json"), []byte(wrong), 0o600))
 				_, err = runAssessment(t, cfg, args...)

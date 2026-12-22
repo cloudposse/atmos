@@ -358,22 +358,13 @@ func dependencyDecodeHook(from, to reflect.Type, data any) (any, error) {
 // ParseComponentDependencies decodes and normalizes modern component dependencies.
 // It applies last-wins semantics using effective kind and stack identity.
 func ParseComponentDependencies(section map[string]any, defaultKind, defaultStack string) ([]ComponentDependency, error) {
-	var dependencies Dependencies
-	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		Result:     &dependencies,
-		TagName:    "mapstructure",
-		DecodeHook: dependencyDecodeHook,
-	})
+	dependencies, err := DecodeDependencies(section)
 	if err != nil {
-		return nil, fmt.Errorf("create component dependency decoder: %w", err)
+		if dependencies != nil {
+			return dependencies.Components, err
+		}
+		return nil, err
 	}
-	if err := decoder.Decode(section); err != nil {
-		return nil, fmt.Errorf("decode component dependencies: %w", err)
-	}
-	if err := dependencies.Normalize(); err != nil {
-		return dependencies.Components, fmt.Errorf("normalize component dependencies: %w", err)
-	}
-
 	normalized := make([]ComponentDependency, 0, len(dependencies.Components))
 	indices := make(map[string]int, len(dependencies.Components))
 	for i := range dependencies.Components {
@@ -613,4 +604,25 @@ func legacyDependsOnFields(field func(string) string) (ComponentDependency, bool
 		Stage:       field("stage"),
 	}
 	return dep, dep.Component != ""
+}
+
+// DecodeDependencies decodes component and file dependencies with the same schema rules.
+func DecodeDependencies(section map[string]any) (*Dependencies, error) {
+	var dependencies Dependencies
+	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+		Result:     &dependencies,
+		TagName:    "mapstructure",
+		DecodeHook: dependencyDecodeHook,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create component dependency decoder: %w", err)
+	}
+	if err := decoder.Decode(section); err != nil {
+		return nil, fmt.Errorf("decode component dependencies: %w", err)
+	}
+	if err := dependencies.Normalize(); err != nil {
+		return &dependencies, fmt.Errorf("normalize component dependencies: %w", err)
+	}
+
+	return &dependencies, nil
 }

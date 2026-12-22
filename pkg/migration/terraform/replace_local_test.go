@@ -172,3 +172,53 @@ func TestDisplacedEditIsRecoverable(t *testing.T) {
 		require.Equal(t, "intervening edit", string(got))
 	}
 }
+
+func TestReplacementPublicationProtectsReviewedInputs(t *testing.T) {
+	const key = ".atmos/states/prior/terraform.tfstate"
+	const path = "stacks/deploy/dev.yaml"
+	for _, failure := range []string{"state", "stack", "backup", "missing-directory", "removed"} {
+		t.Run(failure, func(t *testing.T) {
+			base := t.TempDir()
+			state, prior := []byte("reviewed state"), []byte("reviewed manifest")
+			require.NoError(t, createFile(base, key, state))
+			require.NoError(t, createFile(base, path, prior))
+			plan := Plan{Project: "demo", Digest: "review", Files: map[string]string{path: "new manifest"}, replacement: &localReplacement{stateKey: key, stateSum: digest(state), files: map[string][]byte{path: prior}}}
+			switch failure {
+			case "state":
+				plan.replacement.stateSum = digest([]byte("different state"))
+			case "stack":
+				plan.replacement.files[path] = []byte("other stack")
+			case "backup":
+				require.NoError(t, createFile(base, filepath.Join(".atmos", "migrations", "demo", "replacement-review", path), []byte("keep")))
+			case "missing-directory":
+				require.Error(t, displaceGeneratedFile(base, path, "missing/backup", prior, nil))
+				return
+			case "removed":
+				require.NoError(t, os.Remove(filepath.Join(base, path)))
+				require.ErrorIs(t, plan.replaceGeneratedFile(base, path, "backup"), ErrCollision)
+				require.NoError(t, os.Mkdir(filepath.Join(base, "backup"), 0o700))
+				require.ErrorIs(t, displaceGeneratedFile(base, path, "backup", prior, nil), ErrCollision)
+				require.NoFileExists(t, filepath.Join(base, path))
+				return
+			}
+			require.ErrorIs(t, plan.publishReplacement(base), ErrCollision)
+			unchanged, err := os.ReadFile(filepath.Join(base, path))
+			require.NoError(t, err)
+			require.Equal(t, prior, unchanged)
+		})
+	}
+}
+
+func TestReplacementRejectsUnrelatedComponent(t *testing.T) {
+	previous := &Session{Phase: "verified", Workspaces: []string{"ws"}, Destination: Destination{Backend: localBackend}, Originals: []Original{{Unit: "ws", Directory: "app"}}}
+	p := Plan{Destination: previous.Destination, Targets: []Target{{Directory: "other", Method: snapshotMethod, Selection: adoption.Selection{ID: "ws"}}}}
+	require.ErrorIs(t, p.ReviewLocalReplacement(t.TempDir(), previous), ErrCollision)
+	p.Targets[0].Directory = "app"
+	p.Targets[0].Key = ".atmos/states/app/terraform.tfstate"
+	p.Targets[0].Name = "app"
+	require.ErrorIs(t, p.ReviewLocalReplacement(t.TempDir(), previous), ErrCollision)
+	_, err := priorLocalStateKey([]byte("{"))
+	require.ErrorIs(t, err, ErrCollision)
+	_, err = readOptionalReplacementFile(t.TempDir(), "../outside")
+	require.ErrorIs(t, err, ErrCollision)
+}

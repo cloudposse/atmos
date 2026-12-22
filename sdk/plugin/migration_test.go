@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 type assessmentStream struct {
@@ -65,5 +67,40 @@ func TestEvidenceStreamLimit(t *testing.T) {
 	}
 	if size <= MaxMessage || size > maxEvidenceSize {
 		t.Fatalf("unexpected stream size %d", size)
+	}
+}
+
+type interruptedAssessment struct{ *assessmentStream }
+
+func (s *interruptedAssessment) Send(*pluginv1.CommandEvent) error { return context.Canceled }
+
+func TestEvidenceDispatchScope(t *testing.T) {
+	stream := &assessmentStream{ctx: t.Context()}
+	settings, err := structpb.NewStruct(map[string]any{"credential_host": "fixture.invalid", "read_token": "synthetic", "selection": `{"id":"ws"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &pluginv1.CommandRequest{Name: "fixture", Arguments: []string{"org"}, Settings: settings}
+	handler := MigrationDiscovery{Name: "fixture", Discover: func(context.Context, string, string) (any, error) {
+		t.Fatal("evidence fell back to discovery")
+		return nil, nil
+	}}
+	if err = handler.Run(req, stream); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("unsupported evidence: %v", err)
+	}
+	handler.Evidence = func(ctx context.Context, org, token string, raw json.RawMessage) (any, error) {
+		if MigrationHost(ctx) != "fixture.invalid" || org != "org" || token != "synthetic" || string(raw) != `{"id":"ws"}` {
+			t.Fatal("incorrect evidence scope")
+		}
+		return "verified", nil
+	}
+	if err = handler.Run(req, stream); err != nil || len(stream.events) != 2 || string(stream.events[0].GetStdout()) != `"verified"` || stream.events[1].GetExit() == nil {
+		t.Fatalf("unexpected frame sequence: %v", err)
+	}
+	if err = handler.Run(req, &interruptedAssessment{stream}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost stream error: %v", err)
+	}
+	if MigrationHost(t.Context()) != "" {
+		t.Fatal("credential host escaped request")
 	}
 }

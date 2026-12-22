@@ -96,6 +96,16 @@ func Get(ctx context.Context, client API, path string, response any) error {
 	return client.DoWithContext(ctx, http.MethodGet, path, nil, response)
 }
 
+// ReserveContext returns a context that ends before ctx does, so its caller still has time to act on a timeout.
+// The reserve is at most a quarter of the remaining time. A context without a deadline gets none.
+func ReserveContext(ctx context.Context, reserve time.Duration) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, deadline.Add(-min(reserve, time.Until(deadline)/4)))
+}
+
 // ErrPRPaginationLimit reports that a PR listing exceeded PageLimit pages.
 var ErrPRPaginationLimit = errors.New("PR pagination limit exceeded")
 

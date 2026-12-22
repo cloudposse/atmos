@@ -1972,7 +1972,7 @@ func Execute() error {
 	// End-of-invocation aggregate local resource-usage summary: atmos's own
 	// usage combined with every subprocess spawned during the whole run (e.g.
 	// every component plan in a multi-component --affected run). Gated by
-	// settings.metrics.enabled (default true); no-ops when no subprocess ran.
+	// settings.metrics.enabled (default false); no-ops when no subprocess ran.
 	metricsprocess.DisplayFinalSummary(&atmosConfig)
 
 	// Run AI analysis on captured output unless this is an "atmos ai" subcommand.

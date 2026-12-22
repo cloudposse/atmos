@@ -1,0 +1,112 @@
+name: local
+vars:
+  stage: local
+
+# Both emulators and the Atlantis server join only the network owned by this run.
+components:
+  emulator:
+    gitea:
+      driver: gitea
+      container:
+        managed_network: &demo_network
+          name: !env ATLANTIS_NETWORK "atlantis-not-started"
+          subnet: 10.243.125.0/28
+        image: gitea/gitea:28.3
+        ports:
+          - host: "127.0.0.1:3002"
+            container: 3000
+        env:
+          GITEA__server__PUBLIC_URL_DETECTION: never
+          GITEA__server__ROOT_URL: http://gitea:3000/
+          GITEA__server__OFFLINE_MODE: "true"
+          GITEA__webhook__ALLOWED_HOST_LIST: 10.243.125.10
+          GITEA__actions__ENABLED: "false"
+        mounts:
+          - type: volume
+            source: !env ATLANTIS_GITEA_VOLUME "atlantis-not-started-gitea"
+            target: /data
+        run_args:
+          - --label
+          - !env ATLANTIS_OWNER "atlantis.owner=unset"
+          - --cpus=1
+          - --memory=1g
+          - --log-opt=max-size=5m
+          - --log-opt=max-file=2
+    atlantis-aws:
+      driver: floci/aws
+      region: us-east-1
+      container:
+        managed_network: *demo_network
+        image: mirror.gcr.io/floci/floci:2.2.0
+        # Only the containers use Floci. Omitted ports would publish the driver defaults.
+        ports: []
+        env:
+          FLOCI_STORAGE_MODE: persistent
+          FLOCI_STORAGE_PERSISTENT_PATH: /app/data
+        mounts:
+          - type: volume
+            source: !env ATLANTIS_FLOCI_VOLUME "atlantis-not-started-atlantis-aws"
+            target: /app/data
+        run_args:
+          - --network-alias=aws
+          - --label
+          - !env ATLANTIS_OWNER "atlantis.owner=unset"
+          - --cpus=1
+          - --memory=1g
+          - --log-opt=max-size=5m
+          - --log-opt=max-file=2
+  container:
+    # Build only. The runtime service keeps the same name in both modes.
+    atlantis-dev:
+      metadata:
+        component: .
+      image: atmos-atlantis:dev
+      build:
+        context: !env ATLANTIS_DEV_CONTEXT ".atmos/atlantis/dev-context-not-prepared"
+        dockerfile: Dockerfile
+        tags: [atmos-atlantis:dev]
+    atlantis:
+      metadata:
+        component: .
+      image: !env ATLANTIS_RUNNER_IMAGE "atmos-atlantis:local"
+      build:
+        context: image
+        dockerfile: Dockerfile
+        tags: [atmos-atlantis:local]
+      env:
+        ATMOS_ATLANTIS_APPROVAL_DIR: /tmp
+        ATLANTIS_GITEA_BASE_URL: http://gitea:3000
+        ATLANTIS_GITEA_USER: atlantis
+        ATLANTIS_REPO_ALLOWLIST: gitea/author/hello
+        ATLANTIS_REPO_CONFIG: /repos.yaml
+        ATLANTIS_CHECKOUT_STRATEGY: branch
+        ATLANTIS_DEFAULT_TF_VERSION: "1.13.5"
+        ATMOS_CHECK_FOR_UPDATES: "false"
+        ATMOS_TELEMETRY_ENABLED: "false"
+        CHECKPOINT_DISABLE: "1"
+        # The independent S3 check uses only these explicit emulator credentials.
+        FLOCI_ENDPOINT: http://aws:4566
+        FLOCI_ACCESS_KEY_ID: test
+        FLOCI_SECRET_ACCESS_KEY: test
+        FLOCI_REGION: us-east-1
+        AWS_ACCESS_KEY_ID: test
+        AWS_SECRET_ACCESS_KEY: test
+        AWS_REGION: us-east-1
+        AWS_EC2_METADATA_DISABLED: "true"
+        AWS_ENDPOINT_URL: http://aws:4566
+      run:
+        managed_network: *demo_network
+        command: server
+        ports:
+          - host: "127.0.0.1:4141"
+            container: 4141
+        run_args:
+          - --pull=never
+          - --ip=10.243.125.10
+          - --label
+          - !env ATLANTIS_OWNER "atlantis.owner=unset"
+          - --env-file=.atmos/atlantis/server.env
+          - --cpus=1
+          - --memory=1g
+          - --log-opt=max-size=5m
+          - --log-opt=max-file=2

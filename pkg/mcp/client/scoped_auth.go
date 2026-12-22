@@ -27,7 +27,7 @@ import (
 type ScopedAuthProvider struct {
 	// buildManagerFn is overridable for tests. Production code always uses
 	// auth.CreateAndAuthenticateManagerWithEnvOverrides.
-	buildManagerFn func(map[string]string) (auth.AuthManager, error)
+	buildManagerFn func(context.Context, map[string]string) (auth.AuthManager, error)
 }
 
 // Compile-time interface assertions: ScopedAuthProvider must satisfy both
@@ -58,7 +58,7 @@ func NewScopedAuthProvider() *ScopedAuthProvider {
 func (p *ScopedAuthProvider) PrepareShellEnvironment(ctx context.Context, identityName string, currentEnv []string) ([]string, error) {
 	defer perf.Track(nil, "mcp.client.ScopedAuthProvider.PrepareShellEnvironment")()
 
-	mgr, err := p.buildManagerFn(nil)
+	mgr, err := p.buildManagerFn(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +72,8 @@ func (p *ScopedAuthProvider) PrepareShellEnvironment(ctx context.Context, identi
 }
 
 // ForServer implements PerServerAuthProvider. It asks pkg/auth to construct
-// an auth manager with the server's `env:` block applied to ATMOS_* variables.
+// an auth manager with the server's `env:` block applied to ATMOS_* variables. The variables
+// are applied only until ctx is done, also when the authentication itself stalls past it.
 //
 // Errors from the underlying primitive are returned as-is: pkg/auth already
 // wraps with errUtils.ErrAuthManager, and Session.Start (the eventual caller)
@@ -85,14 +86,14 @@ func (p *ScopedAuthProvider) PrepareShellEnvironment(ctx context.Context, identi
 // as a public-API boundary violation and surfaces a typed error instead of a
 // panic. Internal Atmos callers always pass a non-nil config; this guard
 // exists only for safety against future external implementations.
-func (p *ScopedAuthProvider) ForServer(_ context.Context, config *ParsedConfig) (AuthEnvProvider, error) {
+func (p *ScopedAuthProvider) ForServer(ctx context.Context, config *ParsedConfig) (AuthEnvProvider, error) {
 	defer perf.Track(nil, "mcp.client.ScopedAuthProvider.ForServer")()
 
 	if config == nil {
 		return nil, fmt.Errorf("%w: nil server config", errUtils.ErrMCPServerAuthUnavailable)
 	}
 
-	mgr, err := p.buildManagerFn(config.Env)
+	mgr, err := p.buildManagerFn(ctx, config.Env)
 	if err != nil {
 		return nil, err
 	}

@@ -26,6 +26,7 @@ const (
 	qualityReasonUnpublished   = "no report for current head"
 	qualityReasonBaseChanged   = "no report for current base"
 	qualityReasonUnavailable   = "report has unavailable evidence"
+	qualityReasonTimeout       = "benchmark comparison ran out of time"
 	qualityReasonRegressed     = "ready report has a failing commit status"
 	qualityReasonStatusChanged = "reported blocking status changed"
 	qualityReasonLegacyStatus  = "report predates current release and status evidence"
@@ -197,17 +198,8 @@ func (q *qualityClient) scheduledReason(pr *githubapi.PR, cutoff time.Time) (str
 	if !strings.Contains(existing.Body, qualityBaseMarker(pr)) {
 		return qualityReasonBaseChanged, nil
 	}
-	// A report that could not read some evidence is not final: retry it at any
-	// age so it is replaced once the evidence recovers.
-	if strings.Contains(existing.Body, qualityUnavailableProblem) {
-		return qualityReasonUnavailable, nil
-	}
-	// A pending snapshot is not a final report, even after the recent-head window.
-	if strings.Contains(existing.Body, qualityCIPending) {
-		return qualityReasonPending, nil
-	}
-	if qualityLegacyStatusReport(existing.Body) {
-		return qualityReasonLegacyStatus, nil
+	if reason := qualityUnfinishedReason(existing.Body); reason != qualityReasonNone {
+		return reason, nil
 	}
 	// A same-head rerun need not advance updated_at. Recover its missed event
 	// before either age cutoff can preserve a stale final readiness result.
@@ -229,6 +221,24 @@ func (q *qualityClient) scheduledReason(pr *githubapi.PR, cutoff time.Time) (str
 		return q.statusRecovery(pr, existing.Body)
 	}
 	return qualityReasonRecent, nil
+}
+
+// qualityUnfinishedReason answers why a published report is not final. Such a report is
+// retried at any age, even after the recent-head window.
+func qualityUnfinishedReason(body string) string {
+	switch {
+	// A report that could not read some evidence is replaced once the evidence recovers.
+	case strings.Contains(body, qualityUnavailableProblem):
+		return qualityReasonUnavailable
+	case strings.Contains(body, qualityBenchmarkTimeout):
+		return qualityReasonTimeout
+	// A pending snapshot is not a final report.
+	case strings.Contains(body, qualityCIPending):
+		return qualityReasonPending
+	case qualityLegacyStatusReport(body):
+		return qualityReasonLegacyStatus
+	}
+	return qualityReasonNone
 }
 
 func (q *qualityClient) statusRecovery(pr *githubapi.PR, body string) (string, error) {

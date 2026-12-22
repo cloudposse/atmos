@@ -114,7 +114,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Cache system prompt (Anthropic and Bedrock)"
+          "description": "Cache system prompt (Anthropic and Bedrock, default: true when omitted)"
         },
         "cache_project_instructions": {
           "anyOf": [
@@ -128,7 +128,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Cache ATMOS.md content (Anthropic and Bedrock)"
+          "description": "Cache ATMOS.md content (Anthropic and Bedrock, default: true when omitted)"
         }
       },
       "type": "object",
@@ -382,6 +382,17 @@
             }
           ],
           "description": "Token caching settings"
+        },
+        "api_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "APIVersion is the Azure OpenAI REST API version (for example `2025-04-01-preview`). Used only by the\nazureopenai provider; when omitted, the provider's default version is used."
         },
         "binary": {
           "anyOf": [
@@ -1065,12 +1076,7 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": [
-                "",
-                "require_confirmation",
-                "allow",
-                "yolo"
-              ]
+              "pattern": "^\\s*(|[Rr][Ee][Qq][Uu][Ii][Rr][Ee]_[Cc][Oo][Nn][Ff][Ii][Rr][Mm][Aa][Tt][Ii][Oo][Nn]|[Aa][Ll][Ll][Oo][Ww]|[Yy][Oo][Ll][Oo])\\s*$"
             },
             {
               "type": "null"
@@ -1079,7 +1085,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Mode selects how tool execution is approved: `require_confirmation` (default) prompts\nfor tools that need approval, `allow` never prompts but still honors `blocked`, and\n`yolo` bypasses every check including `blocked`. When set, it takes precedence over the\ndeprecated `require_confirmation` and `yolo_mode` settings."
+          "description": "Mode selects how tool execution is approved: `require_confirmation` (default) prompts\nfor tools that need approval, `allow` never prompts but still honors `blocked`, and\n`yolo` bypasses every check including `blocked`. When set, it takes precedence over the\ndeprecated `require_confirmation` and `yolo_mode` settings. The value is case-insensitive\nand surrounding whitespace is ignored, so the schema pattern accepts any letter case."
         },
         "require_confirmation": {
           "anyOf": [
@@ -2185,6 +2191,45 @@
     },
     "AtlantisProjectConfig": {
       "properties": {
+        "depends_on": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "execution_order_group": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ]
+        },
         "name": {
           "anyOf": [
             {
@@ -8527,7 +8572,8 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "AutoStart is deprecated and has no effect: Atmos starts external MCP servers when a\ncommand needs them. It is still accepted so existing configurations load."
         },
         "timeout": {
           "anyOf": [
@@ -8537,7 +8583,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Timeout limits starting the server (launch, MCP handshake, tool listing) and each later\nrequest to it, such as a tool call or a ping. A duration such as \"30s\"; defaults to 30s."
         },
         "identity": {
           "anyOf": [
@@ -8577,7 +8624,7 @@
         }
       },
       "type": "object",
-      "description": "MCPServerConfig represents an external MCP server configured in atmos.yaml\nunder mcp.servers. The core fields (command, args, env) follow the standard\nMCP server configuration format used by Claude Code, Codex CLI, and Gemini CLI.\nAtmos-specific extensions (description, auto_start, timeout, identity)\nprovide additional functionality."
+      "description": "MCPServerConfig represents an external MCP server configured in atmos.yaml\nunder mcp.servers. The core fields (command, args, env) follow the standard\nMCP server configuration format used by Claude Code, Codex CLI, and Gemini CLI.\nAtmos-specific extensions (description, timeout, identity, optional, cwd)\nprovide additional functionality."
     },
     "MCPSettings": {
       "properties": {
@@ -9310,7 +9357,7 @@
               "$ref": "#/$defs/yamlFunction"
             }
           ],
-          "description": "Enabled controls the local per-command / final-summary resource-usage display (ui.Info). Defaults to true when unset, except in standalone Starlark scripts (interpreter mode), where the summary is shown only when explicitly set to true. Never gates the Atmos Pro exec-metadata upload — only local display."
+          "description": "Enabled shows local per-command and final resource summaries. Defaults to false. CI and Atmos Pro reporting are independent."
         }
       },
       "type": "object",
@@ -12785,6 +12832,31 @@
             }
           ],
           "description": "Expected digest of the response_file body as \u003calgorithm\u003e:\u003chex\u003e (md5, sha1, sha256, or sha512)."
+        },
+        "s3_read": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Dedicated environment prefix for signed S3 GET and HEAD requests."
+        },
+        "follow_redirects": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Follow HTTP redirects by default. Set false to check the first response."
         },
         "check": {
           "anyOf": [
@@ -18693,6 +18765,31 @@
             }
           ],
           "description": "Expected digest of the response_file body as \u003calgorithm\u003e:\u003chex\u003e (md5, sha1, sha256, or sha512)."
+        },
+        "s3_read": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Dedicated environment prefix for signed S3 GET and HEAD requests."
+        },
+        "follow_redirects": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/yamlFunction"
+            }
+          ],
+          "description": "Follow HTTP redirects by default. Set false to check the first response."
         },
         "check": {
           "anyOf": [
