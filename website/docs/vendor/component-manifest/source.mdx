@@ -73,6 +73,8 @@ spec:
 
     The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries transient failures (Git decides from its error text). Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only. See [vendor source retries](/vendor/config/sources#retry) for which failures count.
 
+    A field the source leaves out takes its value from the global [`vendor.retry`](/cli/configuration/vendor). The "when unset" notes below apply when neither sets the field.
+
     ```yaml
     retry:
       max_attempts: 5
@@ -86,7 +88,7 @@ spec:
 
     <dl>
       <dt>`max_attempts`</dt>
-      <dd>Maximum number of attempts per request, including the first one. `1` makes a single attempt. When unset while other fields are set, attempts are limited only by `max_elapsed_time` and the fetch timeout.</dd>
+      <dd>Maximum number of attempts per request, including the first one. `1` turns off policy retries. When unset while other fields are set, attempts are limited only by `max_elapsed_time` and the fetch timeout.</dd>
 
       <dt>`initial_delay`</dt>
       <dd>Initial delay before the first retry. When unset, retries start without a delay.</dd>
