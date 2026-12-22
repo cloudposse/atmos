@@ -12,6 +12,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui/batch"
+	"github.com/cloudposse/atmos/pkg/vendor"
 	"github.com/cloudposse/atmos/pkg/vendoring/version"
 )
 
@@ -110,6 +111,20 @@ type UpdateParams struct {
 	// to DefaultArchivedChecker when nil. The check is best-effort and non-fatal: an error here
 	// never fails the overall update/check for a source, it only leaves Archived false.
 	ArchivedChecker ArchivedChecker
+	// ignoreTargetBasePath is set from the active edition (see vendor.TargetBasePathEnabled) when an
+	// update starts, so the --type filter matches targets the same way `atmos vendor pull` places them.
+	ignoreTargetBasePath bool
+}
+
+// applyTargetBasePathEdition records on params whether the active edition ignores
+// `spec.settings.base_path`. A nil configuration selects the current behavior.
+func (params *UpdateParams) applyTargetBasePathEdition(atmosConfig *schema.AtmosConfiguration) error {
+	enabled, err := vendor.TargetBasePathEnabled(atmosConfig)
+	if err != nil {
+		return err
+	}
+	params.ignoreTargetBasePath = !enabled
+	return nil
 }
 
 // Update checks each Git-backed source for a newer allowed version and updates
@@ -124,6 +139,9 @@ func Update(atmosConfig *schema.AtmosConfiguration, params *UpdateParams) (*Upda
 // UpdateContext checks independent sources concurrently and writes versions in declaration order.
 func UpdateContext(ctx context.Context, atmosConfig *schema.AtmosConfiguration, params *UpdateParams) (*UpdateReport, error) {
 	defer perf.Track(atmosConfig, "vendoring.UpdateContext")()
+	if err := params.applyTargetBasePathEdition(atmosConfig); err != nil {
+		return nil, err
+	}
 	fileSources, err := loadVendorFileSources(params.VendorFiles)
 	if err != nil {
 		return nil, err
@@ -228,7 +246,7 @@ func countMatchingSources(fileSources []vendorFileSources, extra []*ResolvedSour
 	for _, fs := range fileSources {
 		for i := range fs.sources {
 			seen[fs.sources[i].Component] = true
-			if sourceMatchesFilter(&fs.sources[i], params.Component, params.Tags, params.Type) {
+			if sourceMatchesFilter(&fs.sources[i], params) {
 				total++
 			}
 		}
@@ -237,7 +255,7 @@ func countMatchingSources(fileSources []vendorFileSources, extra []*ResolvedSour
 		if seen[ex.Source.Component] {
 			continue
 		}
-		if sourceMatchesFilter(ex.Source, params.Component, params.Tags, params.Type) {
+		if sourceMatchesFilter(ex.Source, params) {
 			total++
 		}
 	}
@@ -251,7 +269,7 @@ func reportProgress(params *UpdateParams, src *schema.AtmosVendorSource, index *
 	if params.OnProgress == nil {
 		return
 	}
-	if !sourceMatchesFilter(src, params.Component, params.Tags, params.Type) {
+	if !sourceMatchesFilter(src, params) {
 		return
 	}
 	*index++
@@ -296,7 +314,7 @@ type sourceCheck struct {
 
 func checkAndUpdateSourceContext(ctx context.Context, check *sourceCheck) (*SourceUpdateResult, error) {
 	file, src, componentType, params, lister := check.file, check.src, check.componentType, check.params, check.lister
-	if !sourceMatchesFilter(src, params.Component, params.Tags, params.Type) {
+	if !sourceMatchesFilter(src, params) {
 		return nil, nil
 	}
 
@@ -406,16 +424,23 @@ func MatchesComponentTags(src *schema.AtmosVendorSource, component string, tags 
 }
 
 // sourceMatchesFilter applies the component, tags, and type filters.
-func sourceMatchesFilter(src *schema.AtmosVendorSource, component string, tags []string, componentType string) bool {
-	if !MatchesComponentTags(src, component, tags) {
+func sourceMatchesFilter(src *schema.AtmosVendorSource, params *UpdateParams) bool {
+	if !MatchesComponentTags(src, params.Component, params.Tags) {
 		return false
 	}
-	return componentType == "" || sourceTargetsType(src, componentType)
+	return params.Type == "" || sourceTargetsType(src, params.Type, params.ignoreTargetBasePath)
 }
 
-func sourceTargetsType(src *schema.AtmosVendorSource, componentType string) bool {
+// sourceTargetsType reports whether any target of src lands under components/<componentType>. A
+// relative target is matched as placed under the manifest's `spec.settings.base_path`, unless the
+// active edition ignores that setting.
+func sourceTargetsType(src *schema.AtmosVendorSource, componentType string, ignoreTargetBasePath bool) bool {
+	basePath := src.TargetBasePath
+	if ignoreTargetBasePath {
+		basePath = ""
+	}
 	for _, target := range src.Targets {
-		if targetPathMatchesType(target.Path, componentType) {
+		if targetPathMatchesType(vendor.TargetDisplayPath(basePath, target.Path), componentType) {
 			return true
 		}
 	}

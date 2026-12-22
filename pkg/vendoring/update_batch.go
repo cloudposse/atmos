@@ -30,6 +30,9 @@ func UpdateSourcesContext(ctx context.Context, config *schema.AtmosConfiguration
 	if err != nil {
 		return nil, err
 	}
+	if err := params.applyTargetBasePathEdition(config); err != nil {
+		return nil, err
+	}
 	selected := selectUpdateSources(sources, params)
 	if config != nil {
 		broker.EnsureCredentials(ctx, config)
@@ -186,7 +189,7 @@ func updateDeclarationMatches(src *ResolvedSource) (bool, error) {
 func selectUpdateSources(sources []*ResolvedSource, params *UpdateParams) []*ResolvedSource {
 	selected := make([]*ResolvedSource, 0, len(sources))
 	for _, src := range sources {
-		if sourceMatchesFilter(src.Source, params.Component, params.Tags, params.Type) {
+		if sourceMatchesFilter(src.Source, params) {
 			selected = append(selected, src)
 		}
 	}
