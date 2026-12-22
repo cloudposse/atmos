@@ -38,6 +38,13 @@
   description: A Helmfile component whose provision.default names a target such as a Git deployment repository delivers there by default; earlier editions ignore provision.default and apply to the cluster unless --target is set.
   ref: https://github.com/cloudposse/atmos/pull/3894
 - date: "2026-12-14"
+  key: vendor.retry_all_sources
+  kind: behavior
+  old: apply a source's retry policy only to Git downloads; HTTP, S3, Mercurial and OCI downloads ignore it
+  new: apply a source's retry policy to every remote download (Git, HTTP and HTTPS, S3, Mercurial, OCI), retrying only transient failures and, for non-Git downloads, removing partial downloads between attempts
+  description: Vendoring and component source provisioning retry network errors, timeouts, 408, 429 and 5xx responses other than 501 from every remote source under the same max_attempts, backoff and max_elapsed_time; 4xx responses and cancellation still fail at once, as do authentication and certificate failures of non-Git downloads (Git keeps its own rules for those), local copies are never retried, and earlier editions keep retrying Git only.
+  ref: https://github.com/cloudposse/atmos/pull/3897
+- date: "2026-12-14"
   key: pro.upload_status.block_enabled
   kind: behavior
   old: upload the plan or apply status with --upload-status only when settings.pro.enabled is explicitly true

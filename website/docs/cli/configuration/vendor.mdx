@@ -103,31 +103,31 @@ vendor:
 
   <dt>`retry`</dt>
   <dd>
-    Global retry configuration for vendor operations. These settings apply to every Git source (including `git::` and `.git` URLs) that `atmos vendor pull` downloads, from both `vendor.yaml` and `component.yaml` manifests. A source can declare its own `retry` block: each field it sets overrides the matching global field, and the fields it leaves out keep the global value.
+    Global retry configuration for every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) that `atmos vendor pull` downloads, from both `vendor.yaml` and `component.yaml` manifests. A source's own `retry` block overrides the matching fields. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
 
-    Retry is useful for handling transient network errors, rate limiting, and other temporary failures when downloading from remote repositories.
+    Transient failures, such as network errors, timeouts, `429` and most `5xx` responses, are retried; Git decides from its error text. See [vendor source retries](/vendor/config/sources#retry) for the details.
 
     <dl>
       <dt>`retry.max_attempts`</dt>
-      <dd>Maximum number of retry attempts. **Default:** `3`</dd>
+      <dd>Maximum number of attempts per request, including the first one. `1` turns off policy retries. When unset while other fields are set, attempts are limited only by `max_elapsed_time` and the fetch timeout.</dd>
 
       <dt>`retry.initial_delay`</dt>
-      <dd>Initial delay before the first retry. **Default:** `2s`</dd>
+      <dd>Initial delay before the first retry. When unset, retries start without a delay.</dd>
 
       <dt>`retry.max_delay`</dt>
-      <dd>Maximum delay between retries. **Default:** `30s`</dd>
+      <dd>Maximum delay between retries, before `random_jitter` is applied. When unset, the delay is not capped.</dd>
 
       <dt>`retry.backoff_strategy`</dt>
-      <dd>Strategy for increasing delay between retries. **Values:** `exponential`, `linear`, `constant`. **Default:** `exponential`</dd>
+      <dd>Strategy for increasing delay between retries. **Values:** `exponential`, `linear`, `constant`. When unset, every retry waits the same `initial_delay` (`constant`).</dd>
 
       <dt>`retry.multiplier`</dt>
       <dd>Multiplier for exponential backoff. **Default:** `2.0`</dd>
 
       <dt>`retry.random_jitter`</dt>
-      <dd>Random jitter factor (0.0-1.0) to add randomness to delays. **Default:** `0.1`</dd>
+      <dd>Random jitter factor (0.0-1.0) to add randomness to delays. When unset, no jitter is added.</dd>
 
       <dt>`retry.max_elapsed_time`</dt>
-      <dd>Maximum total time for all retry attempts. **Default:** `5m`</dd>
+      <dd>Stop retrying once this much time has passed since the first attempt. An attempt already running is not interrupted. When unset, only the fetch timeout applies.</dd>
     </dl>
   </dd>
 
