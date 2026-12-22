@@ -162,7 +162,7 @@ spec:
     <dd>Initial delay before the first retry (e.g., `1s`, `500ms`).</dd>
 
     <dt>`max_delay`</dt>
-    <dd>Maximum delay between retries (e.g., `30s`, `1m`).</dd>
+    <dd>Maximum delay between retries, before `random_jitter` is applied (e.g., `30s`, `1m`).</dd>
 
     <dt>`backoff_strategy`</dt>
     <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`.</dd>

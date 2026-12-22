@@ -115,7 +115,7 @@ vendor:
       <dd>Initial delay before the first retry. When unset, retries start without a delay.</dd>
 
       <dt>`retry.max_delay`</dt>
-      <dd>Maximum delay between retries. When unset, the delay is not capped.</dd>
+      <dd>Maximum delay between retries, before `random_jitter` is applied. When unset, the delay is not capped.</dd>
 
       <dt>`retry.backoff_strategy`</dt>
       <dd>Strategy for increasing delay between retries. **Values:** `exponential`, `linear`, `constant`. When unset, every retry waits the same `initial_delay` (`constant`).</dd>
