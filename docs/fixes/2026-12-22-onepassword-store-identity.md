@@ -12,11 +12,11 @@ During synthetic CLI testing, login succeeded but `secret exec` skipped both dec
 
 ## Changes
 
-Construct a manager for stores with named desktop accounts and defer account authentication until the desktop backend reads a value. Keep the selected account in an isolated auth context.
+Construct a manager for stores with named desktop accounts and defer account authentication until the desktop backend reads a value. Keep the selected account in an isolated auth context. Format SDK failures in Atmos so login shows the cause and recovery hints separately, without gRPC framing or duplicate setup instructions.
 
 ## Validation
 
-Ran the synthetic plugin with two configured identities. Identity login, account selection, cached login, logout, `secret exec` and unmasked component inspection worked. Both values resolved through the selected work account.
+Ran the synthetic plugin with two configured identities. Identity login, account selection, cached login, logout, `secret exec` and unmasked component inspection worked. Both values resolved through the selected work account. A simulated closed SDK connection produced a scoped login error with separate SDK integration hints.
 
 ## Follow-ups
 

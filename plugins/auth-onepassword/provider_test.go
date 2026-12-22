@@ -43,11 +43,11 @@ func TestDesktopFailure(t *testing.T) {
 		opens := 0
 		p := provider{open: func(context.Context, string) (resolveFunc, error) {
 			opens++
-			return nil, desktopError(errors.New(cause))
+			return nil, errors.New(cause)
 		}}
 		for range 2 {
 			_, err := p.lookup(t.Context(), "account", "op://vault/item/key", discardEvent)
-			if err == nil || !strings.Contains(err.Error(), cause) || !strings.Contains(err.Error(), "Integrate with other apps") || opens != 1 {
+			if err == nil || err.Error() != cause || opens != 1 {
 				t.Fatal(err, opens)
 			}
 		}
@@ -69,7 +69,7 @@ func TestLookupFailureClassification(t *testing.T) {
 func TestMissingDiscoveryCLI(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	_, err := accounts(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "OP_ACCOUNT") {
+	if err == nil || !strings.Contains(err.Error(), "cannot list 1Password accounts") {
 		t.Fatal(err)
 	}
 }

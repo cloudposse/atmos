@@ -5,10 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 
 	"github.com/cloudposse/atmos/pkg/plugin/testkit/gobuild"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -103,4 +108,27 @@ func TestDesktopDefaultDeadline(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 20*time.Second, limits.timeout)
 	require.Equal(t, 3*time.Minute, limits.interaction)
+}
+
+func TestDesktopStructuredErrors(t *testing.T) {
+	const detail = "error initializing client: desktop app connection channel is closed. Make sure Settings > Developer > Integrate with other apps is enabled, or contact 1Password support."
+	for _, tc := range []struct {
+		message, reason, hint string
+		discovery             bool
+	}{
+		{detail, "connection channel is closed", "Integrate with other apps", false},
+		{"approval denied", "approval denied", "Unlock 1Password", false},
+		{"cannot list 1Password accounts", "cannot list 1Password accounts", "OP_ACCOUNT", true},
+	} {
+		err := desktopRPCError(status.Error(codes.Unauthenticated, tc.message), tc.discovery)
+		wrapped := errUtils.WrapAuthenticationFailed(err, "identity %q", "work")
+		require.ErrorIs(t, wrapped, errUtils.ErrAuthenticationFailed)
+		rendered := strings.Join(strings.Fields(errUtils.Format(wrapped, errUtils.DefaultFormatterConfig())), " ")
+		require.Contains(t, rendered, `identity "work"`)
+		require.Contains(t, rendered, tc.reason)
+		require.Equal(t, 1, strings.Count(rendered, tc.hint), rendered)
+		require.NotContains(t, rendered, "rpc error")
+	}
+	require.NoError(t, desktopRPCError(nil, false))
+	require.ErrorIs(t, desktopRPCError(io.EOF, false), io.EOF)
 }

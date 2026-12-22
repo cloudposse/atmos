@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -235,7 +236,29 @@ func resolveDesktop(ctx context.Context, h *native.Handle, account, reference st
 		value = field.StringValue
 		return nil
 	})
-	return value, err
+	return value, desktopRPCError(err, account == "")
+}
+
+// Format plugin failures on the host. The gRPC status text cannot carry Atmos
+// hints, and the SDK sometimes appends its own copy of the setup instructions.
+func desktopRPCError(err error, discovery bool) error {
+	if status.Code(err) != codes.Unauthenticated {
+		return err
+	}
+	message := status.Convert(err).Message()
+	failure := errUtils.Build(errUtils.ErrAuthenticationFailed)
+	if discovery {
+		return failure.WithExplanation(message).
+			WithHint("Install the 1Password CLI (op), unlock 1Password and enable CLI integration.").
+			WithHint("To skip discovery, set spec.account on the identity, options.account on a bare store, or OP_ACCOUNT.").Err()
+	}
+	if strings.Contains(message, "desktop app connection channel is closed") {
+		return failure.WithExplanation("The 1Password desktop app connection channel is closed.").
+			WithHint("Unlock 1Password. In Settings → Developer, enable Integrate with 1Password SDKs.").
+			WithHint("Some versions call this “Integrate with other apps”. CLI integration is a separate setting.").Err()
+	}
+	return failure.WithExplanationf("1Password desktop: %s", message).
+		WithHint("Unlock 1Password and check that the selected account is signed in.").Err()
 }
 
 // Only SDK initialization can wait for desktop approval. Account discovery
