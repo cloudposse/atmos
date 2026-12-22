@@ -314,7 +314,9 @@ For each package that is needed:
   `plugin install` or `plugin update`. Normal execution never upgrades a locked selection.
 
 Every automatic installation prints one notice that names the package, source, version, and digest, and
-states the signature status. An unsigned release produces a warning that asks you to review and
+states the signature status. Interactive terminals show a short digest. To inspect the full digest
+and signer, open `.atmos.plugins.lock.yaml`. Noninteractive output retains the full digest.
+An unsigned release produces a warning that asks you to review and
 commit the lockfile.
 
 Disabled packages and packages that set `path` skip automatic release installation.
@@ -335,6 +337,11 @@ If a file was changed, added, or removed after verification, the release is trea
   alias and the cache path. In CI, and with `plugins.policy.offline: true`, automatic installation
   fails the same way and leaves the cache untouched. The error's hint gives the repair command:
   run `atmos plugin install` while online, or with `--from-layout`.
+
+**Uninstalling and removing plugins.** [`plugin uninstall <alias>`](uninstall.mdx) clears the
+cached release for this platform and keeps the declaration and lock. The next command that needs
+the plugin restores it. [`plugin remove <alias>`](remove.mdx) removes the declaration and lock
+entry. Add `--purge` to also clear the cached release.
 
 **Interrupted writes.** Lifecycle commands (`install`, `update`, `remove`, `registry add`, and
 `registry remove`) change `atmos.yaml` and `.atmos.plugins.lock.yaml` together. Atmos records the
@@ -593,3 +600,16 @@ A new Atmos primitive needs an extension descriptor, static validation, a versio
 ## Commands
 
 <DocCardList />
+
+### Restore a missing Terragrunt declaration
+
+If Terragrunt is enabled but its package declaration is missing, an interactive command
+that needs it offers to install the official package and update `atmos.yaml` and
+`.atmos.plugins.lock.yaml`. Choose **Install** to continue the command. The default is **No**.
+
+In CI, offline mode, or a noninteractive session, Atmos leaves the project unchanged
+and prints the command to run from a connected development environment:
+
+```shell
+atmos plugin install oci://ghcr.io/cloudposse/atmos/plugins/terragrunt --as terragrunt --version '^0.1.0'
+```

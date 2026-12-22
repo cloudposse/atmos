@@ -144,11 +144,12 @@ type ContainerHealthCheck struct {
 
 // ContainerRunStep configures a one-shot container run action.
 type ContainerRunStep struct {
-	Image            string `yaml:"image,omitempty" json:"image,omitempty" mapstructure:"image"`
-	Command          string `yaml:"command,omitempty" json:"command,omitempty" mapstructure:"command"`
-	Shell            string `yaml:"shell,omitempty" json:"shell,omitempty" mapstructure:"shell"`
-	Provider         string `yaml:"provider,omitempty" json:"provider,omitempty" mapstructure:"provider"`
-	RuntimeAutoStart bool   `yaml:"runtime_auto_start,omitempty" json:"runtime_auto_start,omitempty" mapstructure:"runtime_auto_start"`
+	ManagedNetwork   *ManagedNetwork `yaml:"managed_network,omitempty" json:"managed_network,omitempty" mapstructure:"managed_network"`
+	Image            string          `yaml:"image,omitempty" json:"image,omitempty" mapstructure:"image"`
+	Command          string          `yaml:"command,omitempty" json:"command,omitempty" mapstructure:"command"`
+	Shell            string          `yaml:"shell,omitempty" json:"shell,omitempty" mapstructure:"shell"`
+	Provider         string          `yaml:"provider,omitempty" json:"provider,omitempty" mapstructure:"provider"`
+	RuntimeAutoStart bool            `yaml:"runtime_auto_start,omitempty" json:"runtime_auto_start,omitempty" mapstructure:"runtime_auto_start"`
 	// Runtime is the nested per-instance runtime block (e.g. `runtime.host: true` for
 	// Docker-out-of-Docker). Mirrors the global `container.runtime` config.
 	Runtime           *ContainerRuntimeConfig `yaml:"runtime,omitempty" json:"runtime,omitempty" mapstructure:"runtime"`
@@ -163,6 +164,12 @@ type ContainerRunStep struct {
 	Env               map[string]string       `yaml:"env,omitempty" json:"env,omitempty" mapstructure:"env"`
 	Restart           *ContainerRestart       `yaml:"restart,omitempty" json:"restart,omitempty" mapstructure:"restart"`
 	HealthCheck       *ContainerHealthCheck   `yaml:"healthcheck,omitempty" json:"healthcheck,omitempty" mapstructure:"healthcheck"`
+}
+
+// ManagedNetwork requests a dedicated Docker bridge for named services.
+type ManagedNetwork struct {
+	Name   string `yaml:"name" json:"name" mapstructure:"name"`
+	Subnet string `yaml:"subnet,omitempty" json:"subnet,omitempty" mapstructure:"subnet"`
 }
 
 // WorkflowContainer configures a workflow-level container-backed sandbox or a

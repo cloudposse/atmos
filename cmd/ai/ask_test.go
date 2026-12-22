@@ -1102,8 +1102,8 @@ ai:
 			envValue: "1",
 		},
 		{
-			name:     "ATMOS_AI_SEND_CONTEXT set to yes",
-			envValue: "yes",
+			name:     "ATMOS_AI_SEND_CONTEXT set to 0",
+			envValue: "0",
 		},
 		{
 			name:     "ATMOS_AI_SEND_CONTEXT set to false",

@@ -1,0 +1,35 @@
+---
+title: "ui.spin"
+sidebar_label: "ui.spin"
+description: Show one progress indicator while a Starlark callback runs.
+---
+
+Use `ui.spin(title, callback)` to keep one spinner visible across a sequence of
+checks. Atmos calls the callback once, with no arguments, and returns its value.
+The callback controls when to retry, stop, or fail.
+
+```python
+def wait_for_service():
+    for attempt in range(10):
+        result = steps.http(
+            url = "http://127.0.0.1:4141/healthz",
+            follow_redirects = False,
+            check = False,
+            output = "none",
+            timeout = "2s",
+        )
+        if result.metadata["status_code"] == 200:
+            return result.value
+        if attempt < 9:
+            steps.sleep(timeout = "1s", output = "none")
+    fail("Service did not become ready")
+
+body = ui.spin("Waiting for the local service", wait_for_service)
+```
+
+The spinner stops when the callback returns, fails, or is interrupted. A nested
+`ui.spin` shares the outer indicator. Captured, parallel, CI and noninteractive
+runs execute the callback without animation. Keep callback output quiet and use
+[`ui.success`](/functions/automation/ui.success) after checking the result.
+
+For a single shell command, use the [spin step](/steps/type/spin).

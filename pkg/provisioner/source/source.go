@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -68,7 +69,7 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 
 	// Determine the target directory with the same resolver the runtime (AutoProvisionSource) uses,
 	// so this command provisions exactly the directory render/deploy later reads from.
-	target, err := ResolveTarget(params.AtmosConfig, params.ComponentType, params.Component, params.ComponentConfig)
+	target, err := ResolveProvisionPath(params.AtmosConfig, params.ComponentType, params.Component, params.ComponentConfig)
 	if err != nil {
 		return errUtils.Build(errUtils.ErrSourceProvision).
 			WithCause(err).
@@ -77,18 +78,77 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 			WithContext("stack", params.Stack).
 			Err()
 	}
-	if err := validateTargetOwner(target, params.Stack); err != nil {
+	return withTargetLock(ctx, target, sourceSpec, params.Force, func(locked context.Context) error {
+		return provisionTarget(locked, params, target, sourceSpec)
+	})
+}
+
+func validatePullTarget(params *ProvisionParams, target *Target, spec *schema.VendorComponentSource) error {
+	if !params.Force {
+		return validateExistingPull(target, params.Stack, spec)
+	}
+	if target.policy == verifiedCheckout && target.IsWorkdir {
+		_, err := checkCheckoutWorkdir(target, params.Stack, spec, params.Force)
+		return err
+	}
+	return validateTargetOwner(target, params.Stack)
+}
+
+func validateExistingPull(target *Target, stack string, spec *schema.VendorComponentSource) error {
+	if err := validateProvisionTarget(target, stack, spec); err != nil {
+		return err
+	}
+	if target.policy != terraformRuntime || !target.IsWorkdir {
+		return validateIsolatedPull(target, stack, spec)
+	}
+	owner, err := workdir.ReadMetadata(target.Dir)
+	if err != nil {
+		return err
+	}
+	if owner != nil && owner.RefreshPending {
+		return fmt.Errorf("%w: interrupted publication, inspect the workdir and run source pull --force to recover", errUtils.ErrSourceProvision)
+	}
+	return nil
+}
+
+// A successful non-force pull must agree with the runner on source identity.
+// Preserve the existing workdir when a different selection needs a refresh.
+func validateIsolatedPull(target *Target, stack string, spec *schema.VendorComponentSource) error {
+	if target.policy != verifiedCheckout || !target.IsWorkdir {
+		return nil
+	}
+	owner, err := checkoutWorkdirOwner(target, stack)
+	if err != nil || owner == nil {
+		return err
+	}
+	changed, _ := checkMetadataChanges(owner, spec)
+	if changed || owner.SourceSelection == "" {
+		return fmt.Errorf("%w: cannot verify the isolated source, version and file filters. Inspect the workdir before running source pull --force", errUtils.ErrSourceProvision)
+	}
+	return nil
+}
+
+func provisionTarget(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource) error {
+	if err := validatePullTarget(params, target, sourceSpec); err != nil {
 		return err
 	}
 	targetDir := target.Dir
-
 	// Check if vendoring is needed.
-	if !params.Force && !needsVendoring(targetDir) {
+	exists := !needsVendoring(targetDir)
+	if target.policy == verifiedCheckout {
+		exists = isNonEmptyDir(targetDir)
+	}
+	if !params.Force && exists {
 		ui.Info(fmt.Sprintf("Component already exists at `%s` (use --force to re-vendor)", targetDir))
-		restoreInstanceLock(targetDir, params.ComponentConfig)
+		restorePullLock(params, targetDir)
 		return nil
 	}
 
+	return vendorPullTarget(ctx, params, target, sourceSpec)
+}
+
+func vendorPullTarget(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource) error {
+	targetDir := target.Dir
 	// Build component identifier with optional version.
 	componentID := params.Component
 	if sourceSpec.Version != "" {
@@ -96,32 +156,29 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 	}
 
 	// Vendor the source with spinner feedback.
-	progressMsg := fmt.Sprintf("Vendoring `%s` from `%s`", componentID, sourceSpec.Uri)
+	progressMsg := fmt.Sprintf("Vendoring `%s` from `%s`", componentID, downloader.RedactSource(sourceSpec.Uri))
 	completedMsg := fmt.Sprintf("Vendored `%s` to `%s`", componentID, targetDir)
 	var receipt downloader.ResolvedArtifact
-	options := []VendorSourceOption{WithArtifactReceipt(&receipt)}
-	if params.ComponentType == "terraform" {
-		options = append(options, WithRuntimePreservation(params.ComponentConfig), withProvenance(target, params.Stack, sourceSpec, &receipt))
-	}
+	options, staged := publicationOptions(params, target, sourceSpec, &receipt)
 	// Like automatic provisioning, take the stamp before copying, so an edit made during the
 	// copy refreshes the workdir on the next run.
 	stamp := ""
-	if target.IsWorkdir {
+	if target.IsWorkdir && !staged {
 		stamp = localSourceStamp(sourceSpec)
 	}
-	err = spinner.ExecWithSpinner(progressMsg, completedMsg, func() error {
+	err := spinner.ExecWithSpinner(progressMsg, completedMsg, func() error {
 		if err := VendorSource(ctx, params.AtmosConfig, sourceSpec, targetDir, options...); err != nil {
 			return err
 		}
 		// Record provenance so `source delete` can prove it owns this directory.
-		if params.ComponentType == "terraform" {
+		if staged {
 			return nil
 		}
 		return recordProvenance(target, params.Stack, sourceSpec, &receipt)
 	})
 	if err != nil {
 		return provisionFailure(err, "Failed to vendor component source", map[string]string{
-			"source":    sourceSpec.Uri,
+			"source":    downloader.RedactSource(sourceSpec.Uri),
 			"target":    targetDir,
 			"component": params.Component,
 			"stack":     params.Stack,
@@ -131,8 +188,32 @@ func Provision(ctx context.Context, params *ProvisionParams) error {
 		recordSourceStamp(targetDir, stamp, ui.New(nil))
 	}
 
-	restoreInstanceLock(targetDir, params.ComponentConfig)
+	restorePullLock(params, targetDir)
 	return nil
+}
+
+// publicationOptions keeps automatic provisioning and explicit pulls on the
+// same receipt and staging policy.
+func publicationOptions(params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, receipt *downloader.ResolvedArtifact) ([]VendorSourceOption, bool) {
+	options := []VendorSourceOption{WithArtifactReceipt(receipt)}
+	switch target.policy {
+	case terraformRuntime:
+		options = append(options, WithRuntimePreservation(params.ComponentConfig), withProvenance(target, params.Stack, sourceSpec, receipt), func(opts *vendorSourceOptions) {
+			opts.repairGeneratedReceipt = params.Force && target.IsWorkdir && !target.EnforceOwner
+		})
+	case verifiedCheckout:
+		options = append(options, func(opts *vendorSourceOptions) {
+			opts.policy, opts.checkout, opts.stack, opts.force = verifiedCheckout, target, params.Stack, params.Force
+		})
+		if target.IsWorkdir {
+			options = append(options, withCheckoutWorkdir(target, params.Stack, sourceSpec, receipt))
+		} else {
+			options = append(options, withProvenance(target, params.Stack, sourceSpec, receipt))
+		}
+	default:
+		return options, false
+	}
+	return options, true
 }
 
 // localSourceFailure reports a failure that no source URI or credential change can fix: copying,
@@ -181,6 +262,12 @@ func provisionFailure(cause error, explanation string, context map[string]string
 		builder = builder.WithContext(key, context[key])
 	}
 	return builder.Err()
+}
+
+func restorePullLock(params *ProvisionParams, dir string) {
+	if params.ComponentType == cfg.TerraformComponentType {
+		restoreInstanceLock(dir, params.ComponentConfig)
+	}
 }
 
 // restoreInstanceLock seeds the vendored component dir's canonical .terraform.lock.hcl from a
@@ -450,6 +537,8 @@ func getResolvedAbsPath(atmosConfig *schema.AtmosConfiguration, componentType st
 		return atmosConfig.HelmfileDirAbsolutePath
 	case "packer":
 		return atmosConfig.PackerDirAbsolutePath
+	case "ansible":
+		return atmosConfig.AnsibleDirAbsolutePath
 	case "kubernetes":
 		return atmosConfig.KubernetesDirAbsolutePath
 	case "helm":
@@ -497,6 +586,8 @@ func getComponentBasePath(atmosConfig *schema.AtmosConfiguration, componentType 
 		return atmosConfig.Components.Helmfile.BasePath
 	case "packer":
 		return atmosConfig.Components.Packer.BasePath
+	case "ansible":
+		return atmosConfig.Components.Ansible.BasePath
 	case "kubernetes":
 		return atmosConfig.Components.Kubernetes.BasePath
 	case "aws/cloudformation":

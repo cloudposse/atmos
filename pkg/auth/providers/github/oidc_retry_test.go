@@ -342,6 +342,17 @@ func TestOIDCProvider_getOIDCToken_Retry(t *testing.T) {
 			}
 			ts := startTokenServer(t, tt.http2, tt.handlers...)
 			p := newTestOIDCProvider(ts, clock, attemptTimeout)
+			if tt.http2 {
+				// Exercise a stalled HTTP/2 stream after the request is written.
+				// A slow TLS handshake must not consume the stall timeout.
+				transport, ok := ts.Client().Transport.(*http.Transport)
+				require.True(t, ok)
+				transport = transport.Clone()
+				transport.ResponseHeaderTimeout = attemptTimeout
+				p.httpClient.Transport = transport
+				p.httpClient.Timeout = 30 * time.Second
+				t.Cleanup(transport.CloseIdleConnections)
+			}
 
 			token, err := p.getOIDCToken(context.Background(), ts.URL, testRequestToken, testAudience)
 

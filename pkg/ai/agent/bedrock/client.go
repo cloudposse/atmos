@@ -284,15 +284,14 @@ func (c *Client) sendWithTools(
 	// Convert messages to Bedrock/Anthropic format.
 	bedrockMessages := convertMessagesToBedrockFormat(messages)
 
-	// Convert tools to Bedrock/Anthropic format.
-	bedrockTools := convertToolsToBedrockFormat(availableTools)
-
-	// Prepare request body for Claude models on Bedrock with tools.
+	// Prepare request body for Claude models on Bedrock. Tools are omitted when none are offered.
 	requestBody := map[string]interface{}{
 		fieldAnthropicVersion: bedrockAnthropicVersion,
 		fieldMaxTokens:        c.config.MaxTokens,
 		fieldMessages:         bedrockMessages,
-		"tools":               bedrockTools,
+	}
+	if len(availableTools) > 0 {
+		requestBody["tools"] = convertToolsToBedrockFormat(availableTools)
 	}
 
 	// System prompts go in the separate "system" field; the messages array has user and assistant turns only.

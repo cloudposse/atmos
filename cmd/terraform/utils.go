@@ -188,6 +188,26 @@ func preResolveInteractiveSelection(cmd_ *cobra.Command, args []string) error {
 		return err
 	}
 
+	if err := resolveAtlantisTarget(cmd_, &info); err != nil {
+		return err
+	}
+
+	// Keep before-hooks, the native plan and after-hooks on the same registered
+	// address when the developer retries a path used for their initial trial.
+	if cmd_.Name() == "plan" && info.NeedsPathResolution && info.Stack == "" {
+		// A stack from ATMOS_STACK also narrows the registered candidates.
+		info.Stack = viper.GetString("stack")
+		name, stack, err := shared.SelectPlanPath(cmd_, &info)
+		if err != nil {
+			return err
+		}
+		if err := cmd_.Flags().Set("stack", stack); err != nil {
+			return err
+		}
+		args[0] = name
+		info.ComponentFromArg, info.Stack, info.NeedsPathResolution = name, stack, false
+	}
+
 	// resolveAndPromptForArgs is a no-op when not interactive or when both values are
 	// already provided; otherwise it shows the component/stack pickers.
 	if err := resolveAndPromptForArgs(&info, cmd_); err != nil {
@@ -219,7 +239,8 @@ func isMultiComponentInvocation(cmd_ *cobra.Command, args []string) bool {
 		v.GetString("query") != "" {
 		return true
 	}
-	if hasComponentArgument(cmd_.Name(), args) {
+	// An Atlantis project supplies the component before environment selectors apply.
+	if atlantisStep(cmd_) || hasComponentArgument(cmd_.Name(), args) {
 		return false
 	}
 	return len(v.GetStringSlice("tags")) > 0 || len(v.GetStringSlice("labels")) > 0
@@ -1919,6 +1940,10 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 		info.ComponentFromArg = ""
 	}
 
+	// Atlantis supplies a component in PreRunE even when the generated command has no positional arguments.
+	if atlantisStep(actualCmd) {
+		applyPreResolvedComponent(&info)
+	}
 	// A component argument wins over selectors that came only from ATMOS_TAGS / ATMOS_LABELS.
 	dropEnvOnlySelectorsForComponent(actualCmd, &info, opts)
 
@@ -2009,6 +2034,14 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 			cmd: actualCmd, args: args, subCommand: subCommand,
 			beforeEvent: before, afterEvent: after,
 		}
+	}
+
+	snapshot, routeErr := routeAtlantisPlan(actualCmd, &info)
+	if routeErr != nil {
+		return routeErr
+	}
+	if snapshot != "" {
+		defer os.RemoveAll(filepath.Dir(snapshot))
 	}
 
 	// Verify the stored planfile matches current state before deploying.

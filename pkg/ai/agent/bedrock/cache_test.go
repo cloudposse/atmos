@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/cloudposse/atmos/pkg/ai/agent/base"
+	"github.com/cloudposse/atmos/pkg/ai/tools"
 	"github.com/cloudposse/atmos/pkg/ai/types"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -151,6 +152,21 @@ func TestSendMessageWithToolsAndHistory_NoSystemField(t *testing.T) {
 	assert.NotContains(t, *requestBody, "system")
 }
 
+// TestSendMessageWithToolsAndHistory_ToolsField checks the request has a tools field only when tools are offered.
+func TestSendMessageWithToolsAndHistory_ToolsField(t *testing.T) {
+	messages := []types.Message{{Role: types.RoleUser, Content: "hi"}}
+
+	client, requestBody := newCapturingClient(t, nil, okResponse)
+	_, err := client.SendMessageWithToolsAndHistory(context.Background(), messages, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, *requestBody, "tools")
+
+	client, requestBody = newCapturingClient(t, nil, okResponse)
+	_, err = client.SendMessageWithToolsAndHistory(context.Background(), messages, []tools.Tool{&mockTool{name: "list_stacks"}})
+	require.NoError(t, err)
+	assert.Len(t, (*requestBody)["tools"], 1)
+}
+
 // TestParseBedrockResponse_CacheUsage checks cache read and creation token counts are read from the response
 // and counted in InputTokens, because Claude on Bedrock reports them outside input_tokens.
 func TestParseBedrockResponse_CacheUsage(t *testing.T) {
@@ -212,9 +228,9 @@ func TestExtractCacheConfig(t *testing.T) {
 			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
 		},
 		{
-			name:     "omitted enabled with system prompt only",
-			settings: &schema.AICacheSettings{CacheSystemPrompt: true},
-			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: false},
+			name:     "omitted enabled with system prompt only keeps project instructions at default",
+			settings: &schema.AICacheSettings{CacheSystemPrompt: boolPtr(true)},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
 		},
 		{
 			name:     "enabled without fine-grained settings caches both",
@@ -222,9 +238,19 @@ func TestExtractCacheConfig(t *testing.T) {
 			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
 		},
 		{
-			name:     "enabled with system prompt only",
-			settings: &schema.AICacheSettings{Enabled: boolPtr(true), CacheSystemPrompt: true},
-			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: false},
+			name:     "enabled with system prompt only keeps project instructions at default",
+			settings: &schema.AICacheSettings{Enabled: boolPtr(true), CacheSystemPrompt: boolPtr(true)},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: true, cacheProjectInstructions: true},
+		},
+		{
+			name:     "only system prompt disabled",
+			settings: &schema.AICacheSettings{CacheSystemPrompt: boolPtr(false)},
+			want:     cacheConfig{enabled: true, cacheSystemPrompt: false, cacheProjectInstructions: true},
+		},
+		{
+			name:     "both blocks explicitly disabled",
+			settings: &schema.AICacheSettings{CacheSystemPrompt: boolPtr(false), CacheProjectInstructions: boolPtr(false)},
+			want:     cacheConfig{enabled: true},
 		},
 	}
 

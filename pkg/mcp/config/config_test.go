@@ -128,13 +128,40 @@ func TestParseServerSpec(t *testing.T) {
 		assert.ErrorIs(t, err, errUnsupportedTransport)
 	})
 
+	t.Run("explicit stdio transport is stored on a command target", func(t *testing.T) {
+		_, cfg, err := ParseServerSpec(atmosConfig, ServerSpec{Target: "uvx server", Transport: schema.MCPTransportStdio})
+		require.NoError(t, err)
+		assert.Equal(t, schema.MCPTransportStdio, cfg.Type)
+		assert.Equal(t, "uvx", cfg.Command)
+		assert.Equal(t, []string{"server"}, cfg.Args)
+	})
+
+	t.Run("no transport leaves the type empty for a command target", func(t *testing.T) {
+		_, cfg, err := ParseServerSpec(atmosConfig, ServerSpec{Target: "uvx server"})
+		require.NoError(t, err)
+		assert.Empty(t, cfg.Type)
+		assert.Equal(t, schema.MCPTransportStdio, cfg.TransportType())
+	})
+
+	t.Run("http transport on a command target is rejected", func(t *testing.T) {
+		_, _, err := ParseServerSpec(atmosConfig, ServerSpec{Target: "uvx server", Transport: schema.MCPTransportHTTP})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errTransportMismatch)
+	})
+
+	t.Run("stdio transport on a URL target is rejected", func(t *testing.T) {
+		_, _, err := ParseServerSpec(atmosConfig, ServerSpec{Target: "https://mcp.example.com/mcp", Transport: schema.MCPTransportStdio})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errTransportMismatch)
+	})
+
 	t.Run("empty target errors", func(t *testing.T) {
 		_, _, err := ParseServerSpec(atmosConfig, ServerSpec{})
 		require.Error(t, err)
 		assert.ErrorIs(t, err, errEmptyTarget)
 	})
 
-	t.Run("name override, identity, description, timeout, autostart passthrough", func(t *testing.T) {
+	t.Run("name override, identity, description, timeout passthrough", func(t *testing.T) {
 		name, cfg, err := ParseServerSpec(atmosConfig, ServerSpec{
 			Target:      "uvx server",
 			Name:        "custom",
@@ -143,14 +170,13 @@ func TestParseServerSpec(t *testing.T) {
 			Timeout:     "30s",
 			Env:         []string{"K=V"},
 			Headers:     []string{"H: v"},
-			AutoStart:   true,
 		})
 		require.NoError(t, err)
 		assert.Equal(t, "custom", name)
 		assert.Equal(t, "desc", cfg.Description)
 		assert.Equal(t, "readonly", cfg.Identity)
 		assert.Equal(t, "30s", cfg.Timeout)
-		assert.True(t, cfg.AutoStart)
+		assert.False(t, cfg.AutoStart)
 		assert.Equal(t, map[string]string{"K": "V"}, cfg.Env)
 		assert.Equal(t, map[string]string{"H": "v"}, cfg.Headers)
 	})

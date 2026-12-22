@@ -1,35 +1,33 @@
-Update installed bundled skills to their latest catalog version.
+Refresh installed skills from their recorded sources.
 
-Bundled skills (installed by bare name, e.g. `atmos-terraform`) are static
-copies made at install time -- upgrading the `atmos` binary alone does not
-refresh a skill you already installed, even if that release bundles newer
-skill content. `update` closes that gap: it compares each installed bundled
-skill's recorded version against the catalog embedded in the running binary,
-and reinstalls only the ones that are actually outdated.
+Bundled skills (installed by bare name, e.g. `atmos-terraform`) are refreshed to
+the version shipped in the running `atmos` binary. Local sources are re-read, and
+skills installed from a Git repository (for example GitHub) have their moving
+refs resolved again. Revisions managed through `!version` follow the selected
+version lock; update that lock before changing a managed revision. Upgrading the
+`atmos` binary alone does not refresh a skill you already installed.
 
-With no `<name>` given, every installed bundled skill with an update available
-is refreshed at once (a single confirmation, not one per skill). Skills that
-are already current are left untouched and reported separately, so a bare
-`atmos ai skill update` is safe to run repeatedly.
+With no `<name>` given, every installed source in project scope is refreshed;
+use `--scope user` for user installations. A named source or skill uses its
+declaration's scope unless overridden. Skills that are already current are left
+untouched, so a bare `atmos ai skill update` is safe to run repeatedly.
 
-Skills installed from a GitHub repository are not supported yet -- there's no
-cheap way to check whether a git-sourced skill's upstream has moved without
-actually re-fetching it. Run `atmos ai skill install <source> --force` to
-refresh one of those manually.
+Skills installed by older Atmos releases may have no recorded source. Reinstall
+one of those with `atmos ai skill install <source> --force` so `update` can
+manage it.
 
-An outdated skill is reinstalled the same way `atmos ai skill install <name>
---force` would install it: the same client-distribution and scope flags
-apply, since update re-runs that same logic once it's confirmed a reinstall
-is actually needed.
+Modified owned copies require `--force`; this is separate from `--yes`, which
+skips confirmation. A manual installation keeps its recorded manual destination.
 
 Flags:
-  - --path overrides the install directory (default: ~/.atmos/skills); relative
-    paths resolve against the current working directory
+  - --path selects a manual destination alongside the canonical Atmos copy;
+    relative paths resolve against the current working directory, and the
+    distribution flags below are ignored
   - --client (repeatable) distributes the updated skill to specific AI clients:
     claude-code, vscode, gemini
   - --all-clients distributes the updated skill to every supported AI client
   - When no --client/--all-clients is given, detected clients are used
-    automatically (interactively you'll be prompted to confirm)
-  - --scope selects the distribution scope: project (default) or user
+  - --scope selects the scope: project (default) or user
   - --global is an alias for --scope user
+  - --force replaces modified owned copies with the source content
   - --yes skips the confirmation prompt (for automation)

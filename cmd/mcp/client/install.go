@@ -20,6 +20,7 @@ import (
 	uiutils "github.com/cloudposse/atmos/internal/tui/utils"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
+	mcpclient "github.com/cloudposse/atmos/pkg/mcp/client"
 	mcpinstall "github.com/cloudposse/atmos/pkg/mcp/install"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -308,10 +309,41 @@ func installServers(
 	}
 	result, err := installer.Install(servers)
 	if err != nil {
+		// The configs written before the failing client keep their values: still warn.
+		warnWrittenSecrets(result, servers, opts.scope)
 		return err
 	}
 	reportMCPInstallResult(result, opts.dryRun)
+	warnWrittenSecrets(result, servers, opts.scope)
 	return nil
+}
+
+// warnWrittenSecrets warns about clear-text secrets in the servers a project install wrote.
+func warnWrittenSecrets(result *mcpinstall.Result, servers map[string]schema.MCPServerConfig, scope string) {
+	if scope != mcpinstall.ScopeProject || result == nil {
+		return
+	}
+	if written := writtenServers(result, servers); len(written) > 0 {
+		warnClearTextSecrets("the project MCP client config files", mcpclient.GenerateMCPConfig(written, ""))
+	}
+}
+
+// writtenServers returns the requested servers that Install wrote into at least one client
+// config file. A server whose overwrite was declined in every client, or whose only target
+// failed or was a dry run, is left out, so its values are not reported as written.
+func writtenServers(result *mcpinstall.Result, servers map[string]schema.MCPServerConfig) map[string]schema.MCPServerConfig {
+	written := make(map[string]schema.MCPServerConfig)
+	for _, entry := range result.WrittenServers {
+		// Entries are formatted "<client>:<name>"; client names never contain ':'.
+		_, name, ok := strings.Cut(entry, ":")
+		if !ok {
+			continue
+		}
+		if server, found := servers[name]; found {
+			written[name] = server
+		}
+	}
+	return written
 }
 
 // withUserScopeCwd returns a copy of servers with Cwd set to the absolute
@@ -342,10 +374,13 @@ func installBasePath(atmosConfig *schema.AtmosConfiguration) string {
 	return "."
 }
 
+// mcpConflictHandler decides whether an existing, different server entry in a
+// client config is overwritten. With --yes the prompt is skipped and the entry
+// is overwritten, matching `atmos mcp add --yes`; otherwise the user is asked.
 func mcpConflictHandler(yes bool) mcpinstall.ConflictFunc {
 	if yes {
 		return func(mcpinstall.Target, string) (bool, error) {
-			return false, nil
+			return true, nil
 		}
 	}
 	return func(target mcpinstall.Target, serverName string) (bool, error) {
@@ -378,4 +413,15 @@ func reportMCPInstallResult(result *mcpinstall.Result, dryRun bool) {
 	for _, path := range result.GitignoredFiles {
 		ui.Successf("Added `%s` to .gitignore", path)
 	}
+	reportSkippedClients(result.SkippedClients)
+}
+
+// reportSkippedClients explains why --all-clients left out user-scope-only clients during a
+// project-scope run, and how to include them.
+func reportSkippedClients(clients []string) {
+	if len(clients) == 0 {
+		return
+	}
+	ui.Infof("Skipped %s: these clients only support user scope; run again with `--scope user` to include them.",
+		strings.Join(clients, ", "))
 }

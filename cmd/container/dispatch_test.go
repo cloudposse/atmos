@@ -123,3 +123,18 @@ func TestRunVerb_DispatchesToProvider(t *testing.T) {
 
 	require.Error(t, runVerb(c, "ps", c.Flags().Args()))
 }
+
+func TestExecPreservesFlagsAfterSeparator(t *testing.T) {
+	withViperStack(t, "local")
+	cmd := newVerbCmd("exec", "Exec", "Exec")
+	t.Cleanup(func() { delete(componentPromptParsers, cmd) })
+	cmd.SetContext(t.Context())
+	command := []string{"find", "/checkout", "-name", "*.tfplan", "--", "--stack=other"}
+	require.NoError(t, cmd.ParseFlags(append([]string{"atlantis", "--"}, command...)))
+
+	info, err := resolveVerbInfo(cmd, "exec", cmd.Flags().Args())
+	require.NoError(t, err)
+	assert.Equal(t, "atlantis", info.ComponentFromArg)
+	assert.Equal(t, "local", info.Stack)
+	assert.Equal(t, command, info.AdditionalArgsAndFlags)
+}

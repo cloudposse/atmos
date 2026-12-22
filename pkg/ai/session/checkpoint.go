@@ -69,6 +69,10 @@ type CheckpointMessage struct {
 	// Content is the message content.
 	Content string `json:"content" yaml:"content"`
 
+	// Provider is the AI provider the message was exchanged with. It is empty in checkpoints of
+	// earlier versions, whose messages belong to the session's provider.
+	Provider string `json:"provider,omitempty" yaml:"provider,omitempty"`
+
 	// CreatedAt is when the message was created.
 	CreatedAt time.Time `json:"created_at" yaml:"created_at"`
 

@@ -337,7 +337,8 @@ type streamWriter struct {
 func (w *streamWriter) Write(p []byte) (int, error) {
 	defer perf.Track(nil, "background.streamWriter.Write")()
 
-	w.h.record(w.stderr, p)
+	// WaitReady may release callers as soon as record matches this chunk.
 	w.h.forward(w.stderr, p)
+	w.h.record(w.stderr, p)
 	return len(p), nil
 }

@@ -27,10 +27,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/cmd/internal"
+	"github.com/cloudposse/atmos/cmd/internal/commandtree"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	atmosTools "github.com/cloudposse/atmos/pkg/ai/tools/atmos"
-	"github.com/cloudposse/atmos/pkg/ai/tools/permission"
+	"github.com/cloudposse/atmos/pkg/flags"
+	"github.com/cloudposse/atmos/pkg/flags/compat"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/mcp"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -66,18 +69,6 @@ func setupMCPServerCapturedUI(t *testing.T) *bytes.Buffer {
 	})
 
 	return stderr
-}
-
-// createTestAtmosConfig creates a test AtmosConfiguration with the given AI tool settings.
-func createTestAtmosConfig(yoloMode bool, requireConfirmation *bool) *schema.AtmosConfiguration {
-	return &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Tools: schema.AIToolSettings{
-				YOLOMode:            yoloMode,
-				RequireConfirmation: requireConfirmation,
-			},
-		},
-	}
 }
 
 // createFullTestAtmosConfig creates a test AtmosConfiguration with full AI settings.
@@ -208,51 +199,6 @@ func TestGetTransportConfig(t *testing.T) {
 				assert.Equal(t, tt.host, config.host)
 				assert.Equal(t, tt.port, config.port)
 			}
-		})
-	}
-}
-
-// TestGetPermissionMode tests the getPermissionMode function.
-func TestGetPermissionMode(t *testing.T) {
-	boolTrue := true
-	boolFalse := false
-
-	tests := []struct {
-		name         string
-		atmosConfig  *schema.AtmosConfiguration
-		expectedMode permission.Mode
-	}{
-		{
-			name:         "yolo mode enabled",
-			atmosConfig:  createTestAtmosConfig(true, nil),
-			expectedMode: permission.ModeYOLO,
-		},
-		{
-			name:         "require confirmation enabled",
-			atmosConfig:  createTestAtmosConfig(false, &boolTrue),
-			expectedMode: permission.ModePrompt,
-		},
-		{
-			name:         "require confirmation explicitly disabled",
-			atmosConfig:  createTestAtmosConfig(false, &boolFalse),
-			expectedMode: permission.ModeAllow,
-		},
-		{
-			name:         "default mode (no settings)",
-			atmosConfig:  createTestAtmosConfig(false, nil),
-			expectedMode: permission.ModeAllow,
-		},
-		{
-			name:         "yolo takes precedence over require confirmation",
-			atmosConfig:  createTestAtmosConfig(true, &boolTrue),
-			expectedMode: permission.ModeYOLO,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mode := getPermissionMode(tt.atmosConfig)
-			assert.Equal(t, tt.expectedMode, mode)
 		})
 	}
 }
@@ -391,14 +337,6 @@ func TestStartCmd_FlagTypes(t *testing.T) {
 	portFlag := cmd.Flags().Lookup("port")
 	require.NotNil(t, portFlag)
 	assert.Equal(t, "int", portFlag.Value.Type())
-}
-
-// TestGetPermissionMode_NilPointers tests getPermissionMode with nil pointers.
-func TestGetPermissionMode_NilPointers(t *testing.T) {
-	atmosConfig := createTestAtmosConfig(false, nil)
-
-	mode := getPermissionMode(atmosConfig)
-	assert.Equal(t, permission.ModeAllow, mode)
 }
 
 // TestWaitForShutdown_SignalReceived tests waitForShutdown when a signal is received.
@@ -606,88 +544,6 @@ func TestGetTransportConfig_VariousPorts(t *testing.T) {
 			assert.NoError(t, err)
 			require.NotNil(t, config)
 			assert.Equal(t, tt.port, config.port)
-		})
-	}
-}
-
-// TestGetPermissionMode_AllCombinations tests all combinations of permission settings.
-func TestGetPermissionMode_AllCombinations(t *testing.T) {
-	boolTrue := true
-	boolFalse := false
-
-	tests := []struct {
-		name                string
-		yoloMode            bool
-		requireConfirmation *bool
-		allowedTools        []string
-		restrictedTools     []string
-		blockedTools        []string
-		expectedMode        permission.Mode
-	}{
-		{
-			name:         "all_defaults",
-			yoloMode:     false,
-			expectedMode: permission.ModeAllow,
-		},
-		{
-			name:         "yolo_mode_only",
-			yoloMode:     true,
-			expectedMode: permission.ModeYOLO,
-		},
-		{
-			name:                "require_confirmation_true",
-			yoloMode:            false,
-			requireConfirmation: &boolTrue,
-			expectedMode:        permission.ModePrompt,
-		},
-		{
-			name:                "require_confirmation_false",
-			yoloMode:            false,
-			requireConfirmation: &boolFalse,
-			expectedMode:        permission.ModeAllow,
-		},
-		{
-			name:                "yolo_overrides_require_confirmation",
-			yoloMode:            true,
-			requireConfirmation: &boolTrue,
-			expectedMode:        permission.ModeYOLO,
-		},
-		{
-			name:         "with_allowed_tools",
-			yoloMode:     false,
-			allowedTools: []string{"tool1", "tool2"},
-			expectedMode: permission.ModeAllow,
-		},
-		{
-			name:            "with_restricted_tools",
-			yoloMode:        false,
-			restrictedTools: []string{"tool1", "tool2"},
-			expectedMode:    permission.ModeAllow,
-		},
-		{
-			name:         "with_blocked_tools",
-			yoloMode:     false,
-			blockedTools: []string{"tool1", "tool2"},
-			expectedMode: permission.ModeAllow,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			atmosConfig := &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						YOLOMode:            tt.yoloMode,
-						RequireConfirmation: tt.requireConfirmation,
-						Allowed:             tt.allowedTools,
-						Restricted:          tt.restrictedTools,
-						Blocked:             tt.blockedTools,
-					},
-				},
-			}
-
-			mode := getPermissionMode(atmosConfig)
-			assert.Equal(t, tt.expectedMode, mode)
 		})
 	}
 }
@@ -981,7 +837,9 @@ func TestStartCmd_LongDescriptionComprehensive(t *testing.T) {
 
 	// Check for key information in long description.
 	assert.Contains(t, cmd.Long, "Claude Desktop", "long description should mention Claude Desktop")
-	assert.Contains(t, cmd.Long, "Server-Sent Events", "long description should mention SSE")
+	assert.Contains(t, cmd.Long, "Streamable HTTP", "long description should name the HTTP transport")
+	assert.NotContains(t, cmd.Long, "Server-Sent Events", "the HTTP transport is Streamable HTTP, not the SSE transport")
+	assert.NotContains(t, cmd.Long, "`ai.tools.enabled: true`", "ai.tools.enabled is not required by the MCP server")
 	assert.Contains(t, cmd.Long, "Ctrl+C", "long description should mention interrupt signal")
 }
 
@@ -993,14 +851,6 @@ func TestStartCmd_ExampleComprehensive(t *testing.T) {
 	assert.Contains(t, cmd.Example, "stdio", "example should show stdio transport")
 	assert.Contains(t, cmd.Example, "--host", "example should show host flag")
 	assert.Contains(t, cmd.Example, "127.0.0.1", "example should show binding to a custom host")
-}
-
-// TestGetPermissionMode_EmptyConfig tests getPermissionMode with minimal config.
-func TestGetPermissionMode_EmptyConfig(t *testing.T) {
-	atmosConfig := &schema.AtmosConfiguration{}
-
-	mode := getPermissionMode(atmosConfig)
-	assert.Equal(t, permission.ModeAllow, mode, "empty config should default to ModeAllow")
 }
 
 // TestInitializeAIComponents_ReturnsCorrectTypes tests that initializeAIComponents returns the correct types.
@@ -1082,17 +932,6 @@ func BenchmarkGetTransportConfig(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _ = getTransportConfig(cmd)
-	}
-}
-
-// BenchmarkGetPermissionMode benchmarks the getPermissionMode function.
-func BenchmarkGetPermissionMode(b *testing.B) {
-	boolTrue := true
-	atmosConfig := createTestAtmosConfig(false, &boolTrue)
-
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_ = getPermissionMode(atmosConfig)
 	}
 }
 
@@ -1479,21 +1318,6 @@ func TestWaitForShutdown_MultipleSignals(t *testing.T) {
 	default:
 		t.Error("second signal should still be in channel")
 	}
-}
-
-// TestGetPermissionMode_WithRequireConfirmationNilAndFalseYOLO tests the fallthrough case.
-func TestGetPermissionMode_WithRequireConfirmationNilAndFalseYOLO(t *testing.T) {
-	atmosConfig := &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Tools: schema.AIToolSettings{
-				YOLOMode:            false,
-				RequireConfirmation: nil,
-			},
-		},
-	}
-
-	mode := getPermissionMode(atmosConfig)
-	assert.Equal(t, permission.ModeAllow, mode)
 }
 
 // TestStartCmd_Server tests that the start command integrates properly with parent.
@@ -1913,72 +1737,6 @@ func TestInitializeAIComponents_ToolRegistration(t *testing.T) {
 
 	for _, expected := range expectedTools {
 		assert.True(t, toolNames[expected], "expected tool %s to be registered", expected)
-	}
-}
-
-// TestGetPermissionMode_FullCoverage tests all branches of getPermissionMode.
-func TestGetPermissionMode_FullCoverage(t *testing.T) {
-	boolTrue := true
-	boolFalse := false
-
-	tests := []struct {
-		name                string
-		yoloMode            bool
-		requireConfirmation *bool
-		expected            permission.Mode
-	}{
-		{
-			name:                "yolo_mode_true",
-			yoloMode:            true,
-			requireConfirmation: nil,
-			expected:            permission.ModeYOLO,
-		},
-		{
-			name:                "yolo_mode_true_confirmation_true",
-			yoloMode:            true,
-			requireConfirmation: &boolTrue,
-			expected:            permission.ModeYOLO, // YOLO takes precedence.
-		},
-		{
-			name:                "yolo_mode_true_confirmation_false",
-			yoloMode:            true,
-			requireConfirmation: &boolFalse,
-			expected:            permission.ModeYOLO, // YOLO takes precedence.
-		},
-		{
-			name:                "yolo_mode_false_confirmation_true",
-			yoloMode:            false,
-			requireConfirmation: &boolTrue,
-			expected:            permission.ModePrompt,
-		},
-		{
-			name:                "yolo_mode_false_confirmation_false",
-			yoloMode:            false,
-			requireConfirmation: &boolFalse,
-			expected:            permission.ModeAllow,
-		},
-		{
-			name:                "yolo_mode_false_confirmation_nil",
-			yoloMode:            false,
-			requireConfirmation: nil,
-			expected:            permission.ModeAllow,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			atmosConfig := &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					Tools: schema.AIToolSettings{
-						YOLOMode:            tt.yoloMode,
-						RequireConfirmation: tt.requireConfirmation,
-					},
-				},
-			}
-
-			mode := getPermissionMode(atmosConfig)
-			assert.Equal(t, tt.expected, mode)
-		})
 	}
 }
 
@@ -2407,7 +2165,7 @@ func TestStartHTTPServer_HighPort(t *testing.T) {
 	}
 }
 
-// TestLogServerInfo_HTTPTransportDetails tests that HTTP transport logs include SSE and message endpoints.
+// TestLogServerInfo_HTTPTransportDetails tests that HTTP transport logs include the MCP and health endpoints.
 func TestLogServerInfo_HTTPTransportDetails(t *testing.T) {
 	registry := tools.NewRegistry()
 	executor := tools.NewExecutor(registry, nil, tools.DefaultTimeout)
@@ -2415,7 +2173,7 @@ func TestLogServerInfo_HTTPTransportDetails(t *testing.T) {
 	server := mcp.NewServer(adapter)
 
 	// This test verifies that logServerInfo handles HTTP transport correctly.
-	// The function logs SSE and message endpoints for HTTP transport.
+	// The function logs the MCP and health endpoints for HTTP transport.
 	addresses := []string{
 		"localhost:8080",
 		"0.0.0.0:3000",
@@ -2657,27 +2415,6 @@ func TestWaitForShutdown_DeeplyWrappedContextCanceled(t *testing.T) {
 	assert.False(t, cancelCalled)
 }
 
-// TestInitializeAIComponents_YOLOModeOverride tests that YOLO mode is always set to true for MCP.
-func TestInitializeAIComponents_YOLOModeOverride(t *testing.T) {
-	// Even if YOLOMode is false in config, it should be set to true for MCP.
-	atmosConfig := &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Enabled: true,
-			Tools: schema.AIToolSettings{
-				Enabled:  true,
-				YOLOMode: false, // Explicitly set to false.
-			},
-		},
-	}
-
-	registry, executor, err := initializeAIComponents(atmosConfig)
-
-	assert.NoError(t, err)
-	assert.NotNil(t, registry)
-	assert.NotNil(t, executor)
-	// Note: The function forces YOLOMode to true for MCP servers.
-}
-
 // TestStartCmd_RunEFunction tests that RunE is the expected function.
 func TestStartCmd_RunEFunction(t *testing.T) {
 	assert.NotNil(t, startCmd.RunE)
@@ -2879,27 +2616,6 @@ func TestSignalSetup_MultipleSignals(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 		t.Fatal("did not receive signal")
 	}
-}
-
-// TestGetPermissionMode_DeepNesting tests getPermissionMode with deeply nested config.
-func TestGetPermissionMode_DeepNesting(t *testing.T) {
-	boolFalse := false
-	atmosConfig := &schema.AtmosConfiguration{
-		AI: schema.AISettings{
-			Enabled: true,
-			Tools: schema.AIToolSettings{
-				Enabled:             true,
-				YOLOMode:            false,
-				RequireConfirmation: &boolFalse,
-				Allowed:             []string{"a", "b", "c"},
-				Restricted:          []string{"d", "e"},
-				Blocked:             []string{"f"},
-			},
-		},
-	}
-
-	mode := getPermissionMode(atmosConfig)
-	assert.Equal(t, permission.ModeAllow, mode)
 }
 
 // TestStartCmd_CommandHierarchy tests the command hierarchy.
@@ -3141,17 +2857,24 @@ func TestSetupMCPServer_MCPNotEnabled(t *testing.T) {
 	assert.True(t, errors.Is(err, errUtils.ErrMCPNotEnabled))
 }
 
-// TestSetupMCPServer_AINotEnabled tests setupMCPServer when AI is not enabled.
+// TestSetupMCPServer_AINotEnabled tests that setupMCPServer starts when ai.enabled is false:
+// mcp.enabled is the MCP server's own, sufficient opt-in.
 func TestSetupMCPServer_AINotEnabled(t *testing.T) {
-	tmpDir := createTestAtmosDirWithMCP(t, true, false, true)
+	tmpDir := createTestAtmosDirWithMCP(t, true, false, false)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
 
-	// setupMCPServer should return error because AI is not enabled.
 	server, err := setupMCPServer()
 
-	assert.Error(t, err)
-	assert.Nil(t, server)
-	assert.True(t, errors.Is(err, errUtils.ErrAINotEnabled))
+	require.NoError(t, err)
+	require.NotNil(t, server)
+	assert.Equal(t, "atmos-mcp-server", server.ServerInfo().Name)
+
+	// Tools are registered even though ai.enabled and ai.tools.enabled are false.
+	registryRaw, _, err := initializeAIComponents(&schema.AtmosConfiguration{})
+	require.NoError(t, err)
+	registry, ok := registryRaw.(*tools.Registry)
+	require.True(t, ok)
+	assert.Positive(t, registry.Count())
 }
 
 func TestSetupMCPServer_StartsWithoutStackManifests(t *testing.T) {
@@ -3246,9 +2969,9 @@ func TestExecuteMCPServer_ConfigLoadError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to load configuration")
 }
 
-// TestExecuteMCPServer_AINotEnabledError tests executeMCPServer when AI is not enabled.
-func TestExecuteMCPServer_AINotEnabledError(t *testing.T) {
-	tmpDir := createTestAtmosDir(t, false, true)
+// TestExecuteMCPServer_MCPNotEnabledError tests executeMCPServer when the MCP server is not enabled.
+func TestExecuteMCPServer_MCPNotEnabledError(t *testing.T) {
+	tmpDir := createTestAtmosDirWithMCP(t, false, true, true)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
 
 	// Create a command with valid transport.
@@ -3259,14 +2982,14 @@ func TestExecuteMCPServer_AINotEnabledError(t *testing.T) {
 
 	err := executeMCPServer(cmd, nil)
 
-	// Should fail because AI is not enabled.
+	// Should fail because the MCP server is not enabled.
 	assert.Error(t, err)
-	assert.True(t, errors.Is(err, errUtils.ErrAINotEnabled))
+	assert.True(t, errors.Is(err, errUtils.ErrMCPNotEnabled))
 }
 
 func TestExecuteMCPServer_DoesNotPrintStoppedWhenSetupFails(t *testing.T) {
 	stderr := setupMCPServerCapturedUI(t)
-	tmpDir := createTestAtmosDir(t, false, true)
+	tmpDir := createTestAtmosDirWithMCP(t, false, true, true)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", tmpDir)
 
 	cmd := &cobra.Command{}
@@ -3277,7 +3000,7 @@ func TestExecuteMCPServer_DoesNotPrintStoppedWhenSetupFails(t *testing.T) {
 	err := executeMCPServer(cmd, nil)
 
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, errUtils.ErrAINotEnabled))
+	assert.True(t, errors.Is(err, errUtils.ErrMCPNotEnabled))
 	assert.NotContains(t, stderr.String(), "MCP server stopped")
 }
 
@@ -3647,4 +3370,50 @@ func requireMCPStdioReadiness(t *testing.T, stdin stdio.Writer, stdout stdio.Rea
 	require.NoError(t, json.Unmarshal(line, &response))
 	require.Equal(t, 1, response.ID)
 	require.Equal(t, "atmos-mcp-server", response.Result.ServerInfo.Name, "child must complete the real MCP initialization handshake")
+}
+
+// The fakeCommandProvider type registers a small command tree for the test binary.
+type fakeCommandProvider struct{ cmd *cobra.Command }
+
+func (p *fakeCommandProvider) GetCommand() *cobra.Command                                 { return p.cmd }
+func (p *fakeCommandProvider) GetName() string                                            { return p.cmd.Name() }
+func (p *fakeCommandProvider) GetGroup() string                                           { return "Test Group" }
+func (p *fakeCommandProvider) GetFlagsBuilder() flags.Builder                             { return nil }
+func (p *fakeCommandProvider) GetPositionalArgsBuilder() *flags.PositionalArgsBuilder     { return nil }
+func (p *fakeCommandProvider) GetCompatibilityFlags() map[string]compat.CompatibilityFlag { return nil }
+func (p *fakeCommandProvider) GetAliases() []internal.CommandAlias                        { return nil }
+func (p *fakeCommandProvider) IsExperimental() bool                                       { return false }
+
+// TestCommandTree_ProvidesRegisteredCommands verifies the server's command tools see the commands in
+// the command registry.
+func TestCommandTree_ProvidesRegisteredCommands(t *testing.T) {
+	// Start from an empty registry and leave one behind, so repeated runs (-count=2) do not
+	// fail with a duplicate registration of the fake provider.
+	internal.Reset()
+	t.Cleanup(internal.Reset)
+
+	root := &cobra.Command{Use: "commandtree-fake", Short: "Fake root"}
+	root.AddCommand(&cobra.Command{Use: "child", Short: "Fake child"})
+	require.NoError(t, internal.TryRegister(&fakeCommandProvider{cmd: root}))
+
+	nodes := commandtree.Nodes()
+	var found *atmosTools.CommandNode
+	for _, node := range nodes {
+		if node.Name == "commandtree-fake" {
+			found = node
+		}
+	}
+	require.NotNil(t, found, "the registered command is in the tree")
+	assert.Equal(t, "Test Group", found.Group)
+	require.Len(t, found.Subcommands, 1)
+	assert.Equal(t, "child", found.Subcommands[0].Name)
+
+	atmosTools.SetCommandTreeProvider(nil)
+	t.Cleanup(func() { atmosTools.SetCommandTreeProvider(nil) })
+	commandtree.Install()
+
+	tool := atmosTools.NewListCommandsTool(&schema.AtmosConfiguration{})
+	result, err := tool.Execute(context.Background(), map[string]interface{}{})
+	require.NoError(t, err)
+	assert.Contains(t, result.Output, "commandtree-fake")
 }

@@ -1,0 +1,23 @@
+base_path: "./"
+
+container:
+  runtime:
+    provider: docker
+
+components:
+  container:
+    base_path: .
+  terraform:
+    base_path: components/terraform
+    auto_generate_backend_file: true
+
+stacks:
+  base_path: stacks
+  included_paths:
+    - "deploy/**/*"
+  excluded_paths:
+    - "**/_defaults.yaml"
+
+integrations:
+  atlantis:
+    path: atlantis.yaml

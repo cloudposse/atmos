@@ -66,11 +66,26 @@ The MCP server is **disabled by default**. Enabling AI features (`ai.enabled: tr
 
 ### Tool Settings
 
-The MCP server exposes tools configured in `ai.tools` — filtered/permissioned by `ai.tools.allowed`,
-`restricted`, and `blocked`, same as `atmos ai chat`. `ai.tools.enabled` does **not** gate the MCP
+The MCP server exposes tools configured in `ai.tools` - filtered/permissioned by `ai.tools.allowed`,
+`restricted`, and `blocked`, like `atmos ai chat`. `ai.tools.enabled` does **not** gate the MCP
 server, though: `mcp.enabled: true` is this command's own, sufficient opt-in, so tools are always
 registered for MCP regardless of `ai.tools.enabled`. See [AI Tools Configuration](/cli/configuration/ai/tools)
 for the full reference.
+
+The MCP server never prompts (stdio carries the protocol, and the MCP client confirms each call), so it
+applies the permission settings without asking anyone:
+
+- With `ai.tools.mode` unset and neither of the deprecated `require_confirmation` or `yolo_mode` settings present, tools run as with `mode: allow`, including non-restricted write tools. Client confirmation is not guaranteed, so use `ai.tools.blocked` and `ai.tools.restricted` to limit what the server can do. A deprecated setting still selects its own behavior (`require_confirmation: true` selects confirmation mode, `yolo_mode: true` bypasses blocked tools); if both are true, `yolo_mode` wins. Set `mode: allow` explicitly to select allow behavior.
+- `ai.tools.blocked` is always enforced.
+- Restricted tools are refused unless they are also in `ai.tools.allowed`.
+- With `mode: require_confirmation`, tools that need approval are refused unless they are in `ai.tools.allowed`.
+- `mode: yolo` runs everything, including blocked tools.
+- An invalid `ai.tools.mode` stops `atmos mcp start`.
+
+A call refused for confirmation comes back to the client as an error result with a hint. A blocked tool gets
+no hint, and `allowed` or `mode: allow` does not override `blocked`; remove the matching `ai.tools.blocked`
+entry to let it run. See
+[MCP Server Tool Permissions](/ai/mcp-server#tool-permissions).
 
 ---
 
@@ -99,8 +114,7 @@ mcp:
       description: "Human-readable description"
       identity: "my-identity"           # Atmos Auth identity (from the auth section)
       optional: false                   # Skip (with a warning) if the identity can't be resolved
-      auto_start: false                 # Start server automatically
-      timeout: "30s"                    # Connection timeout
+      timeout: "30s"                    # Start and request timeout
 ```
 </File>
 
@@ -140,12 +154,11 @@ These fields are compatible with the `mcpServers` JSON format used by Claude Cod
   <dt>`optional`</dt>
   <dd>Controls how a server whose `identity` cannot be resolved in the active auth context is reported by the AI commands (`atmos ai ask`, `atmos ai chat`, and `atmos ai exec`) (default: `false`). In those commands a server that fails to start never fails the command: Atmos reports the failure as an error and continues without that server's tools. With `optional: true`, an unresolvable identity is reported as a warning (`Skipping optional MCP server ...`) instead; any other start failure (a bad command, a crashed subprocess) is still reported as an error. This is meant for a shared `mcp.servers` configuration consumed across repositories, where a server's identity (for example a central-logging reader) is only defined in some consumers' profiles. The `atmos mcp` commands (`status`, `test`, `tools`, and `restart`) ignore `optional` and report an unresolvable identity as an error.</dd>
 
-  <dt>`auto_start`</dt>
-  <dd>Start the server automatically when Atmos starts (default: `false`).</dd>
-
   <dt>`timeout`</dt>
-  <dd>Connection timeout as a [duration](/steps/retry#duration-values) (default: `30s`). Examples: `10s`, `1m`, `5m`, or a bare number of seconds.</dd>
+  <dd>Timeout as a [duration](/steps/retry#duration-values) (default: `30s`). Examples: `10s`, `1m`, `5m`, or a bare number of seconds. It limits starting the server (launching it, the MCP handshake, and listing its tools) and each later request to it, such as a tool call or a ping. In `atmos ai chat`, `ask`, and `exec`, a tool call from this server may run for this long, also when it is longer than the 30-second limit for Atmos's own tools.</dd>
 </dl>
+
+Atmos starts external servers when a command needs them (`atmos ai chat`, `ask`, `exec`, `atmos mcp test`, `status`, and `tools`) and stops them when the command ends. The `auto_start` field is deprecated: it is still accepted so existing configurations load, but it has no effect.
 
 In `atmos ai chat`, `ask`, and `exec`, each tool from an external server is registered as
 `<server>__<tool>`: the server name from `mcp.servers`, two underscores, then the tool name the server

@@ -1191,12 +1191,16 @@ func TestProcessComponentOverrides_Provision(t *testing.T) {
 			expectedError:     "components.helmfile.app.overrides.provision",
 		},
 		{
-			// A component type outside supportsSourceProvision (like "ansible") must
-			// not populate ComponentOverridesProvision at all — even if the manifest
-			// happens to include a `provision:` key under `overrides:`.
-			name:               "component type without source/provision support ignores the override",
-			componentType:      cfg.AnsibleComponentType,
-			component:          "playbook",
+			name:              "Ansible preserves provision overrides",
+			componentType:     cfg.AnsibleComponentType,
+			component:         "playbook",
+			provisionOverride: map[string]any{"workdir": map[string]any{"enabled": true}},
+			expectedProvision: map[string]any{"workdir": map[string]any{"enabled": true}},
+		},
+		{
+			name:               "unsupported kind ignores provision overrides",
+			componentType:      "unknown-type",
+			component:          "example",
 			provisionOverride:  map[string]any{"workdir": "/tmp/ignored"},
 			expectNilProvision: true,
 		},

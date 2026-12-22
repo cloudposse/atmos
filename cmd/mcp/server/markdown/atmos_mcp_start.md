@@ -5,12 +5,14 @@ including component descriptions, stack listings, configuration validation, and 
 operations.
 
 **Supported transports:**
-- `stdio` (default) — For desktop clients like Claude Desktop and Claude Code
-- `http` — HTTP with Server-Sent Events (SSE) for remote or cloud clients
+- `stdio` (default) - For desktop clients like Claude Desktop and Claude Code
+- `http` - Streamable HTTP for remote or cloud clients
 
 **Configuration:**
-Requires `mcp.enabled: true` and `ai.enabled: true` with `ai.tools.enabled: true`
-in `atmos.yaml`. Stack manifests are loaded lazily by stack-dependent tools, so
+Requires `mcp.enabled: true` in `atmos.yaml`. `ai.enabled` and `ai.tools.enabled`
+are not required: they control `atmos ai chat`/`ask`/`exec`, not the MCP server.
+Tool permissions (`ai.tools.allowed`, `restricted`, `blocked` and `mode`) still apply.
+Stack manifests are loaded lazily by stack-dependent tools, so
 the MCP server can start before stacks exist or while stack imports are being
 fixed.
 

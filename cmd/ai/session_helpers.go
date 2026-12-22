@@ -21,7 +21,9 @@ type execSession struct {
 	manager *session.Manager
 	storage session.Storage
 	session *session.Session
-	history []types.Message
+	// The AI provider of this command, which can differ from the session's.
+	provider string
+	history  []types.Message
 }
 
 // prepareSession loads or creates a persisted session for exec/ask when
@@ -79,10 +81,11 @@ func loadOrCreateSession(ctx context.Context, atmosConfig *schema.AtmosConfigura
 	}
 
 	return &execSession{
-		manager: manager,
-		storage: storage,
-		session: sess,
-		history: sessionMessagesToTypesMessages(messages),
+		manager:  manager,
+		storage:  storage,
+		session:  sess,
+		provider: getProviderFromConfig(atmosConfig),
+		history:  sessionMessagesToTypesMessages(messages),
 	}, nil
 }
 
@@ -111,12 +114,18 @@ func (es *execSession) recordTurn(ctx context.Context, prompt, response string) 
 	if es == nil || es.manager == nil || es.session == nil {
 		return
 	}
-	if err := es.manager.AddMessage(ctx, es.session.ID, session.RoleUser, prompt); err != nil {
+	if err := es.saveMessage(ctx, session.RoleUser, prompt); err != nil {
 		log.Warn("Failed to persist user message to session", "session", es.session.Name, "error", err)
 	}
-	if err := es.manager.AddMessage(ctx, es.session.ID, session.RoleAssistant, response); err != nil {
+	if err := es.saveMessage(ctx, session.RoleAssistant, response); err != nil {
 		log.Warn("Failed to persist assistant message to session", "session", es.session.Name, "error", err)
 	}
+}
+
+// saveMessage stores a message of the session with the provider it was exchanged with, so a chat
+// that resumes the session sends it only to that provider.
+func (es *execSession) saveMessage(ctx context.Context, role, content string) error {
+	return es.manager.SaveMessage(ctx, &session.Message{SessionID: es.session.ID, Role: role, Content: content, Provider: es.provider})
 }
 
 // sessionMessagesToTypesMessages converts stored session messages into the

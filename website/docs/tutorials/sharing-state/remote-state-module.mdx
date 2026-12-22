@@ -42,6 +42,32 @@ Use the remote-state module when you:
 - Need conditional remote state lookups based on Terraform logic
 - Are working with teams more familiar with Terraform than YAML
 
+:::note Upgrading to OpenTofu 1.13
+If you use `command: tofu`, update each `remote-state` module pinned to `1.5.0` to `1.8.1`.
+Even with a static backend, the module reads a placeholder state file unless you set
+`bypass = true`. Version `1.8.1` uses a format that OpenTofu 1.13 can read.
+
+If the target component sets `remote_state_backend.s3.privileged`, update all its
+`remote-state` callers and remove that key from the stack configuration **in the same
+change, before planning any caller**. Version `1.8.1` passes the nested key to OpenTofu,
+which rejects it whether its value is `true` or `false`.
+
+- If the nested key was `true` in `1.5.0`, it suppressed the configured role and profile.
+  To preserve direct access, verify that the caller can already read the state directly,
+  then set `privileged = true` in that caller's `remote-state` module block.
+  This setting grants no permissions.
+- For callers that need to assume a role or use a profile, leave the module input
+  `privileged` at its default of `false`.
+
+Before planning, run `atmos terraform init <component> -s <stack>` from the repository root
+containing `atmos.yaml` for each component and stack that uses the updated module.
+For example, to initialize the `eks` component in the `dev` stack, run:
+
+```shell
+atmos terraform init eks -s dev
+```
+:::
+
 ## Basic Usage
 
 Add a `remote-state.tf` file to your component that reads outputs from other components:
@@ -50,7 +76,7 @@ Add a `remote-state.tf` file to your component that reads outputs from other com
 ```hcl
 module "vpc" {
   source  = "cloudposse/stack-config/yaml//modules/remote-state"
-  version = "1.5.0"
+  version = "1.8.1"
 
   # The Atmos component name to read outputs from
   component = "vpc"
@@ -97,7 +123,7 @@ Read outputs from components in different stacks by overriding context variables
 # Read VPC from the same stack
 module "vpc" {
   source  = "cloudposse/stack-config/yaml//modules/remote-state"
-  version = "1.5.0"
+  version = "1.8.1"
 
   component = "vpc"
   context   = module.this.context
@@ -106,7 +132,7 @@ module "vpc" {
 # Read database from a different stage (e.g., shared-services account)
 module "rds" {
   source  = "cloudposse/stack-config/yaml//modules/remote-state"
-  version = "1.5.0"
+  version = "1.8.1"
 
   component = "rds"
 
@@ -119,7 +145,7 @@ module "rds" {
 # Read from a different region
 module "global_dns" {
   source  = "cloudposse/stack-config/yaml//modules/remote-state"
-  version = "1.5.0"
+  version = "1.8.1"
 
   component   = "route53"
   environment = "gbl"  # global region
@@ -153,7 +179,7 @@ variable "vpc_stage_override" {
 ```hcl
 module "vpc" {
   source  = "cloudposse/stack-config/yaml//modules/remote-state"
-  version = "1.5.0"
+  version = "1.8.1"
 
   component = var.vpc_component_name
 
@@ -194,7 +220,7 @@ module "vpc_flow_logs_bucket" {
   count = var.flow_logs_enabled ? 1 : 0
 
   source  = "cloudposse/stack-config/yaml//modules/remote-state"
-  version = "1.5.0"
+  version = "1.8.1"
 
   component = "vpc-flow-logs-bucket"
   context   = module.this.context
@@ -242,7 +268,7 @@ Here's a full example of a component that reads from multiple other components:
 # Read VPC configuration
 module "vpc" {
   source  = "cloudposse/stack-config/yaml//modules/remote-state"
-  version = "1.5.0"
+  version = "1.8.1"
 
   component = "vpc"
   context   = module.this.context
@@ -251,7 +277,7 @@ module "vpc" {
 # Read IAM roles from identity account
 module "iam_roles" {
   source  = "cloudposse/stack-config/yaml//modules/remote-state"
-  version = "1.5.0"
+  version = "1.8.1"
 
   component = "eks-iam-roles"
   stage     = "identity"
@@ -261,7 +287,7 @@ module "iam_roles" {
 # Read KMS key for encryption
 module "kms" {
   source  = "cloudposse/stack-config/yaml//modules/remote-state"
-  version = "1.5.0"
+  version = "1.8.1"
 
   component = "kms"
   context   = module.this.context

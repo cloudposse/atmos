@@ -68,7 +68,7 @@ atmos ai ask [question]
   <dd>Disable automatic context discovery</dd>
 
   <dt>`--no-tools`</dt>
-  <dd>Disable Atmos tool execution for faster, simpler queries. CLI providers retain their native tools.</dd>
+  <dd>Disable Atmos tool execution for faster, simpler queries. CLI providers, such as Claude Code, keep their native tools and the configured MCP servers.</dd>
 
   <dt>`--session <name-or-id>`, `-s`</dt>
   <dd>Resume a saved session by name or ID, or create one with this name. Takes effect only when `ai.sessions.enabled: true`; otherwise the flag is ignored with a warning and the question runs without a session. Saves questions and answers so subsequent `ask`, `exec`, and `chat` invocations can continue the conversation. Environment variable: `ATMOS_AI_SESSION`.</dd>
