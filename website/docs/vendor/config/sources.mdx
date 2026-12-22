@@ -136,6 +136,7 @@ spec:
 
   - **HTTP, S3, Mercurial and OCI:** network errors, timeouts, interrupted transfers, and `408`, `429` and `5xx` responses (except `501`). Other `4xx` responses, rejected credentials and certificate errors fail at once. Each new attempt starts from a clean staging directory.
   - **Git:** the failed Git command is run again when its error output matches a known transient pattern, such as `timeout` or `tls`. A rejected credential is also retried when Atmos issued a fresh token for it, such as a GitHub App installation token.
+  - **OCI:** the pull also retries its own manifest and layer reads, whatever `max_attempts` says, and when credentials are rejected it tries once without them, which works for a public image.
   - A cancelled command is never retried.
 
   :::note
