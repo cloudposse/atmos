@@ -69,12 +69,35 @@ func TestReplacementChecksReviewedFilePresence(t *testing.T) {
 	}
 }
 
+func priorCopyFixture(t *testing.T, base, key string) (Plan, Session, string) {
+	t.Helper()
+	const revision = "sv-original"
+	snapshot := []byte("opaque snapshot")
+	selection := adoption.Selection{Kind: workspaceUnit, ID: "ws-dev", Name: "dev", Revision: revision}
+	target := Target{Selection: selection, Method: snapshotMethod, Directory: "dev", Name: "adopt-dev", Key: key, Fingerprint: digest(snapshot)}
+	before := Session{
+		Phase: "verified", Workspaces: []string{"ws-dev"},
+		Originals:   []Original{{Unit: "ws-dev", Directory: "dev"}},
+		Destination: Destination{Backend: localBackend, KeyTemplate: "evaluation/old/{id}/terraform.tfstate"},
+	}
+	p := Plan{Project: "guided", Destination: before.Destination}
+	receipt := p.receipt(&target)
+	target.Key = ".atmos/states/evaluation/new/ws-dev/terraform.tfstate"
+	p.Targets = []Target{target}
+	record := localStateRecord{Workspace: selection.ID, Name: selection.Name, Key: key, SHA256: digest(snapshot)}
+	record.State.ID = revision
+	data, err := json.Marshal(record)
+	require.NoError(t, err)
+	for path, content := range map[string][]byte{key: snapshot, key + ".metadata.json": data, receipt: []byte(record.SHA256)} {
+		require.NoError(t, createFile(base, path, content))
+	}
+	return p, before, receipt
+}
+
 func TestReviewLocalReplacementRejectsUnsafeRecovery(t *testing.T) {
 	const key = ".atmos/states/evaluation/old/ws-dev/terraform.tfstate"
 	const backend = "components/terraform/dev/backend.tf.json"
 	const stack = "stacks/deploy/dev.yaml"
-	const revision = "sv-original"
-	snapshot := []byte("opaque snapshot")
 	for _, tc := range []struct {
 		name string
 		path string
@@ -94,24 +117,7 @@ func TestReviewLocalReplacementRejectsUnsafeRecovery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
-			selection := adoption.Selection{Kind: workspaceUnit, ID: "ws-dev", Name: "dev", Revision: revision}
-			target := Target{Selection: selection, Method: snapshotMethod, Directory: "dev", Name: "adopt-dev", Key: key, Fingerprint: digest(snapshot)}
-			before := Session{
-				Phase: "verified", Workspaces: []string{"ws-dev"},
-				Originals:   []Original{{Unit: "ws-dev", Directory: "dev"}},
-				Destination: Destination{Backend: localBackend, KeyTemplate: "evaluation/old/{id}/terraform.tfstate"},
-			}
-			p := Plan{Project: "guided", Destination: before.Destination}
-			receipt := p.receipt(&target)
-			target.Key = ".atmos/states/evaluation/new/ws-dev/terraform.tfstate"
-			p.Targets = []Target{target}
-			record := localStateRecord{Workspace: selection.ID, Name: selection.Name, Key: key, SHA256: digest(snapshot)}
-			record.State.ID = revision
-			data, err := json.Marshal(record)
-			require.NoError(t, err)
-			for path, content := range map[string][]byte{key: snapshot, key + ".metadata.json": data, receipt: []byte(record.SHA256)} {
-				require.NoError(t, createFile(base, path, content))
-			}
+			p, before, receipt := priorCopyFixture(t, base, key)
 
 			path := tc.path
 			if path == "receipt" {
@@ -210,13 +216,26 @@ func TestReplacementPublicationProtectsReviewedInputs(t *testing.T) {
 }
 
 func TestReplacementRejectsUnrelatedComponent(t *testing.T) {
-	previous := &Session{Phase: "verified", Workspaces: []string{"ws"}, Destination: Destination{Backend: localBackend}, Originals: []Original{{Unit: "ws", Directory: "app"}}}
-	p := Plan{Destination: previous.Destination, Targets: []Target{{Directory: "other", Method: snapshotMethod, Selection: adoption.Selection{ID: "ws"}}}}
-	require.ErrorIs(t, p.ReviewLocalReplacement(t.TempDir(), previous), ErrCollision)
-	p.Targets[0].Directory = "app"
-	p.Targets[0].Key = ".atmos/states/app/terraform.tfstate"
-	p.Targets[0].Name = "app"
-	require.ErrorIs(t, p.ReviewLocalReplacement(t.TempDir(), previous), ErrCollision)
+	const key = ".atmos/states/evaluation/old/ws-dev/terraform.tfstate"
+	base := t.TempDir()
+	p, previous, _ := priorCopyFixture(t, base, key)
+	control := p
+	require.NoError(t, control.ReviewLocalReplacement(base, &previous))
+	require.True(t, control.IsReplacingLocalEvaluation())
+
+	original := previous.Originals[0]
+	previous.Originals[0].Directory = "other"
+	previous.Originals[0].Stack = "dev"
+	require.ErrorIs(t, p.ReviewLocalReplacement(base, &previous), ErrCollision)
+	previous.Originals[0] = original
+	previous.Originals[0].Stack = "other"
+	require.ErrorIs(t, p.ReviewLocalReplacement(base, &previous), ErrCollision)
+	previous.Originals[0] = original
+	p.Targets[0].Key = key
+	require.ErrorIs(t, p.ReviewLocalReplacement(base, &previous), ErrCollision)
+}
+
+func TestReplacementRejectsInvalidPaths(t *testing.T) {
 	_, err := priorLocalStateKey([]byte("{"))
 	require.ErrorIs(t, err, ErrCollision)
 	_, err = readOptionalReplacementFile(t.TempDir(), "../outside")

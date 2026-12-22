@@ -90,11 +90,21 @@ func TestEvidenceTransportAndRevisionErrors(t *testing.T) {
 			t.Errorf("description status %d: %v", code, err)
 		}
 		server.Close()
-		canceled, cancel := context.WithCancel(ctx)
-		cancel()
-		if _, err = r.get(canceled, server.URL, true); !errors.Is(err, errScope) {
-			t.Errorf("canceled request: %v", err)
-		}
+	}
+}
+
+func TestCanceledEvidenceDownload(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "snapshot") }))
+	defer server.Close()
+	r := reader{endpoint: server.URL, client: server.Client()}
+	got, err := r.get(t.Context(), server.URL, true)
+	if err != nil || string(got) != "snapshot" {
+		t.Fatalf("live request: got %q, error %v", got, err)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := r.get(canceled, server.URL, true); !errors.Is(err, errScope) {
+		t.Errorf("canceled request: %v", err)
 	}
 }
 
