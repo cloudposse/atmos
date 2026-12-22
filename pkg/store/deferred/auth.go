@@ -1,6 +1,7 @@
 package deferred
 
 import (
+	"context"
 	"sync"
 
 	"github.com/cloudposse/atmos/pkg/auth"
@@ -38,11 +39,14 @@ func resolveStoreAuth(ac *schema.AtmosConfiguration, info *schema.ConfigAndStack
 	identity := ac.StoresConfig[name].Identity
 	if explicit, ok := s.(store.ExplicitIdentityStore); ok && explicit.UsesExplicitIdentity() {
 		if identity != "" {
-			manager, ok := ac.AuthManager.(auth.AuthManager)
-			if !ok {
-				return store.ErrAuthContextNotAvailable
-			}
-			s.SetAuthContext(authbridge.NewResolver(manager, info), identity)
+			credentials := authdeferred.Credentials(ac, info, identity)
+			s.SetAuthContext(authbridge.NewContextResolver(func(_ context.Context, _ string) (*schema.AuthContext, error) {
+				resolved, err := credentials.Resolve()
+				if err != nil {
+					return nil, err
+				}
+				return resolved.AuthContext, nil
+			}), identity)
 		}
 		return nil
 	}

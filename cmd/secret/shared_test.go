@@ -8,7 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets"
+	"github.com/cloudposse/atmos/pkg/store"
+	"github.com/cloudposse/atmos/pkg/store/providers"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -113,4 +116,18 @@ func TestCredentialFreeSkip(t *testing.T) {
 	// The two functions that triggered the IMDS-fallback regression must be present.
 	assert.Contains(t, got, "terraform.state")
 	assert.Contains(t, got, "terraform.output")
+}
+
+func TestUsesStoreAccountsMixedStores(t *testing.T) {
+	op, err := providers.NewOnePasswordStore(&providers.OnePasswordStoreOptions{})
+	require.NoError(t, err)
+	ac := &schema.AtmosConfiguration{Stores: store.StoreRegistry{"op": op}, StoresConfig: store.StoresConfig{"op": {Identity: "work"}}}
+	config := &schema.AuthConfig{Identities: map[string]schema.Identity{"work": {Kind: "onepassword/account"}}}
+	require.True(t, usesStoreAccounts(ac, config))
+	ssm, err := providers.NewSSMStore(providers.SSMStoreOptions{Region: "us-east-1"}, "")
+	require.NoError(t, err)
+	ac.Stores["ssm"] = ssm
+	require.False(t, usesStoreAccounts(ac, config))
+	ac.StoresConfig["ssm"] = store.StoreConfig{Identity: "aws"}
+	require.True(t, usesStoreAccounts(ac, config))
 }

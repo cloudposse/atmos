@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -123,7 +124,7 @@ func TestDesktopStructuredErrors(t *testing.T) {
 		err := desktopRPCError(status.Error(codes.Unauthenticated, tc.message), tc.discovery)
 		wrapped := errUtils.WrapAuthenticationFailed(err, "identity %q", "work")
 		require.ErrorIs(t, wrapped, errUtils.ErrAuthenticationFailed)
-		rendered := strings.Join(strings.Fields(errUtils.Format(wrapped, errUtils.DefaultFormatterConfig())), " ")
+		rendered := strings.Join(strings.Fields(ansi.Strip(errUtils.Format(wrapped, errUtils.DefaultFormatterConfig()))), " ")
 		require.Contains(t, rendered, `identity "work"`)
 		require.Contains(t, rendered, tc.reason)
 		require.Equal(t, 1, strings.Count(rendered, tc.hint), rendered)

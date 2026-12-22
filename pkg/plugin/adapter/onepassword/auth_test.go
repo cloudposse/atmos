@@ -16,11 +16,12 @@ func TestDesktopIdentities(t *testing.T) {
 	t.Setenv("OP_ACCOUNT", "default")
 	var scopes []string
 	session := &onepassword.Session{
+		DisplayName: func(account string) string { return account + ".test" },
 		Login: func(_ context.Context, scope, account string) (string, error) {
 			scopes = append(scopes, scope)
 			return account, nil
 		},
-		Forget: func(scope string) error { scopes = append(scopes, "forget "+scope); return nil },
+		Forget: func(_ context.Context, scope string) error { scopes = append(scopes, "forget "+scope); return nil },
 	}
 	cleanup, err := session.Register()
 	require.NoError(t, err)
@@ -37,6 +38,10 @@ func TestDesktopIdentities(t *testing.T) {
 		got, err := resolver.ResolveOnePasswordAccount(t.Context(), tc.name)
 		require.NoError(t, err)
 		require.Equal(t, tc.account, got)
+		info, err := manager.Authenticate(t.Context(), tc.name)
+		require.NoError(t, err)
+		require.Equal(t, tc.account+".test", info.Account)
+		require.Equal(t, tc.account, info.Principal)
 	}
 	require.NoError(t, manager.Logout(t.Context(), "personal", false))
 	require.Equal(t, []string{"onepassword/account/work", "onepassword/account/personal", "forget onepassword/account/personal"}, scopes)

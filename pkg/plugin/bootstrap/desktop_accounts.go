@@ -14,6 +14,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/interactive"
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/xdg"
 )
@@ -60,11 +61,25 @@ func accountPath(project, scope string) (string, error) {
 	return filepath.Join(xdg.LookupXDGCacheDir("onepassword"), fmt.Sprintf("%x", key)), nil
 }
 
-func forgetDesktopAccount(project, scope string) error {
+// Serialize the entire selection and approval with logout, even when there
+// is no prior selection file. The UUID file is atomically replaced.
+func lockDesktopAccount(ctx context.Context, path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), sessionDirectoryMode); err != nil {
+		return nil, err
+	}
+	return filelock.New(path + ".lock").Exclusive(ctx)
+}
+
+func forgetDesktopAccount(ctx context.Context, project, scope string) error {
 	path, err := accountPath(project, scope)
 	if err != nil {
 		return err
 	}
+	release, err := lockDesktopAccount(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer release()
 	err = os.Remove(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

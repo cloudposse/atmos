@@ -46,11 +46,32 @@ func TestDesktopAccountSelection(t *testing.T) {
 	other, err = accountPath(t.TempDir(), scope)
 	require.NoError(t, err)
 	require.NotEqual(t, path, other)
-	require.NoError(t, forgetDesktopAccount(root, scope))
+	require.NoError(t, forgetDesktopAccount(t.Context(), root, scope))
 	require.NoFileExists(t, path)
-	require.NoError(t, forgetDesktopAccount(root, scope))
+	require.NoError(t, forgetDesktopAccount(t.Context(), root, scope))
 	for _, bad := range []string{"[]", "invalid", "[{}]", `[{"account_uuid":"x","url":"bad\nurl"}]`} {
 		_, err := selectDesktopAccount(t.Context(), scope, bad, path, pick)
 		require.ErrorIs(t, err, errUtils.ErrPluginProtocol)
 	}
+}
+
+func TestDesktopDisplayName(t *testing.T) {
+	d := &desktopSessions{inventory: `[{"url":"work.test","account_uuid":"aaa"}]`}
+	require.Equal(t, "work.test", d.displayName("aaa"))
+	require.Equal(t, "unknown", d.displayName("unknown"))
+}
+
+func TestDesktopLogoutWaitsForSelection(t *testing.T) {
+	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
+	root := t.TempDir()
+	path, err := accountPath(root, "work")
+	require.NoError(t, err)
+	release, err := lockDesktopAccount(t.Context(), path)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err = forgetDesktopAccount(ctx, root, "work")
+	release()
+	require.Error(t, err)
+	require.NoError(t, forgetDesktopAccount(t.Context(), root, "work"))
 }

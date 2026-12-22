@@ -38,10 +38,12 @@ const (
 func prepareDesktop(command context.Context, atmos *schema.AtmosConfiguration) (func(), error) {
 	d := &desktopSessions{command: command, atmos: atmos, handles: map[string]*native.Handle{}, selected: map[string]string{}}
 	unregister := providers.RegisterDesktopResolver(d.resolve)
-	forget := func(scope string) error { return forgetDesktopAccount(ProjectDirectory(atmos), scope) }
+	forget := func(ctx context.Context, scope string) error {
+		return forgetDesktopAccount(ctx, ProjectDirectory(atmos), scope)
+	}
 	session := &onepassword.Session{Login: func(ctx context.Context, scope, account string) (string, error) {
 		return d.resolve(ctx, scope, account, "")
-	}, Forget: forget}
+	}, Forget: forget, DisplayName: d.displayName}
 	unbind := func() {}
 	if usesDesktopAuth(atmos) {
 		var err error
@@ -117,6 +119,27 @@ func (d *desktopSessions) choose(ctx context.Context, scope string) (string, err
 	if err != nil {
 		return "", err
 	}
+	release, err := lockDesktopAccount(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return d.approve(ctx, scope, path)
+}
+
+func (d *desktopSessions) displayName(account string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	entries, _ := parseDesktopAccounts(d.inventory)
+	for _, entry := range entries {
+		if entry.ID == account && entry.URL != "" {
+			return entry.URL
+		}
+	}
+	return account
+}
+
+func (d *desktopSessions) approve(ctx context.Context, scope, path string) (string, error) {
 	account, err := selectDesktopAccount(ctx, scope, d.inventory, path, pickDesktopAccount)
 	if err != nil {
 		return "", err

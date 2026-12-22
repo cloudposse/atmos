@@ -174,3 +174,18 @@ func TestService_GenerateKeyForVault_Unsupported(t *testing.T) {
 	_, err := svc.GenerateKeyForVault(GenerableVault{Track: string(BackendStore), Name: "app-secrets"})
 	require.ErrorIs(t, err, ErrKeygenUnsupported)
 }
+
+func TestVaultsMissingKeysSkipsUnsupportedProbe(t *testing.T) {
+	cfg, section, _ := newSopsServiceConfig(t, false)
+	t.Setenv("SOPS_AGE_KEY_FILE", filepath.Join(t.TempDir(), "missing.txt"))
+	backend := store.NewMockStatusStore(gomock.NewController(t))
+	backend.EXPECT().Has(gomock.Any(), gomock.Any(), gomock.Any()).Return(false, store.ErrStatusUnsupported)
+	cfg.Stores = store.StoreRegistry{"op": backend}
+	sec := section["secrets"].(map[string]any)
+	sec["providers"].(map[string]any)["other"] = map[string]any{"kind": "sops/age", "spec": map[string]any{"file": filepath.Join(cfg.BasePath, "other.enc.yaml"), "age_key": map[string]any{"store": "op", "path": "op://vault/item/field"}}}
+	sec["vars"].(map[string]any)["OTHER"] = map[string]any{"sops": "other"}
+	missing, err := NewService(cfg, "dev", "api", section).VaultsMissingKeys()
+	require.NoError(t, err)
+	require.Len(t, missing, 1)
+	require.Equal(t, "dev-sops", missing[0].Name)
+}

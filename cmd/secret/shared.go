@@ -396,11 +396,17 @@ func usesStoreAccounts(ac *schema.AtmosConfiguration, config *schema.AuthConfig)
 			return false
 		}
 	}
-	for name, s := range ac.StoresConfig {
-		explicit, ok := ac.Stores[name].(store.ExplicitIdentityStore)
-		if ok && explicit.UsesExplicitIdentity() && config.Identities[s.Identity].Kind == "onepassword/account" {
-			return true
+	pinned := false
+	for name, backend := range ac.Stores {
+		s := ac.StoresConfig[name]
+		explicit, ok := backend.(store.ExplicitIdentityStore)
+		if ok && explicit.UsesExplicitIdentity() {
+			pinned = pinned || config.Identities[s.Identity].Kind == "onepassword/account"
+			continue
+		}
+		if _, aware := backend.(store.IdentityAwareStore); aware && s.Identity == "" {
+			return false
 		}
 	}
-	return false
+	return pinned
 }

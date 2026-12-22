@@ -5,6 +5,7 @@ package onepassword
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sync/atomic"
 	"time"
 
@@ -25,8 +26,9 @@ const (
 
 // Session is installed by plugin bootstrap for the duration of a command.
 type Session struct {
-	Login  func(context.Context, string, string) (string, error)
-	Forget func(string) error
+	Login       func(context.Context, string, string) (string, error)
+	Forget      func(context.Context, string) error
+	DisplayName func(string) string
 }
 
 // Register installs the lazy desktop adapters for one command. No native
@@ -77,17 +79,17 @@ func (*binding) Paths() ([]types.Path, error) {
 func (*binding) PrepareEnvironment(_ context.Context, env map[string]string) (map[string]string, error) {
 	defer perf.Track(nil, "onepassword.binding.PrepareEnvironment")()
 
-	return env, nil
+	return maps.Clone(env), nil
 }
 func (b *binding) scope() string { return b.kind + "/" + b.name }
-func (b *binding) Logout(_ context.Context) error {
+func (b *binding) Logout(ctx context.Context) error {
 	defer perf.Track(nil, "onepassword.binding.Logout")()
 
 	s := b.session
 	if s == nil {
 		return errUtils.ErrAuthenticationUnavailable
 	}
-	return s.Forget(b.scope())
+	return s.Forget(ctx, b.scope())
 }
 
 func (b *binding) login(ctx context.Context, account string) (types.ICredentials, error) {
@@ -106,7 +108,11 @@ func (b *binding) login(ctx context.Context, account string) (types.ICredentials
 	if err != nil {
 		return nil, err
 	}
-	return &credentials{account: selected}, nil
+	label := selected
+	if s.DisplayName != nil {
+		label = s.DisplayName(selected)
+	}
+	return &credentials{account: selected, label: label}, nil
 }
 
 type provider struct {
@@ -203,7 +209,7 @@ func (*identity) PostAuthenticate(_ context.Context, p *types.PostAuthenticatePa
 	return nil
 }
 
-type credentials struct{ account string }
+type credentials struct{ account, label string }
 
 func (*credentials) IsExpired() bool {
 	defer perf.Track(nil, "onepassword.credentials.IsExpired")()
@@ -218,7 +224,7 @@ func (*credentials) GetExpiration() (*time.Time, error) {
 func (c *credentials) BuildWhoamiInfo(info *types.WhoamiInfo) {
 	defer perf.Track(nil, "onepassword.credentials.BuildWhoamiInfo")()
 
-	info.Account = c.account
+	info.Account = c.label
 	info.Principal = c.account
 }
 

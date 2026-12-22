@@ -11,6 +11,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets/providers"
+	"github.com/cloudposse/atmos/pkg/store"
 	"github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -104,6 +105,10 @@ func (s *Service) VaultsMissingKeys() ([]GenerableVault, error) {
 			continue
 		}
 		has, err := providers.KeyStatus(kg)
+		// An unknown key status must never trigger generation or block other vaults.
+		if errors.Is(err, store.ErrStatusUnsupported) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
