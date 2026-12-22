@@ -205,9 +205,8 @@ func TestExecuteTools_UnknownOutcomeIsNotFailed(t *testing.T) {
 		}}))
 		executor := NewExecutor(&mockClient{}, tools.NewExecutor(registry, nil, time.Minute), &schema.AtmosConfiguration{})
 
-		results, err := executor.executeTools(t.Context(), []types.ToolCall{{Name: "deploy"}}, &formatter.ExecutionResult{})
+		results := executor.executeTools(t.Context(), []types.ToolCall{{Name: "deploy"}}, &formatter.ExecutionResult{})
 
-		require.NoError(t, err)
 		require.Len(t, results, 1)
 		assert.False(t, results[0].Success)
 		text := formatToolResults(results)

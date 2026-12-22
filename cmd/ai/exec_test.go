@@ -517,7 +517,8 @@ func TestExecCommand_Examples(t *testing.T) {
 	t.Run("long description explains exit codes", func(t *testing.T) {
 		assert.Contains(t, execCmd.Long, "0: Success")
 		assert.Contains(t, execCmd.Long, "1: AI error")
-		assert.Contains(t, execCmd.Long, "2: Tool execution error")
+		assert.Contains(t, execCmd.Long, "2: Tool error")
+		assert.Contains(t, execCmd.Long, "A failed tool call does not end the run.")
 	})
 }
 
@@ -1505,7 +1506,7 @@ func TestExecCommand_LongDescription(t *testing.T) {
 		"Exit codes",
 		"0: Success",
 		"1: AI error",
-		"2: Tool execution error",
+		"2: Tool error",
 	}
 
 	for _, content := range requiredContent {
@@ -1690,6 +1691,19 @@ func TestFormatterServer(t *testing.T) {
 
 // TestResultErrorHandling tests error handling based on result state.
 func TestResultErrorHandling(t *testing.T) {
+	// The process exit code comes from errUtils.GetExitCode, as in main.go.
+	t.Run("process exit code follows the error type", func(t *testing.T) {
+		toolErr := exitWithError(2, "tool_error", fmt.Errorf("%w: test tool error", errUtils.ErrAIToolExecutionFailed))
+		assert.Equal(t, 2, errUtils.GetExitCode(toolErr))
+		assert.ErrorIs(t, toolErr, errUtils.ErrAIToolExecutionFailed)
+		assert.Equal(t, "AI tool execution failed: test tool error", toolErr.Error())
+
+		aiErr := exitWithError(1, "ai_error", fmt.Errorf("%w: test ai error", errUtils.ErrAIExecutionFailed))
+		assert.Equal(t, 1, errUtils.GetExitCode(aiErr))
+		assert.ErrorIs(t, aiErr, errUtils.ErrAIExecutionFailed)
+		assert.NotErrorIs(t, aiErr, errUtils.ErrAIToolExecutionFailed)
+	})
+
 	t.Run("tool_error type returns exit code 2", func(t *testing.T) {
 		err := exitWithError(2, "tool_error", fmt.Errorf("%w: test tool error", errUtils.ErrAIToolExecutionFailed))
 
