@@ -1129,7 +1129,9 @@ func processStacks(
 	// having none available when processTemplates is false but processYamlFunctions is true.
 	var settingsSectionStruct schema.Settings
 	var componentTemplateContext map[string]any
-	configAndStacksInfo.EvaluationPaths = deferred.ExpandEvaluationPaths(configAndStacksInfo.ComponentSection, configAndStacksInfo.EvaluationPaths, atmosConfig.Templates.Settings.Delimiters...)
+	// The component directory is resolved from `component`, so a templated `metadata.component` must render
+	// even when a query narrows evaluation to other fields.
+	configAndStacksInfo.EvaluationPaths = deferred.ExpandEvaluationPaths(configAndStacksInfo.ComponentSection, deferred.IncludeComponentPathFields(configAndStacksInfo.EvaluationPaths), atmosConfig.Templates.Settings.Delimiters...)
 
 	// Process `Go` templates in Atmos manifest sections.
 	if processTemplates {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -491,6 +492,14 @@ const componentSourceProvisionTimeout = 5 * time.Minute
 // or fail to (re)populate the directory for components with no hooks at all,
 // which have nothing to gain from provisioning this early.
 func ensureComponentSourceProvisioned(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) {
+	// Hook context is resolved without rendering templates, so a templated `metadata.component` still
+	// holds the raw template here. Provisioning it would create a directory named after the template;
+	// the Terraform command provisions the rendered path itself.
+	if templated, _ := e.IsGolangTemplate(atmosConfig, path.Join(info.ComponentFolderPrefix, info.FinalComponent)); templated {
+		log.Debug("hook source provisioning skipped: the component path is not rendered yet", "component", info.ComponentFromArg)
+		return
+	}
+
 	fallbackPath, err := u.GetComponentPath(atmosConfig, cfg.TerraformComponentType, info.ComponentFolderPrefix, info.FinalComponent)
 	if err != nil {
 		log.Debug("hook source provisioning: failed to resolve fallback component path", "error", err)
