@@ -279,11 +279,49 @@ All components for a track are grouped together, making it easy to see what's av
 </TabItem>
 </Tabs>
 
-:::note No Stack-Level Base Path
-`components.terraform.base_path` is an `atmos.yaml` setting that applies to every stack, so it cannot select a track
-per stack. A `base_path` key under `components.terraform` in a stack manifest is read as a component named `base_path`
-and fails stack processing. Set the track prefix on each component with `metadata.component`, as shown above.
-:::
+### Select the Track per Stack
+
+Instead of putting the track prefix in every `metadata.component`, set `base_path` under `components.terraform` in the
+stack manifest. Every Terraform component in that stack is then read from the track folder.
+
+<File title="stacks/prod/us-east-1.yaml">
+```yaml
+components:
+  terraform:
+    base_path: components/terraform/prod  # Track for every component in this stack
+
+    vpc:
+      # Runs from components/terraform/prod/vpc
+      vars:
+        name: "prod-use1-vpc"
+        cidr_block: "10.0.0.0/16"
+
+    rds:
+      # Runs from components/terraform/prod/rds
+      vars:
+        instance_class: "db.t3.large"
+```
+</File>
+
+- The path is relative to the project `base_path` and must be inside the `components.terraform.base_path` from `atmos.yaml`.
+- Only the component folder changes. The workspace, `workspace_key_prefix`, `component` value and varfile and planfile names stay the same, so moving a stack to another track does not move its state.
+- A map under `base_path` is still a component named `base_path`.
+
+To keep the track in a setting, template `metadata.component` instead:
+
+<File title="stacks/catalog/vpc.yaml">
+```yaml
+components:
+  terraform:
+    vpc:
+      metadata:
+        name: vpc                                # Stable workspace_key_prefix on every track
+        component: "{{ .settings.track }}/vpc"   # Resolves to prod/vpc when settings.track is prod
+```
+</File>
+
+The trade-off: a stack-level setting keeps component configuration short, while a per-component `metadata.component`
+makes the track visible next to each component.
 
 ## Choosing Between Approaches
 
