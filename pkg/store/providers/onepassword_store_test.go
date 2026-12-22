@@ -487,7 +487,7 @@ func TestDesktopSelection(t *testing.T) {
 	t.Setenv("OP_CONNECT_TOKEN", "")
 	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "")
 	var accounts []string
-	t.Cleanup(RegisterDesktopResolver(func(_ context.Context, account, ref string) (string, error) {
+	t.Cleanup(RegisterDesktopResolver(func(_ context.Context, _ string, account, ref string) (string, error) {
 		accounts = append(accounts, account)
 		return ref, nil
 	}))
@@ -519,4 +519,54 @@ func TestDesktopSelection(t *testing.T) {
 	_, err = s.GetKey("api/key")
 	require.NoError(t, err)
 	require.Equal(t, []string{"env-account", "selected"}, accounts)
+}
+
+type desktopTestResolver struct {
+	store.AuthContextResolver
+	calls int
+}
+
+func (r *desktopTestResolver) ResolveOnePasswordAccount(_ context.Context, name string) (string, error) {
+	r.calls++
+	return "id-" + name, nil
+}
+
+func TestOnePasswordIdentityBinding(t *testing.T) {
+	for _, key := range []string{"OP_CONNECT_HOST", "OP_CONNECT_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN", "OP_ACCOUNT"} {
+		t.Setenv(key, "")
+	}
+	t.Cleanup(RegisterDesktopResolver(func(_ context.Context, scope, account, ref string) (string, error) {
+		require.Equal(t, "store/op", scope)
+		return account, nil
+	}))
+	backend, err := buildOnePasswordStore("op", store.StoreConfig{Identity: "work"})
+	require.NoError(t, err)
+	s := backend.(*OnePasswordStore)
+	_, err = s.GetKey("op://vault/item/key")
+	require.ErrorIs(t, err, store.ErrIdentityNotConfigured)
+	resolver := &desktopTestResolver{}
+	s.SetAuthContext(resolver, "")
+	_, err = s.Has("", "", "op://vault/item/key")
+	require.ErrorIs(t, err, errDesktopStatusUnsupported)
+	require.Zero(t, resolver.calls)
+	for _, name := range []string{"work", "personal"} {
+		s.SetAuthContext(resolver, name)
+		value, err := s.GetKey("op://vault/item/key")
+		require.NoError(t, err)
+		require.Equal(t, "id-"+name, value)
+	}
+	require.Equal(t, 2, resolver.calls)
+	for _, mode := range []string{"connect", "service-account", "auto"} {
+		s.ResetAuthContext()
+		s.SetAuthContext(resolver, "work")
+		s.options.Mode = mode
+		t.Setenv("OP_CONNECT_HOST", "https://connect.invalid")
+		t.Setenv("OP_CONNECT_TOKEN", "synthetic")
+		t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "synthetic")
+		client, err := s.getClient()
+		require.NoError(t, err)
+		_, desktop := client.(*desktopClient)
+		require.False(t, desktop)
+		require.Equal(t, 2, resolver.calls)
+	}
 }

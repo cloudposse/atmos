@@ -36,6 +36,16 @@ func resolveStoreAuth(ac *schema.AtmosConfiguration, info *schema.ConfigAndStack
 		return nil
 	}
 	identity := ac.StoresConfig[name].Identity
+	if explicit, ok := s.(store.ExplicitIdentityStore); ok && explicit.UsesExplicitIdentity() {
+		if identity != "" {
+			manager, ok := ac.AuthManager.(auth.AuthManager)
+			if !ok {
+				return store.ErrAuthContextNotAvailable
+			}
+			s.SetAuthContext(authbridge.NewResolver(manager, info), identity)
+		}
+		return nil
+	}
 	if identity == "" && info != nil {
 		// A store's explicit identity wins; otherwise inherit the caller's
 		// explicit CLI identity without changing component or global defaults.

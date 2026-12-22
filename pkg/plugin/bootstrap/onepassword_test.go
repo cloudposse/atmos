@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -92,4 +93,14 @@ func TestDesktopApprovalBudget(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, event.GetResult())
 	}
+}
+
+func TestDesktopDefaultDeadline(t *testing.T) {
+	limits, err := desktopLimits(&schema.PluginPackage{})
+	require.NoError(t, err)
+	require.Equal(t, time.Minute, limits.timeout)
+	limits, err = desktopLimits(&schema.PluginPackage{Timeout: "20s", InteractionTimeout: "3m"})
+	require.NoError(t, err)
+	require.Equal(t, 20*time.Second, limits.timeout)
+	require.Equal(t, 3*time.Minute, limits.interaction)
 }

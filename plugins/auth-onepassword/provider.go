@@ -31,48 +31,35 @@ type provider struct {
 	initErr error
 }
 
-func selectAccount(data []byte) (string, error) {
-	var accounts []struct {
+func accounts(ctx context.Context) (string, error) {
+	data, err := exec.CommandContext(ctx, "op", "account", "list", "--format=json").Output()
+	if err != nil {
+		return "", errors.New("cannot list 1Password accounts: install op, open and unlock the app and enable CLI integration, or set spec.account, options.account or OP_ACCOUNT")
+	}
+	var entries []struct {
 		ID  string `json:"account_uuid"`
 		URL string `json:"url"`
 	}
-	if json.Unmarshal(data, &accounts) != nil || len(accounts) == 0 {
-		return "", errors.New("no 1Password accounts discovered: open and unlock 1Password, enable CLI integration or set options.account or OP_ACCOUNT")
+	if json.Unmarshal(data, &entries) != nil || len(entries) == 0 {
+		return "", errors.New("no 1Password accounts discovered: open and unlock 1Password or set OP_ACCOUNT")
 	}
-	var choices []string
-	for _, a := range accounts {
-		if a.ID == "" {
-			return "", errors.New("op did not return account UUIDs: set options.account or OP_ACCOUNT to the desktop account name")
-		}
-		choices = append(choices, fmt.Sprintf("%s (%s)", a.URL, a.ID))
-	}
-	if len(accounts) > 1 {
-		return "", fmt.Errorf("multiple 1Password accounts: %s. Set options.account or OP_ACCOUNT to a name or UUID", strings.Join(choices, ", "))
-	}
-	return accounts[0].ID, nil
+	// Only return the account selector and display URL, never other CLI metadata.
+	filtered, err := json.Marshal(entries)
+	return string(filtered), err
 }
 
 type sendEvent func(*pluginv1.AuthenticateEvent) error
 
-func (p *provider) initialize(ctx context.Context, account string, send sendEvent) (resolveFunc, error) {
-	if account == "" {
-		data, err := exec.CommandContext(ctx, "op", "account", "list", "--format=json").Output()
-		if err != nil {
-			return nil, errors.New("cannot list 1Password accounts: install op, open and unlock the app and enable CLI integration, or set options.account or OP_ACCOUNT")
-		}
-		account, err = selectAccount(data)
-		if err != nil {
-			return nil, err
-		}
-	}
+func (p *provider) initialize(ctx context.Context, account string, send sendEvent) error {
 	if err := send(&pluginv1.AuthenticateEvent{Event: &pluginv1.AuthenticateEvent_Interaction{Interaction: &pluginv1.Interaction{Kind: "onepassword-approval"}}}); err != nil {
-		return nil, err
+		return err
 	}
-	resolve, err := p.open(ctx, account)
-	if err != nil {
-		return nil, err
+	p.account = account
+	p.resolve, p.initErr = p.open(ctx, account)
+	if p.initErr != nil {
+		return p.initErr
 	}
-	return resolve, send(&pluginv1.AuthenticateEvent{Event: &pluginv1.AuthenticateEvent_Progress{Progress: &pluginv1.Progress{Message: "onepassword-approved"}}})
+	return send(&pluginv1.AuthenticateEvent{Event: &pluginv1.AuthenticateEvent_Progress{Progress: &pluginv1.Progress{Message: "onepassword-approved"}}})
 }
 
 func openDesktop(ctx context.Context, account string) (resolveFunc, error) {
@@ -111,17 +98,24 @@ func desktopError(err error) error {
 }
 
 func (p *provider) lookup(ctx context.Context, account, reference string, send sendEvent) (string, error) {
+	if account == "" {
+		return accounts(ctx)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.resolve == nil && p.initErr == nil {
-		p.account = account
-		p.resolve, p.initErr = p.initialize(ctx, account, send)
+		if err := p.initialize(ctx, account, send); err != nil {
+			return "", err
+		}
 	}
 	if account != p.account {
 		return "", errors.New("1Password desktop account changed during session")
 	}
 	if p.initErr != nil {
 		return "", p.initErr
+	}
+	if reference == "" {
+		return account, nil
 	}
 	value, err := p.resolve(ctx, reference)
 	if err != nil && status.Code(err) != codes.NotFound {
@@ -131,7 +125,9 @@ func (p *provider) lookup(ctx context.Context, account, reference string, send s
 }
 
 func (*provider) Validate(_ context.Context, r *pluginv1.ProviderRequest) (*pluginv1.ValidateResponse, error) {
-	if r.GetKind() != "onepassword/desktop" || !strings.HasPrefix(r.GetSpec().GetFields()["reference"].GetStringValue(), "op://") {
+	fields := r.GetSpec().GetFields()
+	ref := fields["reference"].GetStringValue()
+	if r.GetKind() != "onepassword/desktop" || (ref != "" && (!strings.HasPrefix(ref, "op://") || fields["account"].GetStringValue() == "")) {
 		return nil, status.Error(codes.InvalidArgument, "expected a 1Password op:// reference")
 	}
 	return &pluginv1.ValidateResponse{}, nil

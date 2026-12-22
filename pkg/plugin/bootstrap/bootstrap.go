@@ -56,7 +56,11 @@ func Prepare(ctx context.Context, atmos *schema.AtmosConfiguration, options ...O
 	if err != nil {
 		return nil, err
 	}
-	closeDesktop := prepareDesktop(ctx, atmos)
+	closeDesktop, err := prepareDesktop(ctx, atmos)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
 	return func() { closeDesktop(); cleanup() }, nil
 }
 

@@ -62,9 +62,11 @@ type OnePasswordStore struct {
 	// The client is built lazily on first use so that merely declaring a 1Password store does
 	// not require credentials at config-load time (only resolving a secret does). Tests inject a
 	// client directly, which the lazy initializer preserves.
-	once    sync.Once
-	client  onePasswordClient
-	initErr error
+	mu             sync.Mutex
+	name, identity string
+	resolver       store.AuthContextResolver
+	client         onePasswordClient
+	initErr        error
 }
 
 // Ensure OnePasswordStore implements the expected interfaces.
@@ -90,18 +92,22 @@ func buildOnePasswordStore(key string, storeConfig store.StoreConfig) (store.Sto
 	if err := parseOptions(storeConfig.Options, &opts); err != nil {
 		return nil, fmt.Errorf(errParseFmt, store.ErrParseOnePasswordOptions, err)
 	}
-	store.WarnIdentityIgnored(key, storeConfig, "1Password")
-	return NewOnePasswordStore(&opts)
+	return &OnePasswordStore{options: opts, vault: opts.Vault, name: key, identity: storeConfig.Identity}, nil
 }
 
 // getClient lazily builds the backend client from options/environment, preserving an
 // already-injected client (tests).
 func (s *OnePasswordStore) getClient() (onePasswordClient, error) {
-	s.once.Do(func() {
-		if s.client == nil {
-			s.client, s.initErr = newOnePasswordClient(&s.options)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil && s.initErr == nil {
+		s.client, s.initErr = newOnePasswordClient(&s.options)
+		if desktop, ok := s.client.(*desktopClient); ok {
+			desktop.scope = "store/" + s.name
+			desktop.identity = s.identity
+			desktop.resolver = s.resolver
 		}
-	})
+	}
 	return s.client, s.initErr
 }
 

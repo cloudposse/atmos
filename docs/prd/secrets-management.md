@@ -898,11 +898,11 @@ stores:
     secret: true
     options: { project_id: my-project }
 
-  # 1Password — local dev (service account) or 1Password Connect for services inside a VPC.
+  # 1Password — Connect, Service Account, or local desktop approval.
   # Secret-by-default: `secret: true` is implied.
   onepassword-secrets:
-    type: onepassword
-    options: { mode: service-account, vault: Atmos }   # or mode: connect with connect_host/connect_token
+    kind: onepassword
+    options: { vault: Atmos }
 
   # OS keychain — native keychain for local development. Secret-by-default.
   keychain-secrets:
@@ -917,6 +917,36 @@ stores:
 
 - Path generation reuses the store's existing namespacing: `{prefix}/{stack}/{component}/{secret_name}`.
 - Encryption-at-rest + the sensitivity flag follow the [Store Sensitivity PRD](secrets-masking/store-sensitivity.md) — a `secret: true` store always writes the sensitive variant (e.g. SSM `SecureString`).
+
+### 1Password desktop accounts
+
+A developer can resolve an existing `!secret` without checking an account identifier into
+the project or exporting environment variables. Bare `kind: onepassword` uses Connect
+first, then a Service Account, then desktop authorization. A configured credential
+failure ends the lookup. Explicit modes select one backend. Masked inspection and
+metadata-only checks never read a secret to authenticate.
+
+Stores can bind to an Atmos Auth identity through top-level `identity`, as SSM and
+Secrets Manager do. A `onepassword/account` identity references a `onepassword/desktop`
+provider through `via.provider`. Multiple stores may share an identity. Two identities
+on the same provider may select different accounts. A desktop identity applies only
+when desktop mode wins. A bare store must not inherit an unrelated cloud identity.
+
+- Resolve an explicit identity `spec.account` or bare store `options.account` before
+  `OP_ACCOUNT`. These selectors avoid CLI discovery and do not overwrite saved choices.
+- Without a selector, discover accounts with `op account list --format=json`. Reuse a
+  remembered UUID from the inventory, select a sole account on first use, or prompt
+  on an interactive terminal. A stale selection requires confirmation even if only
+  one account remains. Noninteractive ambiguity must return actionable guidance.
+- After successful authorization remember only the UUID in the Atmos XDG cache,
+  scoped by absolute project directory and identity or bare store name. Never persist
+  secret values or session credentials. Reuse one SDK client per selected account
+  within a command. The desktop app controls authorization on subsequent commands.
+- `atmos auth login --identity work` authorizes without a secret reference.
+  `atmos auth logout --identity work` forgets the selection without signing out of the app.
+- Atmos core must build with CGO disabled. The native plugin targets macOS arm64.
+  Automatic installation requires a signed native release in the official catalog.
+  Verify desktop approval and signed first-use installation separately from synthetic tests.
 
 ### Track 2: Non-store (SOPS)
 

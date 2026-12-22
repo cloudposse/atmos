@@ -13,24 +13,6 @@ import (
 	pluginv1 "github.com/cloudposse/atmos/sdk/proto/atmos/plugin/v1"
 )
 
-func TestAccountSelection(t *testing.T) {
-	id, err := selectAccount([]byte(`[{"url":"personal.test","account_uuid":"aaa"}]`))
-	if err != nil || id != "aaa" {
-		t.Fatal(id, err)
-	}
-	_, err = selectAccount([]byte(`[{"url":"personal.test","account_uuid":"aaa"},{"url":"work.test","account_uuid":"bbb"}]`))
-	for _, hint := range []string{"personal.test", "work.test", "aaa", "bbb", "OP_ACCOUNT", "options.account"} {
-		if err == nil || !strings.Contains(err.Error(), hint) {
-			t.Fatal(err)
-		}
-	}
-	for _, raw := range []string{"[]", "invalid", "[{}]"} {
-		if _, err = selectAccount([]byte(raw)); err == nil {
-			t.Fatal(raw)
-		}
-	}
-}
-
 func TestDesktopSession(t *testing.T) {
 	opens := 0
 	p := provider{open: func(_ context.Context, account string) (resolveFunc, error) {
@@ -86,8 +68,32 @@ func TestLookupFailureClassification(t *testing.T) {
 
 func TestMissingDiscoveryCLI(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	_, err := (&provider{}).initialize(t.Context(), "", discardEvent)
+	_, err := accounts(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "OP_ACCOUNT") {
 		t.Fatal(err)
+	}
+}
+
+func TestStreamFailureDoesNotPoisonSession(t *testing.T) {
+	for _, failAt := range []int{1, 2} {
+		opens, events, reads := 0, 0, 0
+		p := provider{open: func(context.Context, string) (resolveFunc, error) {
+			opens++
+			return func(context.Context, string) (string, error) { reads++; return "synthetic", nil }, nil
+		}}
+		_, err := p.lookup(t.Context(), "work", "", func(*pluginv1.AuthenticateEvent) error {
+			events++
+			if events == failAt {
+				return context.Canceled
+			}
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) || reads != 0 {
+			t.Fatal(err, reads)
+		}
+		value, err := p.lookup(t.Context(), "work", "op://vault/item/key", discardEvent)
+		if err != nil || value != "synthetic" || opens != 1 || reads != 1 {
+			t.Fatal(err, value, opens, reads)
+		}
 	}
 }

@@ -321,7 +321,7 @@ func buildAuthManager(atmosConfig *schema.AtmosConfiguration, scope secretScope)
 		return nil, fmt.Errorf("failed to merge component auth: %w", err)
 	}
 
-	authManager, err := auth.CreateAndAuthenticateManager(scope.Identity, mergedAuthConfig, cfg.IdentityFlagSelectValue)
+	authManager, err := secretAuthManager(atmosConfig, mergedAuthConfig, scope.Identity)
 	if err != nil {
 		return nil, err
 	}
@@ -376,4 +376,31 @@ func secretsDefaultIdentity(scope secretScope, authManager auth.AuthManager) str
 		return chain[len(chain)-1]
 	}
 	return ""
+}
+
+// A store with a pinned account must work without choosing a component-wide
+// default. Let the desktop backend request its own identity only if selected.
+func secretAuthManager(ac *schema.AtmosConfiguration, config *schema.AuthConfig, requested string) (auth.AuthManager, error) {
+	if requested == "" && usesStoreAccounts(ac, config) {
+		return auth.NewDefaultManager(config, ac.CliConfigPath)
+	}
+	return auth.CreateAndAuthenticateManager(requested, config, cfg.IdentityFlagSelectValue)
+}
+
+func usesStoreAccounts(ac *schema.AtmosConfiguration, config *schema.AuthConfig) bool {
+	if config == nil {
+		return false
+	}
+	for name := range config.Identities {
+		if config.Identities[name].Default {
+			return false
+		}
+	}
+	for name, s := range ac.StoresConfig {
+		explicit, ok := ac.Stores[name].(store.ExplicitIdentityStore)
+		if ok && explicit.UsesExplicitIdentity() && config.Identities[s.Identity].Kind == "onepassword/account" {
+			return true
+		}
+	}
+	return false
 }

@@ -8,12 +8,14 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/plugin/adapter/onepassword"
 	"github.com/cloudposse/atmos/pkg/plugin/bridge"
 	"github.com/cloudposse/atmos/pkg/plugin/config"
 	"github.com/cloudposse/atmos/pkg/plugin/extension"
@@ -25,47 +27,138 @@ import (
 )
 
 const (
-	desktopAlias = config.DesktopAlias
-	desktopKind  = "onepassword/desktop"
+	desktopAlias          = config.DesktopAlias
+	desktopKind           = onepassword.ProviderKind
+	defaultDesktopTimeout = time.Minute
 )
 
 // Only select and launch the package on the first desktop read. A CI token
 // must work even when the developer's local package isn't built on that host.
-func prepareDesktop(command context.Context, atmos *schema.AtmosConfiguration) func() {
-	declaration, ok := atmos.Plugins.Packages[desktopAlias]
-	if ok && !enabled(&declaration) {
-		return providers.RegisterDesktopResolver(func(context.Context, string, string) (string, error) {
-			return "", fmt.Errorf("%w: desktop authentication is disabled by plugins.packages.%s.enabled", store.ErrOnePasswordNoAuth, desktopAlias)
-		})
+func prepareDesktop(command context.Context, atmos *schema.AtmosConfiguration) (func(), error) {
+	d := &desktopSessions{command: command, atmos: atmos, handles: map[string]*native.Handle{}, selected: map[string]string{}}
+	unregister := providers.RegisterDesktopResolver(d.resolve)
+	forget := func(scope string) error { return forgetDesktopAccount(ProjectDirectory(atmos), scope) }
+	session := &onepassword.Session{Login: func(ctx context.Context, scope, account string) (string, error) {
+		return d.resolve(ctx, scope, account, "")
+	}, Forget: forget}
+	unbind := func() {}
+	if usesDesktopAuth(atmos) {
+		var err error
+		unbind, err = session.Register()
+		if err != nil {
+			unregister()
+			return nil, err
+		}
 	}
-	var mu sync.Mutex
-	handles := map[string]*native.Handle{}
-	unregister := providers.RegisterDesktopResolver(func(ctx context.Context, account, reference string) (string, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if handles == nil {
-			return "", context.Canceled
-		}
-		handle := handles[account]
-		if handle == nil {
-			var err error
-			handle, err = startDesktop(command, atmos)
-			if err != nil {
-				return "", err
-			}
-			handles[account] = handle
-		}
-		return resolveDesktop(ctx, handle, account, reference)
-	})
 	return func() {
+		unbind()
 		unregister()
-		mu.Lock()
-		defer mu.Unlock()
-		for _, handle := range handles {
-			handle.Close()
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		for _, h := range d.handles {
+			h.Close()
 		}
-		handles = nil
+		d.handles = nil
+	}, nil
+}
+
+func usesDesktopAuth(atmos *schema.AtmosConfiguration) bool {
+	for name := range atmos.Auth.Providers {
+		if atmos.Auth.Providers[name].Kind == desktopKind {
+			return true
+		}
 	}
+	return false
+}
+
+type desktopSessions struct {
+	command   context.Context
+	atmos     *schema.AtmosConfiguration
+	mu        sync.Mutex
+	handles   map[string]*native.Handle
+	selected  map[string]string
+	inventory string
+}
+
+func (d *desktopSessions) handle(account string) (*native.Handle, error) {
+	if h := d.handles[account]; h != nil {
+		return h, nil
+	}
+	// Discovery does not open an SDK client. Reuse its process for the first account.
+	h := d.handles[""]
+	if h == nil {
+		var err error
+		h, err = startDesktop(d.command, d.atmos)
+		if err != nil {
+			return nil, err
+		}
+	}
+	delete(d.handles, "")
+	d.handles[account] = h
+	return h, nil
+}
+
+func (d *desktopSessions) choose(ctx context.Context, scope string) (string, error) {
+	if selected := d.selected[scope]; selected != "" {
+		return selected, nil
+	}
+	if d.inventory == "" {
+		h, err := d.handle("")
+		if err != nil {
+			return "", err
+		}
+		d.inventory, err = resolveDesktop(ctx, h, "", "")
+		if err != nil {
+			return "", err
+		}
+	}
+	path, err := accountPath(ProjectDirectory(d.atmos), scope)
+	if err != nil {
+		return "", err
+	}
+	account, err := selectDesktopAccount(ctx, scope, d.inventory, path, pickDesktopAccount)
+	if err != nil {
+		return "", err
+	}
+	h, err := d.handle(account)
+	if err != nil {
+		return "", err
+	}
+	if _, err = resolveDesktop(ctx, h, account, ""); err != nil {
+		return "", err
+	}
+	if err = rememberDesktopAccount(path, account); err != nil {
+		return "", err
+	}
+	d.selected[scope] = account
+	return account, nil
+}
+
+func (d *desktopSessions) resolve(ctx context.Context, scope, account, reference string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.handles == nil {
+		return "", context.Canceled
+	}
+	if declaration, ok := d.atmos.Plugins.Packages[desktopAlias]; ok && !enabled(&declaration) {
+		return "", fmt.Errorf("%w: desktop authentication is disabled by plugins.packages.%s.enabled", store.ErrOnePasswordNoAuth, desktopAlias)
+	}
+	if account == "" {
+		var err error
+		account, err = d.choose(ctx, scope)
+		if err != nil || reference == "" {
+			return account, err
+		}
+	}
+	h, err := d.handle(account)
+	if err != nil {
+		return "", err
+	}
+	value, err := resolveDesktop(ctx, h, account, reference)
+	if reference == "" && err == nil {
+		return account, nil
+	}
+	return value, err
 }
 
 func startDesktop(ctx context.Context, atmos *schema.AtmosConfiguration) (*native.Handle, error) {
@@ -87,7 +180,8 @@ func startDesktop(ctx context.Context, atmos *schema.AtmosConfiguration) (*nativ
 	if _, explicit := atmos.Plugins.Packages[desktopAlias]; !explicit && activation.Package != desktopName {
 		return nil, fmt.Errorf("%w: expected %s", errUtils.ErrPluginInvalidConfig, desktopName)
 	}
-	limits, err := parsePackageLimits(atmos.Plugins.Packages[desktopAlias])
+	declaration := atmos.Plugins.Packages[desktopAlias]
+	limits, err := desktopLimits(&declaration)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +203,11 @@ func desktopEnvironment() []string {
 }
 
 func resolveDesktop(ctx context.Context, h *native.Handle, account, reference string) (string, error) {
-	spec, err := structpb.NewStruct(map[string]any{"account": account, "reference": reference})
+	fields := map[string]any{"account": account}
+	if reference != "" {
+		fields["reference"] = reference
+	}
+	spec, err := structpb.NewStruct(fields)
 	if err != nil {
 		return "", err
 	}
@@ -157,4 +255,12 @@ func desktopResult(recv func() (*pluginv1.AuthenticateEvent, error), await func(
 		return nil, errUtils.ErrPluginProtocol
 	}
 	return recv()
+}
+
+func desktopLimits(declaration *schema.PluginPackage) (packageLimits, error) {
+	limits, err := parsePackageLimits(*declaration)
+	if limits.timeout == 0 {
+		limits.timeout = defaultDesktopTimeout
+	}
+	return limits, err
 }

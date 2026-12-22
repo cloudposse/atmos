@@ -82,7 +82,11 @@ func runSecretKeygen(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if kg.HasKey() && !force {
+	has, err := providers.KeyStatus(kg)
+	if err != nil {
+		return err
+	}
+	if has && !force {
 		return recoverKeygenRecipients(kg, atmosConfig.BasePath, vault)
 	}
 

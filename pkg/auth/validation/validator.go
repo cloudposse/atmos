@@ -203,6 +203,9 @@ func (v *validator) validateViaConfiguration(identity *schema.Identity, provider
 // The aws/saml provider picks the role to assume from the SAML assertion using the next
 // identity's principal.assume_role, so only aws/assume-role identities can use it directly.
 func validateProviderIdentityKind(identity *schema.Identity, provider *schema.Provider) error {
+	if provider != nil && (identity.Kind == "onepassword/account") != (provider.Kind == "onepassword/desktop") {
+		return fmt.Errorf("%w: onepassword/account requires a onepassword/desktop provider", errUtils.ErrInvalidIdentityConfig)
+	}
 	if provider == nil || provider.Kind != types.ProviderKindAWSSAML || identity.Kind == types.ProviderKindAWSAssumeRole {
 		return nil
 	}

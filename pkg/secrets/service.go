@@ -99,7 +99,15 @@ func (s *Service) VaultsMissingKeys() ([]GenerableVault, error) {
 			}
 			return nil, err
 		}
-		if kg, ok := prov.(providers.KeyGenerator); ok && !kg.HasKey() {
+		kg, ok := prov.(providers.KeyGenerator)
+		if !ok {
+			continue
+		}
+		has, err := providers.KeyStatus(kg)
+		if err != nil {
+			return nil, err
+		}
+		if !has {
 			missing = append(missing, GenerableVault{Track: string(d.BackendType), Name: d.BackendName})
 		}
 	}

@@ -2038,6 +2038,9 @@ type ArgsAndFlagsInfo struct {
 // It enables multiple cloud provider identities to be active simultaneously
 // (e.g., AWS + GitHub credentials in the same component).
 type AuthContext struct {
+	// OnePasswordAccount selects an already authorized, command-local desktop session.
+	OnePasswordAccount string `json:"-" yaml:"-" mapstructure:"-"`
+
 	// AWS holds AWS credentials if an AWS identity is active.
 	AWS *AWSAuthContext `json:"aws,omitempty" yaml:"aws,omitempty"`
 

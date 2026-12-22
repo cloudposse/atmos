@@ -4,6 +4,9 @@ import "errors"
 
 // Common errors shared across store implementations.
 var (
+	// ErrStatusUnsupported means a metadata check cannot establish presence or absence.
+	ErrStatusUnsupported = errors.New("store does not support metadata-only status checks")
+
 	// Common validation errors.
 	ErrEmptyStack           = errors.New("stack cannot be empty")
 	ErrEmptyComponent       = errors.New("component cannot be empty")
