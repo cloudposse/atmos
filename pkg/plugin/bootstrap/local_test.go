@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	adapter "github.com/cloudposse/atmos/pkg/plugin/adapter/auth"
 	"github.com/cloudposse/atmos/pkg/plugin/config"
 	"github.com/cloudposse/atmos/pkg/plugin/install"
@@ -122,7 +123,7 @@ func TestPathPackageWarnsOncePerAliasPerInvocation(t *testing.T) {
 	plain := ansi.Strip(output.String())
 	assert.Equal(t, 1, strings.Count(plain, "Plugin fixture runs from local path"), plain)
 	assert.Contains(t, plain, "lock, signature and version checks are bypassed")
-	assert.Contains(t, plain, local)
+	assert.Contains(t, plain, filesystem.DisplayPath(local))
 
 	// A copied configuration within the same process does not warn again.
 	next := *atmos

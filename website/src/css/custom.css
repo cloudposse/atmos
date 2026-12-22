@@ -1317,7 +1317,9 @@ a[class*="sidebarItemLink"]:hover {
 /* Table of contents - reasonable width with sticky positioning */
 .theme-doc-toc-desktop,
 div[class*="tableOfContents"] {
-    min-width: 250px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     position: sticky;
     top: var(--ifm-navbar-height);
     max-height: calc(100vh - var(--ifm-navbar-height));
@@ -1329,7 +1331,10 @@ a[class*="table-of-contents__link"] {
     word-wrap: break-word !important;
 }
 
-/* Let TOC use natural width on all screen sizes */
+/* The desktop TOC has only a quarter of the docs row at tablet widths. */
+.theme-doc-toc-desktop .table-of-contents__link {
+    overflow-wrap: anywhere;
+}
 
 /* ==================== */
 /* CHANGELOG FULL WIDTH */
