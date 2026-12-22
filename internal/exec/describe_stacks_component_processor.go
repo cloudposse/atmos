@@ -514,6 +514,12 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 		return err
 	}
 	info.Context = resolvedContext
+	// Record the component and its base component in the naming context, as describe component
+	// does, so the workspace of a component whose metadata.component names a different component
+	// is `<stack>-<component>` here too, and workspace patterns can resolve those tokens.
+	_, baseComponent, _, _, _ := ProcessComponentMetadata(componentName, componentSection)
+	info.Context.Component = componentName
+	info.Context.BaseComponent = baseComponent
 	info.AuthDisabled = p.authDisabled
 	info.UseMocks = p.useMocks
 
