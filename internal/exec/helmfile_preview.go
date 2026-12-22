@@ -40,8 +40,11 @@ func previewHelmfile(atmosConfig *schema.AtmosConfiguration, info *schema.Config
 	if err := checkHelmfileRestrictions(info); err != nil {
 		return err
 	}
+	if err := checkHelmfilePreviewComponent(atmosConfig, info); err != nil {
+		return err
+	}
 
-	selected, err := selectHelmfilePreviewTarget(info)
+	selected, err := selectHelmfilePreviewTarget(atmosConfig, info)
 	if err != nil {
 		return err
 	}
@@ -55,14 +58,10 @@ func previewHelmfile(atmosConfig *schema.AtmosConfiguration, info *schema.Config
 	return nil
 }
 
-func selectHelmfilePreviewTarget(info *schema.ConfigAndStacksInfo) (*target.SelectedTarget, error) {
+func selectHelmfilePreviewTarget(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (*target.SelectedTarget, error) {
 	flagTarget, nativeArgs := helmfile.ExtractTargetFlag(info.AdditionalArgsAndFlags)
 	info.AdditionalArgsAndFlags = nativeArgs
-	if flagTarget == "" {
-		return nil, nil
-	}
-	section, _ := info.ComponentSection[cfg.ProvisionSectionName].(map[string]any)
-	return target.SelectTarget(section, flagTarget)
+	return selectHelmfileTarget(atmosConfig, info, flagTarget)
 }
 
 func printHelmfileComponentPreview(info *schema.ConfigAndStacksInfo, selected *target.SelectedTarget) {

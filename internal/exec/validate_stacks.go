@@ -2,20 +2,17 @@ package exec
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	componentcfg "github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/custom"
 	cfg "github.com/cloudposse/atmos/pkg/config"
-	"github.com/cloudposse/atmos/pkg/datafetcher"
-	"github.com/cloudposse/atmos/pkg/downloader"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -100,6 +97,18 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 		return err
 	}
 
+	if _, err := custom.RegisterDeclaredKinds(atmosConfig); err != nil {
+		return err
+	}
+	known := componentSectionSearchOrder()
+	for file, raw := range stacksMap {
+		stack, _ := raw.(map[string]any)
+		components, _ := stack[cfg.ComponentsSectionName].(map[string]any)
+		if err := componentcfg.ValidateComponentKinds(file, components, known); err != nil {
+			return err
+		}
+	}
+
 	terraformComponentStackMap, err := createComponentStackMap(atmosConfig, stacksMap, cfg.TerraformSectionName)
 	if err != nil {
 		return err
@@ -121,6 +130,10 @@ func ValidateStacks(atmosConfig *schema.AtmosConfiguration) error {
 		return err
 	}
 	validationErrorMessages = append(validationErrorMessages, errorList...)
+
+	// Run the native component providers' checks (for example Helm release lifecycle
+	// policies) on the merged helm and kubernetes components of every stack.
+	validationErrorMessages = append(validationErrorMessages, validateStackComponentsWithProviders(stacksMap, atmosConfig.Templates.Settings.Delimiters)...)
 
 	// Check dependency entries and store references that only fail later, at describe time.
 	validationErrorMessages = append(validationErrorMessages, validateComponentReferences(atmosConfig, stacksMap)...)
@@ -566,59 +579,4 @@ func validationComponentTypeError(componentType string) error {
 	default:
 		return errUtils.ErrInvalidComponentsSection
 	}
-}
-
-// downloadSchemaFromURL downloads the Atmos JSON Schema file from the provided URL.
-func downloadSchemaFromURL(atmosConfig *schema.AtmosConfiguration) (string, error) {
-	defer perf.Track(atmosConfig, "exec.downloadSchemaFromURL")()
-
-	manifestSchema := atmosConfig.GetSchemaRegistry("atmos")
-	manifestURL := manifestSchema.Manifest
-	parsedURL, err := url.Parse(manifestURL)
-	if err != nil {
-		return "", fmt.Errorf("invalid URL '%s': %w", manifestURL, err)
-	}
-
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return "", fmt.Errorf("unsupported URL scheme '%s' for schema manifest", parsedURL.Scheme)
-	}
-
-	tempDir := os.TempDir()
-	fileName, err := u.GetFileNameFromURL(manifestURL)
-	if err != nil || fileName == "" {
-		return "", fmt.Errorf("failed to get the file name from the URL '%s': %w", manifestURL, err)
-	}
-
-	atmosManifestJsonSchemaFilePath := filepath.Join(tempDir, fileName)
-
-	if err = downloader.NewGoGetterDownloader(atmosConfig).Fetch(manifestURL, atmosManifestJsonSchemaFilePath, downloader.ClientModeFile, 30*time.Second); err != nil {
-		return "", fmt.Errorf("failed to download the Atmos JSON Schema file '%s' from the URL '%s': %w", fileName, manifestURL, err)
-	}
-
-	return atmosManifestJsonSchemaFilePath, nil
-}
-
-func getEmbeddedSchemaPath(atmosConfig *schema.AtmosConfiguration) (string, error) {
-	defer perf.Track(atmosConfig, "exec.getEmbeddedSchemaPath")()
-
-	fetcher := datafetcher.NewDataFetcher(atmosConfig)
-	embedded, err := fetcher.GetData("atmos://schema/atmos/manifest/1.0")
-	if err != nil {
-		return "", err
-	}
-
-	tempDir := os.TempDir()
-	atmosManifestJsonSchemaFilePath := filepath.Join(tempDir, atmosManifestDefaultFileName)
-
-	err = u.EnsureDir(atmosManifestJsonSchemaFilePath)
-	if err != nil {
-		return "", err
-	}
-
-	err = os.WriteFile(atmosManifestJsonSchemaFilePath, embedded, 0o644)
-	if err != nil {
-		return "", err
-	}
-
-	return atmosManifestJsonSchemaFilePath, nil
 }

@@ -23,7 +23,7 @@ func (c *Cache) CheckPolicy(ctx context.Context, operation string, entry *plugin
 	if err := pluginpolicy.Source(ctx, operation, entry.Source, pluginpolicy.WithCache()); err != nil {
 		return err
 	}
-	directory, err := c.Installed(entry, platform)
+	directory, err := c.installed(ctx, entry, platform)
 	if err != nil {
 		return err
 	}

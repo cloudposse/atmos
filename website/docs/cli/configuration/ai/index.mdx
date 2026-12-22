@@ -137,10 +137,10 @@ ai:
   <dd>Default skill to activate (default: `general`)</dd>
 
   <dt>`send_context`</dt>
-  <dd>Automatically send stack configurations to AI for context-aware answers (default: `false`)</dd>
+  <dd>Send stack configurations with each `atmos ai ask` question for context-aware answers (default: `false`). The `ATMOS_AI_SEND_CONTEXT` environment variable (`true` or `false`) overrides this setting. Before anything is sent, Atmos masks secrets in the files: values registered for masking (for example, `AWS_SECRET_ACCESS_KEY` and other common credential variables), the built-in token patterns, your [`settings.terminal.mask`](/cli/configuration/settings/mask) patterns and literals, and secret-looking keys such as `password`, `secret`, `token`, `api_key`, and `access_key`. The same masking applies to `atmos ai exec --context`.</dd>
 
   <dt>`prompt_on_send`</dt>
-  <dd>Prompt user before sending context, even when `send_context` is `true` (default: `true`)</dd>
+  <dd>Ask for confirmation each time before stack configurations are sent, when `send_context` (or `ATMOS_AI_SEND_CONTEXT`) is `true` (default: `false`). The confirmation needs an interactive terminal. Without one, for example in CI, nothing is sent and Atmos prints a warning. This setting has no effect when `send_context` is `false`. `atmos ai exec --context` is an explicit request and does not ask.</dd>
 
   <dt>`max_history_messages`</dt>
   <dd>Maximum conversation messages to keep. Simple message-based limit (default: `0` = unlimited)</dd>
@@ -149,7 +149,7 @@ ai:
   <dd>Maximum tokens in conversation history. More precise, approximate counting (~10-20% accuracy). If both limits are set, whichever is hit first wins (default: `0` = unlimited)</dd>
 
   <dt>`timeout_seconds`</dt>
-  <dd>Request timeout in seconds (default: `60`). For the `claude-code` provider this counts the AI's working time. Time spent waiting for you at a tool approval prompt does not count.</dd>
+  <dd>Request timeout in seconds for every provider (default: `60`). It is a global setting; providers have no timeout of their own. For the `claude-code` provider this counts the AI's working time. Time spent waiting for you at a tool approval prompt does not count. Output analysis with the global [`--ai` flag](/cli/global-flags) uses its own default of `120` seconds when `timeout_seconds` is not set; a configured `timeout_seconds` applies to it too.</dd>
 
   <dt>`max_tool_iterations`</dt>
   <dd>Maximum number of tool execution loops per AI request. Increase for complex queries that require many tool calls (e.g., IAM audit across multiple regions). Default: `25`</dd>
@@ -178,9 +178,11 @@ Each provider in the `providers` map supports:
   <dt>`base_url`</dt>
   <dd>Custom API endpoint (required for Grok, Azure OpenAI; AWS region for Bedrock)</dd>
 
-  <dt>`timeout_seconds`</dt>
-  <dd>Per-provider request timeout override</dd>
+  <dt>`api_version`</dt>
+  <dd>Azure OpenAI REST API version (for example `2025-04-01-preview`). Used only by `azureopenai`; when omitted, Atmos uses `2024-02-15-preview`.</dd>
 </dl>
+
+The request timeout is global: set `ai.timeout_seconds`. There is no per-provider timeout.
 
 ## Multi-Provider Configuration
 
@@ -260,13 +262,12 @@ Setting history too low (4-6 messages) causes the AI to lose important context. 
 
 <Terminal title="shell">
 ```bash
-# API Keys (alternative to api_key with !env in config)
-export ATMOS_ANTHROPIC_API_KEY="your-key"
-export ATMOS_OPENAI_API_KEY="your-key"
-export ATMOS_GEMINI_API_KEY="your-key"
-export ATMOS_XAI_API_KEY="your-key"
+# API keys: export the variable your provider's api_key reads with !env,
+# for example api_key: !env "ANTHROPIC_API_KEY". Atmos does not read
+# provider API keys from the environment on its own.
+export ANTHROPIC_API_KEY="your-key"
 
-# Context Control
+# Context Control (overrides ai.send_context; prompt_on_send still applies)
 export ATMOS_AI_SEND_CONTEXT=true
 ```
 </Terminal>
@@ -285,7 +286,7 @@ The `context` section controls automatic file discovery for AI context:
 
 <dl>
   <dt>`context.enabled`</dt>
-  <dd>Enable automatic context loading (default: `true`)</dd>
+  <dd>Enable automatic context loading (default: `false`). Context discovery sends matching file contents to your AI provider, so it is opt-in.</dd>
 
   <dt>`context.auto_include`</dt>
   <dd>Glob patterns for files to automatically include (e.g., `["stacks/**/*.yaml"]`)</dd>
@@ -300,16 +301,16 @@ The `context` section controls automatic file discovery for AI context:
   <dd>Maximum total size in MB (default: `10`)</dd>
 
   <dt>`context.follow_gitignore`</dt>
-  <dd>Respect `.gitignore` patterns (default: `true`)</dd>
+  <dd>Respect `.gitignore` patterns (default: `false`)</dd>
 
   <dt>`context.show_files`</dt>
   <dd>Show included files in UI output (default: `false`)</dd>
 
   <dt>`context.cache_enabled`</dt>
-  <dd>Cache discovered files for faster subsequent requests (default: `true`)</dd>
+  <dd>Cache discovered files for faster subsequent requests (default: `false`)</dd>
 
-  <dt>`context.cache_ttl`</dt>
-  <dd>Cache time-to-live in seconds (default: `300`)</dd>
+  <dt>`context.cache_ttl_seconds`</dt>
+  <dd>Cache time-to-live in seconds when `cache_enabled` is `true` (default: `300`)</dd>
 </dl>
 
 ## Web Search

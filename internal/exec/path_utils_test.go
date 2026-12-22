@@ -1,11 +1,15 @@
 package exec
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	provWorkdir "github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -371,5 +375,77 @@ func TestConstructHelmfileComponentWorkingDir_WithFolderPrefix(t *testing.T) {
 			got := constructHelmfileComponentWorkingDir(&tt.atmosConfig, &tt.info)
 			assert.Equal(t, tt.want, got)
 		})
+	}
+}
+
+// TestConstructNativeComponentWorkingDir verifies the component directory reported for
+// native Kubernetes and Helm components, including the provisioner workdir override.
+func TestConstructNativeComponentWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	atmosConfig := schema.AtmosConfiguration{
+		BasePath: base,
+		Components: schema.Components{
+			Kubernetes: schema.Kubernetes{BasePath: filepath.Join("components", "kubernetes")},
+			Helm:       schema.Helm{BasePath: filepath.Join("components", "helm")},
+		},
+	}
+	info := schema.ConfigAndStacksInfo{FinalComponent: "app", ComponentFolderPrefix: "team", ComponentSection: map[string]any{}}
+
+	assert.Equal(t, filepath.Join(base, "components", "kubernetes", "team", "app"),
+		constructNativeComponentWorkingDir(&atmosConfig, &info, "kubernetes"))
+	assert.Equal(t, filepath.Join(base, "components", "helm", "team", "app"),
+		constructNativeComponentWorkingDir(&atmosConfig, &info, "helm"))
+
+	workdirPath := filepath.Join("workdir", "kubernetes", "dev-app")
+	info.ComponentSection[provWorkdir.WorkdirPathKey] = workdirPath
+	assert.Equal(t, workdirPath, constructNativeComponentWorkingDir(&atmosConfig, &info, "kubernetes"))
+
+	assert.Empty(t, constructNativeComponentWorkingDir(&atmosConfig, &schema.ConfigAndStacksInfo{FinalComponent: "app"}, "unknown"))
+}
+
+// TestDescribeComponentReportsNativeComponentPath verifies that describe component
+// reports component_info.component_path for native Kubernetes and Helm components.
+func TestDescribeComponentReportsNativeComponentPath(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "stacks"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "atmos.yaml"), []byte(`base_path: .
+components:
+  kubernetes:
+    base_path: components/kubernetes
+  helm:
+    base_path: components/helm
+stacks:
+  base_path: stacks
+  included_paths: ['*.yaml']
+  name_template: '{{ .vars.stage }}'
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "stacks", "dev.yaml"), []byte(`vars: {stage: dev}
+components:
+  kubernetes:
+    app:
+      provider: kubectl
+  helm:
+    release:
+      chart: ./chart
+`), 0o600))
+	t.Chdir(root)
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", root)
+	t.Setenv("ATMOS_BASE_PATH", root)
+
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+	require.NoError(t, err)
+
+	for componentType, component := range map[string]string{"kubernetes": "app", "helm": "release"} {
+		section, err := ExecuteDescribeComponent(&ExecuteDescribeComponentParams{
+			AtmosConfig: &atmosConfig, Component: component, Stack: "dev", ComponentType: componentType,
+		})
+		require.NoError(t, err, componentType)
+		info, ok := section["component_info"].(map[string]any)
+		require.True(t, ok, componentType)
+		path, ok := info["component_path"].(string)
+		require.True(t, ok, "component_info.component_path missing for %s", componentType)
+		assert.True(t, strings.HasSuffix(filepath.ToSlash(path), "components/"+componentType+"/"+component), path)
 	}
 }

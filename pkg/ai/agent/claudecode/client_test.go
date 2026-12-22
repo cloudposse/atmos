@@ -466,3 +466,49 @@ func TestNewClient_DefaultMaxTurns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, DefaultMaxTurns, client.maxTurns)
 }
+
+func TestBuildArgs_Model(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		model     string
+		wantModel string
+	}{
+		{name: "configured model is passed", model: "claude-opus-4-1", wantModel: "claude-opus-4-1"},
+		{name: "provider placeholder is not passed", model: ProviderName},
+		{name: "empty model is not passed", model: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			args := (&Client{maxTurns: 5, model: tt.model}).buildArgs("")
+			if tt.wantModel == "" {
+				assert.NotContains(t, args, "--model")
+				return
+			}
+			require.Contains(t, args, "--model")
+			assert.Equal(t, tt.wantModel, args[indexOf(args, "--model")+1])
+		})
+	}
+}
+
+func TestNewClient_ModelFromConfigReachesArgs(t *testing.T) {
+	t.Parallel()
+
+	atmosConfig := &schema.AtmosConfiguration{
+		AI: schema.AISettings{
+			Enabled: true,
+			Providers: map[string]*schema.AIProviderConfig{
+				ProviderName: {Model: "sonnet", Binary: "claude-test-binary"},
+			},
+		},
+	}
+	client, err := NewClient(atmosConfig)
+	require.NoError(t, err)
+
+	args := client.buildArgs("")
+	require.Contains(t, args, "--model")
+	assert.Equal(t, "sonnet", args[indexOf(args, "--model")+1])
+}

@@ -112,7 +112,7 @@ atmos ai sessions export <session-name> [flags]
   <dd>Explicit output format: `json`, `yaml`, or `markdown`. If not specified, format is detected from the file extension.</dd>
 
   <dt>`--context`</dt>
-  <dd>Include project context (ATMOS.md content, files accessed). Default: `false`</dd>
+  <dd>Include project context: the project's ATMOS.md (the file set in `ai.instructions.file`, `ATMOS.md` by default), the working directory, and the files recorded for the session. When the project has no ATMOS.md, the instructions imported with the session are used. A working directory imported with the session is kept; otherwise the current directory is used. If the stored context cannot be read, the export fails. Default: `false`</dd>
 
   <dt>`--metadata`</dt>
   <dd>Include session metadata. Default: `true`</dd>
@@ -145,7 +145,7 @@ A checkpoint file contains:
 - **Version** - Checkpoint format version for compatibility
 - **Exported metadata** - Export timestamp and user
 - **Session information** - Name, model, provider, timestamps, custom metadata
-- **Complete message history** - All user and assistant messages with timestamps
+- **Complete message history** - All user and assistant messages with timestamps. JSON and YAML files also contain the AI provider of each message, when it is known
 - **Session statistics** - Message counts by role, token usage (if tracked)
 - **Project context** (optional) - ATMOS.md content, working directory, files accessed
 
@@ -165,10 +165,10 @@ atmos ai sessions import <checkpoint-file> [flags]
   <dd>Name for the imported session. If not specified, uses the checkpoint's session name.</dd>
 
   <dt>`--overwrite`</dt>
-  <dd>Overwrite existing session with the same name. Default: `false` (will error if session exists)</dd>
+  <dd>Overwrite existing session with the same name. Default: `false` (will error if session exists). Close any `atmos ai chat` that uses the session first: it cannot save to the replaced session. The import fails without changes if another process changes the session after the import selected it. An earlier change, also one made while the import reads the checkpoint, is replaced.</dd>
 
   <dt>`--context`</dt>
-  <dd>Include project context from checkpoint. Default: `true`</dd>
+  <dd>Store the checkpoint's project context (ATMOS.md content, working directory, files accessed) with the imported session, so a later export with `--context` can include it. That export uses the imported ATMOS.md content only when the project has no ATMOS.md of its own. With `--context=false`, only the conversation is imported. Default: `true`</dd>
 </dl>
 
 **Examples:**

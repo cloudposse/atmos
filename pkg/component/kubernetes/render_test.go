@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -226,4 +227,39 @@ func testRenderObjects() []*unstructured.Unstructured {
 			},
 		},
 	}
+}
+
+// TestResolveRenderOptionsRejectsOutputAndOutputDirFlags verifies that passing
+// both --output and --output-dir fails instead of silently preferring one.
+func TestResolveRenderOptionsRejectsOutputAndOutputDirFlags(t *testing.T) {
+	options := resolveRenderOptions(map[string]any{"output": "manifest.yaml", "output_dir": "manifests"}, map[string]any{})
+	require.Equal(t, "manifest.yaml", options.Output)
+	require.Equal(t, "manifests", options.OutputDir)
+
+	err := renderObjects(testRenderObjects(), options)
+	require.ErrorIs(t, err, errUtils.ErrKubernetesOutputDirMutuallyExclusive)
+
+	// A component-configured single file is still replaced by --output-dir.
+	componentSection := map[string]any{"render": map[string]any{"output": map[string]any{"path": "component.yaml"}}}
+	options = resolveRenderOptions(map[string]any{"output_dir": "manifests"}, componentSection)
+	require.Equal(t, renderOptions{OutputDir: "manifests"}, options)
+}
+
+// TestRenderObjectsStdoutStreamsConcatenateAsMultiDocumentYAML verifies that
+// consecutive stdout renders (one per component in a bulk render) stay a valid
+// multi-document YAML stream.
+func TestRenderObjectsStdoutStreamsConcatenateAsMultiDocumentYAML(t *testing.T) {
+	output := captureKubernetesStdout(t, func() {
+		require.NoError(t, renderObjects(testRenderObjects(), renderOptions{}))
+		require.NoError(t, renderObjects(testRenderObjects(), renderOptions{}))
+	})
+
+	require.True(t, strings.HasPrefix(output, "---\n"), "stdout stream must open with a document marker: %q", output)
+	require.Equal(t, 4, strings.Count(output, "---\n"), "every object must be separated by a document marker: %q", output)
+	require.NotContains(t, output, "app\napiVersion", "a component stream must not run into the next one")
+
+	empty := captureKubernetesStdout(t, func() {
+		require.NoError(t, writeRenderedManifestStdout(nil, nil))
+	})
+	require.Empty(t, empty)
 }

@@ -23,7 +23,16 @@ const welcomeMessage = `I'm here to help you with your Atmos infrastructure mana
 
 What would you like to know?`
 
-// addWelcomeMessage appends the standard welcome message as an assistant turn.
+// noSkillsHint is shown after the welcome message when no skill is installed or configured.
+const noSkillsHint = "No AI skills are installed, so a general-purpose prompt is used. " +
+	"Install specialized skills with `atmos ai skill install cloudposse/atmos`, then restart `atmos ai chat` " +
+	"and press Ctrl+A to switch skills. Chat loads skills when it starts."
+
+// addWelcomeMessage appends the standard welcome message as an assistant turn, followed by a
+// hint to install skills when none are available.
 func (m *ChatModel) addWelcomeMessage() {
 	m.addMessage(roleAssistant, welcomeMessage)
+	if m.skillsMissing {
+		m.addMessage(roleSystem, noSkillsHint)
+	}
 }

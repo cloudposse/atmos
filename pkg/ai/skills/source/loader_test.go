@@ -21,7 +21,7 @@ func TestInstalledSkillPrecedenceAndSourceExclusion(t *testing.T) {
 	run(t, e, Options{Scope: "user"})
 	write(t, filepath.Join(repo, "skills", "demo", "SKILL.md"), "---\nname: demo\ndescription: Demo\n---\n# Demo\nProject prompt\n")
 	run(t, e, Options{Update: true, Scope: "project"})
-	e.Config.AI.Skills["demo"] = &schema.AISkillConfig{SystemPrompt: "inline prompt"}
+	e.Config.AI.Skills["demo"] = &schema.AISkillConfig{Description: "Inline demo", SystemPrompt: "inline prompt"}
 	installer, err := marketplace.NewInstaller("1.0.0")
 	require.NoError(t, err)
 	registry, err := skills.LoadSkills(e.Config, installer)

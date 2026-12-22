@@ -13,6 +13,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
+//go:generate go run go.uber.org/mock/mockgen@v0.6.0 -source=$GOFILE -destination=mock_$GOFILE -package=$GOPACKAGE
+
 // Client defines the interface for AI clients.
 // This is defined here to avoid import cycles between pkg/ai and pkg/ai/agent/*.
 type Client interface {
@@ -98,6 +100,19 @@ func ListProviders() string {
 		result += name
 	}
 	return result
+}
+
+// Names returns the sorted names of the registered providers.
+func Names() []string {
+	globalRegistry.mu.RLock()
+	defer globalRegistry.mu.RUnlock()
+
+	names := make([]string, 0, len(globalRegistry.providers))
+	for name := range globalRegistry.providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // IsProviderRegistered returns true if the provider is registered.

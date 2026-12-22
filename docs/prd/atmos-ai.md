@@ -1063,8 +1063,7 @@ ai:
 #### 2. OpenAI (GPT)
 
 **Models:**
-- `gpt-4o` (default) - Latest multimodal model
-- `gpt-4o-mini` - Fast and cost-effective
+- `gpt-6-luna` (default) - Requests with tools use it without reasoning, as the Chat Completions API requires
 
 **Configuration:**
 ```yaml
@@ -1072,7 +1071,7 @@ ai:
   default_provider: openai
   providers:
     openai:
-      model: gpt-4o
+      model: gpt-6-luna
       api_key: !env OPENAI_API_KEY
 ```
 
@@ -1230,7 +1229,7 @@ ai:
       max_tokens: 4096
 
     openai:
-      model: gpt-4o
+      model: gpt-6-luna
       api_key: !env OPENAI_API_KEY
       max_tokens: 4096
 
@@ -1541,7 +1540,7 @@ ai:
       max_tokens: 4096
 
     openai:
-      model: gpt-4o
+      model: gpt-6-luna
       api_key: !env OPENAI_API_KEY
       max_tokens: 4096
 

@@ -107,3 +107,55 @@ func TestIsToolAllowed(t *testing.T) {
 		})
 	}
 }
+
+func TestRegisterReadOnlyTools_OnlyToolsWithoutApproval(t *testing.T) {
+	t.Parallel()
+
+	registry := tools.NewRegistry()
+	require.NoError(t, RegisterReadOnlyTools(registry, &schema.AtmosConfiguration{}))
+
+	require.Positive(t, registry.Count())
+	for _, tool := range registry.List() {
+		assert.False(t, tool.RequiresPermission(), "tool %q needs approval and must not be registered", tool.Name())
+		assert.False(t, tool.IsRestricted(), "tool %q is restricted and must not be registered", tool.Name())
+	}
+
+	for _, name := range []string{"atmos_list_stacks", "atmos_describe_component", "read_component_file", "read_stack_file", "read_file", "search_files"} {
+		_, err := registry.Get(name)
+		assert.NoError(t, err, "read-only tool %q should be registered", name)
+	}
+	for _, name := range []string{"execute_bash_command", "execute_atmos_command", "write_component_file", "write_stack_file", "edit_file", "web_search", "atmos_config_set", "atmos_toolchain_add", "atmos_vendor_diff", "atmos_vendor_check_updates", "atmos_version_track_status", "atmos_list_findings", "atmos_describe_finding", "atmos_analyze_finding", "atmos_compliance_report", "atmos_auth_whoami", "atmos_describe_dependents", "get_template_context", "describe_affected", "atmos_secret_list", "atmos_validate_file", "atmos_validate_schema", "atmos_validate_stacks", "atmos_validate_component"} {
+		_, err := registry.Get(name)
+		assert.Error(t, err, "tool %q writes, executes, or reaches the network and must not be registered", name)
+	}
+}
+
+func TestRegisterReadOnlyTools_HonorsAllowList(t *testing.T) {
+	t.Parallel()
+
+	registry := tools.NewRegistry()
+	atmosConfig := &schema.AtmosConfiguration{
+		AI: schema.AISettings{Tools: schema.AIToolSettings{Allowed: []string{"atmos_list_stacks", "execute_bash_command"}}},
+	}
+	require.NoError(t, RegisterReadOnlyTools(registry, atmosConfig))
+
+	require.Equal(t, 1, registry.Count(), "only the allowed read-only tool is registered")
+	_, err := registry.Get("atmos_list_stacks")
+	assert.NoError(t, err)
+	_, err = registry.Get("execute_bash_command")
+	assert.Error(t, err, "an allowed tool that needs approval is still left out")
+}
+
+func TestRegisterTools_StillRegistersWriteTools(t *testing.T) {
+	t.Parallel()
+
+	registry := tools.NewRegistry()
+	require.NoError(t, RegisterTools(registry, &schema.AtmosConfiguration{}, nil))
+
+	readOnly := tools.NewRegistry()
+	require.NoError(t, RegisterReadOnlyTools(readOnly, &schema.AtmosConfiguration{}))
+
+	assert.Greater(t, registry.Count(), readOnly.Count())
+	_, err := registry.Get("execute_bash_command")
+	assert.NoError(t, err)
+}

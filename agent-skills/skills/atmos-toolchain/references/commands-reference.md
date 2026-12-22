@@ -248,7 +248,7 @@ The default table is sorted by alias name. JSON and YAML return alias-to-target 
 Execute a tool with a specific version, installing it first if needed.
 
 ```shell
-atmos toolchain exec <tool@version> [-- args...]
+atmos toolchain exec <tool>[@version] [-- args...]
 ```
 
 ### Examples

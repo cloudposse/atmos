@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -81,5 +82,19 @@ func executeMCPExport(cmd *cobra.Command, _ []string) error {
 	}
 
 	ui.Success(fmt.Sprintf("Generated %s with %d server(s)", outputFile, len(config.MCPServers)))
+	warnClearTextSecrets(outputFile, config)
 	return nil
+}
+
+// warnClearTextSecrets warns when a generated client config holds values that look like
+// secrets. Values from YAML functions such as `!env` are resolved before export, so the
+// file can contain a credential in clear text even though atmos.yaml only references it.
+func warnClearTextSecrets(file string, config *mcpclient.MCPJSONConfig) {
+	found := mcpclient.ClearTextSecrets(config)
+	if len(found) == 0 {
+		return
+	}
+	ui.Warningf("Values that look like secrets were written in clear text to %s: %s. "+
+		"Do not commit these files, or replace the values with environment variable references your AI client supports.",
+		file, strings.Join(found, ", "))
 }

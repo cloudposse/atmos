@@ -17,10 +17,16 @@ type Manager struct {
 	memory   *ProjectInstructions
 }
 
-// NewManager creates a new project instructions manager.
+// NewManager creates a new project instructions manager. An empty config.FilePath means the
+// default file, ATMOS.md in the base path.
 func NewManager(basePath string, config *Config) *Manager {
 	if config == nil {
 		config = DefaultConfig()
+	}
+	if config.FilePath == "" {
+		withDefaultPath := *config
+		withDefaultPath.FilePath = DefaultConfig().FilePath
+		config = &withDefaultPath
 	}
 
 	return &Manager{

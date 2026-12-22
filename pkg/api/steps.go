@@ -47,6 +47,7 @@ type StepCall struct {
 	ProcessEnv       []string
 	Stdout, Stderr   io.Writer
 	Parallel         bool
+	SpinnerActive    bool
 }
 
 // StepResult exposes the same value, selections, metadata, and named outputs

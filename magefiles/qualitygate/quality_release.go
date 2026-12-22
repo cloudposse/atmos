@@ -15,12 +15,45 @@ import (
 // Errors are cached too: unavailable evidence must never imply eligibility.
 type releaseEvidenceCache struct {
 	ctx         context.Context
-	once        sync.Once
-	historyOnce sync.Once
+	stateLoad   releaseLoad
+	historyLoad releaseLoad
 	milestones  []milestone.Milestone
 	baseline    string
 	err         error
 	historyErr  error
+}
+
+// releaseLoad runs one shared load at most once.
+type releaseLoad struct {
+	once sync.Once
+	done chan struct{}
+}
+
+// wait starts the load if needed and waits for it until shortly before ctx ends, so the caller can still publish
+// its other gates. The load itself uses the run context, so it goes on for the PRs behind one that stopped waiting.
+func (l *releaseLoad) wait(ctx, run context.Context, load func()) error {
+	ctx, cancel := githubapi.ReserveContext(ctx, qualityPublishReserve)
+	defer cancel()
+	l.once.Do(func() {
+		l.done = make(chan struct{})
+		go func() {
+			defer close(l.done)
+			load()
+		}()
+	})
+	select {
+	case <-l.done:
+		return nil
+	case <-ctx.Done():
+	}
+	select {
+	case <-run.Done():
+		// The run ended too, which ends the load. Its result is the cached failure.
+		<-l.done
+		return nil
+	default:
+		return ctx.Err()
+	}
 }
 
 func (q *qualityClient) initReleaseEvidence() {
@@ -29,10 +62,10 @@ func (q *qualityClient) initReleaseEvidence() {
 	}
 }
 
-func (q *qualityClient) releaseState() *releaseEvidenceCache {
+func (q *qualityClient) releaseState() (*releaseEvidenceCache, error) {
 	q.initReleaseEvidence()
 	state := q.releaseEvidence
-	state.once.Do(func() {
+	err := state.stateLoad.wait(q.ctx, state.ctx, func() {
 		c := milestone.Client{Context: state.ctx, API: q.api, Repo: q.repo}
 		state.milestones, state.err = c.ListMilestones()
 		if state.err != nil {
@@ -40,14 +73,20 @@ func (q *qualityClient) releaseState() *releaseEvidenceCache {
 		}
 		state.baseline, state.err = c.LatestStable()
 	})
-	return state
+	if err != nil {
+		return nil, err
+	}
+	return state, state.err
 }
 
 func (q *qualityClient) releaseHistory(state *releaseEvidenceCache) error {
-	state.historyOnce.Do(func() {
+	err := state.historyLoad.wait(q.ctx, state.ctx, func() {
 		c := milestone.Client{Context: state.ctx, API: q.api, Repo: q.repo}
 		state.historyErr = c.CheckReleaseHistory(state.milestones, state.baseline)
 	})
+	if err != nil {
+		return err
+	}
 	return state.historyErr
 }
 
@@ -67,9 +106,9 @@ func (q *qualityClient) releasePolicy(pr *githubapi.PR) (qualityGate, error) {
 	if label == "no-release" {
 		return qualityGate{Passed: true, Detail: "no-release: no release milestone required"}, nil
 	}
-	state := q.releaseState()
-	if state.err != nil {
-		return qualityGate{}, state.err
+	state, err := q.releaseState()
+	if err != nil {
+		return qualityGate{}, err
 	}
 	if err = milestone.CheckMilestonePR(&releasePR, state.milestones, state.baseline); err != nil {
 		return releasePolicyFailure(err), nil

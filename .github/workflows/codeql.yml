@@ -384,6 +384,7 @@ jobs:
           go tool mage lint:customGCL
 
       - name: Put the custom golangci-lint on PATH
+        id: custom-gcl-setup
         run: |
           set -e
 
@@ -396,6 +397,10 @@ jobs:
           chmod +x ~/go/bin/golangci-lint
 
           golangci-lint --version
+
+          # v9.3.0 runs "golangci-lint custom" whenever it sees this build
+          # manifest, even with install-mode: none. Use the binary above.
+          mv .custom-gcl.yml "$RUNNER_TEMP/atmos-custom-gcl.yml"
 
       # Run the golangci-lint action using our custom binary with plugins.
       #
@@ -437,6 +442,10 @@ jobs:
             --output.sarif.path=golangci-lint.sarif
             --issues-exit-code=0
             ${{ github.event_name == 'pull_request' && format('--new-from-merge-base=origin/{0}', github.base_ref) || '' }}
+
+      - name: Restore the custom linter build manifest
+        if: always() && steps.custom-gcl-setup.outcome == 'success'
+        run: mv "$RUNNER_TEMP/atmos-custom-gcl.yml" .custom-gcl.yml
 
       - name: Upload filtered SARIF results
         # merge_group's ephemeral gh-readonly-queue/... ref is deleted as soon

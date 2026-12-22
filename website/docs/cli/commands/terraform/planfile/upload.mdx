@@ -10,7 +10,7 @@ import Intro from '@site/src/components/Intro'
 import Experimental from '@site/src/components/Experimental'
 
 <Intro>
-Upload a Terraform plan file to the configured storage backend. The component is specified as a positional argument and the stack via `-s`/`--stack`. The storage backend is configured in `atmos.yaml` under `terraform.planfiles`. Supported backends: `local/dir`, `aws/s3`, `github/artifacts`. When `--planfile` is omitted, the planfile path is derived from component and stack.
+Upload a Terraform plan file to the configured storage backend. The component is specified as a positional argument and the stack via `-s`/`--stack`. The storage backend is configured in `atmos.yaml` under `components.terraform.planfiles`. Supported backends: `local/dir`, `aws/s3`, `github/artifacts`. When `--planfile` is omitted, the planfile path is derived from component and stack.
 </Intro>
 
 <Experimental/>

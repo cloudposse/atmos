@@ -12,6 +12,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/compat"
+	sourcecmd "github.com/cloudposse/atmos/pkg/provisioner/source/cmd"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -67,6 +68,12 @@ func init() {
 	// Add subcommands.
 	ansibleCmd.AddCommand(playbookCmd)
 	ansibleCmd.AddCommand(versionCmd)
+	sourceCmd := &cobra.Command{Use: "source", Short: "Manage Ansible component sources"}
+	sourceCmd.AddCommand(sourcecmd.PullCommandWithIdentity(
+		&sourcecmd.Config{ComponentType: cfg.AnsibleComponentType, TypeLabel: "Ansible"},
+		flags.WithFlagRegistry(identityRegistry),
+	))
+	ansibleCmd.AddCommand(sourceCmd)
 
 	// Register completion functions for component argument.
 	RegisterAnsibleCompletions(ansibleCmd)

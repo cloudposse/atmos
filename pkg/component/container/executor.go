@@ -428,7 +428,9 @@ func ExecuteUp(ctx context.Context, info *schema.ConfigAndStacksInfo) error {
 	if err != nil {
 		return err
 	}
-	if !ctr.HasExplicitNetworkOverride(namedConfig.RunArgs) {
+	if r.spec.Run != nil && r.spec.Run.ManagedNetwork != nil {
+		namedConfig.ManagedNetwork = r.spec.Run.ManagedNetwork
+	} else if !ctr.HasExplicitNetworkOverride(namedConfig.RunArgs) {
 		ctr.AttachSharedNetwork(ctx, runtime, &namedConfig.Networks, r.stack, r.component)
 	}
 	if err := r.ensureImage(ctx, runtime, image, componentPath); err != nil {

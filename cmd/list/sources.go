@@ -2,8 +2,11 @@ package list
 
 import (
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -11,8 +14,10 @@ import (
 	"github.com/cloudposse/atmos/cmd/internal"
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
+	"github.com/cloudposse/atmos/pkg/artifact"
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/flags/global"
 	"github.com/cloudposse/atmos/pkg/list/column"
@@ -78,7 +83,7 @@ If --stack is specified, limits to that stack.
 If neither specified, lists all components with source across all stacks.
 
 This shows which components can be vendored using the source provisioner.
-Lists sources for all component types (terraform, helmfile, packer, aws/cloudformation).`,
+Lists sources for all component types with a configured source.`,
 	Example: `  # List all sources across all stacks
   atmos list sources
 
@@ -413,14 +418,6 @@ func extractAllSourcesFromAllStacks(stacksMap map[string]any) []map[string]any {
 	return sources
 }
 
-// sourceComponentTypes are the component types whose components can declare a source.
-var sourceComponentTypes = []string{
-	config.TerraformComponentType,
-	config.HelmfileComponentType,
-	config.PackerComponentType,
-	config.CloudFormationComponentType,
-}
-
 // extractSourcesFromStackData extracts sources from a single stack's data.
 func extractSourcesFromStackData(stackName string, stackData any) []map[string]any {
 	stackMap, ok := stackData.(map[string]any)
@@ -434,9 +431,9 @@ func extractSourcesFromStackData(stackName string, stackData any) []map[string]a
 	}
 
 	var sources []map[string]any
-	componentTypes := sourceComponentTypes
-
-	for _, componentType := range componentTypes {
+	// Describe has already selected the registered types. Include any that
+	// carry a source, including command-defined types.
+	for componentType := range components {
 		typeSources := extractSourcesFromComponentType(stackName, componentType, components)
 		sources = append(sources, typeSources...)
 	}
@@ -490,11 +487,58 @@ func extractSourceEntry(stackName, componentType, componentName string, componen
 		keyType:      componentType,
 		keyComponent: componentName,
 		keyFolder:    folder,
-		keyURI:       sourceSpec.Uri,
+		keyURI:       inventoryURI(sourceSpec.Uri),
 		keyVersion:   sourceSpec.Version,
 		keyTags:      sourceTags,
 		keyLabels:    sourceLabels,
 	}
+}
+
+// Accept Git ref names, including one-level names and object IDs, that are
+// safe to display as a single URL query value.
+func inventoryRevision(ref string) bool {
+	if ref == "" || ref == "@" || strings.HasPrefix(ref, "-") || strings.HasSuffix(ref, ".") ||
+		strings.Contains(ref, "..") || strings.Contains(ref, "@{") || !utf8.ValidString(ref) {
+		return false
+	}
+	if strings.ContainsAny(ref, "~^:?[\\*&#;") || strings.ContainsFunc(ref, unsafeRevisionRune) {
+		return false
+	}
+	return validRevisionComponents(ref)
+}
+
+func validRevisionComponents(ref string) bool {
+	for part := range strings.SplitSeq(ref, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+
+func unsafeRevisionRune(r rune) bool {
+	return !unicode.IsGraphic(r) || unicode.IsSpace(r)
+}
+
+// Remove credentials before sorting, filtering or rendering any output format.
+func inventoryURI(raw string) string {
+	address := artifact.RedactURL(raw)
+	body := strings.TrimPrefix(raw, downloader.GitPrefix)
+	if artifact.IsSCPAddress(body) {
+		_, repo, _ := strings.Cut(body, "@")
+		address = strings.TrimSuffix(raw, body) + repo
+	}
+	address, _, _ = strings.Cut(address, "#")
+	base, query, _ := strings.Cut(address, "?")
+	values, err := url.ParseQuery(query)
+	if err != nil || len(values["ref"]) != 1 {
+		return base
+	}
+	ref := values.Get("ref")
+	if !inventoryRevision(ref) {
+		return base
+	}
+	return base + "?ref=" + url.QueryEscape(ref)
 }
 
 // extractSourceMetadataTagsLabels extracts metadata.tags/metadata.labels the
@@ -526,9 +570,12 @@ func sortSourcesByStackTypeComponent(sources []map[string]any) {
 	})
 }
 
-// extractSourceComponentFolder extracts the component folder from metadata.component.
+// extractSourceComponentFolder follows the source target precedence for component folders.
 // Falls back to the component name if not set.
 func extractSourceComponentFolder(componentMap map[string]any, componentName string) string {
+	if folder, ok := componentMap[keyComponent].(string); ok && folder != "" {
+		return folder
+	}
 	folder := componentName // Default to component name.
 	if metadata, ok := componentMap["metadata"].(map[string]any); ok {
 		if componentVal, ok := metadata[keyComponent].(string); ok && componentVal != "" {

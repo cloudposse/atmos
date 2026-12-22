@@ -3,7 +3,9 @@ package tui
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,8 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/agent/anthropic"
 	"github.com/cloudposse/atmos/pkg/ai/agent/grok"
+	aiRegistry "github.com/cloudposse/atmos/pkg/ai/registry"
 	"github.com/cloudposse/atmos/pkg/ai/session"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
 	"github.com/cloudposse/atmos/pkg/ai/types"
@@ -574,7 +578,7 @@ func TestChatModel_SessionSwitching(t *testing.T) {
 			err:      nil,
 		}
 
-		model.handleSessionSwitched(msg)
+		model.handleSessionSwitched(&msg)
 
 		assert.Equal(t, viewModeChat, model.currentView)
 		assert.Equal(t, mockSession, model.sess)
@@ -591,7 +595,7 @@ func TestChatModel_SessionSwitching(t *testing.T) {
 			err:      assert.AnError,
 		}
 
-		model.handleSessionSwitched(msg)
+		model.handleSessionSwitched(&msg)
 
 		assert.NotEqual(t, "", model.sessionListError)
 	})
@@ -1178,9 +1182,12 @@ func TestGetConfiguredProvidersForCreate(t *testing.T) {
 	})
 
 	t.Run("default providers use each provider's DefaultModel", func(t *testing.T) {
-		for _, p := range defaultProviderModels {
-			assert.Equal(t, providerDefaultModels[p.Name], p.Model, p.Name)
+		providers := (&ChatModel{}).getConfiguredProvidersForCreate()
+		require.NotEmpty(t, providers)
+		for _, p := range providers {
+			assert.Equal(t, providerMetaFor(p.Name).DefaultModel, p.Model, p.Name)
 		}
+		assert.Equal(t, anthropic.DefaultModel, providers[0].Model)
 	})
 
 	t.Run("returns default providers when no config", func(t *testing.T) {
@@ -1919,6 +1926,11 @@ func (m *mockAIClientWithHistory) SendMessageWithHistory(ctx context.Context, me
 	return m.response, m.err
 }
 
+func (m *mockAIClientWithHistory) SendMessageWithSystemPromptAndTools(ctx context.Context, systemPrompt, atmosMemory string, messages []types.Message, availableTools []tools.Tool) (*types.Response, error) {
+	m.receivedMessages = messages
+	return m.mockAIClient.SendMessageWithSystemPromptAndTools(ctx, systemPrompt, atmosMemory, messages, availableTools)
+}
+
 func TestChatModel_ProviderFilteredHistory(t *testing.T) {
 	t.Run("filters messages by provider when building history", func(t *testing.T) {
 		// Create a mock client that tracks the messages it receives
@@ -2285,8 +2297,17 @@ func TestChatModel_CycleFilter(t *testing.T) {
 		assert.Equal(t, "azureopenai", m.sessionFilter)
 	})
 
-	t.Run("cycles from azureopenai back to all", func(t *testing.T) {
+	t.Run("cycles from azureopenai to deepseek", func(t *testing.T) {
 		m.sessionFilter = "azureopenai"
+		m.cycleFilter()
+		assert.Equal(t, "deepseek", m.sessionFilter)
+	})
+
+	t.Run("cycles from the last registered provider back to all", func(t *testing.T) {
+		filters := m.sessionFilters()
+		require.Greater(t, len(filters), 9)
+		assert.Equal(t, "all", filters[0])
+		m.sessionFilter = filters[len(filters)-1]
 		m.cycleFilter()
 		assert.Equal(t, "all", m.sessionFilter)
 	})
@@ -2921,6 +2942,11 @@ func (m *mockClientWithHistory) SendMessageWithToolsAndHistory(ctx context.Conte
 func (m *mockClientWithHistory) SendMessageWithHistory(ctx context.Context, messages []types.Message) (string, error) {
 	m.lastMessages = messages
 	return m.mockAIClient.SendMessageWithHistory(ctx, messages)
+}
+
+func (m *mockClientWithHistory) SendMessageWithSystemPromptAndTools(ctx context.Context, systemPrompt, atmosMemory string, messages []types.Message, availableTools []tools.Tool) (*types.Response, error) {
+	m.lastMessages = messages
+	return m.mockAIClient.SendMessageWithSystemPromptAndTools(ctx, systemPrompt, atmosMemory, messages, availableTools)
 }
 
 // TestSlidingWindowBehavior tests that sliding window correctly limits conversation history.
@@ -3588,8 +3614,8 @@ func TestChatModel_HandleCompactStatus_Starting(t *testing.T) {
 	handled := model.handleCompactStatus(msg)
 	assert.True(t, handled)
 
-	// Should set loading state.
-	assert.True(t, model.isLoading)
+	// Should leave the loading state to the turn that runs the compaction.
+	assert.False(t, model.isLoading)
 
 	// Should add a system message.
 	assert.Equal(t, initialMessageCount+1, len(model.messages))
@@ -3628,8 +3654,8 @@ func TestChatModel_HandleCompactStatus_Completed(t *testing.T) {
 	handled := model.handleCompactStatus(msg)
 	assert.True(t, handled)
 
-	// Should clear loading state.
-	assert.False(t, model.isLoading)
+	// Should keep the loading state: the turn still waits for its response.
+	assert.True(t, model.isLoading)
 
 	// Should add a success message.
 	assert.Equal(t, initialMessageCount+1, len(model.messages))
@@ -3670,8 +3696,8 @@ func TestChatModel_HandleCompactStatus_Failed(t *testing.T) {
 	handled := model.handleCompactStatus(msg)
 	assert.True(t, handled)
 
-	// Should clear loading state.
-	assert.False(t, model.isLoading)
+	// Should keep the loading state: the turn still waits for its response.
+	assert.True(t, model.isLoading)
 
 	// Should add an error message.
 	assert.Equal(t, initialMessageCount+1, len(model.messages))
@@ -3709,8 +3735,8 @@ func TestChatModel_HandleCompactStatus_FailedNoError(t *testing.T) {
 	handled := model.handleCompactStatus(msg)
 	assert.True(t, handled)
 
-	// Should clear loading state.
-	assert.False(t, model.isLoading)
+	// Should keep the loading state: the turn still waits for its response.
+	assert.True(t, model.isLoading)
 
 	// Should add a generic error message.
 	assert.Equal(t, initialMessageCount+1, len(model.messages))
@@ -3804,4 +3830,230 @@ func TestChatModel_CompactStatusCallback_Integration(t *testing.T) {
 	// the message handling logic works correctly.
 	assert.NotNil(t, manager)
 	_ = capturedStatus
+}
+
+// Providers for the provider-switch tests: switching to testSwitchProvider builds a client,
+// switching to testFailingProvider fails. Both are registered providers, so the pickers offer
+// them; fakeClientFactory stands in for their real clients.
+const (
+	testSwitchProvider       = "grok"
+	testFailingProvider      = "openai"
+	testSwitchProviderModel  = "fake-default-model"
+	testCurrentProviderModel = "current-model"
+)
+
+// fakeClientFactory creates a fake client for the configured default provider.
+func fakeClientFactory(atmosConfig *schema.AtmosConfiguration) (aiRegistry.Client, error) {
+	if atmosConfig.AI.DefaultProvider == testFailingProvider {
+		return nil, assert.AnError
+	}
+	return &mockAIClient{model: testSwitchProviderModel, maxTokens: 4096}, nil
+}
+
+// TestHandleProviderSwitched_OmittedProviderSettings verifies a provider listed without
+// settings (for example `claude-code: null`) can be switched to: the client's own model is
+// used instead of dereferencing the missing settings.
+func TestHandleProviderSwitched_OmittedProviderSettings(t *testing.T) {
+	model, err := NewChatModel(ChatModelParams{Client: &mockAIClient{model: testCurrentProviderModel, maxTokens: 4096}})
+	require.NoError(t, err)
+	model.sess = &session.Session{Provider: "anthropic", Model: testCurrentProviderModel}
+
+	newClient := &mockAIClient{model: testSwitchProviderModel, maxTokens: 4096}
+	require.NotPanics(t, func() {
+		model.handleProviderSwitched(providerSwitchedMsg{provider: testSwitchProvider, newClient: newClient})
+	})
+
+	assert.Equal(t, newClient, model.client)
+	assert.Equal(t, testSwitchProvider, model.sess.Provider)
+	assert.Equal(t, testSwitchProviderModel, model.sess.Model)
+	assert.Contains(t, model.messages[len(model.messages)-1].Content, testSwitchProviderModel)
+
+	// Without a session the switch works too.
+	model.sess = nil
+	require.NotPanics(t, func() {
+		model.handleProviderSwitched(providerSwitchedMsg{provider: testSwitchProvider, newClient: newClient})
+	})
+}
+
+// TestSwitchProviderAsync_OmittedProviderSettings verifies the async switch builds a client
+// for a provider listed without settings and reports the client's model.
+func TestSwitchProviderAsync_OmittedProviderSettings(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.AI.DefaultProvider = "anthropic"
+	atmosConfig.AI.Providers = map[string]*schema.AIProviderConfig{"anthropic": {Model: testCurrentProviderModel}, testSwitchProvider: nil}
+	model, err := NewChatModel(ChatModelParams{Client: &mockAIClient{model: testCurrentProviderModel, maxTokens: 4096}, AtmosConfig: atmosConfig})
+	require.NoError(t, err)
+	model.clientFactory = fakeClientFactory
+
+	msg, ok := model.switchProviderAsync(testSwitchProvider)().(providerSwitchedMsg)
+	require.True(t, ok)
+	require.NoError(t, msg.err)
+	assert.Nil(t, msg.providerConfig)
+	assert.Equal(t, testSwitchProviderModel, providerModel(msg.providerConfig, msg.newClient))
+	assert.Equal(t, "anthropic", atmosConfig.AI.DefaultProvider,
+		"the background command does not modify the shared configuration")
+
+	model.handleProviderSwitched(msg)
+	assert.Equal(t, testSwitchProvider, atmosConfig.AI.DefaultProvider, "the UI goroutine applies the switch")
+}
+
+// TestNewProviderClient_ConcurrentSwitchesDoNotShareConfig verifies concurrent client
+// creations each build their client for their own provider and leave the chat's default
+// provider unchanged (run with -race to check for shared writes).
+func TestNewProviderClient_ConcurrentSwitchesDoNotShareConfig(t *testing.T) {
+	model, _ := newCreateSessionTestModel(t)
+	seen := make(chan string, 2)
+	model.clientFactory = func(atmosConfig *schema.AtmosConfiguration) (aiRegistry.Client, error) {
+		seen <- atmosConfig.AI.DefaultProvider
+		return &mockAIClient{model: atmosConfig.AI.DefaultProvider, maxTokens: 4096}, nil
+	}
+
+	var wg sync.WaitGroup
+	for _, provider := range []string{testSwitchProvider, testFailingProvider} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, client, err := model.newProviderClient(model.atmosConfig, provider)
+			assert.NoError(t, err)
+			assert.Equal(t, provider, client.GetModel(), "each client is built for its own provider")
+		}()
+	}
+	wg.Wait()
+	close(seen)
+
+	var providers []string
+	for provider := range seen {
+		providers = append(providers, provider)
+	}
+	assert.ElementsMatch(t, []string{testSwitchProvider, testFailingProvider}, providers)
+	assert.Equal(t, "anthropic", model.atmosConfig.AI.DefaultProvider)
+}
+
+// newCreateSessionTestModel returns a chat model on the current provider "anthropic", with
+// the fake providers configured and a session manager.
+func newCreateSessionTestModel(t *testing.T) (*ChatModel, *mockAIClient) {
+	t.Helper()
+	isolateChatHome(t)
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.AI.DefaultProvider = "anthropic"
+	atmosConfig.AI.Providers = map[string]*schema.AIProviderConfig{
+		"anthropic":         {Model: testCurrentProviderModel},
+		testSwitchProvider:  nil,
+		testFailingProvider: {Model: "never"},
+	}
+	storage, err := session.NewSQLiteStorage(filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = storage.Close() })
+	manager := session.NewManager(storage, t.TempDir(), 10, atmosConfig)
+
+	current := &mockAIClient{model: testCurrentProviderModel, maxTokens: 4096}
+	model, err := NewChatModel(ChatModelParams{Client: current, AtmosConfig: atmosConfig, Manager: manager})
+	require.NoError(t, err)
+	model.clientFactory = fakeClientFactory
+	return model, current
+}
+
+// selectCreateProvider fills the create-session form with name and provider.
+func selectCreateProvider(t *testing.T, model *ChatModel, name, provider string) {
+	t.Helper()
+	model.createForm = newCreateSessionForm()
+	model.createForm.nameInput.SetValue(name)
+	for i, choice := range model.getConfiguredProvidersForCreate() {
+		if choice.Name == provider {
+			model.createForm.selectedProvider = i
+			return
+		}
+	}
+	t.Fatalf("provider %s is not offered by the create-session form", provider)
+}
+
+// TestCreateSession_OtherProviderSwitchesClient verifies a session created for another
+// provider is used with that provider's client, not the client of the previous session.
+func TestCreateSession_OtherProviderSwitchesClient(t *testing.T) {
+	model, current := newCreateSessionTestModel(t)
+	selectCreateProvider(t, model, "fake-session", testSwitchProvider)
+
+	msg, ok := model.submitCreateSession()().(sessionCreatedMsg)
+	require.True(t, ok)
+	require.NoError(t, msg.err)
+	model.handleSessionCreated(msg)
+
+	require.NotNil(t, model.sess)
+	assert.Equal(t, testSwitchProvider, model.sess.Provider)
+	assert.NotEqual(t, current, model.client, "the new session uses its provider's client")
+	assert.Equal(t, testSwitchProviderModel, model.client.GetModel())
+	assert.Equal(t, testSwitchProvider, model.getCurrentProvider())
+
+	// Negative path: a session for the current provider keeps the current client.
+	sameModel, sameClient := newCreateSessionTestModel(t)
+	selectCreateProvider(t, sameModel, "same-provider", "anthropic")
+	msg, ok = sameModel.submitCreateSession()().(sessionCreatedMsg)
+	require.True(t, ok)
+	require.NoError(t, msg.err)
+	assert.Nil(t, msg.client)
+	sameModel.handleSessionCreated(msg)
+	assert.Equal(t, sameClient, sameModel.client)
+}
+
+// TestCreateSession_ClientFailureKeepsCurrentSession verifies a provider whose client cannot
+// be created fails the form: no session is created and the current client and default
+// provider are kept.
+func TestCreateSession_ClientFailureKeepsCurrentSession(t *testing.T) {
+	model, current := newCreateSessionTestModel(t)
+	selectCreateProvider(t, model, "broken", testFailingProvider)
+
+	msg, ok := model.submitCreateSession()().(sessionCreatedMsg)
+	require.True(t, ok)
+	require.ErrorIs(t, msg.err, assert.AnError)
+	model.handleSessionCreated(msg)
+
+	assert.NotEmpty(t, model.createForm.error)
+	assert.Nil(t, model.sess)
+	assert.Equal(t, current, model.client)
+	assert.Equal(t, "anthropic", model.atmosConfig.AI.DefaultProvider)
+	sessions, err := model.manager.ListSessions(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, sessions)
+}
+
+// TestSwitchProviderAsync_FailuresKeepCurrentProvider verifies a failed switch reports the
+// error and keeps the configured default provider: without configuration, for a provider
+// that does not exist, and when the client cannot be created.
+func TestSwitchProviderAsync_FailuresKeepCurrentProvider(t *testing.T) {
+	noConfig := &ChatModel{}
+	msg, ok := noConfig.switchProviderAsync(testSwitchProvider)().(providerSwitchedMsg)
+	require.True(t, ok)
+	require.ErrorIs(t, msg.err, errUtils.ErrAIConfigNil)
+
+	model, current := newCreateSessionTestModel(t)
+	for _, provider := range []string{"no-such-provider", testFailingProvider} {
+		model.clientFactory = fakeClientFactory
+		if provider == "no-such-provider" {
+			model.clientFactory = nil // Only the real factory knows which providers exist.
+		}
+		msg, ok := model.switchProviderAsync(provider)().(providerSwitchedMsg)
+		require.True(t, ok)
+		require.Error(t, msg.err, provider)
+		assert.Nil(t, msg.newClient)
+		assert.Equal(t, "anthropic", model.atmosConfig.AI.DefaultProvider, provider)
+
+		model.handleProviderSwitched(msg)
+		assert.Equal(t, current, model.client, "the current client is kept")
+		assert.Contains(t, model.messages[len(model.messages)-1].Content, "Error switching provider")
+	}
+}
+
+// TestSwitchProviderAsync_ProviderNotInConfig verifies a provider offered by the switcher because
+// atmos.yaml configures none can be switched to, and that the client decides its model.
+func TestSwitchProviderAsync_ProviderNotInConfig(t *testing.T) {
+	model, _ := newCreateSessionTestModel(t)
+	model.atmosConfig.AI.Providers = nil
+
+	msg, ok := model.switchProviderAsync(testSwitchProvider)().(providerSwitchedMsg)
+	require.True(t, ok)
+	require.NoError(t, msg.err)
+	model.handleProviderSwitched(msg)
+
+	assert.Equal(t, testSwitchProvider, model.getCurrentProvider())
+	assert.Equal(t, testSwitchProviderModel, model.client.GetModel())
 }

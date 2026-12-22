@@ -38,10 +38,10 @@ atmos profile show <profile-name> [flags]
 Show detailed information about a specific configuration profile.
 
 The output includes:
-- **Profile location**: Where the profile directory is located
-- **Metadata**: Name, description, version, and tags
-- **Configuration files**: List of YAML files that make up the profile
-- **Usage instructions**: How to activate the profile
+- **Location type and path**: The discovery location type (`configurable`, `project-hidden`, `xdg`, or `project`) and the profile directory
+- **Metadata**: Name, description, version, tags, and deprecation status from the `metadata` section of the profile's `atmos.yaml` (omitted when none is set)
+- **Configuration files**: List of YAML files that make up the profile, relative to the profile directory
+- **Usage hint**: How to activate the profile
 
 ## Flags
 
@@ -66,26 +66,24 @@ atmos profile show developer
 **Example output:**
 
 ```
-Profile: developer
-══════════════════════════════════════════════════════════════════════════════
+PROFILE: developer
 
-Location:    profiles/developer
+Location Type: project
+Path:          profiles/developer
+
+METADATA
+
+Name:        developer
 Description: Development environment with debug logging
+Version:     1.0.0
+Tags:        dev, local, debug
 
-Metadata
-────────────────────────────────────────────────────────────────────────────────
-  Version:  1.0.0
-  Tags:     dev, local, debug
+FILES
 
-Configuration Files
-────────────────────────────────────────────────────────────────────────────────
-  • atmos.yaml
-  • auth.yaml
+  ✓ atmos.yaml
+  ✓ auth.yaml
 
-Usage
-────────────────────────────────────────────────────────────────────────────────
-  atmos --profile developer <command>
-  ATMOS_PROFILE=developer atmos <command>
+Use with: atmos --profile developer <command>
 ```
 
 ### Output as JSON
@@ -99,17 +97,28 @@ atmos profile show developer --format json
 
 ```json
 {
-  "name": "developer",
-  "source": "profiles/developer",
-  "description": "Development environment with debug logging",
-  "version": "1.0.0",
-  "tags": ["dev", "local", "debug"],
-  "files": [
+  "Name": "developer",
+  "Path": "/home/user/infra/profiles/developer",
+  "LocationType": "project",
+  "Files": [
     "atmos.yaml",
     "auth.yaml"
-  ]
+  ],
+  "Metadata": {
+    "name": "developer",
+    "description": "Development environment with debug logging",
+    "version": "1.0.0",
+    "tags": [
+      "dev",
+      "local",
+      "debug"
+    ]
+  }
 }
 ```
+
+The `Path` field is the absolute profile directory. `Metadata` is `null` when the profile's `atmos.yaml` is missing or
+has no `metadata` section.
 
 ### Output as YAML
 
@@ -122,16 +131,19 @@ atmos profile show developer --format yaml
 
 ```yaml
 name: developer
-source: profiles/developer
-description: Development environment with debug logging
-version: "1.0.0"
-tags:
-  - dev
-  - local
-  - debug
+path: /home/user/infra/profiles/developer
+locationtype: project
 files:
   - atmos.yaml
   - auth.yaml
+metadata:
+  name: developer
+  description: Development environment with debug logging
+  version: 1.0.0
+  tags:
+    - dev
+    - local
+    - debug
 ```
 
 ## Error Handling
@@ -165,21 +177,21 @@ Context:
 
 ```bash
 # Extract just the description
-atmos profile show developer --format json | jq -r '.description'
+atmos profile show developer --format json | jq -r '.Metadata.description'
 ```
 
 ### Check Profile Version
 
 ```bash
 # Get the version of a profile
-atmos profile show developer --format json | jq -r '.version // "not specified"'
+atmos profile show developer --format json | jq -r '.Metadata.version // "not specified"'
 ```
 
 ### List Configuration Files
 
 ```bash
 # Get list of files in a profile
-atmos profile show developer --format json | jq -r '.files[]'
+atmos profile show developer --format json | jq -r '.Files[]'
 ```
 
 ## Try it out
