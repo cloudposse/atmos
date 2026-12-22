@@ -10,6 +10,7 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cloudposse/atmos/pkg/migration/protocol"
 	adoption "github.com/cloudposse/atmos/pkg/migration/terraform/protocol"
@@ -67,29 +68,56 @@ func TestEvidenceTransportAndRevisionErrors(t *testing.T) {
 	if err := r.workspace(ctx, &q, &adoption.Evidence{}); !errors.Is(err, errScope) {
 		t.Fatal("current version accepted as archive")
 	}
-	if _, err := r.resolveLock(ctx, "", &workspaceLock{}, &q); !errors.Is(err, errScope) {
-		t.Fatal("missing owner state accepted")
+	lock := workspaceLock{ID: q.Selection.ID}
+	lock.Relationships.State.Data.ID = q.Selection.Revision
+	lock.Relationships.Owner.Data.ID = "operator"
+	if _, err := r.resolveLock(ctx, "", &lock, &q); !errors.Is(err, errScope) {
+		t.Fatal("missing locked flag accepted")
+	}
+	locked := true
+	lock.Attributes.Locked = &locked
+	if owner, err := r.resolveLock(ctx, "", &lock, &q); err != nil || owner != "operator" {
+		t.Fatalf("valid lock: owner %q, error %v", owner, err)
 	}
 	deployment := adoption.Selection{Kind: "stack-deployments", ID: "std-api", Name: "api", Parent: "st-dev", Revision: "sts-1"}
 	if matchesState(&protocol.Report{Units: []protocol.Unit{{Kind: "stack-states", Name: "api", Parent: "st-dev"}}}, &deployment) {
 		t.Fatal("ambiguous current marker accepted")
 	}
-	for _, code := range []int{http.StatusForbidden, http.StatusTooManyRequests, http.StatusOK} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code); fmt.Fprint(w, "invalid") }))
-		r = reader{endpoint: server.URL, client: server.Client()}
-		_, err := r.version(ctx, "sv-1")
-		want := errScope
-		if code == http.StatusTooManyRequests {
-			want = errRate
-		}
-		if !errors.Is(err, want) {
-			t.Errorf("version status %d: %v", code, err)
-		}
-		_, err = r.fetch(ctx, &adoption.Request{Selection: deployment})
-		if !errors.Is(err, want) {
-			t.Errorf("description status %d: %v", code, err)
-		}
+}
+
+func TestEvidenceResponseStatus(t *testing.T) {
+	deployment := adoption.Selection{Kind: "stack-deployments", Revision: "sts-1"}
+	for _, tc := range []struct {
+		code      int
+		malformed bool
+		want      error
+	}{
+		{http.StatusOK, false, nil},
+		{http.StatusForbidden, false, errScope},
+		{http.StatusTooManyRequests, false, errRate},
+		{http.StatusOK, true, errScope},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.WriteHeader(tc.code)
+			switch {
+			case tc.malformed:
+				fmt.Fprint(w, "invalid")
+			case req.URL.Path == "/api/v2/state-versions/sv-1":
+				fmt.Fprint(w, `{"data":{"id":"sv-1"}}`)
+			case req.URL.Path == "/api/v2/stack-states/sts-1/description":
+				fmt.Fprint(w, `{"format_version":"1","resource_instances":[{"component_instance_address":"component.api","address":"example.api"}]}`)
+			}
+		}))
+		r := reader{endpoint: server.URL, client: server.Client()}
+		version, versionErr := r.version(t.Context(), "sv-1")
+		description, descriptionErr := r.fetch(t.Context(), &adoption.Request{Selection: deployment})
 		server.Close()
+		if !errors.Is(versionErr, tc.want) || !errors.Is(descriptionErr, tc.want) {
+			t.Errorf("status %d malformed %t: version %v, description %v, want %v", tc.code, tc.malformed, versionErr, descriptionErr, tc.want)
+		}
+		if tc.want == nil && (version == nil || version.ID != "sv-1" || description == nil || len(description.Objects) != 1) {
+			t.Fatal("valid response lost")
+		}
 	}
 }
 
@@ -108,10 +136,34 @@ func TestCanceledEvidenceDownload(t *testing.T) {
 	}
 }
 
+func TestCancelDuringEvidenceDownload(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		fmt.Fprint(w, "partial")
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush: %v", err)
+			return
+		}
+		cancel()
+		select {
+		case <-req.Context().Done():
+		case <-time.After(5 * time.Second):
+			t.Error("download remained active after cancellation")
+		}
+	}))
+	defer server.Close()
+	r := reader{endpoint: server.URL, client: server.Client()}
+	if _, err := r.get(ctx, server.URL, true); !errors.Is(err, errScope) || !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("in-flight cancellation: %v, context %v", err, ctx.Err())
+	}
+}
+
 func TestDownloadFailureBoundaries(t *testing.T) {
 	t.Chdir(t.TempDir())
+	const snapshot = `{"serial":1,"lineage":"abc"}`
 	for _, name := range []string{"snapshot.meta", "snapshot"} {
-		if err := os.WriteFile(name, []byte(`{"serial":1,"lineage":"abc"}`), 0o600); err != nil {
+		if err := os.WriteFile(name, []byte(snapshot), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -119,12 +171,17 @@ func TestDownloadFailureBoundaries(t *testing.T) {
 		status int
 		after  bool
 	}{
-		{http.StatusTooManyRequests, false}, {http.StatusForbidden, false}, {http.StatusForbidden, true},
+		{http.StatusOK, false}, {http.StatusOK, true}, {http.StatusTooManyRequests, false}, {http.StatusForbidden, false}, {http.StatusForbidden, true},
 	} {
 		var reads atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !tc.after && r.URL.Path == "/api/state-versions/sv-1/hosted_state" || tc.after && r.URL.Path == "/api/v2/state-versions/sv-1" && reads.Add(1) > 1 {
 				w.WriteHeader(tc.status)
+				if tc.after {
+					fixture(w, r)
+				} else {
+					fmt.Fprint(w, snapshot)
+				}
 				return
 			}
 			fixture(w, r)
@@ -132,7 +189,11 @@ func TestDownloadFailureBoundaries(t *testing.T) {
 		q := workspaceRequest()
 		value, err := readSelected(t.Context(), server.URL, "acme", "synthetic-read-token", &q)
 		server.Close()
-		if tc.status == http.StatusTooManyRequests {
+		if tc.status == http.StatusOK {
+			if err != nil || value.(*adoption.Evidence).Identity != "serial-and-lineage" {
+				t.Fatalf("valid download after=%t: %v", tc.after, err)
+			}
+		} else if tc.status == http.StatusTooManyRequests {
 			if err != nil || value.(*adoption.Evidence).Problem != "rate-limited" {
 				t.Fatalf("rate limit lost: %v", err)
 			}
