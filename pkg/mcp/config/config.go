@@ -34,13 +34,14 @@ var (
 	errInvalidKeyValuePair  = errors.New("invalid KEY=VALUE pair")
 	errInvalidHeaderPair    = errors.New(`invalid header, expected "Key: Value"`)
 	errInvalidServerName    = errors.New("invalid server name")
+	errTransportMismatch    = errors.New("transport does not match the target")
 )
 
 // ServerSpec holds the `atmos mcp add` flag inputs used to build a
 // schema.MCPServerConfig via ParseServerSpec. Grouped into a struct per the
 // Options pattern rather than passed as positional parameters, since the
 // full flag surface (name, transport, env, headers, description, identity,
-// timeout, auto-start) is more than a handful of arguments.
+// timeout) is more than a handful of arguments.
 type ServerSpec struct {
 	Target      string
 	Name        string
@@ -50,7 +51,6 @@ type ServerSpec struct {
 	Timeout     string
 	Env         []string
 	Headers     []string
-	AutoStart   bool
 }
 
 // ParseServerSpec builds a schema.MCPServerConfig from `atmos mcp add`
@@ -87,18 +87,9 @@ func ParseServerSpec(atmosConfig *schema.AtmosConfiguration, spec ServerSpec) (s
 		Description: spec.Description,
 		Identity:    spec.Identity,
 		Timeout:     spec.Timeout,
-		AutoStart:   spec.AutoStart,
 	}
-
-	if isURL(spec.Target) {
-		cfg.Type = schema.MCPTransportHTTP
-		cfg.URL = spec.Target
-	} else {
-		fields := strings.Fields(spec.Target)
-		cfg.Command = fields[0]
-		if len(fields) > 1 {
-			cfg.Args = fields[1:]
-		}
+	if err := applyTarget(&cfg, spec.Target, spec.Transport); err != nil {
+		return "", schema.MCPServerConfig{}, err
 	}
 
 	name := spec.Name
@@ -126,6 +117,31 @@ func resolvePresetSpec(atmosConfig *schema.AtmosConfiguration, spec ServerSpec) 
 		name = spec.Name
 	}
 	return name, preset.Resolve(atmosConfig), true
+}
+
+// applyTarget fills the URL (http transport) or the command and arguments
+// (stdio transport) from target, and stores the transport: an explicit
+// --transport is written as the server type, after checking it fits the
+// target (a URL needs http, a command needs stdio).
+func applyTarget(cfg *schema.MCPServerConfig, target, transport string) error {
+	if isURL(target) {
+		if transport == schema.MCPTransportStdio {
+			return fmt.Errorf("%w: %q is a URL, which needs transport %q", errTransportMismatch, target, schema.MCPTransportHTTP)
+		}
+		cfg.Type = schema.MCPTransportHTTP
+		cfg.URL = target
+		return nil
+	}
+	if transport == schema.MCPTransportHTTP {
+		return fmt.Errorf("%w: transport %q needs an http(s):// URL target, got %q", errTransportMismatch, transport, target)
+	}
+	cfg.Type = transport
+	fields := strings.Fields(target)
+	cfg.Command = fields[0]
+	if len(fields) > 1 {
+		cfg.Args = fields[1:]
+	}
+	return nil
 }
 
 // validateTransport rejects transports Atmos's MCP schema doesn't support yet:

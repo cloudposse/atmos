@@ -3,27 +3,29 @@ slug: atlantis-projects-from-stacks
 title: "Generate Atlantis projects from your Atmos stacks"
 authors: [osterman]
 tags: [feature, dx]
-cast: "/casts/examples/demo-atlantis/repo-config.cast"
-castTitle: "Atlantis calls Atmos to plan and apply"
+cast: "/casts/examples/atlantis/repo-config.cast"
+castTitle: "Review an Atlantis plan with Gitea and Floci"
 ---
 
-Deploying the same Terraform component in a second stack used to mean updating an Atlantis template and checking that its workflow targeted the new stack. Atmos now generates the project and its plan and apply commands from each deployment in your stack manifests. [Atlantis generator reference](/cli/commands/atlantis/generate-repo-config)
+We updated the Atmos config generator because it had fallen behind newer releases of Atlantis. Run [`atmos atlantis generate repo-config`](/cli/commands/atlantis/generate-repo-config) to generate Atlantis projects from the deployments in your stacks. The default workflow now calls Atmos to plan each deployment and apply the exact plan you reviewed in Atlantis.
 
 <!--truncate-->
 
 import CastEmbed from '@site/src/components/CastEmbed'
 
-<CastEmbed src="/casts/examples/demo-atlantis/repo-config.cast" title="Atlantis calls Atmos to plan and apply" chrome controls scrubber />
+<CastEmbed src="/casts/examples/atlantis/repo-config.cast" title="Review an Atlantis plan with Gitea and Floci" chrome controls scrubber />
 
-[View the full example](/examples/demo-atlantis)
+[View the full example](/examples/atlantis)
 
-## The problem
+## How Atlantis selects the deployment
 
-Suppose you deploy `hello` to stacks `demo` and `qa`. Each has its own backend and inputs, but both can use the Terraform workspace `default`. An Atlantis workflow that hardcodes `-s demo` would plan the demo deployment even if the Atlantis project were named `qa-hello`.
+The old generator required a config template and a project template. It copied workflow templates only if you supplied them. You can now generate a working configuration without supplying any templates.
 
-## The fix
+The shared workflow runs just `atmos terraform plan`. How does it know what to plan when both projects use `dir: .` and `workspace: default`?
 
-Atmos generates a project named `demo-hello` that runs `atmos terraform plan hello -s demo` and a project named `qa-hello` that targets `-s qa`. Each workflow saves its plan to the file Atlantis provides. After approval, Atlantis passes that file to Atmos for apply.
+Atlantis supplies the project name, directory, and workspace to each step. [Atmos native CI](/cli/configuration/integrations/atlantis#how-native-ci-resolves-the-target) matches those values to a deployment. For example, `qa-hello` selects the same component and stack as `atmos terraform plan hello -s qa`. The shared apply step uses the plan saved for that project.
+
+If your project template selects a custom workflow, Atlantis still runs the commands in that workflow. It can call Terraform directly.
 
 ## How to use it
 

@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/cloudposse/atmos/cmd/internal"
+	"github.com/cloudposse/atmos/cmd/internal/commandtree"
 	"github.com/cloudposse/atmos/cmd/mcp/mcpcmd"
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
@@ -164,10 +165,9 @@ func setupMCPServer() (*mcp.Server, error) {
 			Err()
 	}
 
-	// Check if AI is enabled.
-	if !atmosConfig.AI.Enabled {
-		return nil, errUtils.ErrAINotEnabled
-	}
+	// `mcp.enabled` is the MCP server's own, sufficient opt-in. `ai.enabled` and
+	// `ai.tools.enabled` govern Atmos's own AI assistant (`atmos ai chat`/`ask`/`exec`),
+	// not the tools this server exposes to external MCP clients.
 
 	// Initialize tool registry and executor.
 	registryRaw, executorRaw, err := initializeAIComponents(&atmosConfig)
@@ -302,61 +302,40 @@ func initializeAIComponents(atmosConfig *schema.AtmosConfiguration) (interface{}
 
 	// atmos_list_commands/atmos_command_help snapshot the Cobra command tree lazily via this
 	// injected provider, since pkg/ai/tools/atmos cannot import cmd/internal directly (Go's
-	// internal-package visibility rule restricts it to importers rooted at cmd/). This is the
-	// one place in the cmd/ tree wired to do that lookup.
-	atmosTools.SetCommandTreeProvider(func() []*atmosTools.CommandNode {
-		var roots []*atmosTools.CommandNode
-		for group, providers := range internal.ListProviders() {
-			for _, provider := range providers {
-				if cmd := provider.GetCommand(); cmd != nil {
-					roots = append(roots, atmosTools.NewCommandNodeFromCobra(cmd, group))
-				}
-			}
-		}
-		return roots
-	})
+	// internal-package visibility rule restricts it to importers rooted at cmd/).
+	commandtree.Install()
 
-	// Delegate to the shared registration factory. Errors are surfaced as
-	// warnings rather than fatals to preserve the previous hand-rolled
-	// behavior — a single tool failing to register should not prevent the
-	// MCP server from starting with the rest.
+	// Delegate to the shared registration factory. A registration error is surfaced
+	// as a single warning rather than a fatal error, so the MCP server still starts.
+	// Registration stops at the first error, so the tools registered before it are
+	// served and the tools after it are not.
 	if err := atmosTools.RegisterTools(registry, atmosConfig, nil); err != nil {
 		ui.Warningf("Failed to register one or more AI tools: %v", err)
 	}
 
 	log.Debugf("Registered %d tools", registry.Count())
 
-	// Create permission checker with MCP-appropriate settings. Allowed/Restricted/Blocked
-	// still apply — they govern *which* tools and *how* they run, not whether tool-serving
-	// is enabled at all.
-	// For MCP server, use a non-interactive prompter since stdio is used for protocol.
-	permConfig := &permission.Config{
-		Mode:       getPermissionMode(atmosConfig),
-		Allowed:    atmosConfig.AI.Tools.Allowed,
-		Restricted: atmosConfig.AI.Tools.Restricted,
-		Blocked:    atmosConfig.AI.Tools.Blocked,
-		YOLOMode:   atmosConfig.AI.Tools.YOLOMode,
+	// Create the permission checker. The MCP server never prompts: stdio carries the
+	// protocol, and the MCP client asks the user to confirm each tool call. So:
+	//   - ai.tools.mode unset behaves as allow;
+	//   - ai.tools.blocked is always enforced;
+	//   - restricted tools (ai.tools.restricted or the tool's own flag) are refused with a
+	//     hint unless they are also in ai.tools.allowed;
+	//   - an explicit require_confirmation refuses tools that need approval, with a hint;
+	//   - yolo (ai.tools.mode: yolo or the deprecated yolo_mode) runs everything, blocked included;
+	//   - an invalid ai.tools.mode stops the server from starting.
+	permChecker, err := permission.NewFromConfig(
+		atmosConfig,
+		permission.WithNonInteractive(),
+		permission.WithDefaultMode(permission.ModeAllow),
+	)
+	if err != nil {
+		return nil, nil, err
 	}
-	// Use YOLO mode for MCP to avoid blocking on prompts (client handles permissions).
-	permConfig.YOLOMode = true
-	permChecker := permission.NewChecker(permConfig, permission.NewCLIPrompter())
 
 	// Create tool executor.
 	executor := tools.NewExecutor(registry, permChecker, tools.DefaultTimeout)
 	log.Debug("Tool executor initialized")
 
 	return registry, executor, nil
-}
-
-// getPermissionMode determines the permission mode from config.
-func getPermissionMode(atmosConfig *schema.AtmosConfiguration) permission.Mode {
-	if atmosConfig.AI.Tools.YOLOMode {
-		return permission.ModeYOLO
-	}
-
-	if atmosConfig.AI.Tools.RequireConfirmation != nil && *atmosConfig.AI.Tools.RequireConfirmation {
-		return permission.ModePrompt
-	}
-
-	return permission.ModeAllow
 }

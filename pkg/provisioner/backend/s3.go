@@ -34,8 +34,10 @@ type S3ClientAPI interface {
 	HeadBucket(ctx context.Context, params *s3.HeadBucketInput, optFns ...func(*s3.Options)) (*s3.HeadBucketOutput, error)
 	CreateBucket(ctx context.Context, params *s3.CreateBucketInput, optFns ...func(*s3.Options)) (*s3.CreateBucketOutput, error)
 	PutBucketVersioning(ctx context.Context, params *s3.PutBucketVersioningInput, optFns ...func(*s3.Options)) (*s3.PutBucketVersioningOutput, error)
+	GetBucketEncryption(ctx context.Context, params *s3.GetBucketEncryptionInput, optFns ...func(*s3.Options)) (*s3.GetBucketEncryptionOutput, error)
 	PutBucketEncryption(ctx context.Context, params *s3.PutBucketEncryptionInput, optFns ...func(*s3.Options)) (*s3.PutBucketEncryptionOutput, error)
 	PutPublicAccessBlock(ctx context.Context, params *s3.PutPublicAccessBlockInput, optFns ...func(*s3.Options)) (*s3.PutPublicAccessBlockOutput, error)
+	GetBucketTagging(ctx context.Context, params *s3.GetBucketTaggingInput, optFns ...func(*s3.Options)) (*s3.GetBucketTaggingOutput, error)
 	PutBucketTagging(ctx context.Context, params *s3.PutBucketTaggingInput, optFns ...func(*s3.Options)) (*s3.PutBucketTaggingOutput, error)
 	ListObjectVersions(ctx context.Context, params *s3.ListObjectVersionsInput, optFns ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error)
 	DeleteObjects(ctx context.Context, params *s3.DeleteObjectsInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error)
@@ -179,11 +181,12 @@ func S3BackendName(backendConfig map[string]any) string {
 // CreateS3Backend creates an S3 backend with opinionated, hardcoded defaults.
 //
 // Hardcoded features:
-// - Versioning: ENABLED (always)
-// - Encryption: AES-256 (AWS-managed keys, always)
-// - Public Access: BLOCKED (all 4 settings, always)
-// - Locking: Native S3 locking (Terraform 1.10+, no DynamoDB)
-// - Tags: Standard tags (Name, ManagedBy, always)
+//   - Versioning: ENABLED (always)
+//   - Encryption: AES-256 (AWS-managed keys) on a new bucket, or on an existing bucket that has no
+//     default encryption; an existing default encryption (for example SSE-KMS) is kept
+//   - Public Access: BLOCKED (all 4 settings, always)
+//   - Locking: Native S3 locking (Terraform 1.10+, no DynamoDB)
+//   - Tags: Standard tags (Name, ManagedBy); on an existing bucket they are merged into its tags
 //
 // No configuration options beyond enabled: true.
 // For production use, migrate to terraform-aws-tfstate-backend module.
@@ -478,122 +481,5 @@ func createBucket(ctx context.Context, client S3ClientAPI, bucket, region string
 	}
 
 	_, err := client.CreateBucket(ctx, input)
-	return err
-}
-
-// applyS3BucketDefaults applies hardcoded defaults to an S3 bucket.
-//
-// IMPORTANT: This function always overwrites existing settings with opinionated defaults:
-// - Versioning: ENABLED
-// - Encryption: AES-256 (replaces any existing encryption including KMS)
-// - Public Access: BLOCKED (all 4 settings)
-// - Tags: Replaces entire tag set with Name and ManagedBy=Atmos only
-//
-// If the bucket already existed (alreadyExisted=true), warnings are returned to inform the user
-// that existing settings are being modified. Warnings are returned instead of printed directly
-// to avoid concurrent output issues when called inside a spinner.
-func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted bool) ([]string, error) {
-	var warnings []string
-
-	// Collect warning if modifying pre-existing bucket settings.
-	if alreadyExisted {
-		warnings = append(warnings, fmt.Sprintf("Applying Atmos defaults to existing bucket `%s`\n\n"+
-			"- Versioning will be ENABLED\n"+
-			"- Encryption will be set to AES-256 (existing KMS encryption will be replaced)\n"+
-			"- Public access will be BLOCKED (all 4 settings)\n"+
-			"- Tags will be replaced with: Name, ManagedBy=Atmos", bucket))
-	}
-
-	// 1. Enable versioning (ALWAYS).
-	if err := enableVersioning(ctx, client, bucket); err != nil {
-		return nil, fmt.Errorf(errFormat, errUtils.ErrEnableVersioning, err)
-	}
-
-	// Skip operations not supported by gofakes3 during testing.
-	// These are tested separately with mocks in s3_test.go.
-	if getS3SkipUnsupportedTestOps() {
-		return warnings, nil
-	}
-
-	// 2. Enable encryption with AES-256 (ALWAYS).
-	// NOTE: This replaces any existing encryption configuration, including KMS.
-	if err := enableEncryption(ctx, client, bucket); err != nil {
-		return nil, fmt.Errorf(errFormat, errUtils.ErrEnableEncryption, err)
-	}
-
-	// 3. Block public access (ALWAYS).
-	if err := blockPublicAccess(ctx, client, bucket); err != nil {
-		return nil, fmt.Errorf(errFormat, errUtils.ErrBlockPublicAccess, err)
-	}
-
-	// 4. Apply standard tags (ALWAYS).
-	// NOTE: This replaces the entire tag set. Existing tags are not preserved.
-	if err := applyTags(ctx, client, bucket); err != nil {
-		return nil, fmt.Errorf(errFormat, errUtils.ErrApplyTags, err)
-	}
-
-	return warnings, nil
-}
-
-// enableVersioning enables versioning on an S3 bucket.
-func enableVersioning(ctx context.Context, client S3ClientAPI, bucket string) error {
-	_, err := client.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{
-		Bucket: aws.String(bucket),
-		VersioningConfiguration: &types.VersioningConfiguration{
-			Status: types.BucketVersioningStatusEnabled,
-		},
-	})
-	return err
-}
-
-// enableEncryption enables AES-256 encryption on an S3 bucket.
-func enableEncryption(ctx context.Context, client S3ClientAPI, bucket string) error {
-	_, err := client.PutBucketEncryption(ctx, &s3.PutBucketEncryptionInput{
-		Bucket: aws.String(bucket),
-		ServerSideEncryptionConfiguration: &types.ServerSideEncryptionConfiguration{
-			Rules: []types.ServerSideEncryptionRule{
-				{
-					ApplyServerSideEncryptionByDefault: &types.ServerSideEncryptionByDefault{
-						SSEAlgorithm: types.ServerSideEncryptionAes256,
-					},
-					// Note: BucketKeyEnabled only applies to SSE-KMS, not AES-256.
-				},
-			},
-		},
-	})
-	return err
-}
-
-// blockPublicAccess blocks all public access to an S3 bucket.
-func blockPublicAccess(ctx context.Context, client S3ClientAPI, bucket string) error {
-	_, err := client.PutPublicAccessBlock(ctx, &s3.PutPublicAccessBlockInput{
-		Bucket: aws.String(bucket),
-		PublicAccessBlockConfiguration: &types.PublicAccessBlockConfiguration{
-			BlockPublicAcls:       aws.Bool(true),
-			BlockPublicPolicy:     aws.Bool(true),
-			IgnorePublicAcls:      aws.Bool(true),
-			RestrictPublicBuckets: aws.Bool(true),
-		},
-	})
-	return err
-}
-
-// applyTags applies standard tags to an S3 bucket.
-func applyTags(ctx context.Context, client S3ClientAPI, bucket string) error {
-	_, err := client.PutBucketTagging(ctx, &s3.PutBucketTaggingInput{
-		Bucket: aws.String(bucket),
-		Tagging: &types.Tagging{
-			TagSet: []types.Tag{
-				{
-					Key:   aws.String("Name"),
-					Value: aws.String(bucket),
-				},
-				{
-					Key:   aws.String("ManagedBy"),
-					Value: aws.String("Atmos"),
-				},
-			},
-		},
-	})
 	return err
 }

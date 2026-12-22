@@ -371,7 +371,7 @@ Adding `eval $(atmos auth env)` to your shell profile (`.zshrc`, `.bashrc`) ensu
 
   <dt>`--min-validity`</dt>
   <dd>
-    Only applies to `--format=credential-process`: the minimum remaining lifetime for cached credentials to be reused. When the cached credentials have less than this left, Atmos authenticates again before printing, even though they have not expired yet. Default: `15m`. The value must include a unit, for example `30m` or `1h`. Environment variable: `ATMOS_AWS_CREDENTIAL_PROCESS_MIN_VALIDITY`. Using the flag with another format is an error. See [`atmos aws credential-process`](/cli/commands/aws/credential-process) for details.
+    Only applies to `--format=credential-process`: the minimum remaining lifetime for cached credentials to be reused. When the cached credentials have less than this left, Atmos authenticates again before printing, even though they have not expired yet. Default: `15m`. Use a duration with a unit, for example `30m` or `1h`; a bare number is read as seconds. Environment variable: `ATMOS_AWS_CREDENTIAL_PROCESS_MIN_VALIDITY`. Using the flag with another format is an error. See [`atmos aws credential-process`](/cli/commands/aws/credential-process) for details.
 
     ```shell
     atmos auth env --format=credential-process --identity=prod-admin --min-validity=30m

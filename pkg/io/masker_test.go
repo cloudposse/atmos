@@ -807,3 +807,56 @@ func TestMasker_ContainsSecret_IgnoresEnabledFlag(t *testing.T) {
 		t.Errorf("expected Mask to be a no-op when disabled, got %q", got)
 	}
 }
+
+// TestMasker_MatchesSecret verifies MatchesSecret reports registered literals and registered
+// patterns alike, also when display masking is disabled.
+func TestMasker_MatchesSecret(t *testing.T) {
+	for _, disabled := range []bool{false, true} {
+		m := newMasker(&Config{DisableMasking: disabled})
+		m.RegisterSecret("literal-secret-value")
+		if err := m.RegisterPattern(`tok_[A-Za-z0-9]{12}`); err != nil {
+			t.Fatalf("RegisterPattern: %v", err)
+		}
+
+		tests := []struct {
+			name  string
+			value string
+			want  bool
+		}{
+			{name: "empty", value: "", want: false},
+			{name: "literal", value: "x=literal-secret-value", want: true},
+			{name: "pattern", value: "auth tok_ABCdef123456", want: true},
+			{name: "no match", value: "tok_short", want: false},
+		}
+		for _, tt := range tests {
+			if got := m.MatchesSecret(tt.value); got != tt.want {
+				t.Errorf("disabled=%v MatchesSecret(%q) = %v, want %v", disabled, tt.value, got, tt.want)
+			}
+		}
+		if disabled && m.Mask("auth tok_ABCdef123456") != "auth tok_ABCdef123456" {
+			t.Error("precondition: a disabled masker does not mask output")
+		}
+	}
+}
+
+// TestGlobalMatchesSecret verifies the global MatchesSecret detects registered patterns while
+// display masking is disabled, and fails safe to false without an I/O context.
+func TestGlobalMatchesSecret(t *testing.T) {
+	resetGlobals()
+	if MatchesSecret("anything") {
+		t.Error("expected false when I/O context is not initialized")
+	}
+
+	Initialize()
+	GetContext().Masker().SetEnabled(false)
+	token := "ghp_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2"
+	if MaskString(token) != token {
+		t.Fatal("precondition: display masking is disabled")
+	}
+	if !MatchesSecret(token) {
+		t.Error("expected MatchesSecret to detect a GitHub token with masking disabled")
+	}
+	if MatchesSecret("no secret here") || MatchesSecret("") {
+		t.Error("did not expect MatchesSecret to match an unrelated or empty value")
+	}
+}

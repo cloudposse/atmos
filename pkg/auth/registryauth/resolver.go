@@ -16,6 +16,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth/integrations"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -154,6 +155,9 @@ func (r *Resolver) authenticateIdentity(ctx context.Context, manager Manager, id
 		return manager.Authenticate(ctx, identity)
 	}
 	cached, err := manager.GetCachedCredentials(ctx, identity)
+	if guard.IsCredentialPolicyFailure(err) {
+		return nil, err
+	}
 	if err != nil || cached == nil {
 		return manager.Authenticate(ctx, identity)
 	}

@@ -126,6 +126,9 @@ type AWSFileManager struct {
 func LoadINIFile(path string) (*ini.File, error) {
 	return ini.LoadSources(ini.LoadOptions{
 		IgnoreInlineComment: false,
+		// AWS profile names are literal. The INI default treats dots as
+		// inheritance and can read or overwrite keys in a different profile.
+		ChildSectionDelimiter: "\x00",
 	}, path)
 }
 
@@ -270,6 +273,8 @@ func (m *AWSFileManager) WriteCredentials(providerName, identityName string, cre
 				"profile", identityName,
 				"access_key_prefix", maskAccessKey(creds.AccessKeyID))
 		}
+
+		writePermissionSetTarget(section, creds)
 
 		// Save file with proper permissions.
 		if err := cfg.SaveTo(credentialsPath); err != nil {

@@ -333,9 +333,10 @@ atmos terraform plan test/test-component -s tenant1-ue2-dev --append-user-agent 
     <dt>`--skip-hooks` <em>(optional)</em></dt>
     <dd>
         Bypass [lifecycle hooks](/stacks/hooks) for the current invocation
-        without editing stack configuration. Hooks only run on `terraform`
-        `plan`, `apply`, and `deploy`, so this flag lives on the `terraform`
-        command and its subcommands.
+        without editing stack configuration. Hooks run on the `terraform`
+        `init`, `plan`, `apply`, `destroy`, `test`, `output`, and `refresh`
+        subcommands (`deploy` fires the `apply` events), so this flag lives on
+        the `terraform` command and its subcommands.
 
         - **No value** (`--skip-hooks`): skip every hook.
         - **Comma-separated list** (`--skip-hooks=cost,security`): skip only the named hooks; others still run.

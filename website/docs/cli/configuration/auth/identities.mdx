@@ -455,7 +455,7 @@ auth:
   <dd>**Required.** The scope to activate at - a subscription, resource group, or resource ARM id.</dd>
 
   <dt>`principal.duration`</dt>
-  <dd>Optional. Go-style activation duration (for example `8h`), converted to the ISO-8601 the API requires. Azure enforces the role's PIM activation-policy maximum server-side, so a longer value is rejected by Azure - Atmos does not pre-clamp it. When omitted, the role's policy default applies.</dd>
+  <dd>Optional. Go-style activation duration (for example `8h`), converted to the ISO-8601 the API requires. Before activating, Atmos reads the role's PIM activation-policy maximum; when it can read it and the configured value is longer, Atmos caps the activation at the policy maximum and prints a warning. If the policy maximum cannot be read, Atmos sends the configured value and Azure enforces the maximum server-side (a longer value is rejected by Azure). An invalid value is ignored with a warning. When omitted, the role's policy default applies.</dd>
 
   <dt>`principal.justification`</dt>
   <dd>Optional default justification recorded with the activation. A per-invocation justification from the `--justification` global flag or the `ATMOS_AUTH_JUSTIFICATION` environment variable overrides this default. Resolution order: `--justification` > `ATMOS_AUTH_JUSTIFICATION` > `principal.justification` > interactive prompt.</dd>
@@ -635,7 +635,10 @@ auth:
 
 ## Session Configuration
 
-Configure session durations at the identity level to override provider defaults.
+The identity-level `session.duration` setting is read only by `aws/user` identities, where it sets the duration of the session token Atmos requests for the IAM user. Other identity kinds ignore it:
+
+- `aws/assume-role` identities set the role session duration with `principal.duration` (for example, `principal.duration: 1h`).
+- `aws/credential-process` identities reject a `session` section, because the `credential_process` command owns the credential lifetime.
 
 <File title="atmos.yaml">
 ```yaml
@@ -644,7 +647,7 @@ auth:
     high-security:
       kind: aws/user
       session:
-        duration: 1h              # Override for this identity
+        duration: 1h              # aws/user only
       credentials:
         region: us-east-1
         mfa_arn: arn:aws:iam::123456789012:mfa/emergency
@@ -704,7 +707,7 @@ auth:
 ```
 </File>
 
-Only one identity should be marked as default. If multiple identities have `default: true`, the behavior is undefined.
+Only one identity should be marked as default. If multiple identities have `default: true`, Atmos asks which one to use when it runs in a terminal. Without a terminal (for example, in CI) it fails with the list of default identities and a hint to set `ATMOS_IDENTITY=<name>` or pass `--identity=<name>`, rather than silently falling back to the AWS SDK default credential chain. See [Default Identity Precedence](/stacks/auth#default-identity-precedence) for how component-level and stack-level defaults interact.
 
 ## Using Profiles for Role-Based Access
 

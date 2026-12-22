@@ -27,12 +27,17 @@ const (
 type VendorSourceOption func(*vendorSourceOptions)
 
 type vendorSourceOptions struct {
-	replaceTarget   bool
-	baseDir         string
-	preserveRuntime bool
-	componentConfig map[string]any
-	artifact        *downloader.ResolvedArtifact
-	metadata        func(string) error
+	beforeCopy             func()
+	replaceTarget          bool
+	baseDir                string
+	policy                 publicationPolicy
+	componentConfig        map[string]any
+	artifact               *downloader.ResolvedArtifact
+	metadata               func(string) error
+	checkout               *Target
+	stack                  string
+	force                  bool
+	repairGeneratedReceipt bool
 }
 
 // WithReplaceTarget controls whether VendorSource may replace an existing target directory.
@@ -71,7 +76,7 @@ func VendorSource(
 		option(&vendorOpts)
 	}
 
-	if vendorOpts.preserveRuntime {
+	if vendorOpts.policy != directCopy || vendorOpts.metadata != nil {
 		return vendorSourcePreserving(ctx, atmosConfig, sourceSpec, targetDir, vendorOpts)
 	}
 	return vendorSource(ctx, atmosConfig, sourceSpec, targetDir, vendorOpts)
@@ -96,6 +101,10 @@ func vendorSource(ctx context.Context, atmosConfig *schema.AtmosConfiguration, s
 		return vendorOpts.captureArtifact(ctx, atmosConfig, uri, targetDir, downloader.FetchMetadata{})
 	}
 
+	// Never let the getter reinterpret a vanished literal directory as a query or fragment.
+	if vendorOpts.checkout != nil && vendor.IsLocalPath(uri) && strings.ContainsAny(uri, "?#") {
+		return errUtils.ErrSourceInvalidSpec
+	}
 	return vendorRemoteSource(ctx, atmosConfig, sourceSpec, targetDir, vendorResolvedOptions{vendorSourceOptions: vendorOpts, uri: uri})
 }
 
@@ -155,9 +164,11 @@ func downloadSourceWithMetadata(ctx context.Context, atmosConfig *schema.AtmosCo
 // their own `retry:`. A `terraform plan` that provisions its component source
 // just in time shouldn't fail on a single dropped DNS query or reset
 // connection -- the same blip a hosted CI runner hits a few times a day --
-// so git operations get three attempts with short exponential backoff.
-// Only transient transport failures are retried (see the git getter's
-// retry predicate); authentication and "not found" errors still fail fast.
+// so remote downloads get three attempts with short exponential backoff
+// (Git always; HTTP, S3, Mercurial and OCI from the vendor.retry_all_sources
+// edition on). Only transient transport failures are retried (see the git
+// getter's retry predicate and the downloader's isTransientDownloadError);
+// authentication and "not found" errors still fail fast.
 const (
 	defaultSourceRetryAttempts     = 3
 	defaultSourceRetryInitialDelay = 1 * time.Second

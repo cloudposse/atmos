@@ -34,23 +34,22 @@ This walkthrough gets you from zero to querying stacks in Claude Desktop.
 
 **Prerequisites:** Atmos v1.223.0+ and [Claude Desktop](https://claude.ai/download) v0.7.0+. (The MCP server itself shipped in v1.209.0; the `atmos mcp add` and `atmos mcp install` helpers used below need v1.223.0.)
 
-### 1. Enable MCP and AI in atmos.yaml
+### 1. Enable MCP in atmos.yaml
 
 <File title="atmos.yaml">
 ```yaml
 mcp:
-  enabled: true                 # required — MCP is off by default
+  enabled: true                 # required - MCP is off by default
 ai:
-  enabled: true
   tools:
-    enabled: true
     mode: allow                  # optional, smoother experience
 ```
 </File>
 
 :::info
-The MCP server is **disabled by default**. You must explicitly set `mcp.enabled: true` in addition to
-enabling AI. This ensures that enabling AI chat features does not inadvertently expose an MCP endpoint.
+The MCP server is **disabled by default**. `mcp.enabled: true` is its only requirement: `ai.enabled` and
+`ai.tools.enabled` control `atmos ai chat`, `ask` and `exec`, not the MCP server. Enabling AI chat features
+therefore never exposes an MCP endpoint on its own. The `ai.tools` permission settings still apply to MCP tool calls.
 :::
 
 ### 2. Configure Claude Desktop
@@ -146,7 +145,37 @@ and the permission system, see [AI Tools Configuration](/cli/configuration/ai/to
   <dd>Modify a stack file (requires permission).</dd>
 </dl>
 
-All tools respect your configured [permission settings](/cli/configuration/ai/tools).
+### Tool Permissions
+
+Every tool call goes through the Atmos [permission settings](/cli/configuration/ai/tools), read-only tools
+included. The MCP server never prompts: stdio carries the MCP protocol, and your MCP client asks you to
+confirm each call. So the server applies `ai.tools` like this:
+
+<dl>
+  <dt>`ai.tools.mode` not set</dt>
+  <dd>Behaves as `allow`: tools run without a server-side prompt, including non-restricted write tools. Whether anyone confirms a call depends on your MCP client, and some clients call tools without asking, so do not rely on client confirmation. To limit what the server can do, list tools in `ai.tools.blocked` (always refused) or `ai.tools.restricted` (refused unless also in `ai.tools.allowed`), or set `mode: require_confirmation`. This default applies only when the deprecated `require_confirmation` and `yolo_mode` settings are also absent: `require_confirmation: true` selects confirmation mode and `yolo_mode: true` bypasses blocked tools. If both are true, `yolo_mode` wins and blocked tools run. Set `mode: allow` explicitly to select allow behavior.</dd>
+
+  <dt>`ai.tools.blocked`</dt>
+  <dd>Always enforced. A blocked tool comes back to the client as an error result.</dd>
+
+  <dt>`ai.tools.restricted`</dt>
+  <dd>A restricted tool (listed in `ai.tools.restricted`, or restricted by the tool itself) is refused, because nobody can confirm it on the server. Add it to `ai.tools.allowed` as well to let it run.</dd>
+
+  <dt>`ai.tools.mode: require_confirmation`</dt>
+  <dd>Tools that need approval (writes and command execution) are refused; read-only tools still run. Add the tools you want to `ai.tools.allowed`, or use `mode: allow`.</dd>
+
+  <dt>`ai.tools.mode: yolo`</dt>
+  <dd>Runs every tool, including blocked and restricted ones. This is the escape hatch; use it only in isolated environments.</dd>
+
+  <dt>Invalid `ai.tools.mode`</dt>
+  <dd>`atmos mcp start` fails and lists the valid values.</dd>
+</dl>
+
+A call refused because it needs confirmation returns an error result with hints that say how to let the
+tool run (for example, add it to `ai.tools.allowed` or set `ai.tools.mode: allow`). A call to a tool listed
+in `ai.tools.blocked` returns an error result with no hint, and `allowed` and `mode: allow` do not override
+`blocked`; remove the matching entry from `ai.tools.blocked` to let the tool run. Tool output is masked
+before it is returned, so registered secrets and known secret patterns are not sent to the client.
 
 ## Client Setup
 
@@ -426,7 +455,7 @@ For any deployment beyond `localhost`:
   <dd>Forward the port over SSH for secure remote access: `ssh -L 8080:localhost:8080 user@server`.</dd>
 
   <dt>Tool permissions</dt>
-  <dd>Restrict tools in `atmos.yaml` using `ai.tools.allowed` and `ai.tools.blocked`. Disable write operations if not needed.</dd>
+  <dd>Restrict tools in `atmos.yaml` using `ai.tools.allowed`, `ai.tools.restricted`, and `ai.tools.blocked` (see [Tool Permissions](#tool-permissions)). Block write operations if not needed. Avoid `ai.tools.mode: yolo`, which also bypasses `blocked`.</dd>
 
   <dt>Monitoring</dt>
   <dd>Poll `/health` and log all tool executions.</dd>
@@ -517,8 +546,10 @@ or add `atmos` to the macOS application firewall).
 **"MCP server is not enabled"** -- Set `mcp.enabled: true` in `atmos.yaml`. This is the MCP
 server's own opt-in; `ai.enabled`/`ai.tools.enabled` are unrelated to it.
 
-**Tools not executing** -- Check `ai.tools.allowed` and `ai.tools.blocked` in your AI tool config. Remove overly
-restrictive entries.
+**Tools not executing** -- Check `ai.tools.allowed`, `ai.tools.restricted`, and `ai.tools.blocked` in your AI
+tool config. A tool that is blocked, restricted, or (with `mode: require_confirmation`) needs approval is refused
+with an error result. For a confirmation refusal, the result's hints say how to let it run; for a blocked
+tool there is no hint, so remove the matching `ai.tools.blocked` entry. See [Tool Permissions](#tool-permissions).
 
 **Slow responses or tool timeouts** -- Each tool call made through the MCP server runs with a fixed
 30-second timeout. `ai.timeout_seconds` applies only to AI provider requests (`atmos ai` commands) and

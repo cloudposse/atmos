@@ -54,7 +54,7 @@ func physicalStackName(base, file string) string {
 		return ""
 	}
 	path := filepath.ToSlash(relative)
-	for _, ext := range []string{".yaml", ".yml", manifest.HCLExtension} {
+	for _, ext := range []string{".yaml", ".yml", manifest.HCLExtension, manifest.StarExtension} {
 		if name, ok := strings.CutSuffix(path, ext); ok {
 			return name
 		}

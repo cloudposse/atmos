@@ -17,6 +17,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/runner/freshness"
 	runnerstep "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -31,6 +32,15 @@ type stepIdentityAuth interface {
 	GetCachedCredentials(ctx context.Context, identityName string) (*types.WhoamiInfo, error)
 	Authenticate(ctx context.Context, identityName string) (*types.WhoamiInfo, error)
 	PrepareShellEnvironment(ctx context.Context, identityName string, currentEnv []string) ([]string, error)
+	withCredentialLaunch(ctx context.Context, identity string) context.Context
+}
+
+type hookIdentityManager struct {
+	types.AuthManager
+}
+
+func (m hookIdentityManager) withCredentialLaunch(ctx context.Context, identity string) context.Context {
+	return auth.WithCredentialLaunch(ctx, m.AuthManager, identity)
 }
 
 // newStepIdentityAuth builds the auth manager for a hook step from the auth configuration
@@ -43,7 +53,11 @@ var newStepIdentityAuth = func(ctx *ExecContext, authConfig *schema.AuthConfig) 
 	// The manager gets its own stack info, not ctx.Info: authenticating a step identity must
 	// never replace the auth context of the component operation this hook runs around.
 	stackInfo := &schema.ConfigAndStacksInfo{AuthContext: &schema.AuthContext{}}
-	return auth.NewAuthManager(authConfig, credentials.NewCredentialStoreWithConfig(authConfig), validation.NewValidator(), stackInfo, cliConfigPath)
+	manager, err := auth.NewAuthManager(authConfig, credentials.NewCredentialStoreWithConfig(authConfig), validation.NewValidator(), stackInfo, cliConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	return hookIdentityManager{AuthManager: manager}, nil
 }
 
 // Log keys shared by the hook step identity messages.
@@ -57,7 +71,7 @@ const (
 // `identity:` field of workflows and custom commands. It replaces the subprocess environment
 // in vars with the identity's environment (cloud credentials plus any registry or cluster
 // integration, for example the DOCKER_CONFIG an `aws/ecr` integration writes) and returns a
-// function that restores the previous environment once the step has finished.
+// launch context and a function that restores the previous environment once the step has finished.
 //
 // A step that sets `identity:` uses that identity, and a failure to authenticate fails the
 // step. A step that sets none inherits the identity of the component the hook belongs to, but
@@ -68,34 +82,34 @@ const (
 //
 // Authentication is bound to runCtx, so the deadline of a step `timeout:` also ends a pending
 // identity authorization.
-func applyStepIdentity(runCtx context.Context, ctx *ExecContext, vars *runnerstep.Variables, step *schema.WorkflowStep) (func(), error) {
+func applyStepIdentity(runCtx context.Context, ctx *ExecContext, vars *runnerstep.Variables, step *schema.WorkflowStep) (context.Context, func(), error) {
 	defer perf.Track(nil, "hooks.applyStepIdentity")()
 
 	noop := func() {}
 	if ctx == nil || step == nil || vars == nil {
-		return noop, nil
+		return runCtx, noop, nil
 	}
 	if ctx.Info != nil && ctx.Info.Identity == cfg.IdentityFlagDisabledValue {
 		log.Debug("Authentication is disabled, running hook step without an identity", logKeyHook, ctx.HookName, logKeyStep, step.Name)
-		return noop, nil
+		return runCtx, noop, nil
 	}
 	authConfig, err := componentAuthConfig(ctx)
 	if err != nil {
-		return noop, err
+		return runCtx, noop, err
 	}
 	selected := selectStepIdentity(ctx, step, authConfig)
 	if selected.name == "" {
-		return noop, nil
+		return runCtx, noop, nil
 	}
-	env, err := selected.environment(runCtx, ctx, &stepIdentityRequest{step: step, authConfig: authConfig, baseEnv: vars.EnvSlice()})
+	launchCtx, env, err := selected.environment(runCtx, ctx, &stepIdentityRequest{step: step, authConfig: authConfig, baseEnv: vars.EnvSlice()})
 	if err != nil {
-		return noop, err
+		return runCtx, noop, err
 	}
 	if env == nil {
-		return noop, nil
+		return runCtx, noop, nil
 	}
 	log.Debug("Prepared hook step environment with identity", logKeyHook, ctx.HookName, logKeyStep, step.Name, logKeyIdentity, selected.name, "inherited", !selected.explicit)
-	return vars.ScopeProcessEnv(env), nil
+	return launchCtx, vars.ScopeProcessEnv(env), nil
 }
 
 // stepIdentity is the identity a hook step runs as. An explicit identity comes from the step's
@@ -121,23 +135,26 @@ type stepIdentityRequest struct {
 	baseEnv    []string
 }
 
-// environment returns the subprocess environment for the identity, or nil when an inherited
-// identity cannot be used. Only an explicit identity turns a failure into an error.
-func (s stepIdentity) environment(runCtx context.Context, ctx *ExecContext, req *stepIdentityRequest) ([]string, error) {
+// environment prepares the subprocess environment and its launch context. An unavailable
+// inherited identity leaves the context unchanged and supplies no environment.
+func (s stepIdentity) environment(runCtx context.Context, ctx *ExecContext, req *stepIdentityRequest) (context.Context, []string, error) {
 	step := req.step
 	manager, err := newStepIdentityAuth(ctx, req.authConfig)
 	if err != nil {
 		if !s.explicit {
 			log.Debug("Cannot build an auth manager for the component identity, running hook step without it", logKeyHook, ctx.HookName, logKeyStep, step.Name, "error", err)
-			return nil, nil
+			return runCtx, nil, nil
 		}
-		return nil, fmt.Errorf("%w: hook %q step %q identity %q: %w", errUtils.ErrAuthManager, ctx.HookName, step.Name, s.name, err)
+		return runCtx, nil, fmt.Errorf("%w: hook %q step %q identity %q: %w", errUtils.ErrAuthManager, ctx.HookName, step.Name, s.name, err)
 	}
 	env, err := s.prepare(runCtx, manager, req.baseEnv)
 	if err != nil {
-		return nil, errUtils.WrapAuthenticationFailed(errUtils.WrapAuthenticationFailed(err, "identity %q", s.name), "hook %q step %q", ctx.HookName, step.Name)
+		return runCtx, nil, errUtils.WrapAuthenticationFailed(errUtils.WrapAuthenticationFailed(err, "identity %q", s.name), "hook %q step %q", ctx.HookName, step.Name)
 	}
-	return env, nil
+	if env == nil {
+		return runCtx, nil, nil
+	}
+	return manager.withCredentialLaunch(runCtx, s.name), env, nil
 }
 
 // prepare authenticates when needed and builds the identity environment. An inherited identity
@@ -145,6 +162,9 @@ func (s stepIdentity) environment(runCtx context.Context, ctx *ExecContext, req 
 // call receives runCtx, so a step deadline ends an authorization that is still waiting.
 func (s stepIdentity) prepare(runCtx context.Context, manager stepIdentityAuth, baseEnv []string) ([]string, error) {
 	if _, err := manager.GetCachedCredentials(runCtx, s.name); err != nil {
+		if isHookIdentityPolicyFailure(err) {
+			return nil, err
+		}
 		if !s.explicit {
 			log.Debug("Component identity has no valid cached credentials, running hook step without it", logKeyIdentity, s.name, "error", err)
 			return nil, nil
@@ -154,11 +174,15 @@ func (s stepIdentity) prepare(runCtx context.Context, manager stepIdentityAuth, 
 		}
 	}
 	env, err := manager.PrepareShellEnvironment(runCtx, s.name, baseEnv)
-	if err != nil && !s.explicit {
+	if err != nil && !s.explicit && !isHookIdentityPolicyFailure(err) {
 		log.Debug("Cannot prepare the component identity environment, running hook step without it", logKeyIdentity, s.name, "error", err)
 		return nil, nil
 	}
 	return env, err
+}
+
+func isHookIdentityPolicyFailure(err error) bool {
+	return guard.IsCredentialPolicyFailure(err) || errors.Is(err, errUtils.ErrPolicyDenied)
 }
 
 // authenticateStepIdentity performs a full authentication, keeping a user cancellation clean.
@@ -257,10 +281,11 @@ func (r *hookStepRun) applyIdentity(restore *func()) error {
 	if runCtx == nil {
 		runCtx = context.Background()
 	}
-	applied, err := applyStepIdentity(runCtx, r.ctx, r.vars, r.step)
+	launchCtx, applied, err := applyStepIdentity(runCtx, r.ctx, r.vars, r.step)
 	if err != nil {
 		return err
 	}
+	r.runCtx = launchCtx
 	*restore = applied
 	return nil
 }
@@ -343,7 +368,7 @@ func (r *hookStepRun) recordSuccess() {
 // Under a dry run the `when:` decision still runs, so a step that would be skipped is reported
 // as skipped. A step that would run executes in its own dry-run mode, or is reported and not
 // executed when its type has none; neither records freshness state.
-func runHookStep(run *hookStepRun, execute func() (*runnerstep.StepResult, error)) (*runnerstep.StepResult, error) {
+func runHookStep(run *hookStepRun, execute func(context.Context) (*runnerstep.StepResult, error)) (*runnerstep.StepResult, error) {
 	restore := func() {}
 	defer func() { restore() }()
 
@@ -367,7 +392,7 @@ func runHookStep(run *hookStepRun, execute func() (*runnerstep.StepResult, error
 	if err := run.applyLateIdentity(&restore, early); err != nil {
 		return nil, err
 	}
-	result, err := execute()
+	result, err := execute(run.runCtx)
 	if err != nil {
 		return result, err
 	}

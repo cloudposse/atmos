@@ -54,7 +54,7 @@ included in affected runs.
 
 <dl>
   <dt>`chart` <em>(required)</em></dt>
-  <dd>The chart reference: a local path (<code>.</code> or <code>./charts/app</code>), a <code>repo/name</code> reference, a bare name used with <code>repository</code>, or an <code>oci://</code> reference.</dd>
+  <dd>The chart reference: a local path (<code>.</code> or <code>./charts/app</code>), a <code>repo/name</code> reference, a bare name used with <code>repository</code>, or an <code>oci://</code> reference. A reference that starts with <code>.</code>, or that names an existing file or directory under the component directory, resolves relative to the component directory. A reference that matches neither is still treated as a local path when a file or directory with that name exists relative to the directory Atmos runs from; otherwise it resolves as a repository chart. Prefix local charts with <code>./</code> so the result does not depend on the working directory.</dd>
 
   <dt>`version`</dt>
   <dd>The chart version constraint (for repository and OCI charts).</dd>
@@ -260,6 +260,10 @@ components:
           timeout: 30m
 ```
 </File>
+
+An abstract component such as `release-policy` exists only to be inherited. Atmos
+refuses to apply it (`atmos helm apply release-policy` fails with an error), while
+read-only commands such as `template` and `diff` still work on it.
 
 With `dependencies.components`, a successful Helm DAG node means the selected
 Helm action completed under this effective policy. `watcher` and `legacy` gate

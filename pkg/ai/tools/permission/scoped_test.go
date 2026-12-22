@@ -14,17 +14,19 @@ type scopedFakeTool struct {
 	key  string
 }
 
-func (s scopedFakeTool) Name() string        { return s.name }
-func (s scopedFakeTool) Description() string { return "scoped fake" }
-func (s scopedFakeTool) IsRestricted() bool  { return false }
-func (s scopedFakeTool) CacheKey() string    { return s.key }
+func (s scopedFakeTool) Name() string             { return s.name }
+func (s scopedFakeTool) Description() string      { return "scoped fake" }
+func (s scopedFakeTool) IsRestricted() bool       { return false }
+func (s scopedFakeTool) RequiresPermission() bool { return true }
+func (s scopedFakeTool) CacheKey() string         { return s.key }
 
 // plainFakeTool is a Tool without a CacheKey.
 type plainFakeTool struct{ name string }
 
-func (p plainFakeTool) Name() string        { return p.name }
-func (p plainFakeTool) Description() string { return "plain fake" }
-func (p plainFakeTool) IsRestricted() bool  { return false }
+func (p plainFakeTool) Name() string             { return p.name }
+func (p plainFakeTool) Description() string      { return "plain fake" }
+func (p plainFakeTool) IsRestricted() bool       { return false }
+func (p plainFakeTool) RequiresPermission() bool { return true }
 
 func newTestCache(t *testing.T) *PermissionCache {
 	t.Helper()

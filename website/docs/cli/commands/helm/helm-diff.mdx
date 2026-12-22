@@ -75,6 +75,9 @@ comparisons continue to include the chart's full CRD manifests.
   <dt>`--stack`, `-s` <em>(required)</em></dt>
   <dd>Atmos stack.</dd>
 
+  <dt>`--namespace`, `-n` <em>(optional)</em></dt>
+  <dd>Override the component's target Kubernetes namespace for this run without changing stack configuration.</dd>
+
   <dt>`--against=<source>` <em>(optional)</em></dt>
   <dd>Baseline to diff against: <code>release</code> (the deployed release, default) or <code>target[:&lt;name&gt;]</code> for a git deployment-repo provision target.</dd>
 

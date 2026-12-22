@@ -130,10 +130,17 @@ spec:
   <a id="retry"></a>
   <dt>`retry`</dt>
   <dd>
-  Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
+  Optional retry configuration for transient failures during download, such as network errors or rate limits. It applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI). Local paths are copied, not downloaded, so they are never retried.
+
+  What counts as a transient failure:
+
+  - **HTTP, S3, Mercurial and OCI:** network errors, timeouts, interrupted transfers, and `408`, `429` and `5xx` responses (except `501`). Other `4xx` responses, rejected credentials and certificate errors are not retried by the policy. Each new attempt starts from a clean staging directory.
+  - **Git:** the failed Git command is run again when its error output matches a known transient pattern, such as `timeout` or `tls`. A rejected credential is also retried when Atmos issued a fresh token for it, such as a GitHub App installation token.
+  - **OCI:** apart from the policy, the pull makes up to 3 attempts at each manifest and layer read after a network error, a certificate error included, whatever `max_attempts` says. When credentials are rejected, it tries once without them, which works for a public image.
+  - A cancelled command is never retried.
 
   :::note
-  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`. Fields set in the source's `retry` block override the matching global fields; fields it leaves out keep the global value. When neither provides a retry configuration, the download runs once with no retries, with one exception: when Atmos has brokered credentials in the current process (for example, a freshly issued GitHub token), a Git fetch from a remote source retries with a bounded built-in policy, whatever the source host, to tolerate a token that is briefly rejected. An empty `retry: {}` block with no global policy means a single attempt, not unlimited attempts, and it also turns off that built-in fallback. All retry fields are optional, and Atmos does not fill in defaults for fields that neither level sets: an omitted `max_attempts` means attempts are unlimited (bounded only by `max_elapsed_time`, when set, and the fetch timeout), omitted delays are `0s`, an omitted `multiplier` is `2.0`, and omitted `max_delay`, `random_jitter`, and `max_elapsed_time` are not applied. The `max_elapsed_time` limit is checked before each attempt, not during a backoff wait, so a long delay can run past it (for example, `initial_delay: 1m` with `max_elapsed_time: 1s` can still wait a minute); it does not bound the total pull duration. Set `max_attempts` (and usually `max_elapsed_time`) explicitly. Retries apply to Git operations of the source.
+  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`, and fields set on the source override the matching global fields. With neither, the download runs once, except that a Git fetch retries for up to 30 seconds when Atmos has brokered credentials in the current process. When you set any field, also set `max_attempts`: without it, attempts are limited only by `max_elapsed_time` and the fetch timeout. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
   :::
 
   ```yaml
@@ -149,13 +156,13 @@ spec:
 
   <dl>
     <dt>`max_attempts`</dt>
-    <dd>Maximum number of attempts, including the first one. Must be at least `1`; `1` means a single attempt with no retries. When omitted, attempts are unlimited.</dd>
+    <dd>Maximum number of attempts per request, including the first one. `1` turns off policy retries.</dd>
 
     <dt>`initial_delay`</dt>
     <dd>Initial delay before the first retry (e.g., `1s`, `500ms`).</dd>
 
     <dt>`max_delay`</dt>
-    <dd>Maximum delay between retries (e.g., `30s`, `1m`).</dd>
+    <dd>Maximum delay between retries, before `random_jitter` is applied (e.g., `30s`, `1m`).</dd>
 
     <dt>`backoff_strategy`</dt>
     <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`. When omitted, every retry waits `initial_delay`.</dd>
@@ -167,7 +174,7 @@ spec:
     <dd>Random jitter factor (0.0-1.0) to add randomness to delays.</dd>
 
     <dt>`max_elapsed_time`</dt>
-    <dd>Maximum total time for all retry attempts (e.g., `5m`, `1h`).</dd>
+    <dd>Stop retrying once this much time has passed since the first attempt (e.g., `5m`, `1h`). An attempt already running is not interrupted.</dd>
   </dl>
   </dd>
 </dl>

@@ -20,7 +20,6 @@ type atlantisPaths struct {
 	repository, commandDir, terraformDir, stacksDir string
 	outputFile                                      string
 	configWatches, configDirs                       []string
-	explicitConfig                                  bool
 }
 
 func newAtlantisPaths(config *schema.AtmosConfiguration) (*atlantisPaths, error) {
@@ -39,7 +38,11 @@ func newAtlantisPaths(config *schema.AtmosConfiguration) (*atlantisPaths, error)
 	}
 	paths := &atlantisPaths{repository: repository, commandDir: commandDir, terraformDir: config.TerraformDirAbsolutePath, stacksDir: config.StacksBaseAbsolutePath}
 	sources := config.CLIConfigSources
-	paths.explicitConfig = len(sources.SelectedFiles)+len(sources.SelectedDirs) > 0
+	// Implicit CLI configuration is shared across the repository. Watching it
+	// would replan every project even for an unrelated CLI setting.
+	if len(sources.SelectedFiles)+len(sources.SelectedDirs) == 0 {
+		return paths, nil
+	}
 	paths.configDirs = slices.Clone(sources.SelectedDirs)
 	for _, file := range sources.SelectedFiles {
 		paths.configDirs = append(paths.configDirs, filepath.Dir(file))
@@ -71,8 +74,8 @@ func (p *atlantisPaths) relativeToRepository(target string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-// Output filenames are relative to the caller's working directory. Exporting the
-// configuration elsewhere still targets the usual Atlantis file in the checkout.
+// Output filenames are relative to the caller's working directory. Only a custom
+// in-repository output adds an explicit watch.
 func (p *atlantisPaths) setOutputPath(output string) error {
 	if output == "" {
 		return nil
@@ -81,7 +84,7 @@ func (p *atlantisPaths) setOutputPath(output string) error {
 	if err != nil {
 		return fmt.Errorf("%w: resolving output path %q: %w", errUtils.ErrAtlantisRepositoryConfig, output, err)
 	}
-	if _, err := p.relativeToRepository(absolute); err == nil {
+	if rel, err := p.relativeToRepository(absolute); err == nil && rel != "atlantis.yaml" {
 		p.outputFile = absolute
 	}
 	return nil
@@ -92,20 +95,16 @@ func (p *atlantisPaths) watchPaths(componentDir, file string, imports []string) 
 	if err != nil {
 		return nil, err
 	}
-	atlantisFile := p.outputFile
-	if atlantisFile == "" {
-		atlantisFile = filepath.Join(p.repository, "atlantis.yaml")
-	}
-	paths := []string{filepath.Join(p.repository, componentDir, "**", "*"), atlantisFile}
-	if !p.explicitConfig {
-		paths = append(paths, filepath.Join(p.commandDir, "atmos.yaml"))
+	paths := []string{filepath.Join(p.repository, componentDir, "**", "*")}
+	if p.outputFile != "" {
+		paths = append(paths, p.outputFile)
 	}
 	patterns, err := p.relativeWatches(paths)
 	if err != nil {
 		return nil, err
 	}
 	patterns = append(patterns, manifests...)
-	dirs := append(slices.Clone(p.configDirs), p.commandDir, p.repository)
+	dirs := slices.Clone(p.configDirs)
 	slices.Sort(dirs)
 	for _, dir := range slices.Compact(dirs) {
 		fragments, err := p.watchFragmentDirs(dir)

@@ -183,7 +183,7 @@ jobs:
         timeout-minutes: 15
         id: go
 
-      # Hosted Intel AMX CPUs can overrun Go 1.26.11's exception reserve.
+      # Hosted Intel AMX CPUs can overrun Go 1.26.12's exception reserve.
       # Compile every Windows CI artifact with the same guarded workaround,
       # including binaries later consumed by a different runner CPU model.
       - name: Reserve Windows exception-stack space
@@ -1255,7 +1255,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           # This job was skipped in the only sampled run (upstream test matrix
           # had a failed shard), so there's no observed egress data to build an
@@ -1942,7 +1942,7 @@ jobs:
           - { os: windows-2022, target: windows }
           - { os: "macos-15", target: macos }
         demo-folder:
-          - examples/demo-atlantis
+          - examples/atlantis
           # - examples/demo-component-manifest
           - examples/demo-component-versions
           - examples/demo-context

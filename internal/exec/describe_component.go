@@ -14,6 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	"github.com/cloudposse/atmos/pkg/component"
 	configurationadapter "github.com/cloudposse/atmos/pkg/component/configuration"
+	"github.com/cloudposse/atmos/pkg/component/custom"
 	"github.com/cloudposse/atmos/pkg/component/typedetect"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/data"
@@ -94,6 +95,10 @@ func (d *DescribeComponentExec) ExecuteDescribeComponentCmd(describeComponentPar
 	file := describeComponentParams.File
 	provenance := describeComponentParams.Provenance
 	errOptions, collector := ErrorOptionsFromMode(describeComponentParams.ErrorMode)
+
+	if err := checkDescribeComponentProvenanceFormat(&describeComponentParams); err != nil {
+		return err
+	}
 
 	var err error
 	var atmosConfig schema.AtmosConfiguration
@@ -315,6 +320,7 @@ func ExecuteDescribeComponent(params *ExecuteDescribeComponentParams) (map[strin
 		Skip:                 params.Skip,
 		AuthManager:          params.AuthManager,
 		AuthDisabled:         params.AuthDisabled,
+		StaticTemplatesOnly:  params.StaticTemplatesOnly,
 		ErrorOptions:         params.ErrorOptions,
 		CommandPath:          params.CommandPath,
 	})
@@ -480,6 +486,8 @@ type DescribeComponentContextParams struct {
 	AuthManager          auth.AuthManager // Optional: Auth manager for credential management.
 	AuthDisabled         bool
 	ErrorOptions         DescribeStacksErrorOptions
+	// StaticTemplatesOnly renders Go templates without template functions that read live data.
+	StaticTemplatesOnly bool
 	// CommandPath names the CLI command that needs the component for admission.
 	// Empty means `describe component`.
 	CommandPath []string
@@ -509,26 +517,16 @@ func tryProcessWithComponentType(params *componentTypeProcessParams) (schema.Con
 	return result, err
 }
 
-// autoDetectComponentTypes lists the component types considered, in order, when the caller
-// does not name one.
-var autoDetectComponentTypes = []string{
-	cfg.TerraformComponentType,
-	cfg.HelmfileComponentType,
-	cfg.PackerComponentType,
-	cfg.AnsibleComponentType,
-	cfg.ContainerComponentType,
-	cfg.EmulatorComponentType,
-	cfg.KubernetesComponentType,
-	cfg.HelmComponentType,
-	cfg.CloudFormationComponentType,
-}
-
 // detectComponentType tries to detect component type (Terraform, Helmfile, Packer, Ansible, Kubernetes, or custom).
 func detectComponentType(
 	atmosConfig *schema.AtmosConfiguration,
 	configAndStacksInfo *schema.ConfigAndStacksInfo,
 	params DescribeComponentContextParams,
 ) (schema.ConfigAndStacksInfo, error) {
+	if _, err := custom.RegisterDeclaredKinds(atmosConfig); err != nil {
+		return schema.ConfigAndStacksInfo{}, err
+	}
+	componentTypes := componentSectionSearchOrder()
 	baseParams := componentTypeProcessParams{
 		resolveSecrets:       params.ResolveSecrets,
 		atmosConfig:          atmosConfig,
@@ -554,7 +552,7 @@ func detectComponentType(
 	// "component not found in this type" and reported against the wrong component.
 	if baseParams.configAndStacksInfo.ComponentFromArg != "" && baseParams.configAndStacksInfo.Stack != "" {
 		probe := newManifestPresenceProbe(atmosConfig, &baseParams.configAndStacksInfo, params.AuthManager)
-		detected, err := typedetect.Resolve(params.Component, params.Stack, autoDetectComponentTypes, probe)
+		detected, err := typedetect.Resolve(params.Component, params.Stack, componentTypes, probe)
 		if err != nil {
 			return baseParams.configAndStacksInfo, err
 		}
@@ -569,7 +567,6 @@ func detectComponentType(
 	// whose section contains the component wins. A non "component not found" error (e.g.
 	// invalid HCL) is reported immediately rather than masked as "component not found" by
 	// trying the remaining types (see issue #1864).
-	componentTypes := autoDetectComponentTypes
 
 	var result schema.ConfigAndStacksInfo
 	var err error
@@ -612,6 +609,7 @@ func ExecuteDescribeComponentWithContext(params DescribeComponentContextParams) 
 	configAndStacksInfo.ComponentSection = make(map[string]any)
 	configAndStacksInfo.AuthDisabled = params.AuthDisabled
 	configAndStacksInfo.UseMocks = params.UseMocks
+	configAndStacksInfo.StaticTemplatesOnly = params.StaticTemplatesOnly
 
 	var err error
 	atmosConfig := params.AtmosConfig
@@ -738,6 +736,16 @@ func FilterComputedFields(componentSection map[string]any) map[string]any {
 		cfg.ValuesSectionName:       true,
 		cfg.ValuesFilesSectionName:  true,
 		cfg.RepositoriesSectionName: true,
+		// Native Helm release settings (the release name, the release policy, the chart
+		// version and repository, and the target namespace) are stack-defined too.
+		cfg.NameSectionName:                true,
+		cfg.HelmReleaseSectionName:         true,
+		cfg.VersionSectionName:             true,
+		cfg.HelmRepositorySectionName:      true,
+		cfg.HelmNamespaceSectionName:       true,
+		cfg.HelmCreateNamespaceSectionName: true,
+		cfg.HelmKubeVersionSectionName:     true,
+		cfg.HelmAPIVersionsSectionName:     true,
 		// Kubernetes-specific sections.
 		cfg.ProviderSectionName:  true,
 		cfg.PathsSectionName:     true,

@@ -107,7 +107,7 @@ func TestQualityPublishFailuresAndIdempotency(t *testing.T) {
 				require.Error(t, q.refresh(42, "", nil))
 				return
 			}
-			published, err := q.publish(42, &githubapi.Comment{Body: qualityMarker + "same"}, qualityMarker+"same", true)
+			published, err := q.publish(&githubapi.PR{Number: 42}, &githubapi.Comment{Body: qualityMarker + "same"}, qualityMarker+"same", true)
 			if scenario == "unchanged" {
 				require.NoError(t, err)
 				require.True(t, published)

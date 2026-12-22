@@ -161,7 +161,8 @@ func runStackSetCreate(ctx context.Context, client CloudFormationClient, spec *s
 	}
 	_, err := client.CreateStackSet(ctx, &cloudformation.CreateStackSetInput{
 		StackSetName:          awsString(spec.StackName),
-		TemplateBody:          awsString(spec.TemplateBody),
+		TemplateBody:          stackSetTemplateBody(spec),
+		TemplateURL:           nilIfEmpty(spec.TemplateURL),
 		Parameters:            spec.Parameters,
 		Capabilities:          spec.Capabilities,
 		Tags:                  spec.Tags,
@@ -206,7 +207,8 @@ func runStackSetInstancesCreate(ctx context.Context, client CloudFormationClient
 func runStackSetUpdate(ctx context.Context, client CloudFormationClient, spec *stackSpec, ssCfg *stackSetConfig, summary map[string]any) (map[string]any, error) {
 	out, err := client.UpdateStackSet(ctx, &cloudformation.UpdateStackSetInput{
 		StackSetName:          awsString(spec.StackName),
-		TemplateBody:          awsString(spec.TemplateBody),
+		TemplateBody:          stackSetTemplateBody(spec),
+		TemplateURL:           nilIfEmpty(spec.TemplateURL),
 		Parameters:            spec.Parameters,
 		Capabilities:          spec.Capabilities,
 		Tags:                  spec.Tags,

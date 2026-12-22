@@ -212,6 +212,18 @@ func TestSetFlagInDescribeDependents(t *testing.T) {
 			expectedErr: true,
 		},
 		{
+			name: "Set component type",
+			setFlags: func(fs *pflag.FlagSet) {
+				fs.Set("type", "helmfile")
+			},
+			expected: &exec.DescribeDependentsExecProps{
+				Format:               "json",
+				ComponentType:        "helmfile",
+				ProcessTemplates:     true,
+				ProcessYamlFunctions: true,
+			},
+		},
+		{
 			name: "Set error-mode explicitly",
 			setFlags: func(fs *pflag.FlagSet) {
 				fs.Set("error-mode", "silent")
@@ -234,6 +246,7 @@ func TestSetFlagInDescribeDependents(t *testing.T) {
 			fs.StringP("output", "o", "list", "Specify the output type (`list` is default)")
 			fs.StringP("query", "q", "", "Specify a query to filter the output")
 			fs.String("error-mode", "", "How to handle recoverable errors")
+			fs.String("type", "", "Component type")
 			tt.setFlags(fs)
 			describeDependentArgs := &exec.DescribeDependentsExecProps{}
 			err := setFlagsForDescribeDependentsCmd(fs, describeDependentArgs)

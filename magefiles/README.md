@@ -165,6 +165,10 @@ printed, instead of silently doing nothing.
 Performance slowdowns are advisory and do not block this gate. Benchmark
 execution failures still count as CI failures. Malformed or incomplete benchmark
 reports refresh the other gates, show “comparison unavailable,” and block readiness.
+A benchmark report that runs out of time leaves part of the PR's deadline to
+publish the other gates, so a pending CI snapshot does not stay on the PR. The
+schedule retries such a report at any age. It never replaces a report that was
+already published for the same benchmark run and attempt.
 Reconciliation retries failed reports and continues through other PRs before
 returning aggregated errors. Missing historical baselines do not block readiness.
 This automation does not modify branch protection or merge PRs.
@@ -317,7 +321,10 @@ Snapshot selection is frozen at the candidate workflow's creation time: only
 successful main runs completed before that cutoff and reachable from the
 recorded main base SHA qualify. Later runs, PR artifacts, expired artifacts,
 and duplicate source SHAs are excluded. Selection searches up to 1,000 runs,
-newest first, for ten compatible snapshots. Empty history reports
+newest first, for ten compatible snapshots. A search that reaches its time limit
+keeps the snapshots it found, and the report says so; this happens when a Go or
+runner CPU change makes most earlier snapshots incompatible. Such a report does not
+replace one already published for the same run and attempt. Empty history reports
 “comparison unavailable”; history bootstraps naturally after merge without
 rebuilding old commits.
 
@@ -347,8 +354,8 @@ review-thread resolution. It selects open PRs targeting this repository, includi
 stacked PRs, whose head commit
 (the later of author and committer date) is within the last 24 hours (inclusive),
 plus any PR with no final gate report for its current head and base, a pending
-CI snapshot, an active current-head workflow, or a gate whose evidence was
-unavailable, at any age. Active workflows are checked before either age cutoff
+CI snapshot, an active current-head workflow, a benchmark comparison that ran out
+of time, or a gate whose evidence was unavailable, at any age. Active workflows are checked before either age cutoff
 so a missed rerun event cannot preserve stale readiness. Each report
 records the evaluated base branch and SHA, so advancing a prerequisite or
 retargeting the PR triggers reconciliation even when its head is unchanged. GitHub's

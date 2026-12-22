@@ -4,17 +4,17 @@ sidebar_label: configure
 sidebar_class_name: command
 id: configure
 slug: /cli/commands/auth/user/configure
-description: Configure static AWS user credentials and store them securely in your system keychain.
+description: Configure static AWS user credentials and store them in the configured Atmos keyring backend.
 ---
 import CastPlayer from '@site/src/components/CastPlayer'
 import Note from '@site/src/components/Note'
 import Intro from '@site/src/components/Intro'
 
 <Intro>
-Use this command whenever an identity is backed by a **user** credential source and you need to configure those credentials interactively. The values are stored securely in your OS keychain and can be referenced by other `atmos auth` commands (`login`, `env`, `exec`).
+Use this command whenever an identity is backed by a **user** credential source and you need to configure those credentials interactively. The values are stored in the keyring backend configured by `auth.keyring` (your OS keychain by default) and can be referenced by other `atmos auth` commands (`login`, `env`, `exec`).
 </Intro>
 
-<Note>Currently, only **AWS IAM users** (`kind: aws/user`) are supported. You'll be prompted for the AWS Access Key ID, Secret Access Key, and an optional MFA device ARN, which will be stored securely in your system keychain.</Note>
+<Note>Currently, only **AWS IAM users** (`kind: aws/user`) are supported. You'll be prompted for the AWS Access Key ID, Secret Access Key, and an optional MFA device ARN, which will be stored in the configured keyring backend (your OS keychain by default).</Note>
 
 <CastPlayer title="atmos auth user configure --help" src="/casts/screengrabs/atmos-auth-user-configure--help.cast" static chrome />
 
@@ -39,7 +39,7 @@ atmos auth user configure [--identity=<name>]
 
 ## Description
 
-This command provides an interactive way to configure AWS IAM user credentials and store them securely in your system keychain.
+This command provides an interactive way to configure AWS IAM user credentials and store them in the keyring backend configured by `auth.keyring` (your OS keychain with the default `system` type).
 
 **What it prompts for:**
 

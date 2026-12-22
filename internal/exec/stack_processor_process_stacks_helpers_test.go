@@ -885,12 +885,6 @@ func TestExtractHelmComponentSectionCreateNamespace(t *testing.T) {
 	})
 }
 
-// Compile-time guard: a rename of the schema Plugins fields fails the build.
-var (
-	_ = schema.Helm{Plugins: []string{"diff@v3.9.4"}}
-	_ = schema.Helmfile{Plugins: []string{"diff@v3.9.4"}}
-)
-
 // TestExtractComponentSections_Kubernetes covers the kubernetes-specific extraction
 // branch: provider (scalar), paths/manifests (passed through verbatim as `any`), render
 // (map), plus the hooks/generate/source/provision sections that kubernetes supports.
@@ -1197,12 +1191,16 @@ func TestProcessComponentOverrides_Provision(t *testing.T) {
 			expectedError:     "components.helmfile.app.overrides.provision",
 		},
 		{
-			// A component type outside supportsSourceProvision (like "ansible") must
-			// not populate ComponentOverridesProvision at all — even if the manifest
-			// happens to include a `provision:` key under `overrides:`.
-			name:               "component type without source/provision support ignores the override",
-			componentType:      cfg.AnsibleComponentType,
-			component:          "playbook",
+			name:              "Ansible preserves provision overrides",
+			componentType:     cfg.AnsibleComponentType,
+			component:         "playbook",
+			provisionOverride: map[string]any{"workdir": map[string]any{"enabled": true}},
+			expectedProvision: map[string]any{"workdir": map[string]any{"enabled": true}},
+		},
+		{
+			name:               "unsupported kind ignores provision overrides",
+			componentType:      "unknown-type",
+			component:          "example",
 			provisionOverride:  map[string]any{"workdir": "/tmp/ignored"},
 			expectNilProvision: true,
 		},
@@ -1814,4 +1812,20 @@ func TestExtractHelmComponentSectionCapabilities(t *testing.T) {
 		assert.NotContains(t, component, cfg.HelmKubeVersionSectionName)
 		assert.NotContains(t, component, cfg.HelmAPIVersionsSectionName)
 	})
+}
+
+// TestExtractHelmLifecycleSectionRender verifies that a stack-level helm.render
+// default reaches every Helm component, like the other lifecycle defaults.
+func TestExtractHelmLifecycleSectionRender(t *testing.T) {
+	render := map[string]any{"output_dir": "rendered"}
+	section := map[string]any{
+		cfg.RenderSectionName: render,
+		cfg.ChartSectionName:  "charts/demo",
+	}
+
+	defaults := extractHelmLifecycleSection(section)
+	require.Contains(t, defaults, cfg.RenderSectionName, "stack-level helm.render must apply to every helm component")
+	assert.Equal(t, render, defaults[cfg.RenderSectionName])
+	assert.NotContains(t, defaults, cfg.ChartSectionName, "chart is component-specific and must not be lifted")
+	assert.NotContains(t, extractHelmLifecycleSection(map[string]any{}), cfg.RenderSectionName)
 }

@@ -45,13 +45,13 @@ ci:
 <dl>
   <dt>`ci.enabled`</dt>
   <dd>
-    Explicitly enable or disable CI mode. When not set, CI mode is auto-detected from
-    environment variables (`CI=true` or `GITHUB_ACTIONS=true`). Reporting writes (summaries, outputs, annotations,
+    Enable CI reporting. Atmos detects the [runner environment](#ci-detection) and selects a CI provider even when
+    reporting is disabled. Detection alone never enables reporting. Reporting writes (summaries, outputs, annotations,
     comments, checks, and the [`ci` module](/functions/automation/ci) calls) happen only when this key is `true`.
     Atmos never turns it on for you inside a CI run, so set it explicitly in `atmos.yaml`. When it is off, a warning
     names `ci.enabled` as the switch to turn on.
 
-    **Default:** Auto-detected
+    **Default:** `false`
   </dd>
 
   <dt>`ci.allow_unsafe_fork_execution`</dt>
@@ -159,12 +159,15 @@ ci:
 
 ## CI Detection
 
-CI mode is auto-enabled when any of these environment variables are set:
+Atmos detects CI mode from the runner environment. Common signals include
 
 - `CI=true` (set by most CI providers)
 - `GITHUB_ACTIONS=true` (set by GitHub Actions)
+- A positive `PULL_NUM` together with a nonempty `ATLANTIS_TERRAFORM_VERSION` (set by Atlantis)
 
-Override with the `--ci` flag, `ATMOS_CI`, or `ci.enabled` configuration.
+Force CI mode with the `--ci` flag or `ATMOS_CI=true`. These only force CI detection and the CI provider; they do not
+replace `ci.enabled`. Summaries, outputs, annotations, comments, and checks are still written only when `ci.enabled` is
+`true` in `atmos.yaml`.
 
 Forced CI mode (`--ci`, `ATMOS_CI=true`, or `CI=true` when no CI platform is recognized) makes the `generic` provider the
 detected provider. The `ci.*` switches then apply as they do on a recognized platform, `ci.context.local` is `false`, and
@@ -174,6 +177,14 @@ Without forced CI mode, commands run locally render their CI output on the termi
 Annotations and `::add-mask::` are written to stderr. Log-group markers are written to stdout to surround command
 output. Set `ci.groups.mode: off` when piping stdout to a data parser. `::add-mask::` is emitted only when
 `ci.enabled` is true.
+
+### Atlantis
+
+Atmos detects the `atlantis` provider when `PULL_NUM` is a positive integer and `ATLANTIS_TERRAFORM_VERSION` is nonempty. A `PLANFILE` path alone does not activate the provider. Atmos uses `PROJECT_NAME` as the CI job name and reads the pull request number, author, repository, branches, and head commit from the runner environment.
+
+The built-in Atlantis workflow uses this detection to route Terraform plan and apply without requiring `ci.enabled: true`. That setting controls optional CI reporting. Atlantis manages the pull request workflow and approval checks.
+
+See [how one workflow targets multiple components](/cli/configuration/integrations/atlantis#how-one-workflow-targets-multiple-components) for the project lookup and saved-plan handoff.
 
 ### Failure annotations
 
@@ -217,6 +228,9 @@ GitHub Actions workflow linting is available through [`atmos ci validate`](/cli/
 | `ATMOS_CI_OUTPUT` | File the generic provider appends step outputs to, in GitHub Actions `key=value` format. Without it, outputs print to stderr. |
 | `ATMOS_CI_SUMMARY` | File the generic provider appends job summary Markdown to. Without it, the summary renders on stderr. |
 | `ATMOS_ALLOW_UNSAFE_FORK_EXECUTION` | Sets `ci.allow_unsafe_fork_execution`: opts out of the [`atmos git clone` fork-PR safety gate](/cli/commands/git/clone#fork-pr-safety-gate) and of the [posting gate](#fork-posting-gate) (`true`/`false`, **unsafe**) |
+| `PULL_NUM`, `ATLANTIS_TERRAFORM_VERSION` | Identify an [Atlantis run step](#atlantis). |
+| `PROJECT_NAME`, `REPO_REL_DIR`, `WORKSPACE` | Identify the Atlantis project to plan or apply. |
+| `PLANFILE` | Path Atlantis provides for the saved Terraform plan. |
 | `CI` | Standard CI environment variable (set by most CI providers) |
 | `GITHUB_ACTIONS` | Set by GitHub Actions runner |
 | `GITHUB_TOKEN` / `GH_TOKEN` | GitHub API token (required for status checks and PR comments) |

@@ -26,7 +26,7 @@ Run `atmos atlantis generate repo-config --help` to see all the available option
 
 ## Examples
 
-Generate an Atlantis project for every deployable Terraform component in each stack. With the built-in defaults, Atlantis runs `atmos terraform plan` and `atmos terraform apply` for that deployment. Each generated project requires approval before apply.
+Generate an Atlantis project for every deployable Terraform component in each stack. With the built-in defaults, Atlantis runs `atmos terraform plan` and `atmos terraform apply` for that deployment. Each generated project requires approval before apply. See [how native CI resolves the target](/cli/configuration/integrations/atlantis#how-native-ci-resolves-the-target) when several projects share the same directory and workflow.
 
 ```shell
 atmos atlantis generate repo-config
@@ -117,7 +117,7 @@ Refer to [Atlantis Integration](/cli/configuration/integrations/atlantis) for mo
 
 ## Try it out
 
-<TryExample example="demo-atlantis">
+<TryExample example="atlantis">
 
 Generate the Atlantis projects `demo-hello` and `qa-hello` for the same Terraform component deployed in two stacks. Open `atlantis.yaml` to see the plan and apply commands for each one.
 

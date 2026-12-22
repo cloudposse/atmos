@@ -20,6 +20,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
+//go:generate go run go.uber.org/mock/mockgen@v0.6.0 -source=$GOFILE -destination=mock_finding_fetcher.go -package=security
+
 // FindingFetcher retrieves security findings from AWS security services.
 type FindingFetcher interface {
 	// FetchFindings retrieves findings matching the given options.

@@ -187,6 +187,26 @@ func preResolveInteractiveSelection(cmd_ *cobra.Command, args []string) error {
 		return err
 	}
 
+	if err := resolveAtlantisTarget(cmd_, &info); err != nil {
+		return err
+	}
+
+	// Keep before-hooks, the native plan and after-hooks on the same registered
+	// address when the developer retries a path used for their initial trial.
+	if cmd_.Name() == "plan" && info.NeedsPathResolution && info.Stack == "" {
+		// A stack from ATMOS_STACK also narrows the registered candidates.
+		info.Stack = viper.GetString("stack")
+		name, stack, err := shared.SelectPlanPath(cmd_, &info)
+		if err != nil {
+			return err
+		}
+		if err := cmd_.Flags().Set("stack", stack); err != nil {
+			return err
+		}
+		args[0] = name
+		info.ComponentFromArg, info.Stack, info.NeedsPathResolution = name, stack, false
+	}
+
 	// resolveAndPromptForArgs is a no-op when not interactive or when both values are
 	// already provided; otherwise it shows the component/stack pickers.
 	if err := resolveAndPromptForArgs(&info, cmd_); err != nil {
@@ -218,7 +238,8 @@ func isMultiComponentInvocation(cmd_ *cobra.Command, args []string) bool {
 		v.GetString("query") != "" {
 		return true
 	}
-	if hasComponentArgument(cmd_.Name(), args) {
+	// An Atlantis project supplies the component before environment selectors apply.
+	if atlantisStep(cmd_) || hasComponentArgument(cmd_.Name(), args) {
 		return false
 	}
 	return len(v.GetStringSlice("tags")) > 0 || len(v.GetStringSlice("labels")) > 0
@@ -557,9 +578,10 @@ func runHooksWithResult(event h.HookEvent, cmd_ *cobra.Command, args []string, o
 		CommandError: commandErr,
 		ExitCode:     errUtils.GetExitCode(commandErr),
 	}); err != nil {
-		// A misconfigured provider (invalid API URL) fails the command; every other
-		// CI hook error is reported and the command result stands.
-		if errors.Is(err, errUtils.ErrInvalidURL) {
+		// A misconfigured provider (invalid API URL) or a planfile that could not be
+		// stored fails the command; every other CI hook error is reported and the
+		// command result stands.
+		if ci.IsFatalHookError(err) {
 			return errors.Join(userErr, err)
 		}
 		log.Warn(ciHookFailedMsg, "error", err)
@@ -1244,13 +1266,14 @@ func (n *terraformNodeHooks) AfterWithWriters(_ context.Context, info *schema.Co
 	outcome := terraformHookOutcome(n.afterEvent, execErr)
 	hookErr := n.runUserHooksForNodeWithWriters(&atmosConfig, info, n.afterEvent, outcome, writers)
 
+	var ciErr error
 	if !n.skipPerNodeCI {
-		n.runCIHooksForNode(&atmosConfig, info, output, execErr)
+		ciErr = n.runCIHooksForNode(&atmosConfig, info, output, execErr)
 	}
 
 	n.recordExecResult(info, output, execErr)
 
-	return hookErr
+	return errors.Join(hookErr, ciErr)
 }
 
 // admitNodeComponent runs component admission (policy `component.command`) for
@@ -1338,9 +1361,10 @@ func (n *terraformNodeHooks) runUserHooksForNodeWithWriters(atmosConfig *schema.
 }
 
 // runCIHooksForNode fires the CI hook for this node's after-event. CI-hook
-// errors are advisory only (unrelated to a hook's on_failure setting) and are
-// only logged, matching existing CI-hook behavior.
-func (n *terraformNodeHooks) runCIHooksForNode(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, rawOutput string, execErr error) {
+// errors are advisory (unrelated to a hook's on_failure setting) and are only
+// logged, except fatal ones (see ci.IsFatalHookError, e.g. a planfile that
+// could not be stored), which are returned so the node fails.
+func (n *terraformNodeHooks) runCIHooksForNode(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, rawOutput string, execErr error) error {
 	forceCIMode := resolveCIMode(n.cmd.Flags())
 	outcome := terraformHookOutcome(n.afterEvent, execErr)
 
@@ -1353,8 +1377,12 @@ func (n *terraformNodeHooks) runCIHooksForNode(atmosConfig *schema.AtmosConfigur
 		CommandError: execErr,
 		ExitCode:     terraformCIExitCode(n.afterEvent, outcome),
 	}); err != nil {
+		if ci.IsFatalHookError(err) {
+			return err
+		}
 		log.Warn(ciHookFailedMsg, logKeyComponent, info.Component, "error", err)
 	}
+	return nil
 }
 
 // runCIHooksForNodeBefore fires the CI hook for this node's before-event with
@@ -1843,6 +1871,10 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 		info.ComponentFromArg = ""
 	}
 
+	// Atlantis supplies a component in PreRunE even when the generated command has no positional arguments.
+	if atlantisStep(actualCmd) {
+		applyPreResolvedComponent(&info)
+	}
 	// A component argument wins over selectors that came only from ATMOS_TAGS / ATMOS_LABELS.
 	dropEnvOnlySelectorsForComponent(actualCmd, &info, opts)
 
@@ -1933,6 +1965,14 @@ func terraformRunWithOptions(parentCmd, actualCmd *cobra.Command, args []string,
 			cmd: actualCmd, args: args, subCommand: subCommand,
 			beforeEvent: before, afterEvent: after,
 		}
+	}
+
+	snapshot, routeErr := routeAtlantisPlan(actualCmd, &info)
+	if routeErr != nil {
+		return routeErr
+	}
+	if snapshot != "" {
+		defer os.RemoveAll(filepath.Dir(snapshot))
 	}
 
 	// Verify the stored planfile matches current state before deploying.

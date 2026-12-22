@@ -31,6 +31,8 @@ auth:
     - `Info` - Standard information about auth operations
     - `Warn` - Warnings only
     - `Error` - Errors only
+
+    When unset, auth operations use the main Atmos log level (`logs.level`, `ATMOS_LOGS_LEVEL`, or `--logs-level`, which defaults to `Warning`).
   </dd>
 
   <dt>`file`</dt>
@@ -59,7 +61,7 @@ Debug output includes:
 - Credential resolution steps
 - API call details (without secrets)
 
-### Info (Default)
+### Info
 
 Standard logging for normal operations:
 

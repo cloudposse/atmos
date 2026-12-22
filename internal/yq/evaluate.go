@@ -23,6 +23,12 @@ type Decoding struct {
 	Prepare func(node *yaml.Node) error
 	// Unmarshal decodes the YAML text of the result into Go values.
 	Unmarshal func(text string) (any, error)
+	// ResultsAsList returns an expression's several results (for example from `.[].name` or
+	// the comma operator) as one list holding them in order. Without it, the results are
+	// printed one after another and read back as one value, which keeps the established
+	// behavior of YAML functions that run queries (for example `!include`): plain scalars
+	// fold into one string ("a b") and mappings merge into one mapping.
+	ResultsAsList bool
 }
 
 // LoggerLevel computes the yq logger level for the given Atmos
@@ -48,7 +54,7 @@ func LoggerLevel(atmosConfig *schema.AtmosConfiguration) logging.Level {
 func Evaluate(atmosConfig *schema.AtmosConfiguration, yamlData string, yq string, decoding Decoding) (any, error) {
 	defer perf.Track(atmosConfig, "yq.Evaluate")()
 
-	result, err := EvaluateToYAML(atmosConfig, yamlData, yq)
+	result, err := evaluateToYAML(atmosConfig, yamlData, yq, decoding.ResultsAsList)
 	if err != nil {
 		return nil, fmt.Errorf("EvaluateYqExpression: %w", err)
 	}
@@ -122,9 +128,14 @@ func decodeNode(node *yaml.Node, trimmedResult string, decoding Decoding) (any, 
 func EvaluateToYAML(atmosConfig *schema.AtmosConfiguration, yamlText string, yq string) (string, error) {
 	defer perf.Track(atmosConfig, "yq.EvaluateToYAML")()
 
-	InitExpressionParser()
+	return evaluateToYAML(atmosConfig, yamlText, yq, false)
+}
 
-	evaluator := yqlib.NewStringEvaluator()
+// evaluateToYAML runs the yq expression over yamlText and returns the YAML text of the result.
+// With resultsAsList, several results are printed as one YAML sequence (see evaluateResults);
+// otherwise they are printed one after another, exactly as yq prints them.
+func evaluateToYAML(atmosConfig *schema.AtmosConfiguration, yamlText string, yq string, resultsAsList bool) (string, error) {
+	InitExpressionParser()
 
 	// UnwrapScalar must stay false: with it enabled yq prints scalar results as bare text, which strips
 	// the quotes from strings such as "068007702576". Re-parsing that bare text as YAML then resolves it
@@ -146,7 +157,16 @@ func EvaluateToYAML(atmosConfig *schema.AtmosConfiguration, yamlText string, yq 
 	var result string
 	var err error
 	WithEvaluationLevel(LoggerLevel(atmosConfig), func() {
-		result, err = evaluator.Evaluate(yq, yamlText, encoder, decoder)
+		if !resultsAsList {
+			result, err = yqlib.NewStringEvaluator().Evaluate(yq, yamlText, encoder, decoder)
+			return
+		}
+		var expression *yqlib.ExpressionNode
+		expression, err = yqlib.ExpressionParser.ParseExpression(yq)
+		if err != nil {
+			return
+		}
+		result, err = evaluateResults(expression, yamlText, encoder, decoder)
 	})
 	if err != nil {
 		return "", fmt.Errorf("%w: failed to evaluate YQ expression '%s': %w", errUtils.ErrYqEvaluation, yq, err)

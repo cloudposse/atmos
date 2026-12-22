@@ -16,13 +16,17 @@ const (
 
 // Config holds permission configuration.
 type Config struct {
-	Mode         Mode     `yaml:"mode" json:"mode" mapstructure:"mode"`
-	Allowed      []string `yaml:"allowed" json:"allowed" mapstructure:"allowed"`
-	Restricted   []string `yaml:"restricted" json:"restricted" mapstructure:"restricted"`
-	Blocked      []string `yaml:"blocked" json:"blocked" mapstructure:"blocked"`
-	YOLOMode     bool     `yaml:"yolo_mode" json:"yolo_mode" mapstructure:"yolo_mode"`
-	AuditEnabled bool     `yaml:"audit_enabled" json:"audit_enabled" mapstructure:"audit_enabled"`
-	AuditPath    string   `yaml:"audit_path" json:"audit_path" mapstructure:"audit_path"`
+	Mode       Mode     `yaml:"mode" json:"mode" mapstructure:"mode"`
+	Allowed    []string `yaml:"allowed" json:"allowed" mapstructure:"allowed"`
+	Restricted []string `yaml:"restricted" json:"restricted" mapstructure:"restricted"`
+	Blocked    []string `yaml:"blocked" json:"blocked" mapstructure:"blocked"`
+	YOLOMode   bool     `yaml:"yolo_mode" json:"yolo_mode" mapstructure:"yolo_mode"`
+	// ConfirmRestricted makes restricted tools need confirmation even in allow mode. Callers
+	// that cannot prompt (the MCP server, unattended analysis) set it so a restricted tool is
+	// refused unless it is also in the allowed list.
+	ConfirmRestricted bool   `yaml:"-" json:"-" mapstructure:"-"`
+	AuditEnabled      bool   `yaml:"audit_enabled" json:"audit_enabled" mapstructure:"audit_enabled"`
+	AuditPath         string `yaml:"audit_path" json:"audit_path" mapstructure:"audit_path"`
 }
 
 // Decision represents a permission decision.

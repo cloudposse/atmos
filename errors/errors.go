@@ -13,6 +13,7 @@ var (
 	ErrAISkillSourceRecovery                 = errors.New("skill transaction requires recovery")
 	ErrDownloadPackage                       = errors.New("failed to download package")
 	ErrDownloadFile                          = errors.New("failed to download file")
+	ErrDownloadRetryCleanup                  = errors.New("failed to remove a partial download before retrying")
 	ErrInvalidClientMode                     = errors.New("invalid client mode for operation")
 	ErrInvalidErrorMode                      = errors.New("invalid error mode")
 	ErrParseFile                             = errors.New("failed to parse file")
@@ -20,6 +21,7 @@ var (
 	ErrParseURL                              = errors.New("failed to parse URL")
 	ErrParseHexColor                         = errors.New("failed to parse hex color")
 	ErrInvalidURL                            = errors.New("invalid URL")
+	ErrUnsupportedURLScheme                  = errors.New("unsupported URL scheme")
 	ErrCreateDownloadClient                  = errors.New("failed to create download client")
 	ErrProcessOCIImage                       = errors.New("failed to process OCI image")
 	ErrCopyPackage                           = errors.New("failed to copy package")
@@ -67,6 +69,7 @@ var (
 	ErrInvalidTemplateSettings               = errors.New("invalid template settings")
 	ErrTemplateEvaluation                    = errors.New("template evaluation failed")
 	ErrTemplateConversion                    = errors.New("template value conversion failed")
+	ErrFreshnessPathTemplate                 = errors.New("failed to render a step freshness path template")
 	ErrCommandEnvDecodeFailed                = schemaPkg.ErrCommandEnvDecodeFailed
 	ErrInvalidDependencyPath                 = schemaPkg.ErrInvalidDependencyPath
 	ErrComponentDependencyMissingComponent   = schemaPkg.ErrComponentDependencyMissingComponent
@@ -234,6 +237,7 @@ var (
 	ErrYamlFuncMaxResolutionDepth       = errors.New("Atmos YAML function resolution exceeded the maximum dependency depth (likely an undetected circular dependency)")
 	ErrYamlAliasExpansionLimit          = errors.New("YAML aliases expand to more values than the configuration loader allows")
 	ErrComponentFuncDuringManifestLoad  = errors.New("atmos.Component cannot be evaluated while stack manifests are being loaded")
+	ErrLiveTemplateFunctionStatic       = errors.New("this template function reads live data and cannot be evaluated in a static, no-network render")
 	ErrDeferredTemplateContextMissing   = errors.New("cannot resolve deferred !template value: template context is unavailable because template processing was disabled for this invocation")
 	ErrAwsGetCallerIdentity             = errors.New("failed to get AWS caller identity")
 	ErrUnsupportedYamlTag               = errors.New("unsupported YAML tag")
@@ -315,6 +319,11 @@ var (
 	ErrReadGCSObjectBody         = errors.New("failed to read GCS object body")
 	ErrGCSBucketRequired         = errors.New("bucket is required for gcs backend")
 	ErrInvalidBackendConfig      = errors.New("invalid backend configuration")
+
+	// S3 backend provisioning (existing bucket settings) and AWS SAML role selection errors.
+	ErrReadBucketEncryption   = errors.New("failed to read bucket default encryption")
+	ErrReadBucketTags         = errors.New("failed to read bucket tags")
+	ErrSAMLRoleNotInAssertion = errors.New("the role to assume is not in the SAML assertion")
 
 	// Azure Blob Storage specific errors.
 	ErrGetBlobFromAzure       = errors.New("failed to get blob from Azure Blob Storage")
@@ -476,4 +485,19 @@ var (
 	ErrInvalidHelmPluginSpec = errors.New("invalid helm plugin specification")
 	ErrHelmPluginInstall     = errors.New("helm plugin installation failed")
 	ErrHelmBinaryNotFound    = errors.New("helm binary not found")
+
+	// ErrListQueryNotFilter reports a `list components --query` expression that does not
+	// select rows (for example a scalar extraction such as `.component`).
+	ErrListQueryNotFilter = errors.New("the query must select components, not extract values")
+
+	// ErrProvenanceFormatUnsupported reports provenance output requested in a format that
+	// cannot carry the provenance annotations.
+	ErrProvenanceFormatUnsupported = errors.New("provenance output is only available in YAML format")
+
+	// ErrAmbiguousComponentType reports a component name defined under more than one
+	// component type in the same stack when no type was selected.
+	ErrAmbiguousComponentType = errors.New("component is defined under more than one component type")
+
+	// AI tool scope errors.
+	ErrAIToolNotInSkill = errors.New("tool is not in the active skill's allowed tools")
 )

@@ -1,0 +1,27 @@
+#!/usr/bin/env atmos
+def main(args, flags):
+    operations = {"up": "deploy", "down": "destroy"}
+    verb = args["action"]
+    if verb not in operations:
+        fail("Choose up or down")
+    if args["environment"] not in ["dev", "prod"]:
+        fail("Choose dev or prod")
+    # A logical PWD can name the same directory through a symlink.
+    if os.getcwd() != ctx.script.directory:
+        test = exec.which("test")
+        if not test or exec.run([test, ".", "-ef", ctx.script.directory], check=False).exit_code != 0:
+            fail("Run ./storefront from the example directory")
+    # This output-only example has no resources. Keep approval scoped to its two instances.
+    atmos.stack(operations[verb], flags={
+        "stack": args["environment"],
+        "component": "shop,admin",
+        "dry-run": flags["dry-run"],
+        "auto-approve": verb == "down",
+    })
+
+cli.command(
+    description="Manage a storefront environment",
+    args=[cli.arg("action", description="up or down"), cli.arg("environment")],
+    flags=[cli.flag("dry-run", type="bool")],
+    run=main,
+)

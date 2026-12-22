@@ -19,7 +19,7 @@ var automationCommonFields = []string{"name", "type", "output", "show", "env", "
 
 // automationPolicyFields are the scheduler-policy fields and the container override. Field validation lets them through so
 // validateAutomationStep can reject them with a message that explains where they are supported.
-var automationPolicyFields = []string{"needs", "when", "continue", "identity", "background", "inputs", "artifacts", "preconditions", "container"}
+var automationPolicyFields = []string{"needs", "when", "continue", "identity", "background", "ready", "inputs", "artifacts", "preconditions", "container"}
 
 // Rejects fields the step type does not read. The stepType argument is the type of the step the
 // node describes; when it is empty, the node's own `type` key names it. A handler that declares
@@ -135,7 +135,7 @@ func validateAutomationStep(step *schema.WorkflowStep, parallel bool) error {
 	// Scheduler policies require the enclosing workflow runner. Never accept them
 	// silently in a synchronous function call where they would be ignored.
 	if hasWorkflowPolicies(step) {
-		return fmt.Errorf("%w: %s %s not supported in a direct step call or a Git hook; needs, when, continue, identity, background execution, and freshness policies (inputs, artifacts, preconditions) are supported on steps in workflows and lifecycle hooks",
+		return fmt.Errorf("%w: %s %s not supported in a direct step call or a Git hook; needs, when, continue, identity, background execution (background, ready), and freshness policies (inputs, artifacts, preconditions) are supported on steps in workflows and lifecycle hooks",
 			errUtils.ErrAutomation, strings.Join(presentWorkflowPolicies(step), ", "), policyVerb(step))
 	}
 	if step.Type != containerStepType && step.Container.IsEnabled() {
@@ -172,6 +172,7 @@ func presentWorkflowPolicies(step *schema.WorkflowStep) []string {
 	add(!step.Continue.IsZero(), "continue")
 	add(step.Identity != "", "identity")
 	add(step.BackgroundAsync, "background")
+	add(step.Ready != nil, "ready")
 	add(step.Inputs != nil, "inputs")
 	add(step.Artifacts != nil, "artifacts")
 	add(step.Preconditions != nil, "preconditions")
@@ -186,7 +187,7 @@ func policyVerb(step *schema.WorkflowStep) string {
 }
 
 func hasWorkflowPolicies(step *schema.WorkflowStep) bool {
-	return len(step.Needs) > 0 || !step.When.IsZero() || !step.Continue.IsZero() || step.Identity != "" || step.BackgroundAsync || step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil
+	return len(step.Needs) > 0 || !step.When.IsZero() || !step.Continue.IsZero() || step.Identity != "" || step.BackgroundAsync || step.Ready != nil || step.Inputs != nil || step.Artifacts != nil || step.Preconditions != nil
 }
 
 func requiresExclusiveStep(step *schema.WorkflowStep, handler StepHandler) bool {

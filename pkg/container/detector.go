@@ -42,6 +42,15 @@ const (
 	RuntimeNeedsStart
 )
 
+// RuntimeFromEnv returns the container runtime requested through the
+// ATMOS_CONTAINER_RUNTIME environment variable, trimmed, or "" when unset.
+func RuntimeFromEnv() string {
+	defer perf.Track(nil, "container.RuntimeFromEnv")()
+
+	_ = viper.BindEnv(envContainerRuntime, envContainerRuntime)
+	return strings.TrimSpace(viper.GetString(envContainerRuntime))
+}
+
 // DetectRuntime auto-detects the available container runtime.
 // Priority order:
 // 1. ATMOS_CONTAINER_RUNTIME environment variable
@@ -52,8 +61,7 @@ func DetectRuntime(ctx context.Context) (Runtime, error) {
 	defer perf.Track(nil, "container.DetectRuntime")()
 
 	// Check environment variable first.
-	_ = viper.BindEnv(envContainerRuntime, envContainerRuntime)
-	if envRuntime := strings.TrimSpace(viper.GetString(envContainerRuntime)); envRuntime != "" {
+	if envRuntime := RuntimeFromEnv(); envRuntime != "" {
 		log.Debug("Using container runtime from ATMOS_CONTAINER_RUNTIME", logKeyRuntime, envRuntime)
 
 		switch envRuntime {
@@ -129,8 +137,7 @@ func DetectRuntimeWithPreferenceAndRecovery(ctx context.Context, preferred strin
 	// then Docker, then Podman). Reading the env here mirrors DetectRuntime above.
 	selected := strings.TrimSpace(preferred)
 	if selected == "" {
-		_ = viper.BindEnv(envContainerRuntime, envContainerRuntime)
-		selected = strings.TrimSpace(viper.GetString(envContainerRuntime))
+		selected = RuntimeFromEnv()
 	}
 	if selected == string(TypeAuto) {
 		selected = ""

@@ -480,6 +480,9 @@ func (p *Plugin) writeOutputs(ctx *plugin.HookContext, result *plugin.OutputResu
 	vars["stack"] = ctx.Info.Stack
 	vars["component"] = ctx.Info.ComponentFromArg
 	vars["command"] = ctx.Command
+	if key := p.planArtifactKey(ctx); key != "" {
+		vars[outputArtifactKey] = key
+	}
 
 	// Add rendered summary if available.
 	if renderedSummary != "" {

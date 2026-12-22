@@ -441,7 +441,7 @@ var RootCmd = &cobra.Command{
 				log.Debug("CLI configuration error (continuing for help)", "error", err)
 			} else if applyCIGitCloneBootstrap(cmd, args, &tmpConfig) {
 				log.Debug("CLI configuration error (continuing for CI git clone bootstrap)", "error", err)
-			} else if isBuiltinConfigValidationCommand(cmd, args) {
+			} else if isBuiltinConfigValidationCommand(cmd, args) && configValidationToleratesInitError(err) {
 				// The built-in config validation commands must run when config decoding
 				// fails; reporting that invalid configuration is their purpose.
 				log.Debug("CLI configuration error (continuing for config validation)", "error", err)
@@ -1496,7 +1496,7 @@ func handleConfigInitErrorWithArgs(initErr error, atmosConfig *schema.AtmosConfi
 		log.Debug("Warning: CLI configuration error (continuing for version command)", "error", initErr)
 		return nil
 	}
-	if isBuiltinConfigValidationArgs(args) {
+	if isBuiltinConfigValidationArgs(args) && configValidationToleratesInitError(initErr) {
 		// The built-in config validation commands must run when config decoding
 		// fails; reporting that invalid configuration is their purpose.
 		log.Debug("Warning: CLI configuration error (continuing for config validation)", "error", initErr)
@@ -1652,6 +1652,15 @@ func matchesLeadingTokens(args []string, tokens ...string) bool {
 	return true
 }
 
+// configValidationToleratesInitError reports whether the built-in config validation commands
+// may run despite a configuration load error. They exist to report invalid configuration, so a
+// decode failure is tolerated and validated against the schema. A required import
+// (skip_if_missing: false) that cannot load is not: the schema validator never sees the missing
+// file, so tolerating it would report a configuration every other command rejects as valid.
+func configValidationToleratesInitError(err error) bool {
+	return !errors.Is(err, errUtils.ErrRequiredImportFailed)
+}
+
 func isBuiltinConfigValidationCommand(cmd *cobra.Command, args []string) bool {
 	switch cmd.CommandPath() {
 	case "atmos config validate", "atmos validate config":
@@ -1767,6 +1776,8 @@ func Execute() error {
 	// Dispatch before configuration, project init, authentication, or tool installation.
 	// Flag arity comes from the registered root flags, so any root flag may precede the command.
 	if index, ok := doctorcmd.InvocationIndex(os.Args[1:], RootCmd.PersistentFlags()); ok {
+		// Rewrite `--help=<topic>` before Cobra parses the boolean help flag, as for every other command.
+		preprocessHelpTopicArgs()
 		// Other commands get this folding in preprocessArgs, which runs after configuration
 		// loading; without it Cobra reads the value of "--no-color false doctor" as a command.
 		if args := preprocessDoctorArgs(os.Args[1:], index); !slicesEqual(args, os.Args[1:]) {
@@ -1777,6 +1788,8 @@ func Execute() error {
 	}
 	// Policy authoring commands deliberately do not load or execute project configuration.
 	if policycmd.IsInspection(RootCmd, os.Args[1:]) {
+		// Rewrite `--help=<topic>` before Cobra parses the boolean help flag, as for every other command.
+		preprocessHelpTopicArgs()
 		RootCmd.SilenceErrors = true
 		RootCmd.SilenceUsage = true
 		_, err := RootCmd.ExecuteC()
@@ -1950,7 +1963,7 @@ func Execute() error {
 	// End-of-invocation aggregate local resource-usage summary: atmos's own
 	// usage combined with every subprocess spawned during the whole run (e.g.
 	// every component plan in a multi-component --affected run). Gated by
-	// settings.metrics.enabled (default true); no-ops when no subprocess ran.
+	// settings.metrics.enabled (default false); no-ops when no subprocess ran.
 	metricsprocess.DisplayFinalSummary(&atmosConfig)
 
 	// Run AI analysis on captured output unless this is an "atmos ai" subcommand.

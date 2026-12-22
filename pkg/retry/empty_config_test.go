@@ -52,3 +52,11 @@ func TestConfiguredUnlimitedRetryStillRetries(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 3, attempts)
 }
+
+func TestIsEmpty(t *testing.T) {
+	attempts := 3
+	require.True(t, IsEmpty(nil))
+	require.True(t, IsEmpty(&schema.RetryConfig{}))
+	require.False(t, IsEmpty(&schema.RetryConfig{MaxAttempts: &attempts}))
+	require.False(t, IsEmpty(&schema.RetryConfig{BackoffStrategy: schema.BackoffConstant}))
+}

@@ -42,6 +42,12 @@ reviews:
   #  - "!dist/**"
   #  - "src/**"
   path_instructions:
+    - path: "website/blog/*.mdx"
+      instructions: >-
+        Follow .claude/skills/changelog/SKILL.md. Check that the intro explains
+        the actual motivation, what readers can do and why it matters. Flag
+        invented scenarios or unsupported claims. Do not require reader pain
+        or fixed headings. Check first-use links to specific usage instructions.
     - path: "**/*"
       instructions: >-
         Review release classification against .claude/skills/pull-request/SKILL.md.

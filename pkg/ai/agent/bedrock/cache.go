@@ -25,19 +25,11 @@ func extractCacheConfig(atmosConfig *schema.AtmosConfiguration) *cacheConfig {
 		return defaultCacheConfig()
 	}
 
+	// Each omitted setting keeps its default (true); an explicit value overrides only itself.
 	settings := providerConfig.Cache
-	if !settings.IsEnabled() {
-		return &cacheConfig{}
-	}
-
-	// Enabled with no fine-grained settings: cache both blocks.
-	if !settings.CacheSystemPrompt && !settings.CacheProjectInstructions {
-		return defaultCacheConfig()
-	}
-
 	return &cacheConfig{
-		enabled:                  true,
-		cacheSystemPrompt:        settings.CacheSystemPrompt,
-		cacheProjectInstructions: settings.CacheProjectInstructions,
+		enabled:                  settings.IsEnabled(),
+		cacheSystemPrompt:        settings.CachesSystemPrompt(),
+		cacheProjectInstructions: settings.CachesProjectInstructions(),
 	}
 }

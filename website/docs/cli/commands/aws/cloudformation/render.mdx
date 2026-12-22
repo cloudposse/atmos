@@ -48,6 +48,11 @@ atmos aws cloudformation render --all -s plat-ue2-dev
 atmos aws cloudformation render --affected --base origin/main
 ```
 
+When several components are rendered, their templates are printed one after another on stdout.
+A YAML document separator (`---`) is printed between templates so the stream can be split or
+parsed as a multi-document YAML file. Consecutive JSON templates are separated by a newline
+instead, so the stream stays a sequence of JSON documents.
+
 Render components selected by tags or labels:
 
 ```shell
@@ -78,6 +83,10 @@ atmos aws cloudformation render --affected --labels cost-center=platform
 Local templates and cached sources can render offline when their configuration
 does not require remote lookups. An uncached source must be downloaded first;
 private S3 downloads use the component's resolved AWS identity.
+
+When the component sets `stack_policy.file`, `render` also reads that file,
+relative to the component directory, and fails if it is missing or unreadable,
+even though the rendered output contains only the template.
 
 Secret and output lookups can also require authentication and network access.
 Use `--dry-run` for static validation without downloads or lookups. Use

@@ -102,12 +102,13 @@ func init() {
 }
 
 type session struct {
-	engine    *Engine
-	spec      script.Spec
-	ctx       context.Context
-	globals   starlark.StringDict
-	mu        sync.Mutex
-	interrupt *interruptWatch
+	engine      *Engine
+	spec        script.Spec
+	ctx         context.Context
+	globals     starlark.StringDict
+	mu          sync.Mutex
+	stopSpinner func() // guarded by mu, shared by retained output writers
+	interrupt   *interruptWatch
 
 	moduleMu sync.Mutex
 	modules  map[string]*moduleEntry
@@ -331,8 +332,9 @@ func (s *session) predeclared() starlark.StringDict {
 			"setenv":   starlark.NewBuiltin("os.setenv", s.setenv),
 		}),
 		"exec": module("exec", starlark.StringDict{
-			"run":   starlark.NewBuiltin("exec.run", s.exec),
-			"which": starlark.NewBuiltin("exec.which", s.which),
+			"pipeline": starlark.NewBuiltin("exec.pipeline", s.pipeline),
+			"run":      starlark.NewBuiltin("exec.run", s.exec),
+			"which":    starlark.NewBuiltin("exec.which", s.which),
 		}),
 		"log": module("log", s.logMembers()),
 		"ci":  s.ciModule(),
@@ -351,7 +353,7 @@ func (s *session) uiMembers() starlark.StringDict {
 		"success": (*ui.Output).Success,
 		"warning": (*ui.Output).Warning,
 	}
-	members := starlark.StringDict{}
+	members := starlark.StringDict{"spin": starlark.NewBuiltin("ui.spin", s.uiSpin)}
 	for name, write := range writers {
 		members[name] = starlark.NewBuiltin("ui."+name, func(t *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 			var message string

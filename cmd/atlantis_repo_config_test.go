@@ -37,6 +37,7 @@ func TestExecuteAtlantisGenerateRepoConfigWithStackNameTemplate(t *testing.T) {
 }
 
 func TestAtlantisAffectedComparedWithCheckout(t *testing.T) {
+	NewTestKit(t)
 	// Compare a standalone repository with itself, including in worktree checkouts.
 	repo := t.TempDir()
 	const fixture = "tests/fixtures/scenarios/atlantis-generate-repo-config"
@@ -53,12 +54,14 @@ func TestAtlantisAffectedComparedWithCheckout(t *testing.T) {
 	require.NoError(t, err)
 
 	output := filepath.Join(t.TempDir(), "atlantis.yaml")
-	err = executeAtlantisGenerateRepoConfigAffectedOnly(
-		output, &atlantis.Options{Templates: atlantis.TemplateOptions{ConfigTemplate: "config-1", ProjectTemplate: "project-1"}},
-		&e.DescribeAffectedCmdArgs{CLIConfig: &atmosConfig, RepoPath: repo, ProcessTemplates: true, ProcessYamlFunctions: true},
-	)
-
+	stderr := captureUIStderr(t, func() {
+		err = executeAtlantisGenerateRepoConfigAffectedOnly(
+			output, &atlantis.Options{Templates: atlantis.TemplateOptions{ConfigTemplate: "config-1", ProjectTemplate: "project-1"}},
+			&e.DescribeAffectedCmdArgs{CLIConfig: &atmosConfig, RepoPath: repo, ProcessTemplates: true, ProcessYamlFunctions: true},
+		)
+	})
 	require.NoError(t, err)
+	require.Contains(t, stderr, "Generated "+output+" with 0 projects.")
 	data, err := os.ReadFile(output)
 	require.NoError(t, err)
 	var result schema.AtlantisConfigOutput
@@ -178,7 +181,7 @@ func TestExecuteAtlantisGenerateRepoConfigStackOverrides(t *testing.T) {
 
 func TestExecuteAtlantisGenerateRepoConfigAffectedOnly(t *testing.T) {
 	repo := t.TempDir()
-	require.NoError(t, os.CopyFS(repo, os.DirFS(filepath.Join("..", "examples", "demo-atlantis"))))
+	require.NoError(t, os.CopyFS(repo, os.DirFS(filepath.Join("..", "examples", "atlantis"))))
 	t.Chdir(repo)
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", ".")
 	t.Setenv("ATMOS_BASE_PATH", ".")

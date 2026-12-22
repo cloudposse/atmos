@@ -49,6 +49,8 @@ ci:
     Comments are identified by an HTML marker for the command, component, and stack combination,
     so each target gets its own comment that can be updated on subsequent plan runs.
 
+    An empty value selects `upsert`. Any other value is rejected when `atmos.yaml` is loaded.
+
     **Default:** `upsert`
   </dd>
 </dl>

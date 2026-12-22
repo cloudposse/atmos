@@ -410,3 +410,85 @@ func TestDeferredErrorsClearProgressWithoutDuplicateFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestDownloadProgressWeightsAndUnknownSizes(t *testing.T) {
+	out := captureUI(t)
+	r := New(2, true, WithDownloadProgress(), WithHeldResults(""))
+	r.size = func() (int, int, error) { return 120, 24, nil }
+	r.Update(&Event{Label: "small", Phase: "Downloading", Total: 100})
+	r.Update(&Event{Bytes: true, Downloaded: 100, Total: 100})
+	r.Update(&Event{Done: true})
+	r.Update(&Event{ID: 1, Label: "large", Phase: "Downloading"})
+	out.Reset()
+	r.Update(&Event{ID: 1, Bytes: true, Downloaded: 150})
+	r.Tick()
+	assert.Contains(t, out.String(), "150 B")
+	assert.Contains(t, out.String(), "250 B downloaded")
+	assert.NotContains(t, out.String(), "%")
+	out.Reset()
+	for range 2 {
+		r.Update(&Event{ID: 1, Bytes: true, Downloaded: 150, Total: 900})
+	}
+	r.Tick()
+	text := ansi.Strip(out.String())
+	assert.Contains(t, text, "25%")
+	assert.Contains(t, text, "1/2 complete")
+	assert.Contains(t, text, "Downloading large")
+	assert.Contains(t, text, "150 B/900 B")
+	out.Reset()
+	r.Update(&Event{ID: 1, Phase: "Verifying", Label: "large"})
+	assert.Contains(t, ansi.Strip(out.String()), "25%")
+	out.Reset()
+	plain := New(1, false, WithDownloadProgress())
+	plain.Update(&Event{Label: "fixture", Phase: "Downloading", Total: 100})
+	plain.Update(&Event{Bytes: true, Downloaded: 20, Total: 100})
+	plain.Tick()
+	assert.Empty(t, out.String())
+}
+
+func TestPluginProgressOnWideTerminal(t *testing.T) {
+	output := captureUI(t)
+	r := New(1, true, WithDownloadProgress(), WithHeldResults("failed"), WithDeferredSuccess())
+	r.size = func() (int, int, error) { return 240, 40, nil }
+	r.Update(&Event{Label: "terragrunt", Phase: "Downloading", Downloaded: 512, Total: 1024})
+	text := ansi.Strip(output.String())
+	assert.Contains(t, text, "512 B/1.0 KB")
+	assert.Equal(t, 1, r.lines)
+	assert.NotContains(t, text, "complete")
+	assert.NotContains(t, text, "running")
+	assert.Contains(t, text, "█")
+	for _, line := range strings.Split(text, "\n") {
+		assert.LessOrEqual(t, lipgloss.Width(line), 80)
+	}
+	r.Update(&Event{Label: "terragrunt", Done: true})
+	output.Reset()
+	r.Finish(nil)
+	assert.Empty(t, output.String())
+	r = New(1, false, WithDownloadProgress(), WithHeldResults("failed"), WithDeferredSuccess())
+	failure := errors.New("registry unavailable")
+	r.Update(&Event{Label: "terragrunt", Done: true, Err: failure})
+	r.Finish(failure)
+	assert.Contains(t, output.String(), "registry unavailable")
+}
+
+func TestSinglePluginPhases(t *testing.T) {
+	out := captureUI(t)
+	r := New(1, true, WithDownloadProgress(), WithHeldResults(""))
+	r.size = func() (int, int, error) { return 80, 24, nil }
+	r.Update(&Event{Label: "terragrunt", Phase: "Verifying publisher"})
+	assert.Contains(t, ansi.Strip(out.String()), "Verifying terragrunt signature")
+	out.Reset()
+	r.Update(&Event{Label: "terragrunt", Phase: "Downloading", Version: "0.1.5", Downloaded: 512})
+	text := ansi.Strip(out.String())
+	assert.Contains(t, text, "Downloading terragrunt 0.1.5  512 B")
+	assert.NotContains(t, text, "%")
+	assert.NotContains(t, text, "running")
+	out.Reset()
+	r.Update(&Event{Label: "terragrunt", Phase: "Installing"})
+	assert.Contains(t, ansi.Strip(out.String()), "Installing terragrunt")
+	assert.NotContains(t, out.String(), "512 B")
+	r.Update(&Event{Label: "terragrunt", Done: true, LiveSuccess: "Installed terragrunt 0.1.5 · signature verified"})
+	out.Reset()
+	r.Finish(nil)
+	assert.Contains(t, ansi.Strip(out.String()), "Installed terragrunt 0.1.5 · signature verified")
+}

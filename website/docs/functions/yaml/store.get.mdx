@@ -39,8 +39,9 @@ Usage examples:
   # Get a key and extract a value using a YQ expression
   !store.get <store_name> <key> | query <yq-expression>
 
-  # Combine default value and query expression
-  !store.get <store_name> <key> | default "{}" | query .field
+  # Combine a default value and a query expression
+  # (the query applies to a found value; a missing key returns the default as-is)
+  !store.get <store_name> <key> | default "unknown" | query .field
 ```
 </File>
 
@@ -54,10 +55,10 @@ Usage examples:
     <dd>The key name or path to retrieve from the store. It is not constructed from stack/component/key patterns, but when the store has a `prefix` configured, Atmos joins the prefix and the key before the lookup, except for Azure Key Vault, which does not apply the prefix (see [Considerations](#considerations))</dd>
 
     <dt>`default-value`</dt>
-    <dd>(optional) The default value to return if the key is not found in the store</dd>
+    <dd>(optional) The default value to return if the key is not found in the store. The default is returned verbatim, as a string: a `query` is not applied to it.</dd>
 
     <dt>`yq-expression`</dt>
-    <dd>(optional) [YQ](https://mikefarah.gitbook.io/yq) expression to retrieve individual values from the result</dd>
+    <dd>(optional) [YQ](https://mikefarah.gitbook.io/yq) expression to retrieve individual values from the value found in the store. It is not evaluated against the `default` value.</dd>
 </dl>
 
 :::tip
@@ -98,8 +99,9 @@ database_host: !store.get redis app-config | query .database.host
 # Get the first availability zone from Azure Key Vault array
 primary_zone: !store.get azure-keyvault availability-zones | query .[0]
 
-# Extract API key from SSM config with empty object fallback
-api_key: !store.get ssm /external/config | default "{}" | query .api.key
+# Extract API key from SSM config, falling back to "" when the key is missing
+# (the default is returned as-is; the query only runs on a found value)
+api_key: !store.get ssm /external/config | default "" | query .api.key
 ```
 </File>
 

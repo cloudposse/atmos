@@ -11,6 +11,7 @@ import (
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/process"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/script"
@@ -181,25 +182,28 @@ func (h *AtmosHandler) runAtmosCommand(ctx context.Context, stepName string, opt
 	// Global --profile/--identity selections live only in this process; forward them so the
 	// nested atmos command runs with the same ones. Step env comes last and so wins.
 	env := append(script.ProcessEnvironment(os.Environ(), script.SelectionEnv(cfg.GetActiveProfiles(nil), cfg.GlobalViper().GetString(cfg.IdentityFlagName))), opts.envVars...)
-
 	writer := NewOutputModeWriter(output.mode, stepName, output.viewport, output.show)
 	writer.writers = opts.writers
 	// The nested command starts through the process runner so a step timeout or cancellation ends
 	// its whole process tree, including the commands it started, and not only the atmos process.
-	stdout, stderr, err := writer.ExecuteWithIO(func(stdout, stderr io.Writer) error {
-		result := process.NewDefaultRunner().Run(ctx, process.TaskSpec{
-			Command:     atmosBin,
-			Args:        args,
-			Dir:         opts.workDir,
-			Env:         env,
-			Streams:     process.Streams{Stdout: stdout, Stderr: stderr},
-			SkipMetrics: true,
+	var outputResult *StepResult
+	err = guard.LaunchWithCredentials(ctx, env, func(checked []string) error {
+		stdout, stderr, runErr := writer.ExecuteWithIO(func(stdout, stderr io.Writer) error {
+			result := process.NewDefaultRunner().Run(ctx, process.TaskSpec{
+				Command:     atmosBin,
+				Args:        args,
+				Dir:         opts.workDir,
+				Env:         checked,
+				Streams:     process.Streams{Stdout: stdout, Stderr: stderr},
+				SkipMetrics: true,
+			})
+			return atmosProcessError(ctx, &result)
 		})
-		return atmosProcessError(ctx, &result)
+		runErr = describeAtmosFailure(args, runErr)
+		outputResult = h.buildAtmosResult(stdout, stderr, runErr)
+		return runErr
 	})
-	err = describeAtmosFailure(args, err)
-
-	return h.buildAtmosResult(stdout, stderr, err), err
+	return outputResult, err
 }
 
 // describeAtmosFailure names the command and exit code of a nested command that exited non-zero,

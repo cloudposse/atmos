@@ -890,32 +890,33 @@ func TestExecutor_ExecuteWithToolsToolError(t *testing.T) {
 	assert.Contains(t, result.ToolCalls[0].Error, "tool execution failed")
 }
 
-// TestExecutor_ExecuteWithTools_InfrastructureToolError verifies the intentional
-// behavior change for exit code 2: a tool call that fails at the infrastructure
-// level (here, the model requesting a tool name that was never registered) stops
-// the tool loop immediately with Success=false/Error.Type=="tool_error", instead
-// of being fed back to the model as text and silently consuming iterations until
-// MaxToolIterations is exhausted.
-func TestExecutor_ExecuteWithTools_InfrastructureToolError(t *testing.T) {
-	client := &mockClient{
-		responses: []*types.Response{
-			{
-				Content:    "I'll use a tool",
-				StopReason: types.StopReasonToolUse,
-				ToolCalls: []types.ToolCall{
-					{
-						ID:    "call-1",
-						Name:  "unregistered_tool", // Never registered below.
-						Input: map[string]interface{}{},
+// TestExecutor_ExecuteWithTools_UnknownToolRecovers verifies that a call to a tool
+// name that is not registered does not end the run: the model gets the error, with
+// the registered tool names, and can pick a valid tool on its next turn.
+func TestExecutor_ExecuteWithTools_UnknownToolRecovers(t *testing.T) {
+	var sent [][]types.Message
+	client := &historyCapturingClient{
+		mockClient: mockClient{
+			responses: []*types.Response{
+				{
+					Content:    "I'll use a tool",
+					StopReason: types.StopReasonToolUse,
+					ToolCalls: []types.ToolCall{
+						{
+							ID:    "call-1",
+							Name:  "unregistered_tool", // Never registered below.
+							Input: map[string]interface{}{},
+						},
 					},
 				},
+				{
+					Content:    "Recovered answer",
+					StopReason: types.StopReasonEndTurn,
+				},
 			},
-			// A second response is provided, but the executor must never reach
-			// it: an infrastructure-level failure stops the loop on iteration 1.
-			{
-				Content:    "This should never be reached",
-				StopReason: types.StopReasonEndTurn,
-			},
+		},
+		onSendWithTools: func(messages []types.Message) {
+			sent = append(sent, append([]types.Message(nil), messages...))
 		},
 	}
 	atmosConfig := &schema.AtmosConfiguration{
@@ -924,9 +925,10 @@ func TestExecutor_ExecuteWithTools_InfrastructureToolError(t *testing.T) {
 		},
 	}
 
-	// Registry has a tool, but not the one the model asks for.
+	// Registry has tools, but not the one the model asks for.
 	registry := tools.NewRegistry()
-	require.NoError(t, registry.Register(&mockTool{name: "some_other_tool", description: "unrelated"}))
+	require.NoError(t, registry.Register(&mockTool{name: "zeta_tool", description: "unrelated"}))
+	require.NoError(t, registry.Register(&mockTool{name: "alpha_tool", description: "unrelated"}))
 
 	toolExecutor := tools.NewExecutor(registry, nil, 30*time.Second)
 	exec := NewExecutor(client, toolExecutor, atmosConfig)
@@ -936,20 +938,56 @@ func TestExecutor_ExecuteWithTools_InfrastructureToolError(t *testing.T) {
 		ToolsEnabled: true,
 	})
 
+	require.True(t, result.Success)
+	assert.Nil(t, result.Error)
+	assert.Equal(t, "I'll use a tool\n\nRecovered answer", result.Response)
+	assert.Equal(t, 2, client.callIndex)
+
+	require.Len(t, result.ToolCalls, 1)
+	assert.False(t, result.ToolCalls[0].Success)
+	wantErr := `AI tool not found: "unregistered_tool". Available tools: alpha_tool, zeta_tool`
+	assert.Equal(t, wantErr, result.ToolCalls[0].Error)
+
+	// The second request carries the error back to the model.
+	require.Len(t, sent, 2)
+	last := sent[1][len(sent[1])-1]
+	assert.Equal(t, types.RoleUser, last.Role)
+	assert.Contains(t, last.Content, wantErr)
+}
+
+// TestExecutor_ExecuteWithTools_UnknownToolExhaustsIterations verifies that a model
+// that keeps calling a tool that is not registered stops at the iteration limit
+// with a tool error.
+func TestExecutor_ExecuteWithTools_UnknownToolExhaustsIterations(t *testing.T) {
+	unknownCall := &types.Response{
+		Content:    "I'll use a tool",
+		StopReason: types.StopReasonToolUse,
+		ToolCalls:  []types.ToolCall{{ID: "call-1", Name: "unregistered_tool", Input: map[string]interface{}{}}},
+	}
+	client := &mockClient{responses: []*types.Response{unknownCall, unknownCall, unknownCall}}
+
+	registry := tools.NewRegistry()
+	require.NoError(t, registry.Register(&mockTool{name: "some_tool", description: "a tool"}))
+	toolExecutor := tools.NewExecutor(registry, nil, 30*time.Second)
+	exec := NewExecutor(client, toolExecutor, &schema.AtmosConfiguration{
+		AI: schema.AISettings{MaxToolIterations: 2},
+	})
+
+	result := exec.Execute(context.Background(), Options{Prompt: "test", ToolsEnabled: true})
+
 	require.False(t, result.Success)
 	require.NotNil(t, result.Error)
 	assert.Equal(t, "tool_error", result.Error.Type)
-	assert.Contains(t, result.Error.Message, "unregistered_tool")
-	// Only the first mock response was ever consumed; the loop stopped before
-	// a second round-trip to the model.
-	assert.Equal(t, 1, client.callIndex)
+	assert.Equal(t, "exceeded maximum tool execution iterations (2)", result.Error.Message)
+	assert.Equal(t, 2, client.callIndex)
+	require.Len(t, result.ToolCalls, 2)
+	assert.False(t, result.ToolCalls[0].Success)
+	assert.False(t, result.ToolCalls[1].Success)
 }
 
-// TestExecutor_ExecuteWithTools_ApplicationErrorStillRecovers is a companion to
-// TestExecutor_ExecuteWithToolsToolError: it asserts the negative path for the
-// infrastructure/application classification — a registered tool that itself
-// returns an error is application-level and must still be fed back to the
-// model for a chance to recover, exactly as before this change.
+// TestExecutor_ExecuteWithTools_ApplicationErrorStillRecovers verifies that a
+// registered tool that itself returns an error is fed back to the model for a
+// chance to recover, and that the error text is not changed.
 func TestExecutor_ExecuteWithTools_ApplicationErrorStillRecovers(t *testing.T) {
 	client := &mockClient{
 		responses: []*types.Response{
@@ -1116,7 +1154,6 @@ func TestExecutor_ExecuteWithTools_FailureKeepsUsage(t *testing.T) {
 		errorType string
 	}{
 		{name: "provider error", toolName: "some_tool", maxIter: 5, errorType: "ai_error"},
-		{name: "infrastructure tool error", toolName: "unregistered_tool", maxIter: 5, errorType: "tool_error"},
 		{name: "max iterations", toolName: "some_tool", maxIter: 1, errorType: "tool_error"},
 	}
 

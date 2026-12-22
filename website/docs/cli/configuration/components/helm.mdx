@@ -40,7 +40,7 @@ components:
 
 <dl>
   <dt>`base_path`</dt>
-  <dd>Base directory for native Helm components. Local charts referenced with a relative <code>chart</code> path resolve under each component directory. Defaults to <code>components/helm</code>.</dd>
+  <dd>Base directory for native Helm components. Local charts referenced with a relative <code>chart</code> path resolve under each component directory. Defaults to <code>components/helm</code>. Projects pinned to an <a href="/cli/configuration/edition">edition</a> before <code>2026-12-14</code> keep resolving components at the project root when <code>base_path</code> is unset.</dd>
 
   <dt>`auto_generate_files`</dt>
   <dd>When <code>true</code>, Atmos renders the component <code>generate</code> section into the component directory before Helm operations. Defaults to <code>false</code>.</dd>

@@ -13,7 +13,7 @@ import ActionCard from '@site/src/components/ActionCard'
 import PrimaryCTA from '@site/src/components/PrimaryCTA'
 
 <Intro>
-Use this command to list all components with `source` configuration across all component types (Terraform, Helmfile, Packer) in a unified view. This provides a single table showing which components can be vendored using the source provisioner.
+Use this command to list all components with `source` configuration across all component types (Terraform, Helmfile, Packer, CloudFormation) in a unified view. This provides a single table showing which components can be vendored using the source provisioner.
 </Intro>
 
 <ActionCard title="Source-Based Version Pinning">
@@ -55,12 +55,12 @@ Run `atmos list sources --help` to see all available options.
 
 ## Description
 
-The `list sources` command provides a unified view of all components that have `source` configured, regardless of component type. Unlike the type-specific commands (`atmos terraform source list`, `atmos helmfile source list`, `atmos packer source list`), this command shows all types together with a "Type" column.
+The `list sources` command provides a unified view of all components that have `source` configured, regardless of component type. Unlike the type-specific commands (`atmos terraform source list`, `atmos helmfile source list`, `atmos packer source list`, `atmos aws cloudformation source list`), this command shows all types together with a "Type" column.
 
 This helps identify:
 - All components configured for JIT vendoring across your entire infrastructure
 - The source URIs and versions for each component
-- Which component types (terraform, helmfile, packer) have source configurations
+- Which component types (terraform, helmfile, packer, aws/cloudformation) have source configurations
 - Components that may need to be vendored before use
 
 ## Examples

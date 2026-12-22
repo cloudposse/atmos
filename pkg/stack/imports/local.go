@@ -104,7 +104,7 @@ func WithImportExtension(baseDir, rel string) string {
 			u.YmlFileExtension,
 			u.YamlTemplateExtension,
 			u.YmlTemplateExtension,
-			manifest.HCLExtension,
+			manifest.HCLExtension, manifest.StarExtension,
 		} {
 			if _, err := os.Stat(filepath.Join(baseDir, rel+extension)); err == nil {
 				return rel + extension

@@ -78,7 +78,7 @@ func TestOSGetenvEffectiveEnvironment(t *testing.T) {
 		Source:     `output = [os.getenv("TOKEN"), os.getenv("EMPTY", "fallback"), os.getenv("MISSING"), os.getenv("MISSING", "fallback"), os.getenv("WITH_EQUALS"), os.getenv("ATMOS_TEST_AMBIENT_ONLY"), env, dir(os), dir(exec)]`,
 	})
 	require.NoError(t, err)
-	assert.JSONEq(t, `["effective","",null,"fallback","a=b",null,{"EXPLICIT":"script-only"},["arch","chdir","environ","getcwd","getenv","platform","setenv"],["run","which"]]`, result.Value)
+	assert.JSONEq(t, `["effective","",null,"fallback","a=b",null,{"EXPLICIT":"script-only"},["arch","chdir","environ","getcwd","getenv","platform","setenv"],["pipeline","run","which"]]`, result.Value)
 	for _, source := range []string{`os.getenv(42)`, `os.getenv("")`, `os.getenv("A=B")`} {
 		_, err := runSource(t, source)
 		require.Error(t, err)
