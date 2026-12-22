@@ -1,6 +1,6 @@
 ---
 name: atmos-migration
-description: "Migrate to Atmos from native Terraform, Terraform Workspaces, Fogg, Terramate, Terragrunt, Make, Just, or Task; migrate Rain or raw CloudFormation stacks to the aws/cloudformation component; migrate tool versions from mise or Aqua CLI; migrate AWS/GCP/Azure CLI configs, Leapp, Granted, saml2aws, or okta-aws-cli to atmos auth; and replace GitHub Actions CI (dflook, tfcmt, cloud OIDC, component updater, TFLint, Checkov, Trivy, KICS, Infracost, tfsec) with Atmos Native CI. Use for incremental adoption that preserves layout, state, task behavior, and CI enforcement."
+description: "Migrate to Atmos from native Terraform, Terraform Workspaces, Fogg, Terramate, Terragrunt, Make, Just, or Task; migrate Rain or raw CloudFormation stacks to the aws/cloudformation component; migrate tool versions from mise, Aqua CLI, asdf, tfenv, tofuenv, tenv, or a Homebrew Brewfile; migrate AWS/GCP/Azure CLI configs, Leapp, Granted, saml2aws, or okta-aws-cli to atmos auth; and replace GitHub Actions CI (dflook, tfcmt, cloud OIDC, component updater, TFLint, Checkov, Trivy, KICS, Infracost, tfsec) with Atmos Native CI. Use for incremental adoption that preserves layout, state, task behavior, and CI enforcement."
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
   version: "1.0.0"
@@ -18,6 +18,11 @@ references:
   - references/from-terragrunt.md
   - references/from-mise.md
   - references/from-aqua.md
+  - references/from-asdf.md
+  - references/from-tfenv.md
+  - references/from-tofuenv.md
+  - references/from-tenv.md
+  - references/from-homebrew-brewfile.md
   - references/from-aws-config.md
   - references/from-gcp-config.md
   - references/from-azure-config.md
@@ -125,15 +130,20 @@ reference file:
 | User has a Taskfile.yml (go-task) | [from-taskfile.md](references/from-taskfile.md) |
 | `cloudposse/github-action-atmos-component-updater` | [from-component-updater.md](references/from-component-updater.md) |
 | Terragrunt (`terragrunt.hcl` or `terragrunt.stack.hcl`) | [from-terragrunt.md](references/from-terragrunt.md) |
-| mise config (`mise.toml`, `.mise.toml`, `.mise/config.toml`, `.tool-versions`) for tool versions | [from-mise.md](references/from-mise.md) |
+| mise config or mise-managed `.tool-versions` | [from-mise.md](references/from-mise.md) |
 | `aqua.yaml` (Aqua CLI) for tool versions | [from-aqua.md](references/from-aqua.md) |
+| asdf plugins or asdf-managed `.tool-versions` | [Guide](references/from-asdf.md) |
+| tfenv (.terraform-version) | [Guide](references/from-tfenv.md) |
+| tofuenv (.opentofu-version) | [Guide](references/from-tofuenv.md) |
+| tenv | [Guide](references/from-tenv.md) |
+| Homebrew Brewfile | [Guide](references/from-homebrew-brewfile.md) |
 | CI on GitHub Actions (setup-terraform, configure-aws-credentials, dflook, tfcmt) | [to-native-ci.md](references/to-native-ci.md) |
 | Scanner actions (TFLint, Checkov, Trivy, KICS, Infracost, tfsec) | [to-native-ci-scanners.md](references/to-native-ci-scanners.md) |
 | User is migrating off Rain / raw CloudFormation | [from-rain.md](references/from-rain.md) |
 
-The remote-state-bridge pattern makes progressive migration possible. It lets a team migrate one
-component at a time. Without it, the team must migrate everything at once. Use this pattern when
-the user has existing Terraform state that a new Atmos component must read.
+If only `.tool-versions` is present, ask which manager owns it.
+
+Use the remote-state bridge to migrate one component at a time when it needs outputs from an unmigrated dependency.
 
 ### Common Problems in Task-Runner Migration
 
@@ -278,6 +288,7 @@ to the correct skill:
 - **Build abstract components, inheritance, or catalog patterns.** Use
   [atmos-components](../atmos-components/SKILL.md).
 - **Use deep merging, imports, or overrides.** Use [atmos-stacks](../atmos-stacks/SKILL.md).
+- **Configure tool dependencies.** Use [atmos-toolchain](../atmos-toolchain/SKILL.md).
 - **Vendor third-party components.** Use [atmos-vendoring](../atmos-vendoring/SKILL.md).
 - **Migrate an AWS/GCP/Azure CLI, Leapp, Granted, saml2aws, or okta-aws-cli setup.** Start with
   the matching reference in [Migrating Authentication](#migrating-authentication) above. For
@@ -300,6 +311,7 @@ Push back if a user or another agent proposes one of these methods during migrat
 - **"You must rewrite all `.tfvars` files as YAML before you run Atmos."** This is false. Native
   stack YAML is the best final format for inheritance and composition. But `!include` lets the
   user keep existing `.tfvars` files during a step-by-step migration.
+- **"Port the whole Brewfile blindly."** Keep casks in Homebrew and check each CLI against the Aqua registry.
 - **"Delete your workspace state and start over."** This is false. Connect the existing state
   with `metadata.terraform_workspace` and the remote-state-bridge pattern.
 - **"Add a Gomplate datasource for everything."** This is false. Use a YAML function first.
