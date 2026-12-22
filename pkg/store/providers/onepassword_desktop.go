@@ -42,3 +42,9 @@ var errDesktopReadOnly = errors.New("1Password desktop access is read-only: use 
 
 func (*desktopClient) Set(context.Context, string, string) error { return errDesktopReadOnly }
 func (*desktopClient) Delete(context.Context, string) error      { return errDesktopReadOnly }
+
+var errDesktopStatusUnsupported = errors.New("1Password desktop cannot verify existence without retrieving secret values: use Connect or a Service Account")
+
+func (*desktopClient) Exists(context.Context, string) (bool, error) {
+	return false, errDesktopStatusUnsupported
+}

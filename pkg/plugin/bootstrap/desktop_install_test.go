@@ -170,3 +170,22 @@ func TestDesktopFirstUseHonorsCIAndDisabledPackage(t *testing.T) {
 	require.Zero(t, requests.Load())
 	require.NoFileExists(t, pluginlock.Path(cfg.BasePathConfigDir))
 }
+
+func TestDesktopCorruptCacheRepair(t *testing.T) {
+	cfg, pkg, requests := desktopFixture(t)
+	state, err := desktopSelection(t.Context(), cfg, pkg.platform, pkg)
+	require.NoError(t, err)
+	path := filepath.Join(state.Packages[desktopAlias].Path, "bin", "plugin")
+	require.NoError(t, os.Chmod(path, 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("corrupt"), 0o700))
+	requests.Store(0)
+	cfg.Plugins.Policy.Offline = true
+	_, err = desktopSelection(t.Context(), cfg, pkg.platform, pkg)
+	require.ErrorIs(t, err, errUtils.ErrPluginCacheCorrupt)
+	require.Contains(t, errUtils.Format(err, errUtils.DefaultFormatterConfig()), "Retry the lookup online outside CI")
+	require.Zero(t, requests.Load())
+	cfg.Plugins.Policy.Offline = false
+	_, err = desktopSelection(t.Context(), cfg, pkg.platform, pkg)
+	require.NoError(t, err)
+	require.Positive(t, requests.Load())
+}

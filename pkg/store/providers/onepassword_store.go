@@ -256,8 +256,8 @@ type onePasswordExistenceChecker interface {
 // existence check (onePasswordExistenceChecker), Has uses it so that probing for existence does
 // not reveal/retrieve the secret value. Otherwise it falls back to a value-resolving probe.
 //
-// The read/write clients (native SDK and Connect) implement the metadata-only Exists check, so
-// only the read-only desktop plugin uses the value fallback.
+// The read/write clients (native SDK and Connect) implement the metadata-only Exists check.
+// The desktop client explicitly reports unsupported status checks to avoid retrieving values.
 func (s *OnePasswordStore) Has(stack string, component string, key string) (bool, error) {
 	reference, err := s.referenceFor(key, stack, component)
 	if err != nil {

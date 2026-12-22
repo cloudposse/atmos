@@ -95,7 +95,7 @@ func selectLockedPackages(ctx context.Context, atmos *schema.AtmosConfiguration,
 	if err != nil {
 		return nil, err
 	}
-	pending, unlocked, err := missingSelections(atmos, declarations, file, cache)
+	pending, unlocked, err := missingSelections(atmos, declarations, file, cache, implicit)
 	if err != nil {
 		return nil, err
 	}

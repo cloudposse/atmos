@@ -87,13 +87,13 @@ func startDesktop(ctx context.Context, atmos *schema.AtmosConfiguration) (*nativ
 	if _, explicit := atmos.Plugins.Packages[desktopAlias]; !explicit && activation.Package != desktopName {
 		return nil, fmt.Errorf("%w: expected %s", errUtils.ErrPluginInvalidConfig, desktopName)
 	}
-	timeout, err := config.PackageTimeout(atmos.Plugins.Packages[desktopAlias])
+	limits, err := parsePackageLimits(atmos.Plugins.Packages[desktopAlias])
 	if err != nil {
 		return nil, err
 	}
 	return native.Start(ctx, activation.Executable,
 		native.WithDirectory(activation.Directory), native.WithDescription(activation.Description),
-		native.WithEnvironment(desktopEnvironment()), native.WithCallTimeout(timeout), native.WithPackageAlias(desktopAlias))
+		native.WithEnvironment(desktopEnvironment()), native.WithCallTimeout(limits.timeout), native.WithInteractionLimit(limits.interaction), native.WithPackageAlias(desktopAlias))
 }
 
 func desktopEnvironment() []string {
@@ -114,12 +114,12 @@ func resolveDesktop(ctx context.Context, h *native.Handle, account, reference st
 		return "", err
 	}
 	var value string
-	err = h.Invoke(ctx, bridge.Invocation{Namespace: desktopKind}, func(ctx context.Context, inv *pluginv1.Invocation) error {
+	err = h.Invoke(ctx, bridge.Invocation{Namespace: desktopKind, Interactive: true}, func(ctx context.Context, inv *pluginv1.Invocation) error {
 		stream, err := h.Provider.Authenticate(ctx, &pluginv1.ProviderRequest{Invocation: inv, Name: desktopAlias, Kind: desktopKind, Spec: spec})
 		if err != nil {
 			return err
 		}
-		event, err := stream.Recv()
+		event, err := desktopResult(stream.Recv, func() func() { return h.AwaitUser(inv.GetId()) })
 		if status.Code(err) == codes.NotFound {
 			return store.ErrOnePasswordNotFound
 		}
@@ -138,4 +138,23 @@ func resolveDesktop(ctx context.Context, h *native.Handle, account, reference st
 		return nil
 	})
 	return value, err
+}
+
+// Only SDK initialization can wait for desktop approval. Account discovery
+// and reference resolution consume the ordinary plugin work budget.
+func desktopResult(recv func() (*pluginv1.AuthenticateEvent, error), await func() func()) (*pluginv1.AuthenticateEvent, error) {
+	event, err := recv()
+	if err != nil || event.GetInteraction().GetKind() != "onepassword-approval" {
+		return event, err
+	}
+	resume := await()
+	event, err = recv()
+	resume()
+	if err != nil {
+		return nil, err
+	}
+	if event.GetProgress().GetMessage() != "onepassword-approved" {
+		return nil, errUtils.ErrPluginProtocol
+	}
+	return recv()
 }

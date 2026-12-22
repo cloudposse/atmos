@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -51,7 +52,9 @@ func selectAccount(data []byte) (string, error) {
 	return accounts[0].ID, nil
 }
 
-func openDesktop(ctx context.Context, account string) (resolveFunc, error) {
+type sendEvent func(*pluginv1.AuthenticateEvent) error
+
+func (p *provider) initialize(ctx context.Context, account string, send sendEvent) (resolveFunc, error) {
 	if account == "" {
 		data, err := exec.CommandContext(ctx, "op", "account", "list", "--format=json").Output()
 		if err != nil {
@@ -62,23 +65,57 @@ func openDesktop(ctx context.Context, account string) (resolveFunc, error) {
 			return nil, err
 		}
 	}
+	if err := send(&pluginv1.AuthenticateEvent{Event: &pluginv1.AuthenticateEvent_Interaction{Interaction: &pluginv1.Interaction{Kind: "onepassword-approval"}}}); err != nil {
+		return nil, err
+	}
+	resolve, err := p.open(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	return resolve, send(&pluginv1.AuthenticateEvent{Event: &pluginv1.AuthenticateEvent_Progress{Progress: &pluginv1.Progress{Message: "onepassword-approved"}}})
+}
+
+func openDesktop(ctx context.Context, account string) (resolveFunc, error) {
 	client, err := onepassword.NewClient(ctx, onepassword.WithDesktopAppIntegration(account), onepassword.WithIntegrationInfo("Atmos", description().GetPluginVersion()))
 	if err != nil {
 		return nil, desktopError(err)
 	}
-	return client.Secrets().Resolve, nil
+	return func(ctx context.Context, ref string) (string, error) {
+		// The SDK finalizer releases the native session when the outer client dies.
+		defer runtime.KeepAlive(client)
+		response, err := client.Secrets().ResolveAll(ctx, []string{ref})
+		if err != nil {
+			return "", err
+		}
+		return referenceValue(response.IndividualResponses[ref])
+	}, nil
+}
+
+func referenceValue(response onepassword.Response[onepassword.ResolvedReference, onepassword.ResolveReferenceError]) (string, error) {
+	if response.Error != nil {
+		switch response.Error.Type {
+		case onepassword.ResolveReferenceErrorTypeVariantFieldNotFound, onepassword.ResolveReferenceErrorTypeVariantVaultNotFound, onepassword.ResolveReferenceErrorTypeVariantItemNotFound, onepassword.ResolveReferenceErrorTypeVariantNoMatchingSections:
+			return "", status.Error(codes.NotFound, "1Password reference not found")
+		default:
+			return "", fmt.Errorf("1Password reference error: %s", response.Error.Type)
+		}
+	}
+	if response.Content == nil {
+		return "", errors.New("missing SDK response for 1Password reference")
+	}
+	return response.Content.Secret, nil
 }
 
 func desktopError(err error) error {
 	return fmt.Errorf("1Password desktop: %w. Start and unlock 1Password, check the account and enable Settings > Developer > Integrate with other apps", err)
 }
 
-func (p *provider) lookup(ctx context.Context, account, reference string) (string, error) {
+func (p *provider) lookup(ctx context.Context, account, reference string, send sendEvent) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.resolve == nil && p.initErr == nil {
 		p.account = account
-		p.resolve, p.initErr = p.open(ctx, account)
+		p.resolve, p.initErr = p.initialize(ctx, account, send)
 	}
 	if account != p.account {
 		return "", errors.New("1Password desktop account changed during session")
@@ -87,18 +124,10 @@ func (p *provider) lookup(ctx context.Context, account, reference string) (strin
 		return "", p.initErr
 	}
 	value, err := p.resolve(ctx, reference)
-	if err != nil {
-		// The SDK has no typed missing-reference error. Match only resource
-		// failures here, never account or desktop initialization errors.
-		message := strings.ToLower(err.Error())
-		for _, marker := range []string{"vault not found", "item not found", "field not found", "isn't a field", "no matching item", "no matching vault"} {
-			if strings.Contains(message, marker) {
-				return "", status.Error(codes.NotFound, "1Password reference not found")
-			}
-		}
+	if err != nil && status.Code(err) != codes.NotFound {
 		return "", desktopError(err)
 	}
-	return value, nil
+	return value, err
 }
 
 func (*provider) Validate(_ context.Context, r *pluginv1.ProviderRequest) (*pluginv1.ValidateResponse, error) {
@@ -113,7 +142,7 @@ func (p *provider) Authenticate(r *pluginv1.ProviderRequest, s grpc.ServerStream
 		return err
 	}
 	fields := r.GetSpec().GetFields()
-	value, err := p.lookup(s.Context(), fields["account"].GetStringValue(), fields["reference"].GetStringValue())
+	value, err := p.lookup(s.Context(), fields["account"].GetStringValue(), fields["reference"].GetStringValue(), s.Send)
 	if status.Code(err) == codes.NotFound {
 		return err
 	}

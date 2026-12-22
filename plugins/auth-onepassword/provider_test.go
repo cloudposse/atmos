@@ -6,8 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	onepassword "github.com/1password/onepassword-sdk-go"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	pluginv1 "github.com/cloudposse/atmos/sdk/proto/atmos/plugin/v1"
 )
 
 func TestAccountSelection(t *testing.T) {
@@ -37,13 +40,18 @@ func TestDesktopSession(t *testing.T) {
 		}
 		return func(_ context.Context, ref string) (string, error) { return ref, nil }, nil
 	}}
+	var events []*pluginv1.AuthenticateEvent
+	send := func(event *pluginv1.AuthenticateEvent) error { events = append(events, event); return nil }
 	for _, ref := range []string{"op://vault/first/key", "op://vault/second/key"} {
-		value, err := p.lookup(t.Context(), "chosen", ref)
+		value, err := p.lookup(t.Context(), "chosen", ref, send)
 		if value != ref || err != nil {
 			t.Fatal(value, err)
 		}
 	}
-	if _, err := p.lookup(t.Context(), "other", "op://vault/item/key"); err == nil || opens != 1 {
+	if len(events) != 2 || events[0].GetInteraction().GetKind() != "onepassword-approval" || events[1].GetProgress().GetMessage() != "onepassword-approved" {
+		t.Fatal(events)
+	}
+	if _, err := p.lookup(t.Context(), "other", "op://vault/item/key", discardEvent); err == nil || opens != 1 {
 		t.Fatal(opens, err)
 	}
 }
@@ -56,7 +64,7 @@ func TestDesktopFailure(t *testing.T) {
 			return nil, desktopError(errors.New(cause))
 		}}
 		for range 2 {
-			_, err := p.lookup(t.Context(), "account", "op://vault/item/key")
+			_, err := p.lookup(t.Context(), "account", "op://vault/item/key", discardEvent)
 			if err == nil || !strings.Contains(err.Error(), cause) || !strings.Contains(err.Error(), "Integrate with other apps") || opens != 1 {
 				t.Fatal(err, opens)
 			}
@@ -64,27 +72,21 @@ func TestDesktopFailure(t *testing.T) {
 	}
 }
 
+func discardEvent(*pluginv1.AuthenticateEvent) error { return nil }
+
 func TestLookupFailureClassification(t *testing.T) {
-	for _, tc := range []struct {
-		cause   string
-		missing bool
-	}{
-		{"account not found", false}, {"desktop app locked", false}, {"item not found", true},
-	} {
-		p := provider{resolve: func(context.Context, string) (string, error) { return "", errors.New(tc.cause) }}
-		_, err := p.lookup(t.Context(), "", "op://vault/item/key")
-		if err == nil || (status.Code(err) == codes.NotFound) != tc.missing {
-			t.Fatal(tc.cause, err)
-		}
-		if !tc.missing && !strings.Contains(err.Error(), tc.cause) {
-			t.Fatal(err)
+	for _, kind := range []onepassword.ResolveReferenceErrorTypes{"itemNotFound", "vaultNotFound", "fieldNotFound", "noMatchingSections", "tooManyVaults", "other"} {
+		_, err := referenceValue(onepassword.Response[onepassword.ResolvedReference, onepassword.ResolveReferenceError]{Error: &onepassword.ResolveReferenceError{Type: kind}})
+		missing := kind != "tooManyVaults" && kind != "other"
+		if err == nil || (status.Code(err) == codes.NotFound) != missing {
+			t.Fatal(kind, err)
 		}
 	}
 }
 
 func TestMissingDiscoveryCLI(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	_, err := openDesktop(t.Context(), "")
+	_, err := (&provider{}).initialize(t.Context(), "", discardEvent)
 	if err == nil || !strings.Contains(err.Error(), "OP_ACCOUNT") {
 		t.Fatal(err)
 	}

@@ -494,6 +494,9 @@ func TestDesktopSelection(t *testing.T) {
 	opts := OnePasswordStoreOptions{Vault: "Shared"}
 	s, err := NewOnePasswordStore(&opts)
 	require.NoError(t, err)
+	_, err = s.(store.StatusStore).Has("dev", "api", "api/key")
+	require.ErrorIs(t, err, errDesktopStatusUnsupported)
+	require.Empty(t, accounts)
 	value, err := s.Get("dev", "api", "{{ .atmos_component }}/key")
 	require.NoError(t, err)
 	require.Equal(t, "op://Shared/api/key", value)

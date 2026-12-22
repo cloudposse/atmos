@@ -137,7 +137,7 @@ func warnUnverified(alias string) {
 }
 
 // missingSelections returns the packages to restore and, among them, those with no lock entry.
-func missingSelections(atmos *schema.AtmosConfiguration, declarations map[string]schema.PluginPackage, file *pluginlock.File, cache *install.Cache) (pending map[string]schema.PluginPackage, unlocked []string, err error) {
+func missingSelections(atmos *schema.AtmosConfiguration, declarations map[string]schema.PluginPackage, file *pluginlock.File, cache *install.Cache, implicit *catalogPackage) (pending map[string]schema.PluginPackage, unlocked []string, err error) {
 	pending = make(map[string]schema.PluginPackage)
 	for _, alias := range slices.Sorted(maps.Keys(declarations)) {
 		declaration := declarations[alias]
@@ -150,7 +150,7 @@ func missingSelections(atmos *schema.AtmosConfiguration, declarations map[string
 		if entry.Source != declaration.Source || entry.Constraint != declaration.Version {
 			return nil, nil, fmt.Errorf("%w: %s", errUtils.ErrPluginFrozenDrift, alias)
 		}
-		restore, err := needsRestore(atmos, cache, alias, &entry)
+		restore, err := needsRestore(atmos, cache, alias, &entry, implicit)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -161,12 +161,15 @@ func missingSelections(atmos *schema.AtmosConfiguration, declarations map[string
 	return pending, unlocked, nil
 }
 
-func needsRestore(atmos *schema.AtmosConfiguration, cache *install.Cache, alias string, entry *pluginlock.Entry) (bool, error) {
+func needsRestore(atmos *schema.AtmosConfiguration, cache *install.Cache, alias string, entry *pluginlock.Entry, implicit *catalogPackage) (bool, error) {
 	_, err := cache.Installed(entry, install.CurrentPlatform())
 	switch {
 	case err == nil:
 		return false, nil
 	case errors.Is(err, errUtils.ErrPluginCacheCorrupt):
+		if implicit != nil && (atmos.Plugins.Policy.Offline || inCI()) {
+			return false, cache.CorruptReleaseError(err, alias, entry, install.CurrentPlatform(), install.RepairImplicit)
+		}
 		if atmos.Plugins.Policy.Offline {
 			return false, cache.CorruptReleaseError(err, alias, entry, install.CurrentPlatform(), install.RepairOffline)
 		}

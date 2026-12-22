@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/plugin/testkit/gobuild"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/store/providers"
+
+	pluginv1 "github.com/cloudposse/atmos/pkg/plugin/proto/atmos/plugin/v1"
 )
 
 // Exercise the actual manifest, SDK handshake, account discovery and command
@@ -58,4 +61,35 @@ echo '[{"url":"one.test","account_uuid":"aaa"},{"url":"two.test","account_uuid":
 	calls, err := os.ReadFile(filepath.Join(dir, "calls"))
 	require.NoError(t, err)
 	require.Equal(t, "called\n", string(calls))
+}
+
+func TestDesktopApprovalBudget(t *testing.T) {
+	for _, denied := range []bool{true, false} {
+		waiting := false
+		await := func() func() { waiting = true; return func() { waiting = false } }
+		calls := 0
+		recv := func() (*pluginv1.AuthenticateEvent, error) {
+			calls++
+			require.Equal(t, calls == 2, waiting)
+			switch calls {
+			case 1:
+				return &pluginv1.AuthenticateEvent{Event: &pluginv1.AuthenticateEvent_Interaction{Interaction: &pluginv1.Interaction{Kind: "onepassword-approval"}}}, nil
+			case 2:
+				if denied {
+					return nil, io.EOF
+				}
+				return &pluginv1.AuthenticateEvent{Event: &pluginv1.AuthenticateEvent_Progress{Progress: &pluginv1.Progress{Message: "onepassword-approved"}}}, nil
+			default:
+				return &pluginv1.AuthenticateEvent{Event: &pluginv1.AuthenticateEvent_Result{Result: &pluginv1.Credentials{}}}, nil
+			}
+		}
+		event, err := desktopResult(recv, await)
+		require.False(t, waiting)
+		if denied {
+			require.ErrorIs(t, err, io.EOF)
+			continue
+		}
+		require.NoError(t, err)
+		require.NotNil(t, event.GetResult())
+	}
 }

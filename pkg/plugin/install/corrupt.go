@@ -22,6 +22,8 @@ const (
 	RepairOffline
 	// RepairAutomatic means an ordinary command found the corruption and has not repaired it.
 	RepairAutomatic
+	// RepairImplicit means there is no project declaration for a standalone install.
+	RepairImplicit
 )
 
 // ReleaseDirectory returns the cache directory that holds a locked release for a platform.
@@ -56,6 +58,8 @@ func (c *Cache) CorruptReleaseError(cause error, alias string, entry *pluginlock
 		WithExplanationf("The cached release of plugin `%s` (%s, locked digest `%s`) no longer matches its verified contents: %s.", alias, entry.Version, entry.IndexDigest, detail).
 		WithHintf("Plugin `%s` is cached at `%s`; a file there was modified, added, or removed after it was verified.", alias, directory)
 	switch repair {
+	case RepairImplicit:
+		builder.WithHintf("Retry the lookup online outside CI to restore the locked digest. For offline repair, declare `plugins.packages.%s` with source `%s` and version `%s`, then run `atmos plugin install --from-layout <dir>` with the locked release.", alias, entry.Source, entry.Constraint)
 	case RepairFrozen:
 		builder.WithHintf("`--frozen` never changes the cache. Run `atmos plugin install` without `--frozen` to quarantine the corrupt release and re-download it by its locked digest.")
 	case RepairOffline:
