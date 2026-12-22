@@ -109,7 +109,7 @@ vendor:
 
     <dl>
       <dt>`retry.max_attempts`</dt>
-      <dd>Maximum number of attempts per request, including the first one. `1` turns retries off. When unset while other fields are set, attempts are limited only by `max_elapsed_time` and the fetch timeout.</dd>
+      <dd>Maximum number of attempts per request, including the first one. `1` makes a single attempt. When unset while other fields are set, attempts are limited only by `max_elapsed_time` and the fetch timeout.</dd>
 
       <dt>`retry.initial_delay`</dt>
       <dd>Initial delay before the first retry. When unset, retries start without a delay.</dd>

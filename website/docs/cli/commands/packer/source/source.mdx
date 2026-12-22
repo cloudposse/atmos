@@ -159,7 +159,7 @@ source:
   - Up to 3 attempts per request.
   - Exponential backoff from `1s` to `8s` (multiplier `2.0`, 20% jitter).
 
-  A `retry` block replaces these defaults as a whole, so set every field you need. Set `max_attempts: 1` to turn retries off. See [vendor source retries](/vendor/config/sources#retry) for which failures are retried.
+  A `retry` block replaces these defaults as a whole, so set every field you need. Set `max_attempts: 1` to turn these retries off. See [vendor source retries](/vendor/config/sources#retry) for which failures are retried.
 
   :::note
   Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
