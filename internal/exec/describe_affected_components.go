@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	"github.com/cloudposse/atmos/pkg/component/configuration"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/helm/valuesfile"
@@ -381,6 +382,11 @@ func processTerraformComponentsIndexed(
 
 		// Resolve the component folder for path matching.
 		component := GetComponentFolder(&componentSection, componentName)
+
+		// A stack-level `components.terraform.base_path` moves the component folder under its track.
+		if tracked, trackErr := basepath.Folder(atmosConfig, componentSection, component); trackErr == nil {
+			component = tracked
+		}
 
 		// Check component folder and module changes.
 		changed, err := areTerraformComponentModulesChangedIndexed(component, atmosConfig, filesIndex, patternCache)

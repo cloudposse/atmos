@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -329,6 +330,13 @@ func DetermineTargetDirectory(
 	componentBasePath, err := resolveComponentBasePath(atmosConfig, componentType)
 	if err != nil {
 		return "", err
+	}
+
+	// A stack-level `components.terraform.base_path` places the component under its track folder.
+	if componentType == cfg.TerraformComponentType {
+		if component, err = basepath.Folder(atmosConfig, componentConfig, component); err != nil {
+			return "", err
+		}
 	}
 
 	targetDir := filepath.Join(componentBasePath, component)

@@ -12,6 +12,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
 	cfnmanifest "github.com/cloudposse/atmos/pkg/component/aws/cloudformation/manifest"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	m "github.com/cloudposse/atmos/pkg/merge"
@@ -1134,6 +1135,13 @@ func ProcessStackConfig(
 				return nil, nil, fmt.Errorf(errFormatWithFile, errUtils.ErrInvalidComponentsTerraform, stackName)
 			}
 
+			// A string `base_path` is the stack-level setting that selects the directory of the stack's components.
+			stackBasePath, componentsOnly, basePathErr := splitTerraformStackBasePath(atmosConfig, allTerraformComponentsMap, terraformComponentsBasePath, stackName)
+			if basePathErr != nil {
+				return nil, nil, basePathErr
+			}
+			allTerraformComponentsMap = componentsOnly
+
 			// Build options for each Terraform component.
 			buildTerraformOpts := func(component string, componentMap map[string]any) (*ComponentProcessorOptions, error) {
 				return &ComponentProcessorOptions{
@@ -1143,7 +1151,7 @@ func ProcessStackConfig(
 					StackName:                       stackName,
 					ComponentMap:                    componentMap,
 					AllComponentsMap:                allTerraformComponentsMap,
-					ComponentsBasePath:              terraformComponentsBasePath,
+					ComponentsBasePath:              stackBasePath.componentsDir,
 					CheckBaseComponentExists:        checkBaseComponentExists,
 					GlobalVars:                      globalAndTerraformVars,
 					GlobalSettings:                  globalAndTerraformSettings,
@@ -1175,6 +1183,7 @@ func ProcessStackConfig(
 			if err != nil {
 				return nil, nil, err
 			}
+			basepath.Annotate(terraformComponents, stackBasePath.value)
 			allDeferredContexts[cfg.TerraformComponentType] = terraformComponentsDeferredContexts
 		}
 	}

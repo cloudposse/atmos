@@ -13,6 +13,7 @@ import (
 	"al.essio.dev/pkg/shellescape"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 	provWorkdir "github.com/cloudposse/atmos/pkg/provisioner/workdir"
@@ -171,8 +172,13 @@ func (g *Generator) projectContext(info *schema.ConfigAndStacksInfo) (*schema.Co
 	if physical == "" {
 		physical = info.ComponentFromArg
 	}
+	// A stack-level `components.terraform.base_path` places the component under its track folder.
+	folder, err := basepath.Folder(g.config, info.ComponentSection, filepath.FromSlash(physical))
+	if err != nil {
+		return nil, err
+	}
 	context := info.Context
-	componentPath, err := g.paths.relativeToRepository(filepath.Join(g.paths.terraformDir, filepath.FromSlash(physical)))
+	componentPath, err := g.paths.relativeToRepository(filepath.Join(g.paths.terraformDir, folder))
 	if err != nil {
 		return nil, err
 	}

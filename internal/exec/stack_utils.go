@@ -8,6 +8,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -239,6 +240,13 @@ func BuildComponentPath(
 	// Build the full path based on component type.
 	switch componentType {
 	case cfg.TerraformComponentType:
+		// A stack-level `components.terraform.base_path` selects the folder that holds the component.
+		// Stack processing has already validated it, so a resolution error cannot occur here.
+		if componentSectionMap != nil {
+			if track, err := basepath.FromSection(atmosConfig, *componentSectionMap); err == nil {
+				componentFolder = filepath.FromSlash(basepath.Join(track, filepath.ToSlash(componentFolder)))
+			}
+		}
 		return filepath.Join(atmosConfig.BasePath, atmosConfig.Components.Terraform.BasePath, componentFolder)
 	case cfg.HelmfileComponentType:
 		return filepath.Join(atmosConfig.BasePath, atmosConfig.Components.Helmfile.BasePath, componentFolder)

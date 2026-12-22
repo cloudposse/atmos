@@ -14,6 +14,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ci"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -115,5 +116,10 @@ func planSourcePath(config *schema.AtmosConfiguration, name string, entry map[st
 		return filepath.Join(config.BasePathAbsolute, source)
 	}
 	physical, _ := entry["component"].(string)
-	return filepath.Join(config.TerraformDirAbsolutePath, cmp.Or(physical, name))
+	folder := cmp.Or(physical, name)
+	// A stack-level `components.terraform.base_path` selects the folder that holds the component.
+	if track, err := basepath.FromSection(config, entry); err == nil {
+		folder = basepath.Join(track, folder)
+	}
+	return filepath.Join(config.TerraformDirAbsolutePath, filepath.FromSlash(folder))
 }

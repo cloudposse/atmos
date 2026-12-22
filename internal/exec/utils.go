@@ -1302,6 +1302,13 @@ func processStacks(
 		configAndStacksInfo.ComponentFolderPrefixReplaced = strings.Replace(configAndStacksInfo.ComponentFolderPrefix, "/", "-", -1)
 	}
 
+	// A stack-level `components.terraform.base_path` selects the directory that holds the component.
+	// Only the folder used to resolve the directory changes: ComponentFolderPrefixReplaced, which names
+	// varfiles and planfiles, keeps the value computed above.
+	if err := applyTerraformStackBasePath(atmosConfig, &configAndStacksInfo); err != nil {
+		return configAndStacksInfo, err
+	}
+
 	// Get the final component.
 	if len(configAndStacksInfo.BaseComponent) > 0 {
 		configAndStacksInfo.FinalComponent = configAndStacksInfo.BaseComponent

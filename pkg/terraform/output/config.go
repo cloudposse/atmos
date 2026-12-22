@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 	provSource "github.com/cloudposse/atmos/pkg/provisioner/source"
@@ -183,6 +184,15 @@ func extractComponentPath(atmosConfig *schema.AtmosConfiguration, sections map[s
 		if prefix, ok := metadata["component_folder_prefix"].(string); ok {
 			componentFolderPrefix = prefix
 		}
+	}
+
+	// A stack-level `components.terraform.base_path` selects the folder that holds the component.
+	if componentType == cfg.TerraformComponentType {
+		track, err := basepath.FromSection(atmosConfig, sections)
+		if err != nil {
+			return "", err
+		}
+		componentFolderPrefix = basepath.Join(track, componentFolderPrefix)
 	}
 
 	// Use utils.GetComponentPath for consistent path resolution.

@@ -14,6 +14,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/tui/utils"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -155,6 +156,10 @@ func (s *Service) Execute(opts *Options, atmosConfig *schema.AtmosConfiguration)
 		terraformComponent := info.Context.BaseComponent
 		if terraformComponent == "" {
 			terraformComponent = opts.Component
+		}
+		// A stack-level `components.terraform.base_path` places the component under its track folder.
+		if terraformComponent, err = basepath.Folder(atmosConfig, info.ComponentSection, terraformComponent); err != nil {
+			return err
 		}
 		componentPath = filepath.Join(atmosConfig.TerraformDirAbsolutePath, terraformComponent)
 	}
