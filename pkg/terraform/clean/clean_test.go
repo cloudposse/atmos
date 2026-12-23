@@ -1371,6 +1371,10 @@ func TestService_getComponentsToClean_NestedBasePathTrack(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, folders, 1)
 		assert.Equal(t, nested, folders[0].FullPath)
+
+		// Run the deletion: the nested component's artifact goes, the unrelated one stays.
+		deleteFolders(folders, filepath.Join("prod", "network", "vpc"), atmosConfig)
+		assert.NoFileExists(t, filepath.Join(nested, "terraform.tfvars.json"))
 		assert.FileExists(t, filepath.Join(unrelated, "terraform.tfvars.json"))
 	})
 
