@@ -129,3 +129,18 @@ func TestNewSearchEngine_GooglePrecedenceOverKeenable(t *testing.T) {
 	_, ok := NewSearchEngine(atmosConfig).(*GoogleEngine)
 	assert.True(t, ok, "Expected GoogleEngine to keep existing precedence when both are configured")
 }
+
+func TestKeenableCheckRedirect_NormalizedSameOrigin(t *testing.T) {
+	check := keenableCheckRedirect("https://api.keenable.ai/v1/search", true)
+
+	equivalentReq, err := http.NewRequest(http.MethodPost, "HTTPS://API.KEENABLE.AI:443/v1/search/v2", http.NoBody)
+	require.NoError(t, err)
+	assert.NoError(t, check(equivalentReq, []*http.Request{{}}))
+
+	differentPortReq, err := http.NewRequest(http.MethodPost, "https://api.keenable.ai:8443/v1/search", http.NoBody)
+	require.NoError(t, err)
+	err = check(differentPortReq, []*http.Request{{}})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrWebSearchFailed)
+	assert.Contains(t, err.Error(), "cross-origin redirect rejected")
+}

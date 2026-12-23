@@ -400,13 +400,34 @@ func NewKeenableEngine(apiKey, baseURL string) *KeenableEngine {
 	}
 }
 
+// normalizeOrigin returns a canonical scheme://host[:port] origin for comparison,
+// lowercasing scheme and hostname and stripping default ports (80 for http, 443 for https).
+func normalizeOrigin(u *url.URL) string {
+	if u == nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		return scheme + "://" + net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		return scheme + "://[" + host + "]"
+	}
+	return scheme + "://" + host
+}
+
 // keenableCheckRedirect validates redirect targets and rejects cross-origin redirects
 // when an API key is configured, because Go copies the X-API-Key header on redirects.
 func keenableCheckRedirect(configuredBaseURL string, hasAPIKey bool) func(req *http.Request, via []*http.Request) error {
 	var allowedOrigin string
 	if hasAPIKey {
-		if endpoint, err := url.Parse(configuredBaseURL); err == nil && endpoint.Scheme != "" && endpoint.Host != "" {
-			allowedOrigin = endpoint.Scheme + "://" + endpoint.Host
+		if endpoint, err := url.Parse(configuredBaseURL); err == nil {
+			allowedOrigin = normalizeOrigin(endpoint)
 		}
 	}
 	return func(req *http.Request, via []*http.Request) error {
@@ -417,11 +438,8 @@ func keenableCheckRedirect(configuredBaseURL string, hasAPIKey bool) func(req *h
 		if err := base.ValidateProviderBaseURL(target.String(), hasAPIKey); err != nil {
 			return err
 		}
-		if allowedOrigin != "" {
-			redirectOrigin := req.URL.Scheme + "://" + req.URL.Host
-			if redirectOrigin != allowedOrigin {
-				return fmt.Errorf("%w: cross-origin redirect rejected", errUtils.ErrWebSearchFailed)
-			}
+		if allowedOrigin != "" && normalizeOrigin(req.URL) != allowedOrigin {
+			return fmt.Errorf("%w: cross-origin redirect rejected", errUtils.ErrWebSearchFailed)
 		}
 		return nil
 	}
