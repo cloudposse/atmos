@@ -83,8 +83,40 @@ func TestMayHoldWithUnknownsEErrorAfterUnknownBranch(t *testing.T) {
 		})
 	}
 
+	// A possible error stays possible through enclosing operators, so a later false branch or a
+	// negation never turns it into a known false that skips a step full evaluation fails on.
+	nested := []struct {
+		name string
+		spec map[string]any
+	}{
+		{name: "all after a possibly failing any", spec: map[string]any{"all": []any{
+			map[string]any{"any": []any{"!cel checksum.changed", "!cel env['MISSING'] == 'yes'"}},
+			"!cel false",
+		}}},
+		{name: "negated any after a possibly failing all", spec: map[string]any{"not": map[string]any{"any": []any{
+			map[string]any{"all": []any{"!cel checksum.changed", "!cel env['MISSING'] == 'yes'"}},
+			"!cel true",
+		}}}},
+	}
+	for _, tt := range nested {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := New(tt.spec)
+			require.NoError(t, err)
+			ok, err := c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum")
+			require.NoError(t, err)
+			assert.True(t, ok, "full evaluation can fail, so the step must not be skipped early")
+		})
+	}
+
+	// A branch that can only be false or true, never an error, is still decided early.
+	c, err := New(map[string]any{"all": []any{"!cel checksum.changed", "!cel false"}})
+	require.NoError(t, err)
+	ok, err := c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum")
+	require.NoError(t, err)
+	assert.False(t, ok)
+
 	// A failing branch before the unknown one is reached whatever the facts are.
-	c, err := New(map[string]any{"any": []any{"!cel env['MISSING'] == 'yes'", "!cel checksum.changed"}})
+	c, err = New(map[string]any{"any": []any{"!cel env['MISSING'] == 'yes'", "!cel checksum.changed"}})
 	require.NoError(t, err)
 	_, err = c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum")
 	require.Error(t, err)

@@ -7,14 +7,16 @@ import (
 	"github.com/google/cel-go/common/types"
 )
 
-// partialResult is a three-valued condition result: true, false, or unknown because it depends
-// on a CEL variable that has no value yet.
+// partialResult is a condition result while some CEL variables have no value yet: true, false,
+// unknown because it depends on those variables, or unknown and possibly an evaluation error that
+// full evaluation reaches only for some of their values.
 type partialResult int
 
 const (
 	partialFalse partialResult = iota
 	partialTrue
 	partialUnknown
+	partialMayError
 )
 
 // MayHoldWithUnknownsE reports whether the condition can be true in ctx while the CEL variables
@@ -25,6 +27,7 @@ const (
 // `status == "failure" || checksum.changed` may hold. The implicit success gate applies as in
 // EvaluateWithImplicitSuccessE. It returns an evaluation error only when full evaluation reaches
 // the failing expression whatever the unknown values are, so the error is one EvaluateE returns too.
+// An error that only some unknown values reach makes the result true: full evaluation decides.
 //
 //nolint:gocritic,lintroller // Public API keeps Context by value like EvaluateE; condition cannot import perf.
 func (c Condition) MayHoldWithUnknownsE(ctx Context, unknown ...string) (bool, error) {
@@ -58,7 +61,7 @@ func (n Node) evaluatePartial(ctx Context, unknown []string) (partialResult, err
 		case partialFalse:
 			return partialTrue, err
 		default:
-			return partialUnknown, err
+			return result, err
 		}
 	default:
 		// Predicates read only known context fields.
@@ -72,15 +75,26 @@ func (n Node) evaluateAllPartial(ctx Context, unknown []string) (partialResult, 
 	result := partialTrue
 	for _, child := range n.Children {
 		childResult, err := child.evaluatePartial(ctx, unknown)
-		if err != nil && result == partialUnknown {
-			// An earlier unknown branch can be false, so evaluation may never reach this one.
-			return partialUnknown, nil
-		}
-		if err != nil || childResult == partialFalse {
+		if err != nil {
+			if result != partialTrue {
+				// An earlier unknown branch can be false, so evaluation may never reach this one.
+				return partialMayError, nil
+			}
 			return partialFalse, err
 		}
-		if childResult == partialUnknown {
-			result = partialUnknown
+		switch childResult {
+		case partialFalse:
+			if result == partialMayError {
+				// Evaluation can fail on an earlier branch before it reaches this one.
+				return partialMayError, nil
+			}
+			return partialFalse, nil
+		case partialUnknown:
+			if result == partialTrue {
+				result = partialUnknown
+			}
+		case partialMayError:
+			result = partialMayError
 		}
 	}
 	return result, nil
@@ -91,18 +105,26 @@ func (n Node) evaluateAnyPartial(ctx Context, unknown []string) (partialResult, 
 	result := partialFalse
 	for _, child := range n.Children {
 		childResult, err := child.evaluatePartial(ctx, unknown)
-		if err != nil && result == partialUnknown {
-			// An earlier unknown branch can be true, so evaluation may never reach this one.
-			return partialUnknown, nil
-		}
 		if err != nil {
+			if result != partialFalse {
+				// An earlier unknown branch can be true, so evaluation may never reach this one.
+				return partialMayError, nil
+			}
 			return partialFalse, err
 		}
-		if childResult == partialTrue {
+		switch childResult {
+		case partialTrue:
+			if result == partialMayError {
+				// Evaluation can fail on an earlier branch before it reaches this one.
+				return partialMayError, nil
+			}
 			return partialTrue, nil
-		}
-		if childResult == partialUnknown {
-			result = partialUnknown
+		case partialUnknown:
+			if result == partialFalse {
+				result = partialUnknown
+			}
+		case partialMayError:
+			result = partialMayError
 		}
 	}
 	return result, nil
