@@ -703,7 +703,7 @@ func ExecuteWorkflow(
 			}
 			ok, renderErr := renderDeclared()
 			if renderErr != nil {
-				return renderErr
+				return errors.Join(workflowErr, renderErr)
 			}
 			if !ok {
 				continue
@@ -716,7 +716,7 @@ func ExecuteWorkflow(
 			stepEnvSource := &workflowPkg.WorkflowStepEnv{BaseEnv: baseEnv, WorkflowEnv: workflowDefinition.Env, PersistentEnv: persistentEnv, Step: &step, Resolve: workflowVars.ResolveWithFallback}
 			facts, factsErr := workflowPkg.ComputeStepFacts(freshnessChecker, &declared, id, &workflowPkg.StepFreshnessOptions{AuthManager: authManager, StepName: step.Name, Identity: stepIdentity, Resolve: workflowVars.Resolve, ResolveWith: workflowVars.ResolveWith, Env: stepEnvSource, When: effectiveWhen})
 			if factsErr != nil {
-				return factsErr
+				return errors.Join(workflowErr, factsErr)
 			}
 			conditionContext.ChecksumChanged = facts.ChecksumChanged
 			conditionContext.TimestampChanged = facts.TimestampChanged
@@ -741,7 +741,7 @@ func ExecuteWorkflow(
 			// the sources checksum after it succeeds, and an env template error still fails it.
 			ok, renderErr := renderDeclared()
 			if renderErr != nil {
-				return renderErr
+				return errors.Join(workflowErr, renderErr)
 			}
 			if !ok {
 				continue
