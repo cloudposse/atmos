@@ -1,0 +1,48 @@
+---
+slug: s3-backend-provisioning-on-s3-compatible-services
+title: "Backend Provisioning on S3-Compatible Services Like Cloudflare R2"
+authors: [dwhoban]
+tags: [enhancement]
+---
+We changed the S3 backend provisioner because it could create a state bucket on Cloudflare R2 but then failed on the first bucket setting R2 does not implement, so `terraform init` never ran. [Automatic backend provisioning](/stacks/components/provision/backend#s3-compatible-services) now skips a setting the service answers with `NotImplemented`, prints a warning that names it, and continues, so R2 and other S3-compatible stores work with the standard Terraform S3 backend settings you already use.
+
+<!--truncate-->
+
+## Provision an R2 state bucket
+
+Point the backend at R2 with `endpoints.s3` and `use_path_style`, and enable provisioning:
+
+```yaml
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: example-tfstate
+      key: terraform.tfstate
+      region: auto
+      endpoints:
+        s3: https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+      use_path_style: true
+      use_lockfile: true
+      skip_credentials_validation: true
+      skip_metadata_api_check: true
+      skip_region_validation: true
+      skip_requesting_account_id: true
+      skip_s3_checksum: true
+  env:
+    AWS_ACCESS_KEY_ID: !secret R2_ACCESS_KEY_ID
+    AWS_SECRET_ACCESS_KEY: !secret R2_SECRET_ACCESS_KEY
+
+components:
+  terraform:
+    example:
+      provision:
+        backend:
+          enabled: true
+```
+
+Running `atmos terraform plan example -s <stack>` or [`atmos terraform backend create`](/cli/commands/terraform/terraform-backend) creates the bucket and prints one warning for each default R2 cannot apply: versioning, the public access block, default encryption and tags. R2 already encrypts objects at rest and keeps buckets private unless you turn on public access in Cloudflare.
+
+## What still fails
+
+Only a `NotImplemented` answer with HTTP status 501 is treated as an unsupported setting. Access denied, network errors and every other error still stop the provisioning, and nothing changes for buckets on AWS S3.

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -27,6 +29,16 @@ const (
 	// S3 error codes returned when a bucket has no default encryption or no tags.
 	s3ErrCodeNoEncryptionConfig = "ServerSideEncryptionConfigurationNotFoundError"
 	s3ErrCodeNoTagSet           = "NoSuchTagSet"
+
+	// S3 error code an S3-compatible service (for example Cloudflare R2) returns, with HTTP 501,
+	// for an API it does not implement.
+	s3ErrCodeNotImplemented = "NotImplemented"
+
+	// Names of the bucket defaults, used in warnings about settings a service does not support.
+	settingVersioning   = "versioning"
+	settingPublicAccess = "public access block"
+	settingEncryption   = "default encryption"
+	settingTags         = "tags"
 )
 
 // applyS3BucketDefaults applies hardcoded defaults to an S3 bucket.
@@ -49,52 +61,101 @@ const (
 // applied. Warnings are returned instead of printed directly to avoid concurrent output issues
 // when called inside a spinner.
 func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted bool) ([]string, error) {
-	var warnings []string
+	result := &defaultsResult{bucket: bucket}
 
 	// Collect warning if modifying pre-existing bucket settings.
 	if alreadyExisted {
-		warnings = append(warnings, existingBucketWarning(bucket))
+		result.warnings = append(result.warnings, existingBucketWarning(bucket))
 	}
 
 	// 1. Enable versioning (ALWAYS).
 	if err := enableVersioning(ctx, client, bucket); err != nil {
-		return nil, fmt.Errorf(errFormat, errUtils.ErrEnableVersioning, err)
+		result.record(settingVersioning, fmt.Errorf(errFormat, errUtils.ErrEnableVersioning, err))
+	}
+	// A setting the service does not support is skipped with a warning and never stops the later
+	// steps. A real error stops them, as before.
+	if len(result.errs) > 0 {
+		return result.finish()
 	}
 
 	// Skip operations not supported by gofakes3 during testing.
 	// These are tested separately with mocks in s3_test.go and s3_defaults_test.go.
 	if getS3SkipUnsupportedTestOps() {
-		return warnings, nil
+		return result.finish()
 	}
 
 	// 2. Block public access (ALWAYS) and 3. ensure default encryption, keeping any existing
 	// configuration of an existing bucket. Neither step depends on the other, so both are
 	// attempted even when one fails (for example, when the encryption of an existing bucket
 	// cannot be read), and their errors are reported together.
-	var publicErr error
 	if err := blockPublicAccess(ctx, client, bucket); err != nil {
-		publicErr = fmt.Errorf(errFormat, errUtils.ErrBlockPublicAccess, err)
+		result.record(settingPublicAccess, fmt.Errorf(errFormat, errUtils.ErrBlockPublicAccess, err))
 	}
-	encryptionErr := ensureDefaultEncryption(ctx, client, bucket, alreadyExisted)
-	if err := errors.Join(publicErr, encryptionErr); err != nil {
-		return nil, err
+	result.record(settingEncryption, ensureDefaultEncryption(ctx, client, bucket, alreadyExisted))
+	if len(result.errs) > 0 {
+		return result.finish()
 	}
 
 	// 4. Apply standard tags, merged into the existing tags of an existing bucket.
 	skipped, err := ensureStandardTags(ctx, client, bucket, alreadyExisted)
-	if err != nil {
-		return nil, err
-	}
+	result.record(settingTags, err)
 	if len(skipped) > 0 {
-		warnings = append(warnings, skippedTagsWarning(bucket, skipped))
+		result.warnings = append(result.warnings, skippedTagsWarning(bucket, skipped))
 	}
 
-	return warnings, nil
+	return result.finish()
+}
+
+// defaultsResult collects the warnings and errors of the bucket defaults applied to one bucket.
+type defaultsResult struct {
+	bucket   string
+	warnings []string
+	errs     []error
+}
+
+// record notes the outcome of applying one setting. A setting the service does not implement is
+// a warning, not an error, so S3-compatible services without the bucket-settings APIs (for example
+// Cloudflare R2) can still be provisioned. Every other error is kept.
+func (r *defaultsResult) record(setting string, err error) {
+	switch {
+	case err == nil:
+	case isS3NotImplemented(err):
+		log.Debug("S3 service does not support bucket setting", "bucket", r.bucket, "setting", setting, "error", err)
+		r.warnings = append(r.warnings, unsupportedSettingWarning(r.bucket, setting))
+	default:
+		r.errs = append(r.errs, err)
+	}
+}
+
+// finish returns the warnings, or all errors joined when any setting failed.
+func (r *defaultsResult) finish() ([]string, error) {
+	if err := errors.Join(r.errs...); err != nil {
+		return nil, err
+	}
+	return r.warnings, nil
+}
+
+// isS3NotImplemented reports whether err is the answer of a service that does not implement the
+// called API: S3 error code NotImplemented with HTTP status 501. Both must match, so no other error
+// is ever treated as an unsupported setting.
+func isS3NotImplemented(err error) bool {
+	if !hasS3ErrorCode(err, s3ErrCodeNotImplemented) {
+		return false
+	}
+	var respErr *smithyhttp.ResponseError
+	return errors.As(err, &respErr) && respErr.HTTPStatusCode() == http.StatusNotImplemented
+}
+
+// unsupportedSettingWarning reports a bucket default that was not applied because the service
+// does not support it.
+func unsupportedSettingWarning(bucket, setting string) string {
+	return fmt.Sprintf("Bucket `%s`: %s not applied\n\n"+
+		"The S3-compatible service does not support this setting (NotImplemented).", bucket, setting)
 }
 
 // existingBucketWarning describes the settings applied to a bucket that already existed.
 func existingBucketWarning(bucket string) string {
-	return fmt.Sprintf("Applying Atmos defaults to existing bucket `%s`\n\n"+
+	return fmt.Sprintf("Applying Atmos defaults to existing bucket `%s` where the service supports them\n\n"+
 		"- Versioning will be ENABLED\n"+
 		"- Public access will be BLOCKED (all 4 settings)\n"+
 		"- Existing default encryption is kept; AES-256 is applied only if the bucket has none\n"+
