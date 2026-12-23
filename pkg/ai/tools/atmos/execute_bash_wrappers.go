@@ -73,9 +73,10 @@ var commandWrappers = map[string]wrapperSpec{
 	},
 }
 
-// assignmentPattern matches the start of a NAME=value word. env and sudo take any word with
-// "=" after its first character as an assignment, whether NAME is a valid variable name or
-// not. A word that starts with "-" is an option (--split-string=value).
+// The assignmentPattern regexp matches the start of a NAME=value word. The env and sudo
+// commands take any word with "=" after its first character as an assignment, whether NAME
+// is a valid variable name or not. A word that starts with "-" is an option, such as
+// --split-string=value.
 var assignmentPattern = regexp.MustCompile(`^[^=-][^=]*=`)
 
 // isAssignmentWord reports whether a word is NAME=value after quote removal, whatever the

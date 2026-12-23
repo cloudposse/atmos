@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	// maxScriptDepth limits how deeply nested scripts (sh -c, eval, alias, trap, env -S) are checked.
+	// The maxScriptDepth constant limits how deeply nested scripts are checked (for example
+	// the script of sh -c, eval, alias, trap or env -S).
 	maxScriptDepth = 8
-	// endOfOptions ends the options of a command; the words after it are operands.
+	// The endOfOptions word ends the options of a command. The words after it are operands.
 	endOfOptions = "--"
 )
 

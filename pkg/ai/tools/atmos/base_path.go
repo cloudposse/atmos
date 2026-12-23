@@ -59,7 +59,7 @@ func absoluteWithoutClean(p string) (string, bool) {
 
 // splitPathComponents splits the part of a path after its volume name into its components.
 func splitPathComponents(p string) []string {
-	return strings.FieldsFunc(p, func(r rune) bool { return r < 0x80 && os.IsPathSeparator(uint8(r)) })
+	return strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == filepath.Separator })
 }
 
 // resolvePath resolves an absolute path one component at a time, the way the OS does: a
