@@ -1,6 +1,7 @@
 package clean
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -32,6 +33,34 @@ func (s *Service) resolveTemplatedComponentFolder(atmosConfig *schema.AtmosConfi
 		return resolved
 	}
 	return rendered
+}
+
+// renderedComponentFolder returns the folder a described component renders to in a stack when
+// its folder is a template, with the same scoped, static-only rendering as a single component.
+// It reports false when the folder is not a template or cannot be rendered.
+func (s *Service) renderedComponentFolder(atmosConfig *schema.AtmosConfiguration, stack, component string, section map[string]any) (string, bool) {
+	probe := schema.ConfigAndStacksInfo{ComponentSection: section}
+	probe.ComponentSettingsSection, _ = section["settings"].(map[string]any)
+	if !componentFolderIsTemplated(atmosConfig, &probe) {
+		return "", false
+	}
+	rendered, err := s.processor.ProcessStacks(atmosConfig, schema.ConfigAndStacksInfo{
+		ComponentFromArg:    component,
+		Stack:               stack,
+		StackFromArg:        stack,
+		ComponentType:       "terraform",
+		SubCommand:          "clean",
+		StaticTemplatesOnly: true,
+		EvaluationPaths:     componentFolderEvaluationPaths,
+	})
+	if err != nil || rendered.FinalComponent == "" {
+		log.Debug("Cannot render the templated component folder for clean", "component", component, "stack", stack, "error", err)
+		return "", false
+	}
+	if rendered.ComponentFolderPrefix == "" {
+		return rendered.FinalComponent, true
+	}
+	return filepath.Join(filepath.FromSlash(rendered.ComponentFolderPrefix), rendered.FinalComponent), true
 }
 
 // componentFolderIsTemplated reports whether `metadata.component` or `component` contains the
