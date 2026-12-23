@@ -42,7 +42,9 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
   that branch whatever the freshness facts are, so the check fails only where the full evaluation fails too.
   Both keep earlier step failures in the returned error. An error that only some fact values reach stays a
   possible error through enclosing `all`/`any`/`not`, so it never becomes a known false that skips a step
-  the full evaluation would fail on.
+  the full evaluation would fail on. Inside one CEL expression, where CEL itself turns `error && unknown` into
+  unknown, the expression is evaluated for every combination of the unknown boolean facts to find such an
+  error.
 - `pkg/condition/cel_status_test.go`: literal, comment and identifier cases, and the runtime gate after a
   failure. Bare identifiers such as `checksum` are the form freshness checks pass; dotted and bracket
   `answers.derived` are the forms computed-field validation (pkg/project/config) passes.

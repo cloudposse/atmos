@@ -164,6 +164,9 @@ func (n Node) evaluateCELPartial(ctx Context, unknown []string) (partialResult, 
 		return partialFalse, fmt.Errorf("%w: failed to evaluate CEL expression %q: %w", ErrInvalidWhenCondition, n.Expr, err)
 	}
 	if types.IsUnknown(out) {
+		if n.celMayErrorWithFacts(ctx, unknown) {
+			return partialMayError, nil
+		}
 		return partialUnknown, nil
 	}
 	result, ok := out.Value().(bool)
@@ -171,6 +174,38 @@ func (n Node) evaluateCELPartial(ctx Context, unknown []string) (partialResult, 
 		return partialFalse, fmt.Errorf("%w: CEL expression %q returned %T, expected bool", ErrInvalidWhenCondition, n.Expr, out.Value())
 	}
 	return partialOf(result), nil
+}
+
+// booleanFacts sets the boolean freshness facts a CEL expression can read, by identifier.
+var booleanFacts = map[string]func(*Context, bool){
+	"checksum":      func(c *Context, v bool) { c.ChecksumChanged = v },
+	"timestamp":     func(c *Context, v bool) { c.TimestampChanged = v },
+	"preconditions": func(c *Context, v bool) { c.PreconditionsSuccess = v },
+}
+
+// celMayErrorWithFacts reports whether the CEL expression fails for some values of the unknown
+// boolean facts. Within one expression CEL turns `error && unknown` into unknown, so an error that
+// only some fact values reach is found by evaluating every combination of those facts. List facts
+// (sources, artifacts) are evaluated as empty.
+//
+//nolint:gocritic // Node methods keep value receivers for existing tests and aliases.
+func (n Node) celMayErrorWithFacts(ctx Context, unknown []string) bool {
+	var setters []func(*Context, bool)
+	for _, name := range unknown {
+		if set, ok := booleanFacts[name]; ok {
+			setters = append(setters, set)
+		}
+	}
+	for mask := 0; mask < 1<<len(setters); mask++ {
+		probe := ctx
+		for i, set := range setters {
+			set(&probe, mask&(1<<i) != 0)
+		}
+		if _, err := n.EvaluateE(probe); err != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func partialOf(ok bool) partialResult {
