@@ -2,6 +2,7 @@ package condition
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/types"
@@ -135,7 +136,7 @@ func (n Node) evaluateAnyPartial(ctx Context, unknown []string) (partialResult, 
 //
 //nolint:gocritic // Node methods keep value receivers for existing tests and aliases.
 func (n Node) evaluateCELPartial(ctx Context, unknown []string) (partialResult, error) {
-	program, err := n.partialProgram()
+	program, ast, err := n.partialProgram()
 	if err != nil {
 		return partialFalse, err
 	}
@@ -151,8 +152,8 @@ func (n Node) evaluateCELPartial(ctx Context, unknown []string) (partialResult, 
 	if err != nil {
 		return partialFalse, fmt.Errorf("%w: failed to evaluate CEL expression %q: %w", ErrInvalidWhenCondition, n.Expr, err)
 	}
-	if residual, ok := out.(*types.Unknown); ok {
-		return n.unknownCELResult(ctx, unknown, residual), nil
+	if types.IsUnknown(out) {
+		return n.unknownCELResult(ctx, unknown, ast), nil
 	}
 	result, ok := out.Value().(bool)
 	if !ok {
@@ -161,42 +162,40 @@ func (n Node) evaluateCELPartial(ctx Context, unknown []string) (partialResult, 
 	return partialOf(result), nil
 }
 
-// partialProgram builds the CEL program for partial evaluation.
+// partialProgram builds the CEL program for partial evaluation and returns it with its checked AST.
 //
 //nolint:gocritic // Node methods keep value receivers for existing tests and aliases.
-func (n Node) partialProgram() (cel.Program, error) {
+func (n Node) partialProgram() (cel.Program, *cel.Ast, error) {
 	ast := n.celAst
 	if ast == nil {
 		var err error
 		ast, err = compileCEL(n.Expr)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	env, err := conditionCELEnv()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	program, err := env.Program(ast, cel.EvalOptions(cel.OptPartialEval))
 	if err != nil {
-		return nil, fmt.Errorf("%w: failed to create CEL program for %q: %w", ErrInvalidWhenCondition, n.Expr, err)
+		return nil, nil, fmt.Errorf("%w: failed to create CEL program for %q: %w", ErrInvalidWhenCondition, n.Expr, err)
 	}
-	return program, nil
+	return program, ast, nil
 }
 
 // unknownCELResult classifies a CEL result that depends on unknown facts. Within one expression
 // CEL turns `error && unknown` into unknown, so the result may hide an error. Boolean facts are
-// probed with every value; a residual that depends on another fact (sources, artifacts) cannot be
-// probed exhaustively, so it may error.
+// probed with every value; an expression that references another unknown fact (sources,
+// artifacts) anywhere, including a ternary branch evaluation never visited, cannot be probed
+// exhaustively, so it may error.
 //
 //nolint:gocritic // Node methods keep value receivers for existing tests and aliases.
-func (n Node) unknownCELResult(ctx Context, unknown []string, residual *types.Unknown) partialResult {
-	for _, id := range residual.IDs() {
-		trails, _ := residual.GetAttributeTrails(id)
-		for _, trail := range trails {
-			if _, ok := booleanFacts[trail.Variable()]; !ok {
-				return partialMayError
-			}
+func (n Node) unknownCELResult(ctx Context, unknown []string, ast *cel.Ast) partialResult {
+	for _, ref := range ast.NativeRep().ReferenceMap() {
+		if _, ok := booleanFacts[ref.Name]; !ok && slices.Contains(unknown, ref.Name) {
+			return partialMayError
 		}
 	}
 	if n.celMayErrorWithFacts(ctx, unknown) {

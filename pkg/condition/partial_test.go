@@ -129,6 +129,23 @@ func TestMayHoldWithUnknownsEErrorAfterUnknownBranch(t *testing.T) {
 	_, err = c.EvaluateWithImplicitSuccessE(Context{Status: PredicateSuccess, Artifacts: []FileFact{{Path: "out.txt"}}})
 	require.Error(t, err)
 
+	// An unknown ternary guard leaves both branches unvisited, so the list fact is found in the
+	// expression, not the residual.
+	c, err = New(map[string]any{"all": []any{"!cel checksum.changed ? (env['MISSING'] == 'yes' && sources != []) : false", "!cel false"}})
+	require.NoError(t, err)
+	ok, err = c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum", "sources", "artifacts")
+	require.NoError(t, err)
+	assert.True(t, ok, "full evaluation fails when checksum.changed is true and sources is not empty")
+	_, err = c.EvaluateWithImplicitSuccessE(Context{Status: PredicateSuccess, ChecksumChanged: true, Sources: []FileFact{{Path: "in.txt"}}})
+	require.Error(t, err)
+
+	// A boolean-only ternary is still probed and decided early.
+	c, err = New(map[string]any{"all": []any{"!cel checksum.changed ? true : false", "!cel false"}})
+	require.NoError(t, err)
+	ok, err = c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum", "sources", "artifacts")
+	require.NoError(t, err)
+	assert.False(t, ok)
+
 	// A branch that can only be false or true, never an error, is still decided early.
 	c, err = New(map[string]any{"all": []any{"!cel checksum.changed", "!cel false"}})
 	require.NoError(t, err)
