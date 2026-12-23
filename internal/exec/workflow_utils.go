@@ -871,7 +871,7 @@ func ExecuteWorkflow(
 			AtmosConfig:          &atmosConfig,
 			ToolchainPATH:        tenv.PATH(),
 			AuthManager:          authManager,
-			ComponentAuthManager: componentAuthManager(authManager, authNeed, stepIdentity),
+			ComponentAuthManager: componentAuthManager(authManager, authNeed),
 			EnvironmentIdentity:  environmentIdentity,
 		}
 		// stepVars returns the variables a templated `timeout:` or `output:` renders against, so
@@ -953,16 +953,17 @@ func ExecuteWorkflow(
 				// handler below reports it.
 			case commandType == schema.TaskTypeParallel, commandType == schema.TaskTypeMatrix:
 				err = executeWorkflowControlStep(stepParentCtx, &workflowControlContext{
-					atmosConfig:         atmosConfig,
-					workflowDefinition:  workflowDefinition,
-					dryRun:              dryRun,
-					commandLineStack:    commandLineStack,
-					commandLineTags:     commandFilters.tags,
-					commandLineLabels:   commandFilters.labels,
-					commandLineIdentity: stepIdentity,
-					baseEnv:             stepRecord.WithEnv(baseEnv),
-					persistentEnv:       persistentEnv,
-					authManager:         authManager,
+					atmosConfig:          atmosConfig,
+					workflowDefinition:   workflowDefinition,
+					dryRun:               dryRun,
+					commandLineStack:     commandLineStack,
+					commandLineTags:      commandFilters.tags,
+					commandLineLabels:    commandFilters.labels,
+					commandLineIdentity:  stepIdentity,
+					baseEnv:              stepRecord.WithEnv(baseEnv),
+					persistentEnv:        persistentEnv,
+					authManager:          authManager,
+					componentAuthManager: componentAuthManager(authManager, authNeed),
 				}, &steps[stepIdx])
 			case commandType == "shell":
 				// Render command before execution if show.command is enabled.
@@ -1357,13 +1358,14 @@ type extendedStepOptions struct {
 	EnvironmentIdentity  string
 }
 
-// componentAuthManager returns the auth manager a top-level step's component lookups use. When a
-// step on the success path or the command line selects an identity, every step shares the
-// manager, as before. When only nested children or failure handlers select identities, a step
-// gets it only if it selects an identity itself, so an identity-free step never resolves
-// components with an auth context another step authenticated.
-func componentAuthManager(manager auth.AuthManager, need workflowPkg.AuthNeed, stepIdentity string) auth.AuthManager {
-	if need == workflowPkg.AuthNeeded || stepIdentity != "" {
+// componentAuthManager returns the auth manager component lookups (script and component-info
+// resolvers) use. When a step on the success path or the command line selects an identity, every
+// step shares the manager, as before. When only nested children or failure handlers select
+// identities, the manager exists only to prepare their credentials: component lookups get none,
+// as when no manager was created for such workflows, so a lookup never uses an auth context
+// another step authenticated and each component's own auth configuration applies.
+func componentAuthManager(manager auth.AuthManager, need workflowPkg.AuthNeed) auth.AuthManager {
+	if need == workflowPkg.AuthNeeded {
 		return manager
 	}
 	return nil
