@@ -142,14 +142,14 @@ func runTest(cmd *cobra.Command, args []string) error {
 }
 
 func loadBundle() (*policypkg.Bundle, error) {
-	directory, err := policypkg.DirectoryFromEnvironment()
+	bundle, err := policypkg.LoadFromEnvironment()
 	if err != nil {
 		return nil, err
 	}
-	if directory == "" {
+	if bundle == nil {
 		return nil, fmt.Errorf("%w: no policy directory; create policy.d or set ATMOS_POLICY_DIR", errUtils.ErrPolicyInvalid)
 	}
-	return policypkg.LoadDirectory(directory)
+	return bundle, nil
 }
 
 // IsInspection identifies the built-in offline command tree before config loading.
