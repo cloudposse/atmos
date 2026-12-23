@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	getter "github.com/hashicorp/go-getter"
@@ -19,7 +20,7 @@ import (
 const sourceKeyLen = 32
 
 // sourceSigSeparator joins the encoded source and its signature inside the single
-// _source path segment. base64url never produces '.', so the split is unambiguous.
+// _source path segment. The base64url alphabet has no '.', so the split is unambiguous.
 const sourceSigSeparator = "."
 
 // sourceSigContext prefixes the signed message so the key is used for one purpose only.
@@ -111,16 +112,14 @@ func moduleSourceAllowed(base string) bool {
 	if err != nil || u.Host == "" {
 		return false
 	}
-	scheme := strings.ToLower(u.Scheme)
+	return slices.Contains(allowedSourceSchemes[forced], strings.ToLower(u.Scheme))
+}
 
-	switch forced {
-	case "":
-		return scheme == "https" || scheme == "s3" || scheme == "oci"
-	case "git":
-		return scheme == "https" || scheme == "ssh"
-	case "hg", "s3":
-		return scheme == "https"
-	default:
-		return false
-	}
+// allowedSourceSchemes lists, per forced getter ("" when none), the URL schemes the
+// cache fetches.
+var allowedSourceSchemes = map[string][]string{
+	"":    {"https", "s3", "oci"},
+	"git": {"https", "ssh"},
+	"hg":  {"https"},
+	"s3":  {"https"},
 }

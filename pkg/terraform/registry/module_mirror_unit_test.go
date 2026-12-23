@@ -211,6 +211,57 @@ func TestSymlinkInTree(t *testing.T) {
 	}
 }
 
+// TestSymlinkInTree_FollowsSymlinksOnTheWay covers targets that pass through other
+// symlinks: they are judged by where they resolve, not by their text alone.
+func TestSymlinkInTree_FollowsSymlinksOnTheWay(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs extra privileges on Windows")
+	}
+	parent := t.TempDir()
+	root := filepath.Join(parent, "module")
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "nested", "deep", "deeper"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(parent, "outside.txt"), []byte("other"), 0o644))
+
+	links := map[string]string{
+		// alias -> . makes "alias/.." the parent of root.
+		"alias":  ".",
+		"escape": rawLinkPath("alias", "..", "outside.txt"),
+		// up -> deep/deeper, so up/../../../a.txt is root/a.txt.
+		filepath.Join("nested", "up"):    filepath.Join("deep", "deeper"),
+		filepath.Join("nested", "valid"): rawLinkPath("up", "..", "..", "..", "a.txt"),
+		// A loop is never in-tree.
+		"loop-a": "loop-b",
+		"loop-b": "loop-a",
+	}
+	for name, target := range links {
+		require.NoError(t, os.Symlink(target, filepath.Join(root, name)))
+	}
+
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{"alias", true},
+		{"escape", false},
+		{filepath.Join("nested", "up"), true},
+		{filepath.Join("nested", "valid"), true},
+		{"loop-a", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(root, tt.name)
+			assert.Equal(t, tt.want, symlinkInTree(root, path, links[tt.name]))
+		})
+	}
+}
+
+// rawLinkPath joins symlink target components with the OS separator without cleaning
+// them, so ".." components stay in the link text (filepath.Join would remove them).
+func rawLinkPath(parts ...string) string {
+	return strings.Join(parts, string(filepath.Separator))
+}
+
 // stringWriter adapts a strings.Builder to io.Writer for tarGzDir.
 type stringWriter struct{ b *strings.Builder }
 

@@ -357,19 +357,81 @@ func writeTarEntry(tw *tar.Writer, root, path string, d fs.DirEntry) error {
 	return err
 }
 
-// symlinkInTree reports whether a symlink at path with target link resolves inside
-// root. Absolute and rooted targets are never in-tree; relative targets are resolved
-// against the link's own directory.
+// maxSymlinkHops bounds how many symlinks symlinkInTree follows, so a loop is rejected.
+const maxSymlinkHops = 40
+
+// symlinkInTree reports whether a symlink at path with target link resolves inside root.
+// The target is resolved one component at a time relative to the link's directory, and
+// every symlink met on the way is followed the same way, the way it resolves once the
+// module is extracted somewhere else. A target that is absolute, steps above root at
+// any point, or loops is not in-tree. A missing component is kept as is.
 func symlinkInTree(root, path, link string) bool {
-	if link == "" || filepath.IsAbs(link) || filepath.VolumeName(link) != "" ||
-		strings.HasPrefix(link, "/") || strings.HasPrefix(link, `\`) {
+	if isRootedLink(link) {
 		return false
 	}
-	rel, err := filepath.Rel(root, filepath.Join(filepath.Dir(path), link))
+	dir, err := filepath.Rel(root, filepath.Dir(path))
 	if err != nil {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	cur, ok := resolveInTree(root, nil, splitLinkPath(dir), new(int))
+	if !ok {
+		return false
+	}
+	_, ok = resolveInTree(root, cur, splitLinkPath(link), new(int))
+	return ok
+}
+
+// resolveInTree appends the components in rest to the in-tree path cur (components
+// relative to root), following symlinks, and reports false when the result would leave
+// root, a symlink is absolute, or more than maxSymlinkHops symlinks are followed.
+func resolveInTree(root string, cur, rest []string, hops *int) ([]string, bool) {
+	for len(rest) > 0 {
+		part := rest[0]
+		rest = rest[1:]
+		if part == ".." {
+			if len(cur) == 0 {
+				return nil, false
+			}
+			cur = cur[:len(cur)-1]
+			continue
+		}
+		next := append(append([]string{}, cur...), part)
+		full := filepath.Join(append([]string{root}, next...)...)
+		info, err := os.Lstat(full)
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		*hops++
+		if *hops > maxSymlinkHops {
+			return nil, false
+		}
+		target, err := os.Readlink(full)
+		if err != nil || isRootedLink(target) {
+			return nil, false
+		}
+		// A symlink's target is relative to the directory that holds it (cur).
+		rest = append(splitLinkPath(target), rest...)
+	}
+	return cur, true
+}
+
+// isRootedLink reports whether a symlink target is absolute or rooted (or empty).
+func isRootedLink(link string) bool {
+	return link == "" || filepath.IsAbs(link) || filepath.VolumeName(link) != "" ||
+		strings.HasPrefix(link, "/") || strings.HasPrefix(link, `\`)
+}
+
+// splitLinkPath splits a relative path into its components, dropping empty and "."
+// components. Both separators are accepted.
+func splitLinkPath(p string) []string {
+	var parts []string
+	for _, part := range strings.Split(strings.ReplaceAll(p, `\`, "/"), "/") {
+		if part != "" && part != "." {
+			parts = append(parts, part)
+		}
+	}
+	return parts
 }
 
 // cleanupReadCloser wraps a reader with a Close that also runs cleanup (removing the
