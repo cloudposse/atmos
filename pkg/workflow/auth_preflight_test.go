@@ -114,6 +114,38 @@ func TestStepsNeedAuth(t *testing.T) {
 			want: AuthNeededAfterFailure,
 		},
 		{
+			name: "failure-only freshness condition",
+			steps: []schema.WorkflowStep{plain, {
+				Name: "rollback", Command: "echo rollback", Identity: "prod",
+				When: schema.MustCondition(`!cel status == "failure" && checksum.changed`),
+			}},
+			want: AuthNeededAfterFailure,
+		},
+		{
+			name: "failure or freshness condition",
+			steps: []schema.WorkflowStep{plain, {
+				Name: "sync", Command: "echo sync", Identity: "prod",
+				When: schema.MustCondition(`!cel status == "failure" || checksum.changed`),
+			}},
+			want: AuthNeeded,
+		},
+		{
+			name: "freshness step ruled out by a startup fact",
+			steps: []schema.WorkflowStep{plain, {
+				Name: "sync", Command: "echo sync", Identity: "prod",
+				When: schema.MustCondition(`!cel stack == "other" && checksum.changed`),
+			}},
+			want: AuthNotNeeded,
+		},
+		{
+			name: "later failure handler does not downgrade a success-path identity",
+			steps: []schema.WorkflowStep{
+				{Name: "deploy", Command: "echo deploy", Identity: "prod"},
+				{Name: "rollback", Command: "echo rollback", Identity: "prod", When: schema.MustCondition("failure")},
+			},
+			want: AuthNeeded,
+		},
+		{
 			name:     "command-line identity with a runnable step",
 			steps:    []schema.WorkflowStep{plain},
 			identity: "prod",
@@ -142,6 +174,20 @@ func TestStepsNeedAuth(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// TestStepsNeedAuthChecksEveryCondition keeps the startup check going after a step that needs
+// auth, so a later condition error still stops the workflow before any work runs.
+func TestStepsNeedAuthChecksEveryCondition(t *testing.T) {
+	steps := []schema.WorkflowStep{
+		{
+			Name: "group", Type: schema.TaskTypeParallel,
+			Steps: []schema.WorkflowStep{{Name: "deploy", Command: "echo deploy", Identity: "prod"}},
+		},
+		{Name: "later", Command: "echo later", When: schema.MustCondition("!cel env['MISSING'] == 'yes'")},
+	}
+	_, err := StepsNeedAuth(steps, AuthPreflight{Workflow: "test", Definition: &schema.WorkflowDefinition{Steps: steps}})
+	require.Error(t, err)
 }
 
 // TestStepsNeedAuthReturnsEvaluationError keeps the preflight's error path: a condition that
