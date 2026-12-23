@@ -9,12 +9,13 @@ import (
 	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/terraform/cache/cachepaths"
 	"github.com/cloudposse/atmos/pkg/xdg"
 )
 
 // cacheSubpath is the XDG cache subdirectory for the registry cache. It is the
 // well-known location the Atmos Native CI cache persists and restores.
-const cacheSubpath = "terraform/registry"
+const cacheSubpath = cachepaths.RegistrySubdir
 
 // layoutDirs are the top-level directories ensured under the cache root.
 var layoutDirs = []string{"providers", "modules", "metadata", "objects", "locks"}

@@ -122,7 +122,7 @@ func TestRunCachePaths_GitHubWritesOutput(t *testing.T) {
 	s := string(b)
 	assert.Contains(t, s, "key=atmos-k")
 	assert.Contains(t, s, "restore-keys=atmos-")
-	// The default excludes make "path" multiline (root + 4 exclusion lines),
+	// The default excludes make "path" multiline (root + exclusion lines),
 	// so it's emitted as a heredoc rather than a bare "path=" assignment.
 	assert.Contains(t, s, "path<<")
 }

@@ -220,6 +220,9 @@ func includePrefixPossible(rel string, includes []string) bool {
 
 // extractToRoot extracts a gzip-compressed tar stream into root. Entry names
 // are treated as root-relative; any entry that would escape root is rejected.
+// Entries under the default-excluded subpaths (DefaultExcludedPaths) are
+// skipped, so an archive saved by an older Atmos version that still contains
+// them does not write them back to disk.
 func extractToRoot(r io.Reader, root string) error {
 	defer perf.Track(nil, "cache.extractToRoot")()
 
@@ -231,6 +234,7 @@ func extractToRoot(r io.Reader, root string) error {
 
 	tr := tar.NewReader(gr)
 	cleanRoot := filepath.Clean(root)
+	excludes := DefaultExcludedPaths()
 
 	for {
 		header, err := tr.Next()
@@ -244,6 +248,9 @@ func extractToRoot(r io.Reader, root string) error {
 		target, err := safeJoin(cleanRoot, header.Name)
 		if err != nil {
 			return err
+		}
+		if isUnderPrefix(filepath.Clean(filepath.FromSlash(header.Name)), excludes) {
+			continue
 		}
 
 		if err := extractTarEntry(tr, header, target); err != nil {

@@ -285,3 +285,60 @@ func TestArchiveRoot_SkipsSymlink(t *testing.T) {
 	_, err = os.Lstat(filepath.Join(dst, "link.txt"))
 	require.Error(t, err, "symlink must be skipped during archive")
 }
+
+func TestArchiveRoot_ExcludesTerraformRegistryTLSDir(t *testing.T) {
+	src := t.TempDir()
+	files := map[string]string{
+		filepath.Join("terraform", "registry", "providers", "p.zip"):   "provider",
+		filepath.Join("terraform", "registry", "tls", "proxy.pem"):     "cert",
+		filepath.Join("terraform", "registry", "tls", "proxy-key.pem"): "key",
+	}
+	for rel, content := range files {
+		full := filepath.Join(src, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, archiveRoot(&buf, src, nil))
+
+	dst := t.TempDir()
+	require.NoError(t, extractToRoot(&buf, dst))
+
+	got, err := os.ReadFile(filepath.Join(dst, "terraform", "registry", "providers", "p.zip"))
+	require.NoError(t, err, "cached registry artifacts must still be archived")
+	assert.Equal(t, "provider", string(got))
+
+	_, err = os.Stat(filepath.Join(dst, "terraform", "registry", "tls"))
+	assert.True(t, os.IsNotExist(err), "the registry cache certificate directory must be excluded from the archive")
+}
+
+func TestExtractToRoot_SkipsDefaultExcludedEntries(t *testing.T) {
+	// An archive saved before a path was excluded may still contain it; extraction
+	// must not write it back to disk, while other entries still extract.
+	key := []byte("key")
+	token := []byte("token")
+	kept := []byte("provider")
+	data := writeGzippedTar(
+		t,
+		[]*tar.Header{
+			{Name: "terraform/registry/tls/", Typeflag: tar.TypeDir, Mode: 0o700},
+			{Name: "terraform/registry/tls/proxy-key.pem", Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(key))},
+			{Name: "aws-sso/token.json", Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(token))},
+			{Name: "terraform/registry/providers/p.zip", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(kept))},
+		},
+		[][]byte{nil, key, token, kept},
+	)
+
+	dst := t.TempDir()
+	require.NoError(t, extractToRoot(bytes.NewReader(data), dst))
+
+	got, err := os.ReadFile(filepath.Join(dst, "terraform", "registry", "providers", "p.zip"))
+	require.NoError(t, err)
+	assert.Equal(t, string(kept), string(got))
+
+	for _, excluded := range []string{filepath.Join("terraform", "registry", "tls"), "aws-sso"} {
+		_, statErr := os.Stat(filepath.Join(dst, excluded))
+		assert.True(t, os.IsNotExist(statErr), "%q must not be extracted", excluded)
+	}
+}

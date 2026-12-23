@@ -144,9 +144,8 @@ func Start(ctx context.Context, atmosConfig *schema.AtmosConfiguration) (*Setup,
 	if err != nil {
 		return nil, err
 	}
-	if cert.Generated {
-		ui.Success(fmt.Sprintf("Generated Terraform registry cache certificate (%s)", cert.CertPEMPath))
-	}
+	trustRequired, _ := TrustInstructions()
+	announceProxyCert(cert, trustRequired)
 
 	client := httppkg.NewDefaultClient(httppkg.WithGitHubToken(httppkg.GetGitHubTokenFromEnv()))
 	store := proxy.NewFileStore(root)
@@ -177,6 +176,30 @@ func Start(ctx context.Context, atmosConfig *schema.AtmosConfiguration) (*Setup,
 		parseDuration(cfg.MetadataTTL, defaultMetadataTTL),
 		parseDuration(cfg.StaleWhileRevalidate, defaultStaleWhileRevalidate))
 	return &Setup{server: server, proxyURL: proxyURL, certPath: cert.CertPEMPath, identity: identity}, nil
+}
+
+// announceProxyCert tells the user when this run created the proxy certificate.
+func announceProxyCert(cert *proxyCert, trustRequired bool) {
+	if msg := proxyCertRenewalWarning(cert, trustRequired); msg != "" {
+		ui.Warning(msg)
+		return
+	}
+	if cert.Generated {
+		ui.Success(fmt.Sprintf("Generated Terraform registry cache certificate (%s)", cert.CertPEMPath))
+	}
+}
+
+// proxyCertRenewalWarning returns the warning shown when an existing proxy certificate
+// was replaced on a platform where it is trusted through the OS trust store (macOS,
+// Windows). A trusted copy of the previous certificate does not cover the new one, so
+// the user must run `atmos terraform cache trust` again. It returns "" when nothing
+// was replaced or when trust is handled automatically (Linux/BSD via SSL_CERT_FILE).
+func proxyCertRenewalWarning(cert *proxyCert, trustRequired bool) string {
+	if cert == nil || !cert.Replaced || !trustRequired {
+		return ""
+	}
+	return fmt.Sprintf("Renewed the Terraform registry cache certificate (%s). "+
+		"If you trusted the previous certificate, run `atmos terraform cache trust` again.", cert.CertPEMPath)
 }
 
 // Contribute returns the Terraform CLI-config directives the cache injects into the

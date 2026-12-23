@@ -13,15 +13,17 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/terraform/cache/cachepaths"
 )
 
 const (
-	tlsDirName  = "tls"
+	tlsDirName  = cachepaths.TLSDirName
 	tlsCertFile = "proxy.pem"
 	tlsKeyFile  = "proxy-key.pem"
 	tlsKeyPerm  = 0o600
@@ -39,6 +41,11 @@ const (
 	serialBits = 128
 	// First octet of the IPv4 loopback address used in the certificate SAN.
 	loopbackV4 = 127
+	// The only DNS name the proxy certificate is issued for and may sign for.
+	loopbackDNSName = "localhost"
+	// Prefix lengths of the single-address loopback ranges the certificate may sign for.
+	ipv4HostBits = 32
+	ipv6HostBits = 128
 )
 
 // systemCertFileCandidates are the well-known consolidated CA bundle paths Go reads
@@ -127,12 +134,18 @@ type proxyCert struct {
 	CertPEMPath string
 	// Generated is true when this run created the certificate (vs. reusing a cached one).
 	Generated bool
+	// Replaced is true when a certificate was already on disk but could not be reused
+	// (near expiry, unreadable, or created without the loopback-only name constraints),
+	// so a new one was generated in its place. A copy of the previous certificate in
+	// the OS trust store no longer matches and must be trusted again.
+	Replaced bool
 }
 
 // ensureProxyCert loads the cached self-signed proxy certificate from <root>/tls,
-// generating and caching a new one when missing or near expiry. The certificate is a
-// loopback root (SANs 127.0.0.1, ::1, localhost) so terraform/tofu can trust it for
-// the https network mirror. Caching avoids regenerating on every invocation.
+// generating and caching a new one when missing, near expiry, or not limited to the
+// loopback proxy. The certificate is a loopback root (SANs 127.0.0.1, ::1, localhost)
+// whose name constraints only allow it to sign for those names, so terraform/tofu can
+// trust it for the https network mirror. Caching avoids regenerating on every invocation.
 func ensureProxyCert(root string) (*proxyCert, error) {
 	defer perf.Track(nil, "tfcache.ensureProxyCert")()
 
@@ -144,15 +157,20 @@ func ensureProxyCert(root string) (*proxyCert, error) {
 		return &proxyCert{Certificate: cert, CertPEMPath: certPath}, nil
 	}
 
+	// A certificate file that exists but was not reusable is being replaced.
+	_, statErr := os.Stat(certPath)
+	replaced := statErr == nil
+
 	cert, err := generateAndWriteProxyCert(dir, certPath, keyPath)
 	if err != nil {
 		return nil, err
 	}
-	return &proxyCert{Certificate: cert, CertPEMPath: certPath, Generated: true}, nil
+	return &proxyCert{Certificate: cert, CertPEMPath: certPath, Generated: true, Replaced: replaced}, nil
 }
 
 // loadProxyCert loads a cached keypair, returning ok=false when missing, unreadable,
-// or within certRenewBefore of expiry.
+// mismatched, within certRenewBefore of expiry, or lacking the loopback-only name
+// constraints (certificates created by earlier Atmos versions).
 func loadProxyCert(certPath, keyPath string) (tls.Certificate, bool) {
 	certPEM, err := os.ReadFile(certPath)
 	if err != nil {
@@ -173,11 +191,48 @@ func loadProxyCert(certPath, keyPath string) (tls.Certificate, bool) {
 	if time.Now().After(leaf.NotAfter.Add(-certRenewBefore)) {
 		return tls.Certificate{}, false
 	}
+	if !hasLoopbackConstraints(leaf) {
+		return tls.Certificate{}, false
+	}
 	cert.Leaf = leaf
 	return cert, true
 }
 
+// loopbackIPRanges returns the address ranges the proxy certificate may sign for:
+// exactly 127.0.0.1 and ::1.
+func loopbackIPRanges() []*net.IPNet {
+	return []*net.IPNet{
+		{IP: net.IPv4(loopbackV4, 0, 0, 1).To4(), Mask: net.CIDRMask(ipv4HostBits, ipv4HostBits)},
+		{IP: net.IPv6loopback, Mask: net.CIDRMask(ipv6HostBits, ipv6HostBits)},
+	}
+}
+
+// hasLoopbackConstraints reports whether cert carries the constraints Atmos sets on
+// the proxy certificate: critical name constraints permitting only localhost and the
+// loopback addresses, and a path length of zero so it cannot sign other CAs.
+func hasLoopbackConstraints(cert *x509.Certificate) bool {
+	if !cert.PermittedDNSDomainsCritical || !cert.MaxPathLenZero || cert.MaxPathLen != 0 {
+		return false
+	}
+	if !slices.Equal(cert.PermittedDNSDomains, []string{loopbackDNSName}) {
+		return false
+	}
+	want := loopbackIPRanges()
+	if len(cert.PermittedIPRanges) != len(want) {
+		return false
+	}
+	for i, r := range cert.PermittedIPRanges {
+		if r.String() != want[i].String() {
+			return false
+		}
+	}
+	return true
+}
+
 // generateAndWriteProxyCert creates a self-signed loopback certificate and persists it.
+// The certificate is its own CA (terraform/tofu trust it as a root), so it carries
+// critical name constraints and a zero path length: it can only sign certificates for
+// localhost, 127.0.0.1, and ::1, and cannot sign intermediate CAs.
 func generateAndWriteProxyCert(dir, certPath, keyPath string) (tls.Certificate, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -199,8 +254,14 @@ func generateAndWriteProxyCert(dir, certPath, keyPath string) (tls.Certificate, 
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		IsCA:                  true,
-		DNSNames:              []string{"localhost"},
+		MaxPathLen:            0,
+		MaxPathLenZero:        true,
+		DNSNames:              []string{loopbackDNSName},
 		IPAddresses:           []net.IP{net.IPv4(loopbackV4, 0, 0, 1), net.IPv6loopback},
+		// Limit what this CA can vouch for to the loopback proxy itself.
+		PermittedDNSDomainsCritical: true,
+		PermittedDNSDomains:         []string{loopbackDNSName},
+		PermittedIPRanges:           loopbackIPRanges(),
 	}
 
 	der, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
