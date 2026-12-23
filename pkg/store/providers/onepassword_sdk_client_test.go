@@ -33,6 +33,15 @@ type fakeOPSDK struct {
 	createErr     error
 	deleteErr     error
 
+	// resolveAllErr fails a whole ResolveAll request; resolveAllRefErr adds per-reference errors.
+	resolveAllErr    error
+	resolveAllRefErr map[string]error
+
+	// Call counters, so tests can assert how many SDK requests were made.
+	resolveCalls    int
+	resolveAllCalls int
+	lastResolveAll  []string
+
 	lastCreated *onepassword.ItemCreateParams
 	lastPut     *onepassword.Item
 	lastDeleted string
@@ -49,6 +58,7 @@ func newFakeOPSDK() *fakeOPSDK {
 func (f *fakeOPSDK) key(vaultID, itemID string) string { return vaultID + "/" + itemID }
 
 func (f *fakeOPSDK) Resolve(_ context.Context, reference string) (string, error) {
+	f.resolveCalls++
 	if f.resolveErr != nil {
 		return "", f.resolveErr
 	}
@@ -57,6 +67,28 @@ func (f *fakeOPSDK) Resolve(_ context.Context, reference string) (string, error)
 		return "", errors.New("secret not found")
 	}
 	return v, nil
+}
+
+func (f *fakeOPSDK) ResolveAll(_ context.Context, references []string) (map[string]string, map[string]error, error) {
+	f.resolveAllCalls++
+	f.lastResolveAll = append([]string(nil), references...)
+	if f.resolveAllErr != nil {
+		return nil, nil, f.resolveAllErr
+	}
+	values := map[string]string{}
+	errs := map[string]error{}
+	for _, ref := range references {
+		if refErr, ok := f.resolveAllRefErr[ref]; ok {
+			errs[ref] = refErr
+			continue
+		}
+		if v, ok := f.resolveVal[ref]; ok {
+			values[ref] = v
+			continue
+		}
+		errs[ref] = store.ErrOnePasswordNotFound
+	}
+	return values, errs, nil
 }
 
 func (f *fakeOPSDK) ListVaults(_ context.Context) ([]onepassword.VaultOverview, error) {

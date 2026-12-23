@@ -55,7 +55,9 @@ func runSecretPull(cmd *cobra.Command, args []string) error {
 	}
 
 	values := make(map[string]any)
-	for _, decl := range svc.Declarations() {
+	decls := svc.Declarations()
+	svc.Prefetch(declarationNames(decls))
+	for _, decl := range decls {
 		value, getErr := svc.Get(decl.Name, secrets.ResolveOptions{})
 		if getErr != nil {
 			ui.Warningf("Skipping `%s`: %v", decl.Name, getErr)

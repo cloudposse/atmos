@@ -1,0 +1,212 @@
+package secrets
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	iolib "github.com/cloudposse/atmos/pkg/io"
+	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/store"
+)
+
+// recordingStore is an in-memory store that counts reads, keyed by "stack/component/key".
+type recordingStore struct {
+	values map[string]any
+	gets   []string
+}
+
+func (s *recordingStore) Set(_, _, _ string, _ any) error { return nil }
+
+func (s *recordingStore) Get(stack, component, key string) (any, error) {
+	k := stack + "/" + component + "/" + key
+	s.gets = append(s.gets, k)
+	if v, ok := s.values[k]; ok {
+		return v, nil
+	}
+	return nil, errors.New("not found")
+}
+
+func (s *recordingStore) GetKey(key string) (any, error) { return s.Get("", "", key) }
+
+// batchStore adds store.BatchResolver to recordingStore and records each Prefetch call.
+type batchStore struct {
+	recordingStore
+	prefetches  [][]store.KeyRef
+	prefetchErr error
+}
+
+func (s *batchStore) Prefetch(refs []store.KeyRef) error {
+	s.prefetches = append(s.prefetches, append([]store.KeyRef(nil), refs...))
+	return s.prefetchErr
+}
+
+var _ store.BatchResolver = (*batchStore)(nil)
+
+func storeDecl(storeName string, extra ...string) map[string]any {
+	decl := map[string]any{"store": storeName}
+	for i := 0; i+1 < len(extra); i += 2 {
+		decl[extra[i]] = extra[i+1]
+	}
+	return decl
+}
+
+// newPrefetchConfig declares two batching stores (op-a, op-b) and one that cannot batch (ssm).
+func newPrefetchConfig() (*schema.AtmosConfiguration, *batchStore, *batchStore, *recordingStore) {
+	opA := &batchStore{recordingStore: recordingStore{values: map[string]any{}}}
+	opB := &batchStore{recordingStore: recordingStore{values: map[string]any{}}}
+	ssm := &recordingStore{values: map[string]any{}}
+	cfg := &schema.AtmosConfiguration{
+		StoresConfig: store.StoresConfig{
+			"op-a": store.StoreConfig{Kind: store.KindOnePassword, Secret: true},
+			"op-b": store.StoreConfig{Kind: store.KindOnePassword, Secret: true},
+			"ssm":  store.StoreConfig{Type: "aws-ssm-parameter-store", Secret: true},
+		},
+		Stores: store.StoreRegistry{"op-a": opA, "op-b": opB, "ssm": ssm},
+	}
+	return cfg, opA, opB, ssm
+}
+
+func prefetchSection(vars map[string]any) map[string]any {
+	return map[string]any{"secrets": map[string]any{"vars": vars}}
+}
+
+func TestPrefetch_GroupsByStoreOncePerStore(t *testing.T) {
+	cfg, opA, opB, ssm := newPrefetchConfig()
+	section := prefetchSection(map[string]any{
+		"API_KEY": storeDecl("op-a", "reference", "op://Shared/Datadog/api_key"),
+		"APP_KEY": storeDecl("op-a", "reference", "op://Shared/Datadog/app_key"),
+		"DB_PASS": storeDecl("op-b", "reference", "op://Shared/Postgres/password"),
+		"SSM_KEY": storeDecl("ssm"),
+		"UNUSED":  storeDecl("op-a", "reference", "op://Shared/Unused/key"),
+	})
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "api", ComponentSection: section}
+	walked := map[string]any{
+		"vars": map[string]any{
+			"api_key":  "!secret API_KEY",
+			"again":    "!secret API_KEY | default \"x\"",
+			"app_key":  "!secret APP_KEY | path \".token\"",
+			"list":     []any{"!secret DB_PASS", 42},
+			"ssm":      "!secret SSM_KEY",
+			"literal":  "not a !secret",
+			"typo":     "!secret NOT_DECLARED",
+			"malform":  "!secret",
+			"tagLooks": "!secretive value",
+		},
+	}
+
+	Prefetch(cfg, walked, "dev", info)
+
+	require.Len(t, opA.prefetches, 1, "one request for op-a")
+	assert.Equal(t, []store.KeyRef{
+		{Stack: "dev", Component: "api", Key: "op://Shared/Datadog/api_key"},
+		{Stack: "dev", Component: "api", Key: "op://Shared/Datadog/app_key"},
+	}, opA.prefetches[0], "deduped, declared-and-used secrets only")
+	require.Len(t, opB.prefetches, 1)
+	assert.Equal(t, []store.KeyRef{{Stack: "dev", Component: "api", Key: "op://Shared/Postgres/password"}}, opB.prefetches[0])
+	assert.Empty(t, ssm.gets, "a store without batching is not read during prefetch")
+	assert.Empty(t, opA.gets, "prefetch never reads values through Get")
+}
+
+func TestPrefetch_HonorsScope(t *testing.T) {
+	cfg, opA, _, _ := newPrefetchConfig()
+	section := prefetchSection(map[string]any{
+		"STACK_KEY":  storeDecl("op-a", "reference", "op://S/stack/k", "scope", "stack"),
+		"GLOBAL_KEY": storeDecl("op-a", "reference", "op://S/global/k", "scope", "global"),
+	})
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "api", ComponentSection: section}
+
+	Prefetch(cfg, map[string]any{"a": "!secret STACK_KEY", "b": "!secret GLOBAL_KEY"}, "dev", info)
+
+	require.Len(t, opA.prefetches, 1)
+	assert.Equal(t, []store.KeyRef{
+		{Key: "op://S/global/k"},
+		{Stack: "dev", Key: "op://S/stack/k"},
+	}, opA.prefetches[0])
+}
+
+func TestPrefetch_DoesNothingWithoutRetrieval(t *testing.T) {
+	section := prefetchSection(map[string]any{"API_KEY": storeDecl("op-a", "reference", "op://S/i/f")})
+	walked := map[string]any{"v": "!secret API_KEY"}
+
+	t.Run("mask-only inspection", func(t *testing.T) {
+		cfg, opA, _, _ := newPrefetchConfig()
+		Prefetch(cfg, walked, "dev", &schema.ConfigAndStacksInfo{ComponentSection: section, SecretsMaskOnly: true})
+		assert.Empty(t, opA.prefetches)
+	})
+	t.Run("no stack info", func(t *testing.T) {
+		cfg, opA, _, _ := newPrefetchConfig()
+		Prefetch(cfg, walked, "dev", nil)
+		assert.Empty(t, opA.prefetches)
+	})
+	t.Run("no secret functions", func(t *testing.T) {
+		cfg, opA, _, _ := newPrefetchConfig()
+		Prefetch(cfg, map[string]any{"v": "plain"}, "dev", &schema.ConfigAndStacksInfo{ComponentSection: section})
+		assert.Empty(t, opA.prefetches)
+	})
+}
+
+func TestPrefetch_SkipsSelectorAndSopsDeclarations(t *testing.T) {
+	cfg, opA, _, _ := newPrefetchConfig()
+	section := prefetchSection(map[string]any{
+		"SELECTED": storeDecl("!aws.cloudformation.output stack output", "reference", "op://S/i/f"),
+		"SOPS_KEY": map[string]any{"sops": "local"},
+	})
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentSection: section}
+
+	Prefetch(cfg, map[string]any{"a": "!secret SELECTED", "b": "!secret SOPS_KEY"}, "dev", info)
+
+	assert.Empty(t, opA.prefetches)
+}
+
+func TestPrefetch_ReadsEncodedTags(t *testing.T) {
+	cfg, opA, _, _ := newPrefetchConfig()
+	section := prefetchSection(map[string]any{"API_KEY": storeDecl("op-a", "reference", "op://S/i/f")})
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "api", ComponentSection: section}
+	encoded := (yamlsource.Source{Tag: "!secret", Argument: "API_KEY", File: "stack.yaml", Line: 3}).Encode()
+
+	Prefetch(cfg, map[string]any{"v": encoded}, "dev", info)
+
+	require.Len(t, opA.prefetches, 1)
+	assert.Equal(t, "op://S/i/f", opA.prefetches[0][0].Key)
+}
+
+func TestPrefetch_FailureLeavesResolveUnchanged(t *testing.T) {
+	require.NoError(t, iolib.Initialize())
+	cfg, opA, _, _ := newPrefetchConfig()
+	opA.prefetchErr = errors.New("rate limited")
+	opA.values["dev/api/op://S/i/f"] = "prefetch-fallback-value"
+	section := prefetchSection(map[string]any{"API_KEY": storeDecl("op-a", "reference", "op://S/i/f")})
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "api", ComponentSection: section}
+
+	Prefetch(cfg, map[string]any{"v": "!secret API_KEY"}, "dev", info)
+	require.Len(t, opA.prefetches, 1)
+
+	got, err := Resolve(cfg, "!secret API_KEY", "dev", info)
+	require.NoError(t, err)
+	assert.Equal(t, "prefetch-fallback-value", got)
+	assert.NotContains(t, iolib.GetContext().Masker().Mask("value=prefetch-fallback-value"), "prefetch-fallback-value",
+		"values read after a prefetch are still registered with the masker")
+}
+
+func TestService_Prefetch(t *testing.T) {
+	cfg, opA, _, ssm := newPrefetchConfig()
+	section := prefetchSection(map[string]any{
+		"API_KEY": storeDecl("op-a", "reference", "op://S/i/api"),
+		"APP_KEY": storeDecl("op-a", "reference", "op://S/i/app"),
+		"SSM_KEY": storeDecl("ssm"),
+	})
+	svc := NewService(cfg, "dev", "api", section)
+
+	svc.Prefetch([]string{"API_KEY", "APP_KEY", "SSM_KEY", "UNDECLARED"})
+
+	require.Len(t, opA.prefetches, 1)
+	assert.Equal(t, []store.KeyRef{
+		{Stack: "dev", Component: "api", Key: "op://S/i/api"},
+		{Stack: "dev", Component: "api", Key: "op://S/i/app"},
+	}, opA.prefetches[0])
+	assert.Empty(t, ssm.gets)
+}

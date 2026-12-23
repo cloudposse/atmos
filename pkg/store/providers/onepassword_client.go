@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -45,6 +46,10 @@ type onePasswordClient interface {
 // real client's nested API (Secrets/Vaults/Items).
 type opSDKAPI interface {
 	Resolve(ctx context.Context, reference string) (string, error)
+	// ResolveAll resolves every reference in one SDK request. It returns the values that
+	// resolved, a per-reference error for each that did not, and an error when the whole
+	// request failed.
+	ResolveAll(ctx context.Context, references []string) (map[string]string, map[string]error, error)
 	ListVaults(ctx context.Context) ([]onepassword.VaultOverview, error)
 	ListItems(ctx context.Context, vaultID string) ([]onepassword.ItemOverview, error)
 	GetItem(ctx context.Context, vaultID, itemID string) (onepassword.Item, error)
@@ -60,6 +65,49 @@ type sdkAPIAdapter struct {
 
 func (a sdkAPIAdapter) Resolve(ctx context.Context, reference string) (string, error) {
 	return a.client.Secrets().Resolve(ctx, reference)
+}
+
+func (a sdkAPIAdapter) ResolveAll(ctx context.Context, references []string) (map[string]string, map[string]error, error) {
+	resp, err := a.client.Secrets().ResolveAll(ctx, references)
+	if err != nil {
+		return nil, nil, err
+	}
+	values, errs := splitResolveAllResponses(resp.IndividualResponses)
+	return values, errs, nil
+}
+
+// splitResolveAllResponses separates the SDK's per-reference responses into resolved values and
+// per-reference errors. Missing vaults, items, sections and fields map to
+// store.ErrOnePasswordNotFound, the same error a single Resolve returns for them.
+func splitResolveAllResponses(
+	responses map[string]onepassword.Response[onepassword.ResolvedReference, onepassword.ResolveReferenceError],
+) (map[string]string, map[string]error) {
+	values := make(map[string]string, len(responses))
+	errs := map[string]error{}
+	for ref, resp := range responses {
+		switch {
+		case resp.Error != nil:
+			errs[ref] = resolveReferenceError(resp.Error.Type)
+		case resp.Content != nil:
+			values[ref] = resp.Content.Secret
+		default:
+			errs[ref] = fmt.Errorf("%w: empty response", store.ErrOnePasswordBatchReference)
+		}
+	}
+	return values, errs
+}
+
+// resolveReferenceError maps an SDK batch error type to the error Atmos reports for it.
+func resolveReferenceError(kind onepassword.ResolveReferenceErrorTypes) error {
+	switch kind {
+	case onepassword.ResolveReferenceErrorTypeVariantFieldNotFound,
+		onepassword.ResolveReferenceErrorTypeVariantItemNotFound,
+		onepassword.ResolveReferenceErrorTypeVariantVaultNotFound,
+		onepassword.ResolveReferenceErrorTypeVariantNoMatchingSections:
+		return store.ErrOnePasswordNotFound
+	default:
+		return fmt.Errorf("%w: %s", store.ErrOnePasswordBatchReference, kind)
+	}
 }
 
 func (a sdkAPIAdapter) ListVaults(ctx context.Context) ([]onepassword.VaultOverview, error) {
@@ -91,12 +139,25 @@ func (a sdkAPIAdapter) DeleteItem(ctx context.Context, vaultID, itemID string) e
 // sdkClient resolves references via the native 1Password SDK using a service-account token.
 // The underlying client embeds a WASM core that is expensive to initialize, so it is built
 // lazily on first use. Tests pre-seed api to bypass the WASM build entirely.
+//
+// Resolved values and not-found results are cached per reference for the life of the process,
+// so each reference costs at most one SDK request. Prefetch fills the cache for many references
+// with a single ResolveAll request.
 type sdkClient struct {
 	token string
 
 	once    sync.Once
 	api     opSDKAPI
 	initErr error
+
+	cacheMu sync.Mutex
+	cache   map[string]opResolved
+}
+
+// opResolved is a cached Resolve result: a value, or store.ErrOnePasswordNotFound.
+type opResolved struct {
+	value string
+	err   error
 }
 
 func newSDKClient(token string) *sdkClient {
@@ -127,6 +188,9 @@ func (c *sdkClient) get(ctx context.Context) (opSDKAPI, error) {
 }
 
 func (c *sdkClient) Resolve(ctx context.Context, reference string) (string, error) {
+	if cached, ok := c.cached(reference); ok {
+		return cached.value, cached.err
+	}
 	api, err := c.get(ctx)
 	if err != nil {
 		return "", err
@@ -134,11 +198,86 @@ func (c *sdkClient) Resolve(ctx context.Context, reference string) (string, erro
 	value, err := api.Resolve(ctx, reference)
 	if err != nil {
 		if isOPNotFound(err.Error()) {
+			c.remember(reference, opResolved{err: store.ErrOnePasswordNotFound})
 			return "", store.ErrOnePasswordNotFound
 		}
 		return "", err
 	}
+	c.remember(reference, opResolved{value: value})
 	return value, nil
+}
+
+// Prefetch resolves every reference that is not cached yet with one ResolveAll request and
+// caches the results. A reference that fails for a reason other than not-found is left uncached,
+// so a later Resolve retries it alone and reports today's error.
+func (c *sdkClient) Prefetch(ctx context.Context, references []string) error {
+	pending := c.uncached(references)
+	if len(pending) == 0 {
+		return nil
+	}
+	api, err := c.get(ctx)
+	if err != nil {
+		return err
+	}
+	values, errs, err := api.ResolveAll(ctx, pending)
+	if err != nil {
+		return err
+	}
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	if c.cache == nil {
+		c.cache = make(map[string]opResolved, len(values)+len(errs))
+	}
+	for ref, value := range values {
+		c.cache[ref] = opResolved{value: value}
+	}
+	for ref, refErr := range errs {
+		if errors.Is(refErr, store.ErrOnePasswordNotFound) {
+			c.cache[ref] = opResolved{err: store.ErrOnePasswordNotFound}
+		}
+	}
+	return nil
+}
+
+// uncached returns the distinct references that have no cached result, in input order.
+func (c *sdkClient) uncached(references []string) []string {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	seen := make(map[string]bool, len(references))
+	var pending []string
+	for _, ref := range references {
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		if _, ok := c.cache[ref]; !ok {
+			pending = append(pending, ref)
+		}
+	}
+	return pending
+}
+
+func (c *sdkClient) cached(reference string) (opResolved, bool) {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	r, ok := c.cache[reference]
+	return r, ok
+}
+
+func (c *sdkClient) remember(reference string, r opResolved) {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	if c.cache == nil {
+		c.cache = map[string]opResolved{}
+	}
+	c.cache[reference] = r
+}
+
+// forget drops a cached result, so a write or delete is visible to the next Resolve.
+func (c *sdkClient) forget(reference string) {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	delete(c.cache, reference)
 }
 
 // Exists reports whether the field the reference points to exists, WITHOUT returning its value.
@@ -174,6 +313,7 @@ func (c *sdkClient) Exists(ctx context.Context, reference string) (bool, error) 
 }
 
 func (c *sdkClient) Set(ctx context.Context, reference, value string) error {
+	defer c.forget(reference)
 	api, err := c.get(ctx)
 	if err != nil {
 		return err
@@ -233,6 +373,7 @@ func (c *sdkClient) updateField(ctx context.Context, api opSDKAPI, loc opItemLoc
 }
 
 func (c *sdkClient) Delete(ctx context.Context, reference string) error {
+	defer c.forget(reference)
 	api, err := c.get(ctx)
 	if err != nil {
 		return err

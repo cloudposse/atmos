@@ -32,7 +32,9 @@ func resolveSecretEnv(svc secretService, atmosConfig *schema.AtmosConfiguration)
 
 	// Declarations() is sorted, so the injected order is deterministic.
 	pairs := make([]secretEnvPair, 0)
-	for _, decl := range svc.Declarations() {
+	decls := svc.Declarations()
+	svc.Prefetch(declarationNames(decls))
+	for _, decl := range decls {
 		value, getErr := svc.Get(decl.Name, secrets.ResolveOptions{})
 		if getErr != nil {
 			ui.Warningf("Skipping `%s`: %v", decl.Name, getErr)
@@ -54,4 +56,13 @@ func applySecretEnv(base []string, pairs []secretEnvPair) []string {
 		env = envpkg.UpdateEnvVar(env, p.name, p.value)
 	}
 	return env
+}
+
+// declarationNames returns the names of decls, in order.
+func declarationNames(decls []secrets.Declaration) []string {
+	names := make([]string, len(decls))
+	for i := range decls {
+		names[i] = decls[i].Name
+	}
+	return names
 }

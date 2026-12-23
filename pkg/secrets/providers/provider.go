@@ -60,6 +60,14 @@ type RawGetter interface {
 	GetRaw(coord Coordinate) (string, error)
 }
 
+// Prefetcher is an optional capability for providers whose backend can load many values in one
+// request. Prefetch fills the backend's cache so the following Get calls for the same
+// coordinates make no further requests. It is best effort: a coordinate that fails is left for
+// Get to report with its usual error.
+type Prefetcher interface {
+	Prefetch(coords []Coordinate) error
+}
+
 // Provider-construction errors.
 var (
 	// ErrStoreNotFound indicates the referenced store is not configured.

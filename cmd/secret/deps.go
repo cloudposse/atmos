@@ -14,6 +14,7 @@ type secretService interface {
 	Declarations() []secrets.Declaration
 	Set(name string, value any) error
 	Get(name string, opts secrets.ResolveOptions) (any, error)
+	Prefetch(names []string)
 	Delete(name string) error
 	DeleteAll() (int, error)
 	ImportFromStore(name string, src secrets.ImportSource, dryRun bool) error

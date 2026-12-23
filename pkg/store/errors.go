@@ -103,6 +103,7 @@ var (
 	ErrOnePasswordReferenceTemplate = errors.New("failed to render 1Password reference template")
 	ErrOnePasswordInvalidReference  = errors.New("invalid 1Password secret reference")
 	ErrOnePasswordNotFound          = errors.New("1Password reference not found")
+	ErrOnePasswordBatchReference    = errors.New("1Password reference could not be resolved in a batch")
 	ErrParseOnePasswordOptions      = errors.New("failed to parse 1Password store options")
 
 	// GitHub Actions specific errors.
