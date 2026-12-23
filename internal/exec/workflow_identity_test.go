@@ -303,3 +303,71 @@ func TestWorkflowFailureHandlerIdentity_RunsAfterFailure(t *testing.T) {
 	assert.NotContains(t, err.Error(), "auth manager is not initialized")
 	assert.FileExists(t, marker, "the failure handler ran with its identity")
 }
+
+// TestWorkflowKnownFalseFreshnessStepWithIdentitySkips checks that a step whose condition is false
+// whatever its freshness facts are is skipped before its inputs render. The auth preflight creates
+// no auth manager for it, so rendering an `.env` input with its identity would fail the workflow.
+func TestWorkflowKnownFalseFreshnessStepWithIdentitySkips(t *testing.T) {
+	tmpDir := t.TempDir()
+	atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+	marker := filepath.Join(tmpDir, "ran.txt")
+	workflowDefinition := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{{
+			Name:             "sync",
+			Command:          "echo ran > '" + filepath.ToSlash(marker) + "'",
+			Type:             "shell",
+			Identity:         "prod",
+			WorkingDirectory: tmpDir,
+			Env:              map[string]string{"INPUT_DIR": "src"},
+			Inputs:           &schema.Inputs{Sources: []string{"{{ .env.INPUT_DIR }}/**"}},
+			When:             schema.MustCondition(`!cel stack == "other" && checksum.changed`),
+		}},
+	}
+
+	err := ExecuteWorkflow(atmosConfig, "test-known-false-freshness", "test-workflow.yaml", workflowDefinition, false, "dev", "", "")
+
+	require.NoError(t, err)
+	assert.NoFileExists(t, marker, "the step must be skipped")
+}
+
+// TestWorkflowWhenErrorKeepsEarlierStepFailure checks that a `when` that can't be evaluated
+// stops the workflow with the earlier step failure kept in the returned error, both in the check
+// made before rendering freshness declarations and in the full evaluation.
+func TestWorkflowWhenErrorKeepsEarlierStepFailure(t *testing.T) {
+	tests := []struct {
+		name   string
+		inputs *schema.Inputs
+	}{
+		{name: "check before rendering declarations", inputs: &schema.Inputs{Sources: []string{"src/**"}}},
+		{name: "full evaluation"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+			workflowDefinition := &schema.WorkflowDefinition{
+				Steps: []schema.WorkflowStep{
+					{Name: "deploy", Command: "exit 3", Type: "shell", WorkingDirectory: tmpDir},
+					{
+						Name:             "notify",
+						Command:          "echo notify",
+						Type:             "shell",
+						WorkingDirectory: tmpDir,
+						Inputs:           tt.inputs,
+						When: schema.MustCondition(map[string]any{"all": []any{
+							`!cel status == "failure"`, "!cel env['MISSING'] == 'yes'", "!cel checksum.changed",
+						}}),
+					},
+				},
+			}
+
+			err := ExecuteWorkflow(atmosConfig, "test-when-error", "test-workflow.yaml", workflowDefinition, false, "", "", "")
+
+			require.Error(t, err)
+			var exitErr errUtils.ExitCodeError
+			require.ErrorAs(t, err, &exitErr, "the deploy failure must stay in the error: %v", err)
+			assert.Equal(t, 3, exitErr.Code)
+			assert.Contains(t, err.Error(), "MISSING")
+		})
+	}
+}

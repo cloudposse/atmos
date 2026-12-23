@@ -70,7 +70,7 @@ func stepRunNeed(step *schema.WorkflowStep, p AuthPreflight) (AuthNeed, error) {
 	var runs bool
 	var err error
 	if freshness.MentionsAnyFreshnessFact(effective) {
-		runs, err = freshness.MayRunBeforeFacts(effective, ctx)
+		runs, err = freshness.MayRunBeforeFacts(effective, &ctx)
 	} else {
 		runs, err = step.When.EvaluateWithImplicitSuccessE(ctx)
 	}
