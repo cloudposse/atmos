@@ -12,6 +12,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/broker"
+	"github.com/cloudposse/atmos/pkg/cache"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/duration"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -247,14 +248,45 @@ func (r *RemoteImporter) fetchSourceDir(src cachedSource, destDir string) error 
 	if err := writeSourceMetadata(tempDir, src.cacheURI); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(destDir); err != nil {
-		return err
-	}
-	if err := os.Rename(tempDir, destDir); err != nil {
+	if err := installSourceDir(tempDir, destDir); err != nil {
 		return err
 	}
 	removeCredentialKeyedSourceDir(r.cache.BaseDir(), src, destDir)
 	return nil
+}
+
+// installSourceDir swaps the fetched clone at tempDir into destDir. Other Atmos processes may
+// refresh the same source at the same time, so the swap holds a file lock next to destDir when
+// one can be taken (it is a no-op on Windows). If another process still installs its clone first,
+// that complete clone is kept and this one is discarded.
+func installSourceDir(tempDir, destDir string) error {
+	swap := func() error {
+		if err := os.RemoveAll(destDir); err != nil {
+			return err
+		}
+		err := os.Rename(tempDir, destDir)
+		if err != nil && sourceDirComplete(destDir) {
+			return nil
+		}
+		return err
+	}
+
+	locked := false
+	err := cache.NewFileLock(destDir).WithLock(func() error {
+		locked = true
+		return swap()
+	})
+	if !locked {
+		// The lock could not be taken in time; swap without it.
+		return swap()
+	}
+	return err
+}
+
+// sourceDirComplete reports whether dir holds a complete cached clone (its ready marker exists).
+func sourceDirComplete(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, sourceReadyFileName))
+	return err == nil
 }
 
 // removeCredentialKeyedSourceDir removes, best effort, the clone that earlier Atmos versions cached

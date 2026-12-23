@@ -25,17 +25,20 @@ created a new cache directory.
   only a password. Values that are not URLs with userinfo, such as `git@github.com:org/repo`, are returned as is.
 - `pkg/downloader/clone_remote.go`: new `StripCloneRemoteCredentials`. It rewrites the `url` and `pushurl` of every
   remote in a clone's `.git/config` without credentials, using the go-git config parser (no `git` process). Other
-  settings are kept, and the file is written only when a value changes.
+  settings are kept, and the file is written only when a value changes. Submodule URLs are rewritten too
+  (`submodule.<name>.url` and the remotes of the repositories under `.git/modules/`).
 - `pkg/stack/imports/remote_nested.go`: the cache directory name, the in-process dedup key and the ready marker use
   the URL without credentials. After the clone, its remote URLs are rewritten. Each fetch clones into a new temp
   directory, and the git getter sets `origin` from the URL it is given, so a cached clone is never fetched through
   its own remote and does not need the token. After a fetch, the directory that earlier versions created for the
-  same URL with the current token is removed.
+  same URL with the current token is removed, best effort. Swapping a fetched clone into place holds a file lock,
+  so Atmos processes refreshing the same source do not replace each other's clone mid-swap.
 - `pkg/stack/imports/remote.go`: the freshness marker of single-file downloads stores the URL without credentials.
 - `errors/errors.go`: new `ErrGitRemoteCredentials`.
 
-Cache directories that earlier versions created with a different token are not read anymore and are not removed.
-Delete `~/.cache/atmos/stack-imports/` (or drop the CI cache key) to remove them.
+Cache directories that earlier versions created are not read anymore. Only the one for the current token is removed,
+best effort, after a fetch (not on a `ttl` cache hit). To remove all of them, delete `atmos/stack-imports/` under the
+cache root the earlier runs used (`$ATMOS_XDG_CACHE_HOME`, `$XDG_CACHE_HOME`, or `~/.cache`), or drop the CI cache key.
 
 `git.repositories` clones (`atmos git clone`) are not changed: Atmos does not add tokens to their URL, and `atmos git
 pull` fetches through their `origin`.

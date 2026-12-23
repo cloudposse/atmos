@@ -21,7 +21,7 @@ import (
 const (
 	credTestToken     = "import-test-token-value"
 	credTestImportURI = "git::https://github.com/acme/infrastructure.git//stacks/a.yaml?ref=main"
-	// credTestCleanSourceURI is the detected source URL for credTestImportURI without credentials.
+	// The detected source URL for credTestImportURI, without credentials.
 	credTestCleanSourceURI = "git::https://github.com/acme/infrastructure.git?depth=1&ref=main"
 )
 
@@ -65,11 +65,11 @@ func newCloneLikeFetchMock(t *testing.T, fetched *[]string) *downloader.MockFile
 	return md
 }
 
-func newCredentialTestImporter(t *testing.T, baseDir string, settings schema.AtmosSettings, fetched *[]string) *RemoteImporter {
+func newCredentialTestImporter(t *testing.T, baseDir string, settings *schema.AtmosSettings, fetched *[]string) *RemoteImporter {
 	t.Helper()
 	testCache, err := cache.NewFileCache("test", cache.WithBaseDir(baseDir))
 	require.NoError(t, err)
-	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{Settings: settings},
+	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{Settings: *settings},
 		WithCache(testCache), WithDownloader(newCloneLikeFetchMock(t, fetched)))
 	require.NoError(t, err)
 	return importer
@@ -99,7 +99,7 @@ func TestRemoteImporter_GitSubdir_CachedCloneHasNoCredentials(t *testing.T) {
 	baseDir := t.TempDir()
 	var fetched []string
 	importer := newCredentialTestImporter(t, baseDir,
-		schema.AtmosSettings{InjectGithubToken: true, AtmosGithubToken: credTestToken}, &fetched)
+		&schema.AtmosSettings{InjectGithubToken: true, AtmosGithubToken: credTestToken}, &fetched)
 
 	matches, err := importer.Resolve(credTestImportURI)
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestRemoteImporter_GitSubdir_CacheDirSameWithAndWithoutToken(t *testing.T) 
 	sourceDirs := func(settings schema.AtmosSettings) []string {
 		baseDir := t.TempDir()
 		var fetched []string
-		importer := newCredentialTestImporter(t, baseDir, settings, &fetched)
+		importer := newCredentialTestImporter(t, baseDir, &settings, &fetched)
 		_, err := importer.Resolve(credTestImportURI)
 		require.NoError(t, err)
 		dirs, err := filepath.Glob(filepath.Join(baseDir, "*.source"))
@@ -159,7 +159,7 @@ func TestRemoteImporter_GitSubdir_SessionDedupIgnoresToken(t *testing.T) {
 	isolateGitTokenEnv(t)
 	var fetched []string
 	importer := newCredentialTestImporter(t, t.TempDir(),
-		schema.AtmosSettings{InjectGithubToken: true, AtmosGithubToken: credTestToken}, &fetched)
+		&schema.AtmosSettings{InjectGithubToken: true, AtmosGithubToken: credTestToken}, &fetched)
 
 	_, err := importer.Resolve(credTestImportURI)
 	require.NoError(t, err)
@@ -179,7 +179,7 @@ func TestRemoteImporter_GitSubdir_RemovesCredentialKeyedCacheDir(t *testing.T) {
 	baseDir := t.TempDir()
 	var fetched []string
 	importer := newCredentialTestImporter(t, baseDir,
-		schema.AtmosSettings{InjectGithubToken: true, AtmosGithubToken: credTestToken}, &fetched)
+		&schema.AtmosSettings{InjectGithubToken: true, AtmosGithubToken: credTestToken}, &fetched)
 
 	// A clone cached by an earlier version, named from the URL with the token.
 	tokenURI := "git::https://x-access-token:" + credTestToken + "@github.com/acme/infrastructure.git?depth=1&ref=main"
@@ -200,7 +200,7 @@ func TestRemoteImporter_GitSubdir_KeepsCacheDirWithoutCredentials(t *testing.T) 
 	isolateGitTokenEnv(t)
 	baseDir := t.TempDir()
 	var fetched []string
-	importer := newCredentialTestImporter(t, baseDir, schema.AtmosSettings{}, &fetched)
+	importer := newCredentialTestImporter(t, baseDir, &schema.AtmosSettings{}, &fetched)
 
 	// An unrelated cached clone must not be removed when the source has no credentials.
 	otherDir := sourceCacheDir(baseDir, "git::https://github.com/acme/other.git?depth=1&ref=main")
@@ -224,4 +224,40 @@ func TestWriteSourceMetadata_OmitsCredentials(t *testing.T) {
 	meta, err := readSourceMetadata(dir)
 	require.NoError(t, err)
 	assert.Equal(t, "git::https://gitlab.com/acme/infra.git?ref=main", meta.SourceURI)
+}
+
+func TestInstallSourceDir_ReplacesExistingClone(t *testing.T) {
+	base := t.TempDir()
+	destDir := filepath.Join(base, "clone.source")
+	require.NoError(t, os.MkdirAll(destDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(destDir, "old.yaml"), []byte("old"), 0o600))
+
+	tempDir := filepath.Join(base, "clone.source-tmp")
+	require.NoError(t, os.MkdirAll(tempDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "new.yaml"), []byte("new"), 0o600))
+	require.NoError(t, writeSourceMetadata(tempDir, credTestCleanSourceURI))
+
+	require.NoError(t, installSourceDir(tempDir, destDir))
+
+	assert.FileExists(t, filepath.Join(destDir, "new.yaml"))
+	assert.NoFileExists(t, filepath.Join(destDir, "old.yaml"))
+	assert.True(t, sourceDirComplete(destDir))
+	assert.NoDirExists(t, tempDir)
+}
+
+func TestInstallSourceDir_MissingTempDirFails(t *testing.T) {
+	base := t.TempDir()
+	destDir := filepath.Join(base, "clone.source")
+
+	err := installSourceDir(filepath.Join(base, "missing"), destDir)
+
+	require.Error(t, err)
+	assert.False(t, sourceDirComplete(destDir))
+}
+
+func TestSourceDirComplete(t *testing.T) {
+	dir := t.TempDir()
+	assert.False(t, sourceDirComplete(dir), "no ready marker yet")
+	require.NoError(t, writeSourceMetadata(dir, credTestCleanSourceURI))
+	assert.True(t, sourceDirComplete(dir))
 }

@@ -107,3 +107,43 @@ func TestStripCloneRemoteCredentials_InvalidConfig(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrGitRemoteCredentials)
 }
+
+// TestStripCloneRemoteCredentials_Submodules checks the URLs a recursive submodule update records:
+// submodule.<name>.url in the top-level config and remote.origin.url of each (nested) submodule
+// repository under .git/modules.
+func TestStripCloneRemoteCredentials_Submodules(t *testing.T) {
+	withToken := func(repo string) string {
+		return "https://x-access-token:" + cloneTestToken + "@github.com/acme/" + repo + ".git"
+	}
+	dir := initRepoWithRemote(t, withToken("infra"))
+
+	topConfig := filepath.Join(dir, ".git", "config")
+	data, err := os.ReadFile(topConfig)
+	require.NoError(t, err)
+	submoduleSection := "[submodule \"child\"]\n\tactive = true\n\turl = " + withToken("child") + "\n"
+	require.NoError(t, os.WriteFile(topConfig, append(data, []byte(submoduleSection)...), 0o600))
+
+	childConfig := filepath.Join(dir, ".git", "modules", "child", "config")
+	nestedConfig := filepath.Join(dir, ".git", "modules", "child", "modules", "grandchild", "config")
+	for path, repo := range map[string]string{childConfig: "child", nestedConfig: "grandchild"} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		content := "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = " + withToken(repo) +
+			"\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+
+	require.NoError(t, StripCloneRemoteCredentials(dir))
+
+	for _, path := range []string{topConfig, childConfig, nestedConfig} {
+		got, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.NotContains(t, string(got), cloneTestToken, path)
+	}
+	top, err := os.ReadFile(topConfig)
+	require.NoError(t, err)
+	assert.Contains(t, string(top), "url = https://github.com/acme/child.git")
+	nested, err := os.ReadFile(nestedConfig)
+	require.NoError(t, err)
+	assert.Contains(t, string(nested), "url = https://github.com/acme/grandchild.git")
+	assert.Contains(t, string(nested), "bare = false")
+}
