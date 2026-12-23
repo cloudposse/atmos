@@ -35,7 +35,10 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
   steps now count too. Every top-level condition is checked, and the strongest need wins. Freshness facts are
   treated as unknown through CEL partial evaluation (`Condition.MayHoldWithUnknownsE` in
   `pkg/condition/partial.go`, `freshness.MayRunBeforeFacts`), so `status == "failure" && checksum.changed` is a
-  failure-only condition while `status == "failure" || checksum.changed` can run on the success path.
+  failure-only condition while `status == "failure" || checksum.changed` can run on the success path. The
+  workflow step loop makes the same check before rendering a step's freshness declarations, so a step that
+  can't run is skipped before it prepares its identity's environment (the preflight may not have created the
+  auth manager for it).
 - `pkg/condition/cel_status_test.go`: literal, comment and identifier cases, and the runtime gate after a
   failure. Bare identifiers such as `checksum` are the form freshness checks pass; dotted and bracket
   `answers.derived` are the forms computed-field validation (pkg/project/config) passes.
