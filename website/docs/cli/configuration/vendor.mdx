@@ -109,8 +109,8 @@ vendor:
 
     Without a `retry` block, a download runs once, except for these built-in retries:
 
-    - OCI sources retry a failed registry connection and each layer download up to 3 times.
-    - When Atmos has brokered credentials in the current process, such as a freshly issued GitHub token, each Git command of the fetch keeps starting new attempts for up to 30 seconds, so a briefly rejected token does not fail the pull. An attempt that starts within that window can finish after it.
+    - OCI sources retry a failed registry connection, and a network error while opening a layer, up to 3 times. An error while extracting a layer is not retried.
+    - When Atmos has brokered credentials in the current process, such as a freshly issued GitHub token, each Git command of the fetch retries transient errors and rejected credentials (such as `Authentication failed`) for up to 30 seconds, so a briefly rejected token does not fail the pull. Other errors, such as an HTTP `403`, fail on the first attempt. An attempt that starts within that window can finish after it.
 
     <dl>
       <dt>`retry.max_attempts`</dt>

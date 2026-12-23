@@ -29,6 +29,10 @@ func TestCELStatusReferenceIgnoresStringLiterals(t *testing.T) {
 		{name: "status only inside a comment", expr: "// status is ignored here\ncomponent == \"vpc\"", mentions: false},
 		{name: "slashes inside a literal are not a comment", expr: `component == "a//'b" || status == "failure"`, mentions: true},
 		{name: "slashes inside a literal keep the next literal quoted", expr: `component == "a//b" && stack == 'status'`, mentions: false},
+		{name: "comment ends at LF, not a lone CR", expr: "//\r'\nstatus == \"failure\"", mentions: true},
+		{name: "slashes inside an escaped field name", expr: "env.`a//b` == \"yes\" || status == \"failure\"", mentions: true},
+		{name: "slashes inside bracket access", expr: `env["a//b"] == "yes" || status == "failure"`, mentions: true},
+		{name: "escaped field name that contains status", expr: "env.`a status` == \"yes\"", mentions: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -72,5 +76,6 @@ func TestCELIdentifierDetectionKeepsBracketAndDottedAccess(t *testing.T) {
 	assert.False(t, celMentionsIdentifier(`component == "checksum.changed"`, "checksum"))
 	assert.True(t, celMentionsIdentifier(`answers["derived"] == "yes"`, "answers.derived"))
 	assert.True(t, celMentionsIdentifier(`answers.derived == "yes"`, "answers.derived"))
+	assert.True(t, celMentionsIdentifier("answers.`derived` == \"yes\"", "answers.derived"))
 	assert.False(t, celMentionsIdentifier(`component == "answers.derived"`, "answers.derived"))
 }

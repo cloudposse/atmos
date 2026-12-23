@@ -219,14 +219,19 @@ func matchesBracketMember(rest, member string) bool {
 // blankCELStringLiterals returns expr with each CEL string literal and each // comment replaced by
 // a single space, so an identifier scan only sees code. It handles single, double and triple quotes,
 // backslash escapes, and raw literals (r"..."), where a backslash does not escape. A comment runs to
-// the end of its line, as in the CEL grammar, so a quote inside it does not open a literal, and //
-// inside a literal is not a comment. An unterminated literal blanks the rest of the expression; CEL
-// compilation has already rejected such input.
+// the end of its line (LF), as in the CEL grammar, so a quote inside it does not open a literal, and
+// // inside a literal is not a comment. A backtick-escaped field name, such as env.`a//b`, is kept as
+// one identifier segment, so its slashes are not a comment. An unterminated literal blanks the rest
+// of the expression; CEL compilation has already rejected such input.
 func blankCELStringLiterals(expr string) string {
 	var b strings.Builder
 	b.Grow(len(expr))
 	for i := 0; i < len(expr); {
 		c := expr[i]
+		if c == '`' {
+			i = writeCELEscapedField(&b, expr, i)
+			continue
+		}
 		if strings.HasPrefix(expr[i:], "//") {
 			i = celCommentEnd(expr, i)
 			b.WriteByte(' ')
@@ -264,11 +269,34 @@ func celStringLiteralEnd(expr string, start int, quote string, raw bool) int {
 	return len(expr)
 }
 
-// celCommentEnd returns the index of the newline that ends the comment starting at start, or
-// len(expr) when the comment runs to the end of the expression.
+// celCommentEnd returns the index of the LF that ends the comment starting at start, or len(expr)
+// when the comment runs to the end of the expression. A CR alone does not end a CEL comment; in a
+// CRLF line the CR is part of the comment.
 func celCommentEnd(expr string, start int) int {
-	if nl := strings.IndexAny(expr[start:], "\r\n"); nl >= 0 {
+	if nl := strings.IndexByte(expr[start:], '\n'); nl >= 0 {
 		return start + nl
 	}
 	return len(expr)
+}
+
+// writeCELEscapedField writes the backtick-escaped field name that starts at start without its
+// backticks, and returns the index just past the closing backtick. CEL allows letters, digits, '_',
+// '.', '-', '/' and spaces in the name; '-', '/' and spaces become '_' so the name stays one
+// identifier token (env.`a status` must not read as a bare status). An unclosed name is written
+// as-is; CEL compilation has already rejected such input.
+func writeCELEscapedField(b *strings.Builder, expr string, start int) int {
+	end := strings.IndexByte(expr[start+1:], '`')
+	if end < 0 {
+		b.WriteString(expr[start:])
+		return len(expr)
+	}
+	for _, r := range expr[start+1 : start+1+end] {
+		switch r {
+		case '-', '/', ' ':
+			b.WriteByte('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return start + end + 2
 }

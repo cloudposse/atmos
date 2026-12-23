@@ -20,17 +20,28 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
 
 - `pkg/condition/cel.go`: the identifier scan runs on a copy of the expression with string literals and `//`
   comments blanked (single, double and triple quotes, backslash escapes, raw `r"..."` literals). A comment runs
-  to the end of its line, so a quote inside it, as in `// don't skip`, does not hide the code after it. Bracket
-  map access detection (`answers["derived"]`) still reads the original expression.
+  to the end of its line (LF only, as in the CEL grammar), so a quote inside it, as in `// don't skip`, does not
+  hide the code after it. A backtick-escaped field name such as ``env.`a//b` `` stays one identifier segment, so
+  its slashes are not a comment. Bracket map access detection (`answers["derived"]`) still reads the original
+  expression.
+- `pkg/workflow/auth_preflight.go` (new `StepsNeedAuth`, called from `internal/exec/workflow_utils.go`): the
+  workflow auth preflight evaluated each `when:` at startup, when the status is always success, so a failure
+  handler with an `identity` never got an auth manager and failed when it ran. A step whose condition references
+  the lifecycle status now counts as possibly runnable, like a step that references a freshness fact. This gap
+  predates the change; before it, a quoted freshness word such as `'checksum'` happened to hide it.
 - `pkg/condition/cel_status_test.go`: literal, comment and identifier cases, and the runtime gate after a
   failure. Bare identifiers such as `checksum` are the form freshness checks pass; dotted and bracket
   `answers.derived` are the forms computed-field validation (pkg/project/config) passes.
+- `pkg/workflow/auth_preflight_test.go`: failure handlers with an identity (CEL `status`, the `failure`
+  predicate, and a quoted word next to `status`), skipped steps, the command-line identity, and the error path.
 - `website/docs/steps/index.mdx`: the gate exception names CEL expressions with or without the `!cel` tag.
 
 ## Validation
 
 - New tests failed before the change (literal cases and the runtime gate) and pass after it. The comment cases,
-  added after CodeRabbit's second review, also failed before the comment handling and pass after it.
+  added after CodeRabbit's second review, also failed before the comment handling and pass after it, as do the
+  LF-only and escaped field name cases from the third review. The preflight failure-handler cases fail without
+  the lifecycle status check and pass with it.
 - `go build ./...` passed.
 - `go test -short` passed for pkg/condition, pkg/config, pkg/datafetcher, pkg/generator/..., pkg/project/config,
   pkg/runner/..., pkg/schema, pkg/stack/create, pkg/stack/imports, pkg/workflow/..., pkg/hooks/...

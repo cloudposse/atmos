@@ -542,34 +542,15 @@ func ExecuteWorkflow(
 	// We check once upfront to avoid repeated initialization.
 	var authManager auth.AuthManager
 	var authStackInfo *schema.ConfigAndStacksInfo
-	needsAuth := false
-	for i := range steps {
-		step := &steps[i]
-		if err := schema.ValidateStepCondition(step.When); err != nil {
-			return err
-		}
-		// A step whose effective `when:` references a freshness fact can't be decided here: no
-		// freshness.Checker has run yet, so those facts are all zero-value (always "unchanged"),
-		// even on a step's very first-ever run. Treat it as possibly-runnable instead of skipping
-		// it via `continue`, matching cmd.executeCustomCommand's identical fix for the same
-		// empty-Context short-circuit.
-		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
-		effective := freshness.EffectiveWhen(step.When, declared)
-		runs := freshness.MentionsAnyFreshnessFact(effective)
-		if !runs {
-			var err error
-			runs, err = step.When.EvaluateWithImplicitSuccessE(workflowPkg.BuildConditionContext(workflow, workflowDefinition, step, commandLineStack, workflowDefinition.Env))
-			if err != nil {
-				return err
-			}
-		}
-		if !runs {
-			continue
-		}
-		if commandLineIdentity != "" || strings.TrimSpace(step.Identity) != "" {
-			needsAuth = true
-			break
-		}
+	needsAuth, err := workflowPkg.StepsNeedAuth(steps, workflowPkg.AuthPreflight{
+		Workflow:            workflow,
+		Definition:          workflowDefinition,
+		CommandLineStack:    commandLineStack,
+		CommandLineIdentity: commandLineIdentity,
+		Env:                 workflowDefinition.Env,
+	})
+	if err != nil {
+		return err
 	}
 	if needsAuth {
 		// Create a ConfigAndStacksInfo for the auth manager to populate with AuthContext.
