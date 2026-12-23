@@ -393,10 +393,37 @@ func NewKeenableEngine(apiKey, baseURL string) *KeenableEngine {
 	return &KeenableEngine{
 		client: &http.Client{
 			Timeout:       DefaultHTTPTimeout,
-			CheckRedirect: googleCheckRedirect(apiKey != ""),
+			CheckRedirect: keenableCheckRedirect(baseURL, apiKey != ""),
 		},
 		apiKey:  apiKey,
 		baseURL: baseURL,
+	}
+}
+
+// keenableCheckRedirect validates redirect targets and rejects cross-origin redirects
+// when an API key is configured, because Go copies the X-API-Key header on redirects.
+func keenableCheckRedirect(configuredBaseURL string, hasAPIKey bool) func(req *http.Request, via []*http.Request) error {
+	var allowedOrigin string
+	if hasAPIKey {
+		if endpoint, err := url.Parse(configuredBaseURL); err == nil && endpoint.Scheme != "" && endpoint.Host != "" {
+			allowedOrigin = endpoint.Scheme + "://" + endpoint.Host
+		}
+	}
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= googleMaxRedirects {
+			return fmt.Errorf("%w: stopped after %d redirects", errUtils.ErrWebSearchFailed, googleMaxRedirects)
+		}
+		target := url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host, Path: req.URL.Path}
+		if err := base.ValidateProviderBaseURL(target.String(), hasAPIKey); err != nil {
+			return err
+		}
+		if allowedOrigin != "" {
+			redirectOrigin := req.URL.Scheme + "://" + req.URL.Host
+			if redirectOrigin != allowedOrigin {
+				return fmt.Errorf("%w: cross-origin redirect rejected", errUtils.ErrWebSearchFailed)
+			}
+		}
+		return nil
 	}
 }
 
@@ -413,23 +440,43 @@ func (e *KeenableEngine) Search(ctx context.Context, query string, maxResults in
 
 	maxResults = normalizeMaxResults(maxResults, DefaultMaxResults, KeenableMaxResults)
 
-	baseURL := e.baseURL
-	if baseURL == "" {
-		baseURL = KeenableDefaultBaseURL
-	}
-	if strings.Contains(baseURL, "#") {
-		return nil, fmt.Errorf("%w: keenable_base_url must not contain a fragment", errUtils.ErrWebSearchFailed)
+	baseURL, err := resolveKeenableBaseURL(e.baseURL)
+	if err != nil {
+		return nil, err
 	}
 	if err := base.ValidateProviderBaseURL(baseURL, e.apiKey != ""); err != nil {
 		return nil, err
 	}
 
+	items, err := e.fetchKeenableResults(ctx, baseURL, query, maxResults)
+	if err != nil {
+		return nil, err
+	}
+
+	return &SearchResponse{
+		Query:   query,
+		Results: convertKeenableResults(items),
+		Count:   len(items),
+	}, nil
+}
+
+func resolveKeenableBaseURL(baseURL string) (string, error) {
+	if baseURL == "" {
+		baseURL = KeenableDefaultBaseURL
+	}
+	if strings.Contains(baseURL, "#") {
+		return "", fmt.Errorf("%w: keenable_base_url must not contain a fragment", errUtils.ErrWebSearchFailed)
+	}
+	return baseURL, nil
+}
+
+func (e *KeenableEngine) fetchKeenableResults(ctx context.Context, baseURL, query string, maxResults int) ([]keenableResult, error) {
 	payload, err := json.Marshal(struct {
-		Query      string `json:"query"`
-		NumResults int    `json:"num_results"`
+		Query       string `json:"query"`
+		MaxResults  int    `json:"max_results"`
 	}{
 		Query:      query,
-		NumResults: maxResults,
+		MaxResults: maxResults,
 	})
 	if err != nil {
 		return nil, wrapSearchError(errUtils.ErrWebSearchFailed, err)
@@ -442,7 +489,7 @@ func (e *KeenableEngine) Search(ctx context.Context, query string, maxResults in
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-API-Key", e.apiKey)
 
-	resp, err := e.client.Do(req) //nolint:gosec // URL is built from trusted config, not user input.
+	resp, err := e.client.Do(req)
 	if err != nil {
 		return nil, searchRequestError(err)
 	}
@@ -459,21 +506,19 @@ func (e *KeenableEngine) Search(ctx context.Context, query string, maxResults in
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
 		return nil, wrapSearchError(errUtils.ErrWebSearchParseFailed, err)
 	}
+	return apiResp.Results, nil
+}
 
-	results := make([]SearchResult, 0, len(apiResp.Results))
-	for _, item := range apiResp.Results {
+func convertKeenableResults(items []keenableResult) []SearchResult {
+	results := make([]SearchResult, 0, len(items))
+	for _, item := range items {
 		results = append(results, SearchResult{
 			Title:       item.Title,
 			URL:         item.URL,
 			Description: item.Snippet,
 		})
 	}
-
-	return &SearchResponse{
-		Query:   query,
-		Results: results,
-		Count:   len(results),
-	}, nil
+	return results
 }
 
 // NewSearchEngine creates a search engine based on configuration.

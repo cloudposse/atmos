@@ -25,8 +25,9 @@ func TestNewKeenableEngine(t *testing.T) {
 func TestKeenableEngine_Search_Success(t *testing.T) {
 	var gotMethod, gotAPIKey, gotContentType string
 	var gotPayload struct {
-		Query      string `json:"query"`
-		NumResults int    `json:"num_results"`
+		Query       string `json:"query"`
+		MaxResults  int    `json:"max_results"`
+		NumResults  int    `json:"num_results"`
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,7 +50,8 @@ func TestKeenableEngine_Search_Success(t *testing.T) {
 	assert.Equal(t, "kn_test_key", gotAPIKey)
 	assert.Equal(t, "application/json", gotContentType)
 	assert.Equal(t, "atmos terraform", gotPayload.Query)
-	assert.Equal(t, 5, gotPayload.NumResults)
+	assert.Equal(t, 5, gotPayload.MaxResults)
+	assert.Equal(t, 0, gotPayload.NumResults, "Keenable API expects max_results, not num_results")
 
 	assert.Equal(t, "atmos terraform", resp.Query)
 	assert.Equal(t, 1, resp.Count)
@@ -72,6 +74,20 @@ func TestKeenableEngine_Search_HTTPError(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrWebSearchFailed)
 	assert.Contains(t, err.Error(), "HTTP 401")
+}
+
+func TestKeenableEngine_Search_RejectsCrossOriginRedirect(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.example.com/steal-key", http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+
+	engine := NewKeenableEngine("kn_test_key", server.URL)
+	resp, err := engine.Search(context.Background(), "atmos", 3)
+	assert.Nil(t, resp)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrWebSearchFailed)
+	assert.Contains(t, err.Error(), "cross-origin redirect rejected")
 }
 
 func TestKeenableEngine_Search_RejectsInsecureRemoteBaseURL(t *testing.T) {
