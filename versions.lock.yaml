@@ -2,9 +2,9 @@ version: 1
 tracks:
   default:
     atmos:
-      version: v1.235.0
+      version: v1.236.0
       ecosystem: github
       datasource: github-releases
       package: cloudposse/atmos
-      resolved_at: "2026-11-26T04:45:55Z"
-      released_at: "2026-11-26T04:29:30Z"
+      resolved_at: "2026-12-23T17:16:05Z"
+      released_at: "2026-12-23T17:00:53Z"
