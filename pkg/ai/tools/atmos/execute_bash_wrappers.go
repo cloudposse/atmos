@@ -1,74 +1,118 @@
 package atmos
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 // wrapperSpec describes how a command that runs another command reads its arguments.
 type wrapperSpec struct {
-	// valueOptions take the next word as their value.
-	valueOptions map[string]bool
-	// scriptOptions take a command line as their value (env -S).
-	scriptOptions map[string]bool
-	// noRunOptions make the wrapper print information instead of running the command (command -v).
-	noRunOptions map[string]bool
-	// shortFlags are the single-letter options that can be grouped in one word (command -pv),
-	// and noRunFlags are the ones among them that act like noRunOptions.
-	shortFlags string
-	noRunFlags string
-	// skipOperands is the number of operands before the command (the duration for timeout).
+	// The short field lists single-letter options by letter.
+	short map[byte]optionKind
+	// The long field lists long options by name, without "--".
+	long map[string]optionKind
+	// The skipOperands field is the number of operands before the command (the duration for timeout).
 	skipOperands int
-	// assignments allows NAME=value operands before the command (env, sudo).
+	// The assignments field allows NAME=value operands before the command (env, sudo).
 	assignments bool
+	// The dashOption field makes a lone "-" an option (env - is env -i).
+	dashOption bool
+	// The appendsInput field marks xargs, which adds words from its input to the command.
+	appendsInput bool
 }
 
-// set builds a lookup set from a list of words.
-func set(words ...string) map[string]bool {
-	m := make(map[string]bool, len(words))
-	for _, w := range words {
-		m[w] = true
-	}
-	return m
-}
-
-// commandWrappers lists commands that run the command given in their arguments. The
-// wrapped command is checked like any other command.
+// commandWrappers lists commands that run the command given in their arguments, with the
+// options they accept. The wrapped command is checked like any other command.
 var commandWrappers = map[string]wrapperSpec{
 	"env": {
-		valueOptions:  set("-u", "--unset", "-C", "--chdir"),
-		scriptOptions: set("-S", "--split-string"),
-		assignments:   true,
+		short: shortOptions(map[optionKind]string{optFlag: "0iv", optValue: "uC", optScript: "S"}),
+		long: longOptions(map[optionKind][]string{
+			optFlag:     {"ignore-environment", "null", "debug", "list-signal-handling"},
+			optOptional: {"block-signal", "default-signal", "ignore-signal"},
+			optValue:    {"unset", "chdir"},
+			optScript:   {"split-string"},
+		}),
+		assignments: true,
+		dashOption:  true,
 	},
 	"sudo": {
-		valueOptions: set("-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "-R",
-			"--user", "--group", "--host", "--prompt", "--close-from", "--chdir", "--role",
-			"--type", "--other-user", "--command-timeout", "--chroot"),
+		short: shortOptions(map[optionKind]string{
+			optFlag: "AbBEeHiKklNnPSsVv", optOptional: "h", optValue: "aCcDgpRrTtUu",
+		}),
+		long: longOptions(map[optionKind][]string{
+			optFlag: {
+				"askpass", "background", "bell", "edit", "set-home", "login", "remove-timestamp",
+				"reset-timestamp", "list", "non-interactive", "preserve-groups", "stdin", "shell", "validate",
+			},
+			optOptional: {"preserve-env"},
+			optValue: {
+				"auth-type", "close-from", "chdir", "group", "host", "login-class", "prompt", "chroot",
+				"role", "type", "command-timeout", "other-user", "user",
+			},
+		}),
 		assignments: true,
 	},
-	"doas":    {valueOptions: set("-u", "-C")},
-	"nohup":   {},
-	"setsid":  {},
+	"doas":    {short: shortOptions(map[optionKind]string{optFlag: "Lns", optValue: "aCu"})},
+	"nohup":   {long: longOptions(nil)},
+	"setsid":  {short: shortOptions(map[optionKind]string{optFlag: "cfw"}), long: longOptions(map[optionKind][]string{optFlag: {"ctty", "fork", "wait"}})},
 	"builtin": {},
-	"busybox": {},
-	"command": {noRunOptions: set("-v", "-V"), shortFlags: "pvV", noRunFlags: "vV"},
-	"exec":    {valueOptions: set("-a")},
+	"busybox": {long: longOptions(map[optionKind][]string{optFlag: {"list", "list-full"}})},
+	"command": {short: shortOptions(map[optionKind]string{optFlag: "p", optNoRun: "vV"})},
+	"exec":    {short: shortOptions(map[optionKind]string{optFlag: "cl", optValue: "a"})},
 	"timeout": {
-		valueOptions: set("-s", "--signal", "-k", "--kill-after"),
+		short: shortOptions(map[optionKind]string{optFlag: "v", optValue: "sk"}),
+		long: longOptions(map[optionKind][]string{
+			optFlag:  {"preserve-status", "foreground", "verbose"},
+			optValue: {"signal", "kill-after"},
+		}),
 		skipOperands: 1,
 	},
-	"nice": {valueOptions: set("-n", "--adjustment")},
-	"ionice": {valueOptions: set("-c", "--class", "-n", "--classdata", "-p", "--pid",
-		"-P", "--pgid", "-u", "--uid")},
-	"stdbuf": {valueOptions: set("-i", "-o", "-e", "--input", "--output", "--error")},
-	"xargs": {valueOptions: set("-I", "-L", "-n", "-P", "-s", "-d", "-E", "-a",
-		"--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars",
-		"--max-lines", "--eof", "--process-slot-var")},
-	"time": {valueOptions: set("-f", "--format", "-o", "--output")},
+	"nice": {
+		// The digits are the obsolete -NUM form of -n NUM.
+		short: shortOptions(map[optionKind]string{optFlag: "0123456789", optValue: "n"}),
+		long:  longOptions(map[optionKind][]string{optValue: {"adjustment"}}),
+	},
+	"ionice": {
+		short: shortOptions(map[optionKind]string{optFlag: "t", optValue: "cnpPu"}),
+		long: longOptions(map[optionKind][]string{
+			optFlag:  {"ignore"},
+			optValue: {"class", "classdata", "pid", "pgid", "uid"},
+		}),
+	},
+	"stdbuf": {
+		short: shortOptions(map[optionKind]string{optValue: "ioe"}),
+		long:  longOptions(map[optionKind][]string{optValue: {"input", "output", "error"}}),
+	},
+	"xargs": {
+		short: shortOptions(map[optionKind]string{
+			optFlag: "0rtpxo", optOptional: "el", optOptionalPlaceholder: "i",
+			optValue: "adELnPs", optPlaceholder: "I",
+		}),
+		long: longOptions(map[optionKind][]string{
+			optFlag:                {"null", "interactive", "no-run-if-empty", "verbose", "show-limits", "exit", "open-tty"},
+			optOptional:            {"eof", "max-lines"},
+			optOptionalPlaceholder: {"replace"},
+			optValue:               {"arg-file", "delimiter", "max-args", "max-procs", "max-chars", "process-slot-var"},
+		}),
+		appendsInput: true,
+	},
+	"time": {
+		short: shortOptions(map[optionKind]string{optFlag: "apqvV", optValue: "fo"}),
+		long: longOptions(map[optionKind][]string{
+			optFlag:  {"append", "portability", "quiet", "verbose"},
+			optValue: {"format", "output"},
+		}),
+	},
 	"chroot": {
-		valueOptions: set("--userspec", "--groups"),
+		long: longOptions(map[optionKind][]string{
+			optFlag:  {"skip-chdir"},
+			optValue: {"userspec", "groups"},
+		}),
 		skipOperands: 1,
 	},
 }
@@ -79,11 +123,18 @@ var commandWrappers = map[string]wrapperSpec{
 // --split-string=value.
 var assignmentPattern = regexp.MustCompile(`^[^=-][^=]*=`)
 
-// isAssignmentWord reports whether a word is NAME=value after quote removal, whatever the
+// assignmentWord reports whether a word is NAME=value after quote removal, whatever the
 // value is. Quoted forms ('FOO=bar', 'FOO'=bar) count because the wrapper sees the word
-// without its quotes; a value that is only known at run time (FOO=$X) counts too.
-func isAssignmentWord(word *syntax.Word) bool {
-	return assignmentPattern.MatchString(literalPrefix(word))
+// without its quotes. A value the shell could turn into several words (FOO=$X unquoted,
+// "$@", a pattern) is refused, because the extra words would reach the wrapper.
+func assignmentWord(word *syntax.Word) (bool, error) {
+	if !assignmentPattern.MatchString(literalPrefix(word)) {
+		return false, nil
+	}
+	if !expandsToOneWord(word) {
+		return true, notLiteralError(word)
+	}
+	return true, nil
 }
 
 // literalPrefix returns the quote-removed value of the leading parts of a word that are
@@ -117,24 +168,72 @@ func writeLiteralParts(sb *strings.Builder, parts []syntax.WordPart) bool {
 	return true
 }
 
+// expandsToOneWord reports whether a word always expands to exactly one word: it has no
+// unquoted expansion, substitution or pattern, and nothing inside double quotes that
+// expands to several words.
+func expandsToOneWord(word *syntax.Word) bool {
+	for _, part := range word.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			if hasPatternChars(p.Value) {
+				return false
+			}
+		case *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			if !quotedPartsAreOneWord(p.Parts) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// quotedPartsAreOneWord reports whether the parts inside double quotes expand to one word.
+// "$@", "${a[@]}", "${!prefix@}", and expansions with operators are refused.
+func quotedPartsAreOneWord(parts []syntax.WordPart) bool {
+	for _, part := range parts {
+		param, ok := part.(*syntax.ParamExp)
+		if !ok {
+			continue
+		}
+		if param.Param == nil || param.Param.Value == "@" || param.Index != nil ||
+			param.Names != 0 || param.Exp != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // wrapperScan walks the arguments of a wrapper to find the command it runs.
 type wrapperScan struct {
 	spec        *wrapperSpec
 	args        []*syntax.Word
-	depth       int
+	ctx         checkContext
 	optionsDone bool
 	operands    int
+	placeholder string
 }
 
 // checkWrappedCall finds the command a wrapper runs and checks it.
-func checkWrappedCall(spec *wrapperSpec, args []*syntax.Word, depth int) error {
-	scan := wrapperScan{spec: spec, args: args, depth: depth}
+func checkWrappedCall(spec *wrapperSpec, args []*syntax.Word, ctx checkContext) error {
+	scan := wrapperScan{spec: spec, args: args, ctx: ctx}
 	for i := 0; i < len(args); i++ {
 		last, done, err := scan.step(i)
 		if done {
 			return err
 		}
 		i = last
+	}
+	return noCommand(ctx)
+}
+
+// noCommand handles a wrapper with no command. That is fine, except under xargs, which
+// would take the command from its input.
+func noCommand(ctx checkContext) error {
+	if ctx.fromInput {
+		return fmt.Errorf("%w: a wrapper without a command", errUtils.ErrAICommandFromInput)
 	}
 	return nil
 }
@@ -143,31 +242,41 @@ func checkWrappedCall(spec *wrapperSpec, args []*syntax.Word, depth int) error {
 // when the call is decided: the wrapped command was found and checked, a word cannot be
 // known before it runs, or the wrapper runs nothing.
 func (s *wrapperScan) step(i int) (last int, done bool, err error) {
-	if s.isAssignment(i) {
-		return i, false, nil
+	if isAssignment, assignErr := s.assignment(i); isAssignment || assignErr != nil {
+		return i, assignErr != nil, assignErr
 	}
 	word, ok := literalWord(s.args[i])
 	if !ok {
 		return i, true, notLiteralError(s.args[i])
 	}
-	if s.optionsDone || !isWrapperOptionWord(word) {
+	if s.optionsDone || !s.isOptionWord(word) {
 		return s.operand(i)
 	}
-	if word == endOfOptions {
+	switch word {
+	case endOfOptions:
 		s.optionsDone = true
+		return i, false, nil
+	case "-":
 		return i, false, nil
 	}
 	return s.option(word, i)
 }
 
-// isAssignment reports whether the word at index i is a NAME=value word the wrapper takes
-// before its operands.
-func (s *wrapperScan) isAssignment(i int) bool {
-	return s.spec.assignments && s.operands == 0 && isAssignmentWord(s.args[i])
+// assignment reports whether the word at index i is a NAME=value word the wrapper takes
+// before its operands, and refuses one whose value can split into several words.
+func (s *wrapperScan) assignment(i int) (bool, error) {
+	if !s.spec.assignments || s.operands > 0 {
+		return false, nil
+	}
+	return assignmentWord(s.args[i])
 }
 
-// isWrapperOptionWord reports whether a word is an option (or "--") of a wrapper.
-func isWrapperOptionWord(word string) bool {
+// isOptionWord reports whether a word is an option (or "--") of the wrapper. A lone "-" is
+// an option only where the wrapper takes it as one.
+func (s *wrapperScan) isOptionWord(word string) bool {
+	if word == "-" {
+		return s.spec.dashOption
+	}
 	return len(word) > 1 && word[0] == '-'
 }
 
@@ -178,70 +287,89 @@ func (s *wrapperScan) operand(i int) (last int, done bool, err error) {
 		s.operands++
 		return i, false, nil
 	}
-	return i, true, checkCall(s.args[i:], s.depth)
+	return i, true, checkCall(s.args[i:], s.wrappedContext())
+}
+
+// wrappedContext returns the context of the wrapped command: under xargs, words from the
+// input are added to it, and -I puts input where the placeholder is.
+func (s *wrapperScan) wrappedContext() checkContext {
+	ctx := s.ctx
+	if s.spec.appendsInput {
+		ctx.fromInput = true
+		if s.placeholder != "" {
+			ctx.placeholder = s.placeholder
+		}
+	}
+	return ctx
 }
 
 // option reads the option word at index i, with step's results.
 func (s *wrapperScan) option(word string, i int) (last int, done bool, err error) {
-	if s.spec.isNoRunOption(word) {
+	opt, err := parseWrapperOption(s.spec, word)
+	if err != nil {
+		return i, true, err
+	}
+	switch opt.kind {
+	case optNoRun:
 		return i, true, nil
-	}
-	if value, isScript := scriptOptionValue(s.spec, word); isScript {
-		return i, true, checkSplitString(value, s.args, i, s.depth)
-	}
-	if s.spec.valueOptions[word] {
-		return i + 1, false, nil
+	case optScript:
+		return i, true, checkSplitString(opt, s.args, i, s.ctx)
+	case optValue:
+		return s.skipValue(opt, i), false, nil
+	case optPlaceholder:
+		return s.readPlaceholder(opt, i)
+	case optOptionalPlaceholder:
+		s.placeholder = defaultPlaceholder
+		if opt.attached {
+			s.placeholder = opt.value
+		}
 	}
 	return i, false, nil
 }
 
-// isNoRunOption reports whether an option makes the wrapper print information instead of
-// running the command, alone (-v) or in a group of short options (-pv).
-func (spec *wrapperSpec) isNoRunOption(word string) bool {
-	if spec.noRunOptions[word] {
-		return true
+// skipValue returns the index of the last word an option with a value uses.
+func (s *wrapperScan) skipValue(opt parsedOption, i int) int {
+	if opt.attached {
+		return i
 	}
-	if spec.noRunFlags == "" || strings.HasPrefix(word, endOfOptions) {
-		return false
-	}
-	flags := word[1:]
-	for _, flag := range flags {
-		if !strings.ContainsRune(spec.shortFlags, flag) {
-			return false
-		}
-	}
-	return strings.ContainsAny(flags, spec.noRunFlags)
+	return i + 1
 }
 
-// scriptOptionValue reports whether word is a script option and returns its attached value
-// (-Svalue or --split-string=value), or an empty string when the value is the next word.
-func scriptOptionValue(spec *wrapperSpec, word string) (string, bool) {
-	for option := range spec.scriptOptions {
-		switch {
-		case word == option:
-			return "", true
-		case strings.HasPrefix(option, endOfOptions) && strings.HasPrefix(word, option+"="):
-			return strings.TrimPrefix(word, option+"="), true
-		case !strings.HasPrefix(option, endOfOptions) && strings.HasPrefix(word, option):
-			return strings.TrimPrefix(word, option), true
-		}
+// readPlaceholder reads the value of xargs -I, which must be written out.
+func (s *wrapperScan) readPlaceholder(opt parsedOption, i int) (last int, done bool, err error) {
+	if opt.attached {
+		s.placeholder = opt.value
+		return i, false, nil
 	}
-	return "", false
+	if i+1 >= len(s.args) {
+		return i, false, nil
+	}
+	value, ok := literalWord(s.args[i+1])
+	if !ok {
+		return i, true, notLiteralError(s.args[i+1])
+	}
+	s.placeholder = value
+	return i + 1, false, nil
 }
 
-// checkSplitString checks env -S: its value is split into words that take the place of the
+// checkSplitString checks env -S. Its value is split into words that take the place of the
 // option, so the value and the words after it are checked again as one env command line.
-func checkSplitString(attached string, args []*syntax.Word, i, depth int) error {
-	value, next := attached, i+1
-	if value == "" {
+// Only plain words are accepted, because env -S has its own quoting, escapes, comments, and
+// ${VAR} expansion, which differ from the shell's.
+func checkSplitString(opt parsedOption, args []*syntax.Word, i int, ctx checkContext) error {
+	value, next := opt.value, i+1
+	if !opt.attached {
 		if next >= len(args) {
-			return nil
+			return noCommand(ctx)
 		}
 		word, ok := literalWord(args[next])
 		if !ok {
 			return notLiteralError(args[next])
 		}
 		value, next = word, next+1
+	}
+	if !isPlainSplitString(value) {
+		return fmt.Errorf("%w: %q", errUtils.ErrAICommandSplitStringNotPlain, value)
 	}
 
 	var sb strings.Builder
@@ -254,5 +382,21 @@ func checkSplitString(attached string, args []*syntax.Word, i, depth int) error 
 			return notLiteralError(arg)
 		}
 	}
-	return checkScript(sb.String(), depth+1)
+	return checkScript(sb.String(), ctx.deeper())
+}
+
+// The plainSplitStringChars string lists the characters, besides letters and digits, that
+// env -S and the shell both read as plain text.
+const plainSplitStringChars = "-_./=:,+@%^ \t"
+
+// isPlainSplitString reports whether an env -S value is only plain words separated by
+// spaces or tabs.
+func isPlainSplitString(value string) bool {
+	for _, c := range value {
+		isAlnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlnum && !strings.ContainsRune(plainSplitStringChars, c) {
+			return false
+		}
+	}
+	return true
 }

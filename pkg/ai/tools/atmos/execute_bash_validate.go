@@ -19,26 +19,6 @@ const (
 	endOfOptions = "--"
 )
 
-// shellCommands start a shell that runs a script given with -c, a script file, or standard input.
-var shellCommands = map[string]bool{
-	"sh":   true,
-	"bash": true,
-	"zsh":  true,
-	"dash": true,
-	"ksh":  true,
-	"mksh": true,
-	"ash":  true,
-	"yash": true,
-	"posh": true,
-	"fish": true,
-}
-
-// shellLongOptionsWithValue are long shell options that take the next word as their value.
-var shellLongOptionsWithValue = map[string]bool{
-	"--rcfile":    true,
-	"--init-file": true,
-}
-
 // validateShellCommand parses the whole command line and checks every command it would run
 // against the denylist: commands in lists and pipelines, subshells, command and process
 // substitutions, function bodies, and here-documents, plus the commands started through
@@ -46,38 +26,107 @@ var shellLongOptionsWithValue = map[string]bool{
 // A command name that is built at run time (from variables, substitutions, or patterns)
 // is refused because it cannot be checked.
 func validateShellCommand(command string) error {
-	return checkScript(command, 0)
+	return checkScript(command, checkContext{})
 }
 
-// checkScript parses script and checks every simple command in it.
-func checkScript(script string, depth int) error {
-	if depth > maxScriptDepth {
+// checkContext describes where the command being checked runs.
+type checkContext struct {
+	// The depth field is the nesting level of the script that contains the command.
+	depth int
+	// The fromInput field is set under xargs, which adds words from its input to the
+	// command, so the command must not take its command or script from there.
+	fromInput bool
+	// The placeholder field is the xargs -I string that is replaced with input.
+	placeholder string
+}
+
+// nested returns the context of a script that a command runs (sh -c, eval): it is checked
+// on its own, one level deeper.
+func (c checkContext) nested() checkContext {
+	return checkContext{depth: c.depth + 1}
+}
+
+// deeper returns the context of a command line rebuilt from the same command (env -S): one
+// level deeper, still under xargs when the command is.
+func (c checkContext) deeper() checkContext {
+	c.depth++
+	return c
+}
+
+// scriptDialects are the grammars a script is parsed with. The script runs with sh -c, and
+// sh is bash on some systems and a POSIX shell such as dash on others, so it must pass the
+// check under both.
+var scriptDialects = []syntax.LangVariant{syntax.LangBash, syntax.LangPOSIX}
+
+// checkScript parses script in each dialect and checks every simple command in it. A
+// script that one of the dialects cannot parse is refused.
+func checkScript(script string, ctx checkContext) error {
+	if ctx.depth > maxScriptDepth {
 		return errUtils.ErrAICommandNestedTooDeep
 	}
 
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(script), "")
-	if err != nil {
-		return fmt.Errorf("%w: %w", errUtils.ErrAICommandParseFailed, err)
+	for _, dialect := range scriptDialects {
+		file, err := syntax.NewParser(syntax.Variant(dialect)).Parse(strings.NewReader(script), "")
+		if err != nil {
+			return fmt.Errorf("%w: %w", errUtils.ErrAICommandParseFailed, err)
+		}
+		if err := checkFile(file, ctx); err != nil {
+			return err
+		}
 	}
+	return nil
+}
 
+// checkFile checks every simple command in a parsed script.
+func checkFile(file *syntax.File, ctx checkContext) error {
 	var found error
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if found != nil {
 			return false
 		}
-		if call, ok := node.(*syntax.CallExpr); ok && len(call.Args) > 0 {
-			found = checkCall(call.Args, depth)
-		}
+		found = checkNode(node, ctx)
 		return found == nil
 	})
 	return found
 }
 
+// checkNode checks a command node. The bash grammar reads the time keyword itself, so the
+// words after it (time -o out cmd) are checked with the rules of the time command.
+func checkNode(node syntax.Node, ctx checkContext) error {
+	switch n := node.(type) {
+	case *syntax.CallExpr:
+		if len(n.Args) > 0 {
+			return checkCall(n.Args, ctx)
+		}
+	case *syntax.TimeClause:
+		if n.Stmt == nil {
+			return nil
+		}
+		if call, ok := n.Stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+			spec := commandWrappers["time"]
+			return checkWrappedCall(&spec, call.Args, ctx)
+		}
+	}
+	return nil
+}
+
+// checkPlaceholder refuses a command name or script that contains the xargs -I placeholder,
+// because xargs replaces it with words from its input.
+func checkPlaceholder(value string, ctx checkContext) error {
+	if ctx.placeholder != "" && strings.Contains(value, ctx.placeholder) {
+		return fmt.Errorf("%w: %s", errUtils.ErrAICommandFromInput, value)
+	}
+	return nil
+}
+
 // checkCall checks one command (its name and arguments, without leading assignments).
-func checkCall(args []*syntax.Word, depth int) error {
+func checkCall(args []*syntax.Word, ctx checkContext) error {
 	name, ok := commandName(args[0])
 	if !ok {
 		return notLiteralError(args[0])
+	}
+	if err := checkPlaceholder(name, ctx); err != nil {
+		return err
 	}
 
 	base := commandBase(name)
@@ -88,19 +137,19 @@ func checkCall(args []*syntax.Word, depth int) error {
 	rest := args[1:]
 	switch {
 	case shellCommands[base]:
-		return checkShellCall(rest, depth)
+		return checkShellCall(rest, ctx)
 	case base == "eval":
-		return checkEvalCall(rest, depth)
+		return checkEvalCall(rest, ctx)
 	case base == "alias":
-		return checkAliasCall(rest, depth)
+		return checkAliasCall(rest, ctx)
 	case base == "trap":
-		return checkTrapCall(rest, depth)
+		return checkTrapCall(rest, ctx)
 	case base == "find":
-		return checkFindCall(rest, depth)
+		return checkFindCall(rest, ctx)
 	}
 
 	if spec, ok := commandWrappers[base]; ok {
-		return checkWrappedCall(&spec, rest, depth)
+		return checkWrappedCall(&spec, rest, ctx)
 	}
 	return nil
 }
@@ -224,222 +273,4 @@ func notLiteralError(word *syntax.Word) error {
 		return errUtils.ErrAICommandNotLiteral
 	}
 	return fmt.Errorf("%w: %s", errUtils.ErrAICommandNotLiteral, sb.String())
-}
-
-// shellInvocation is what the options of a shell command line select.
-type shellInvocation struct {
-	commandMode bool // -c: the first operand is the script.
-	stdinMode   bool // -s: the script comes from standard input.
-	infoOnly    bool // --version or --help: nothing runs.
-	operand     int  // Index of the first operand (len(args) when there is none).
-}
-
-// parseShellOptions reads the options of a shell command line up to its first operand.
-func parseShellOptions(args []*syntax.Word) (shellInvocation, error) {
-	var inv shellInvocation
-	for inv.operand = 0; inv.operand < len(args); inv.operand++ {
-		word, ok := literalWord(args[inv.operand])
-		if !ok {
-			return inv, notLiteralError(args[inv.operand])
-		}
-		if inv.readOption(word) {
-			return inv, nil
-		}
-	}
-	return inv, nil
-}
-
-// readOption applies one word of a shell command line and reports whether the options end
-// there (at "--", an operand, or an option that only prints information).
-func (inv *shellInvocation) readOption(word string) bool {
-	switch {
-	case word == endOfOptions:
-		inv.operand++
-		return true
-	case word == "--version" || word == "--help":
-		inv.infoOnly = true
-		return true
-	case !isShellOptionWord(word):
-		return true
-	case strings.HasPrefix(word, endOfOptions):
-		if shellLongOptionsWithValue[word] {
-			inv.operand++
-		}
-	default:
-		inv.readShortOptions(word)
-	}
-	return false
-}
-
-// isShellOptionWord reports whether a word sets (-x) or unsets (+x) shell options.
-func isShellOptionWord(word string) bool {
-	return len(word) >= 2 && (word[0] == '-' || word[0] == '+')
-}
-
-// readShortOptions records -c and -s from a group of short options such as -ec, and skips
-// the value of -o and -O (or +o and +O), which is the next word.
-func (inv *shellInvocation) readShortOptions(word string) {
-	if word[0] == '-' {
-		flags := word[1:]
-		inv.commandMode = inv.commandMode || strings.Contains(flags, "c")
-		inv.stdinMode = inv.stdinMode || strings.Contains(flags, "s")
-	}
-	if strings.ContainsAny(word[1:], "oO") {
-		inv.operand++
-	}
-}
-
-// checkShellCall checks a shell invocation: the -c script is parsed and checked, a script
-// file is run as is, and reading the script from standard input is refused.
-func checkShellCall(args []*syntax.Word, depth int) error {
-	inv, err := parseShellOptions(args)
-	if err != nil {
-		return err
-	}
-
-	switch {
-	case inv.infoOnly:
-		return nil
-	case inv.commandMode:
-		if inv.operand >= len(args) {
-			return nil
-		}
-		script, ok := literalWord(args[inv.operand])
-		if !ok {
-			return notLiteralError(args[inv.operand])
-		}
-		return checkScript(script, depth+1)
-	case inv.stdinMode || inv.operand >= len(args):
-		return errUtils.ErrAICommandShellStdin
-	default:
-		return nil
-	}
-}
-
-// checkEvalCall checks the script that eval builds from its arguments.
-func checkEvalCall(args []*syntax.Word, depth int) error {
-	parts := make([]string, 0, len(args))
-	for _, arg := range args {
-		word, ok := literalWord(arg)
-		if !ok {
-			return notLiteralError(arg)
-		}
-		parts = append(parts, word)
-	}
-	if len(parts) > 0 && parts[0] == endOfOptions {
-		parts = parts[1:]
-	}
-	return checkScript(strings.Join(parts, " "), depth+1)
-}
-
-// checkAliasCall checks the commands that alias definitions (name=value) would run.
-func checkAliasCall(args []*syntax.Word, depth int) error {
-	for _, arg := range args {
-		word, ok := literalWord(arg)
-		if !ok {
-			return notLiteralError(arg)
-		}
-		if _, value, found := strings.Cut(word, "="); found {
-			if err := checkScript(value, depth+1); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// checkTrapCall checks the command that trap runs when the signal arrives.
-func checkTrapCall(args []*syntax.Word, depth int) error {
-	for _, arg := range args {
-		word, ok := literalWord(arg)
-		if !ok {
-			return notLiteralError(arg)
-		}
-		switch word {
-		case endOfOptions, "-p", "-l", "-P":
-			continue
-		}
-		return checkScript(word, depth+1)
-	}
-	return nil
-}
-
-// findExecActions run the command that follows them, up to ";" (or "+" after "{}").
-var findExecActions = map[string]bool{
-	"-exec":    true,
-	"-execdir": true,
-	"-ok":      true,
-	"-okdir":   true,
-}
-
-// findOperandCounts lists find options and tests that take operands, with how many they take.
-// Their operands are data, so a pattern such as -name -delete is not an action.
-var findOperandCounts = map[string]int{
-	"-name": 1, "-iname": 1, "-path": 1, "-ipath": 1, "-wholename": 1, "-iwholename": 1,
-	"-regex": 1, "-iregex": 1, "-regextype": 1, "-lname": 1, "-ilname": 1,
-	"-type": 1, "-xtype": 1, "-perm": 1, "-user": 1, "-group": 1, "-uid": 1, "-gid": 1,
-	"-size": 1, "-links": 1, "-inum": 1, "-samefile": 1, "-fstype": 1, "-context": 1,
-	"-newer": 1, "-anewer": 1, "-cnewer": 1, "-used": 1,
-	"-mtime": 1, "-atime": 1, "-ctime": 1, "-mmin": 1, "-amin": 1, "-cmin": 1,
-	"-maxdepth": 1, "-mindepth": 1, "-files0-from": 1,
-	"-printf": 1, "-fprint": 1, "-fprint0": 1, "-fls": 1, "-fprintf": 2,
-}
-
-// findNewerPrefix starts the -newerXY tests (such as -newermt), which take one operand.
-const findNewerPrefix = "-newer"
-
-// findOperandCount returns how many operands a find option or test takes.
-func findOperandCount(word string) int {
-	if n, ok := findOperandCounts[word]; ok {
-		return n
-	}
-	if strings.HasPrefix(word, findNewerPrefix) && len(word) == len(findNewerPrefix)+2 {
-		return 1
-	}
-	return 0
-}
-
-// checkFindCall checks the commands that find runs with -exec, -execdir, -ok, and -okdir,
-// and refuses the -delete action. Operands of tests (-name -delete) and the words of an
-// -exec command are not actions.
-func checkFindCall(args []*syntax.Word, depth int) error {
-	for i := 0; i < len(args); i++ {
-		word, ok := literalWord(args[i])
-		if !ok {
-			continue
-		}
-		switch {
-		case word == "-delete":
-			return fmt.Errorf("%w: find -delete", errUtils.ErrAICommandBlacklisted)
-		case findExecActions[word]:
-			end := findExecEnd(args, i+1)
-			if end > i+1 {
-				if err := checkCall(args[i+1:end], depth); err != nil {
-					return err
-				}
-			}
-			i = end
-		default:
-			i += findOperandCount(word)
-		}
-	}
-	return nil
-}
-
-// findExecEnd returns the index of the word that ends an -exec command: ";", or "+" right
-// after "{}". It returns len(args) when the command is not terminated.
-func findExecEnd(args []*syntax.Word, start int) int {
-	previous := ""
-	for j := start; j < len(args); j++ {
-		word, ok := literalWord(args[j])
-		if !ok {
-			previous = ""
-			continue
-		}
-		if word == ";" || (word == "+" && previous == "{}") {
-			return j
-		}
-		previous = word
-	}
-	return len(args)
 }

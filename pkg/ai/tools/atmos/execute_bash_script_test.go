@@ -2,6 +2,7 @@ package atmos
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -131,4 +132,31 @@ func TestExecuteBashCommandTool_CommandThatDoesNotStartHasNoExitCodeZero(t *test
 	require.Error(t, result.Error)
 	assert.NotContains(t, result.Error.Error(), "exit code 0")
 	assert.Equal(t, -1, result.Data["exit_code"])
+}
+
+// TestExecuteBashCommandTool_ScriptReadDifferentlyByPOSIXShellDoesNotRun checks scripts that
+// bash and a POSIX shell such as dash read differently. The command runs with sh -c, which
+// is either, so the script is refused before it runs, and the target file survives.
+func TestExecuteBashCommandTool_ScriptReadDifferentlyByPOSIXShellDoesNotRun(t *testing.T) {
+	t.Parallel()
+
+	for _, command := range []string{"echo &>/dev/null rm keep.txt", "((rm -f - keep.txt))"} {
+		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
+			base := t.TempDir()
+			keep := filepath.Join(base, "keep.txt")
+			require.NoError(t, os.WriteFile(keep, []byte("keep"), 0o600))
+
+			tool := NewExecuteBashCommandTool(&schema.AtmosConfiguration{BasePath: base})
+			result, err := tool.Execute(context.Background(), map[string]interface{}{"command": command})
+
+			require.NoError(t, err)
+			assert.False(t, result.Success)
+			refused := errors.Is(result.Error, errUtils.ErrAICommandBlacklisted) ||
+				errors.Is(result.Error, errUtils.ErrAICommandParseFailed)
+			assert.True(t, refused, "the command must be refused before it runs, got: %v", result.Error)
+			assert.FileExists(t, keep, "the command must not run")
+		})
+	}
 }
