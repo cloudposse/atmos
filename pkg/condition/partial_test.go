@@ -118,10 +118,21 @@ func TestMayHoldWithUnknownsEErrorAfterUnknownBranch(t *testing.T) {
 	_, err = c.EvaluateWithImplicitSuccessE(Context{Status: PredicateSuccess, ChecksumChanged: true})
 	require.Error(t, err)
 
+	// List facts cannot be probed with every value, so an expression that reads one may still fail.
+	for _, fact := range []string{"sources", "artifacts"} {
+		c, err = New(map[string]any{"all": []any{"!cel env['MISSING'] == 'yes' && " + fact + " != []", "!cel false"}})
+		require.NoError(t, err)
+		ok, err = c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum", "sources", "artifacts")
+		require.NoError(t, err)
+		assert.True(t, ok, "full evaluation fails once %s is not empty", fact)
+	}
+	_, err = c.EvaluateWithImplicitSuccessE(Context{Status: PredicateSuccess, Artifacts: []FileFact{{Path: "out.txt"}}})
+	require.Error(t, err)
+
 	// A branch that can only be false or true, never an error, is still decided early.
 	c, err = New(map[string]any{"all": []any{"!cel checksum.changed", "!cel false"}})
 	require.NoError(t, err)
-	ok, err = c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum")
+	ok, err = c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum", "sources", "artifacts")
 	require.NoError(t, err)
 	assert.False(t, ok)
 

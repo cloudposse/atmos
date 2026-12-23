@@ -44,7 +44,8 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
   possible error through enclosing `all`/`any`/`not`, so it never becomes a known false that skips a step
   the full evaluation would fail on. Inside one CEL expression, where CEL itself turns `error && unknown` into
   unknown, the expression is evaluated for every combination of the unknown boolean facts to find such an
-  error.
+  error. An expression whose result depends on `sources` or `artifacts` can't be probed that way, so it is
+  treated as a possible error.
 - `pkg/condition/cel_status_test.go`: literal, comment and identifier cases, and the runtime gate after a
   failure. Bare identifiers such as `checksum` are the form freshness checks pass; dotted and bracket
   `answers.derived` are the forms computed-field validation (pkg/project/config) passes.
