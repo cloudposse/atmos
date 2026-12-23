@@ -274,7 +274,13 @@ func extractToRoot(r io.Reader, root string, excludes []string) error {
 		if err != nil {
 			return err
 		}
-		if isExcluded(filepath.FromSlash(header.Name), excludes) {
+		// Match against the path relative to the root, as resolved by safeJoin, so a
+		// name such as "/terraform/registry/tls/x" is matched like the walked path.
+		rel, err := filepath.Rel(cleanRoot, target)
+		if err != nil {
+			return wrapErr(errUtils.ErrCacheExtractFailed, err)
+		}
+		if isExcluded(rel, excludes) {
 			continue
 		}
 

@@ -416,3 +416,18 @@ func TestExtractToRoot_SkipsDefaultExcludedEntries(t *testing.T) {
 		assert.True(t, os.IsNotExist(statErr), "%q must not be extracted", excluded)
 	}
 }
+
+func TestExtractToRoot_SkipsExcludedEntryWithLeadingSlash(t *testing.T) {
+	root := t.TempDir()
+	data := writeGzippedTar(t,
+		[]*tar.Header{
+			{Name: "/terraform/registry/tls/proxy-key.pem", Mode: 0o600, Size: 3, Typeflag: tar.TypeReg},
+			{Name: "/terraform/registry/providers/p.zip", Mode: 0o644, Size: 1, Typeflag: tar.TypeReg},
+		},
+		[][]byte{[]byte("key"), []byte("p")})
+
+	require.NoError(t, extractToRoot(bytes.NewReader(data), root, DefaultExcludedPaths()))
+
+	assert.NoFileExists(t, filepath.Join(root, "terraform", "registry", "tls", "proxy-key.pem"))
+	assert.FileExists(t, filepath.Join(root, "terraform", "registry", "providers", "p.zip"))
+}

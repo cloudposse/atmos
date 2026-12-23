@@ -77,6 +77,7 @@ func TestRemoveTrustByThumbprint_NoopWithoutOSTrustStore(t *testing.T) {
 
 func TestRemovePreviousTrust_NoPreviousCopy(t *testing.T) {
 	commands := forceTrustPlatform(t, "darwin", nil)
+	forceGitHubActions(t, false)
 	removed, err := removePreviousTrust(filepath.Join(t.TempDir(), tlsCertFile))
 	require.NoError(t, err)
 	assert.False(t, removed)
@@ -85,6 +86,7 @@ func TestRemovePreviousTrust_NoPreviousCopy(t *testing.T) {
 
 func TestRemovePreviousTrust_PreviousEqualToCurrentRunsNoCommand(t *testing.T) {
 	commands := forceTrustPlatform(t, "darwin", nil)
+	forceGitHubActions(t, false)
 	forceCertTrusted(t, true)
 	certPath, prevPath, _ := writeCurrentAndPreviousCerts(t)
 	current, err := os.ReadFile(certPath)
@@ -101,6 +103,7 @@ func TestRemovePreviousTrust_PreviousEqualToCurrentRunsNoCommand(t *testing.T) {
 
 func TestRemovePreviousTrust_UntrustedPreviousIsDropped(t *testing.T) {
 	commands := forceTrustPlatform(t, "darwin", nil)
+	forceGitHubActions(t, false)
 	forceCertTrusted(t, false)
 	certPath, prevPath, _ := writeCurrentAndPreviousCerts(t)
 
@@ -114,6 +117,7 @@ func TestRemovePreviousTrust_UntrustedPreviousIsDropped(t *testing.T) {
 
 func TestRemovePreviousTrust_TrustedPreviousIsRemoved(t *testing.T) {
 	commands := forceTrustPlatform(t, "darwin", nil)
+	forceGitHubActions(t, false)
 	forceCertTrusted(t, true)
 	certPath, prevPath, _ := writeCurrentAndPreviousCerts(t)
 
@@ -128,6 +132,7 @@ func TestRemovePreviousTrust_TrustedPreviousIsRemoved(t *testing.T) {
 
 func TestRemovePreviousTrust_RemovalErrorKeepsFile(t *testing.T) {
 	forceTrustPlatform(t, "darwin", func(string, ...string) error { return errors.New("keychain denied") })
+	forceGitHubActions(t, false)
 	forceCertTrusted(t, true)
 	certPath, prevPath, _ := writeCurrentAndPreviousCerts(t)
 
