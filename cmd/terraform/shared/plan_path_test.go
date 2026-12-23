@@ -202,12 +202,21 @@ func TestResolveTemplatedComponentDelimitersAndScope(t *testing.T) {
 		{name: "project delimiters", projectDelim: []string{"[[", "]]"}, entry: map[string]any{"component": "[[ .settings.folder ]]"}, wantRender: true},
 		{name: "project delimiters ignore the default pair", projectDelim: []string{"[[", "]]"}, entry: map[string]any{"component": "{{ .settings.folder }}"}},
 		{
-			name: "component delimiters win over the project pair",
+			name:         "component delimiters win over the project pair",
+			projectDelim: []string{"[[", "]]"},
 			entry: map[string]any{
 				"component": "<% .settings.folder %>",
 				"settings":  map[string]any{"templates": map[string]any{"settings": map[string]any{"delimiters": []any{"<%", "%>"}}}},
 			},
 			wantRender: true,
+		},
+		{
+			name:         "component delimiters ignore the project pair",
+			projectDelim: []string{"[[", "]]"},
+			entry: map[string]any{
+				"component": "[[ .settings.folder ]]",
+				"settings":  map[string]any{"templates": map[string]any{"settings": map[string]any{"delimiters": []any{"<%", "%>"}}}},
+			},
 		},
 		{name: "no template", entry: map[string]any{"component": "vpc"}},
 	}
