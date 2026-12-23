@@ -20,6 +20,8 @@ Use this when you stop using the cache, or before regenerating the certificate, 
 - **Windows** — removes it from your user `Root` certificate store.
 - **Linux/BSD** — no-op (trust is via `SSL_CERT_FILE`, not the OS store).
 
+It also removes the certificate that Atmos last replaced, if that one is still trusted.
+
 ## Usage
 
 ```shell

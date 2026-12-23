@@ -192,14 +192,16 @@ func announceProxyCert(cert *proxyCert, trustRequired bool) {
 // proxyCertRenewalWarning returns the warning shown when an existing proxy certificate
 // was replaced on a platform where it is trusted through the OS trust store (macOS,
 // Windows). A trusted copy of the previous certificate does not cover the new one, so
-// the user must run `atmos terraform cache trust` again. It returns "" when nothing
+// the user must run `atmos terraform cache trust` again, which also removes the
+// previous certificate's trust entry. It returns "" when nothing
 // was replaced or when trust is handled automatically (Linux/BSD via SSL_CERT_FILE).
 func proxyCertRenewalWarning(cert *proxyCert, trustRequired bool) string {
 	if cert == nil || !cert.Replaced || !trustRequired {
 		return ""
 	}
 	return fmt.Sprintf("Renewed the Terraform registry cache certificate (%s). "+
-		"If you trusted the previous certificate, run `atmos terraform cache trust` again.", cert.CertPEMPath)
+		"If you trusted the previous certificate, run `atmos terraform cache trust` again; "+
+		"it also removes the previous certificate from the trust store.", cert.CertPEMPath)
 }
 
 // Contribute returns the Terraform CLI-config directives the cache injects into the

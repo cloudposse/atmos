@@ -4,8 +4,12 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,10 +37,10 @@ func TestArchiveRoot_RoundTrip(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(src, stateDirName, "state.json"), []byte("{}"), 0o644))
 
 	var buf bytes.Buffer
-	require.NoError(t, archiveRoot(&buf, src, nil))
+	require.NoError(t, archiveRoot(&buf, src, nil, DefaultExcludedPaths()))
 
 	dst := t.TempDir()
-	require.NoError(t, extractToRoot(&buf, dst))
+	require.NoError(t, extractToRoot(&buf, dst, DefaultExcludedPaths()))
 
 	// Assert contents by value (first and last entries explicitly).
 	gotFirst, err := os.ReadFile(filepath.Join(dst, "a-first.txt"))
@@ -64,10 +68,10 @@ func TestArchiveRoot_IncludesFilter(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(src, "other", "skip"), []byte("drop"), 0o644))
 
 	var buf bytes.Buffer
-	require.NoError(t, archiveRoot(&buf, src, []string{"toolchain"}))
+	require.NoError(t, archiveRoot(&buf, src, []string{"toolchain"}, DefaultExcludedPaths()))
 
 	dst := t.TempDir()
-	require.NoError(t, extractToRoot(&buf, dst))
+	require.NoError(t, extractToRoot(&buf, dst, DefaultExcludedPaths()))
 
 	_, err := os.Stat(filepath.Join(dst, "toolchain", "tool"))
 	assert.NoError(t, err, "included path must be archived")
@@ -92,10 +96,21 @@ func TestArchiveRoot_DefaultExcludesAuthCaches(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	require.NoError(t, archiveRoot(&buf, src, nil))
+	require.NoError(t, archiveRoot(&buf, src, nil, DefaultExcludedPaths()))
+
+	// Inspect the archive itself: extraction also filters excluded entries, so a
+	// round trip alone would not show whether archiving left them out.
+	names := archiveEntryNames(t, buf.Bytes())
+	assert.Contains(t, names, "toolchain/tool")
+	for _, name := range names {
+		for _, excluded := range []string{"aws-sso", "azure-device-code", "aws-webflow", "auth"} {
+			assert.False(t, name == excluded || strings.HasPrefix(name, excluded+"/"),
+				"archive entry %q must not be under the excluded %q", name, excluded)
+		}
+	}
 
 	dst := t.TempDir()
-	require.NoError(t, extractToRoot(&buf, dst))
+	require.NoError(t, extractToRoot(&buf, dst, DefaultExcludedPaths()))
 
 	_, err := os.Stat(filepath.Join(dst, "toolchain", "tool"))
 	assert.NoError(t, err, "non-auth path must be archived")
@@ -194,20 +209,70 @@ func TestArchiveSkipDecision(t *testing.T) {
 	})
 }
 
+func TestIsUnderPrefix_MatchesAcrossSeparators(t *testing.T) {
+	// Exclusion constants are slash form; walked and extracted paths are OS-native.
+	// A multi-segment exclusion must match either form on every OS.
+	slashPrefix := []string{"terraform/registry/tls"}
+	nativePrefix := []string{filepath.Join("terraform", "registry", "tls")}
+
+	for _, tc := range []struct {
+		name     string
+		rel      string
+		prefixes []string
+	}{
+		{name: "native dir, slash prefix", rel: filepath.Join("terraform", "registry", "tls"), prefixes: slashPrefix},
+		{name: "native file, slash prefix", rel: filepath.Join("terraform", "registry", "tls", "proxy-key.pem"), prefixes: slashPrefix},
+		{name: "slash dir, native prefix", rel: "terraform/registry/tls", prefixes: nativePrefix},
+		{name: "slash file, native prefix", rel: "terraform/registry/tls/proxy-key.pem", prefixes: nativePrefix},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.True(t, isUnderPrefix(tc.rel, tc.prefixes))
+		})
+	}
+
+	assert.False(t, isUnderPrefix(filepath.Join("terraform", "registry", "tlsx"), slashPrefix), "a sibling with the same prefix text is not nested")
+	assert.False(t, isUnderPrefix(filepath.Join("terraform", "registry", "providers"), slashPrefix))
+	if runtime.GOOS == "windows" {
+		assert.True(t, isUnderPrefix(`terraform\registry\tls\proxy-key.pem`, slashPrefix))
+	}
+}
+
 func TestExtractToRoot_InvalidGzip(t *testing.T) {
-	err := extractToRoot(bytes.NewReader([]byte("not gzip data")), t.TempDir())
+	err := extractToRoot(bytes.NewReader([]byte("not gzip data")), t.TempDir(), DefaultExcludedPaths())
 	require.ErrorIs(t, err, errUtils.ErrCacheExtractFailed)
 }
 
 func TestArchiveRoot_NonExistentRoot(t *testing.T) {
 	// WalkDir on a missing root surfaces as an archive failure.
 	var buf bytes.Buffer
-	err := archiveRoot(&buf, filepath.Join(t.TempDir(), "missing"), nil)
+	err := archiveRoot(&buf, filepath.Join(t.TempDir(), "missing"), nil, DefaultExcludedPaths())
 	require.ErrorIs(t, err, errUtils.ErrCacheArchiveFailed)
 }
 
 // writeGzippedTar builds a gzip-compressed tar from the given entries so extract
 // edge cases can be exercised with hand-crafted headers.
+// archiveEntryNames returns the entry names of a gzip-compressed tar archive,
+// without extracting it.
+func archiveEntryNames(t *testing.T, data []byte) []string {
+	t.Helper()
+	gr, err := gzip.NewReader(bytes.NewReader(data))
+	require.NoError(t, err)
+	defer gr.Close()
+
+	var names []string
+	tr := tar.NewReader(gr)
+	for {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+		names = append(names, strings.TrimSuffix(header.Name, "/"))
+	}
+	require.NotEmpty(t, names, "test precondition: the archive must contain entries")
+	return names
+}
+
 func writeGzippedTar(t *testing.T, entries []*tar.Header, bodies [][]byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -239,7 +304,7 @@ func TestExtractToRoot_RejectsPathEscape(t *testing.T) {
 		[][]byte{body},
 	)
 
-	err := extractToRoot(bytes.NewReader(data), t.TempDir())
+	err := extractToRoot(bytes.NewReader(data), t.TempDir(), DefaultExcludedPaths())
 	require.ErrorIs(t, err, errUtils.ErrCacheExtractFailed)
 }
 
@@ -259,7 +324,7 @@ func TestExtractToRoot_DefaultPermFallback(t *testing.T) {
 	)
 
 	dst := t.TempDir()
-	require.NoError(t, extractToRoot(bytes.NewReader(data), dst))
+	require.NoError(t, extractToRoot(bytes.NewReader(data), dst, DefaultExcludedPaths()))
 
 	got, err := os.ReadFile(filepath.Join(dst, "zero.txt"))
 	require.NoError(t, err)
@@ -274,10 +339,10 @@ func TestArchiveRoot_SkipsSymlink(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	require.NoError(t, archiveRoot(&buf, src, nil))
+	require.NoError(t, archiveRoot(&buf, src, nil, DefaultExcludedPaths()))
 
 	dst := t.TempDir()
-	require.NoError(t, extractToRoot(&buf, dst))
+	require.NoError(t, extractToRoot(&buf, dst, DefaultExcludedPaths()))
 
 	// The regular file is restored; the symlink is not.
 	_, err := os.Stat(filepath.Join(dst, "real.txt"))
@@ -300,10 +365,19 @@ func TestArchiveRoot_ExcludesTerraformRegistryTLSDir(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	require.NoError(t, archiveRoot(&buf, src, nil))
+	require.NoError(t, archiveRoot(&buf, src, nil, DefaultExcludedPaths()))
+
+	// Inspect the archive itself: extraction also filters excluded entries, so a
+	// round trip alone would not show whether archiving left them out.
+	names := archiveEntryNames(t, buf.Bytes())
+	assert.Contains(t, names, "terraform/registry/providers/p.zip")
+	for _, name := range names {
+		assert.False(t, name == "terraform/registry/tls" || strings.HasPrefix(name, "terraform/registry/tls/"),
+			"archive entry %q must not be under the registry certificate directory", name)
+	}
 
 	dst := t.TempDir()
-	require.NoError(t, extractToRoot(&buf, dst))
+	require.NoError(t, extractToRoot(&buf, dst, DefaultExcludedPaths()))
 
 	got, err := os.ReadFile(filepath.Join(dst, "terraform", "registry", "providers", "p.zip"))
 	require.NoError(t, err, "cached registry artifacts must still be archived")
@@ -331,7 +405,7 @@ func TestExtractToRoot_SkipsDefaultExcludedEntries(t *testing.T) {
 	)
 
 	dst := t.TempDir()
-	require.NoError(t, extractToRoot(bytes.NewReader(data), dst))
+	require.NoError(t, extractToRoot(bytes.NewReader(data), dst, DefaultExcludedPaths()))
 
 	got, err := os.ReadFile(filepath.Join(dst, "terraform", "registry", "providers", "p.zip"))
 	require.NoError(t, err)

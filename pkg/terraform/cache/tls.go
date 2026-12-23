@@ -17,6 +17,9 @@ import (
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	filecache "github.com/cloudposse/atmos/pkg/cache"
+	"github.com/cloudposse/atmos/pkg/filesystem"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/terraform/cache/cachepaths"
@@ -26,6 +29,11 @@ const (
 	tlsDirName  = cachepaths.TLSDirName
 	tlsCertFile = "proxy.pem"
 	tlsKeyFile  = "proxy-key.pem"
+	// The certificate a regeneration replaced (certificate only, never its key), kept
+	// so `atmos terraform cache trust`/`untrust` can remove its OS trust entry.
+	tlsPreviousCertFile = "proxy-previous.pem"
+	// Lock file that serializes certificate regeneration across Atmos processes.
+	tlsLockFile = "proxy.lock"
 	tlsKeyPerm  = 0o600
 	tlsCertPerm = 0o644
 	tlsDirPerm  = 0o700
@@ -146,6 +154,10 @@ type proxyCert struct {
 // loopback proxy. The certificate is a loopback root (SANs 127.0.0.1, ::1, localhost)
 // whose name constraints only allow it to sign for those names, so terraform/tofu can
 // trust it for the https network mirror. Caching avoids regenerating on every invocation.
+//
+// Regeneration runs under a cross-process lock on the tls directory, so concurrent
+// Atmos processes never interleave their writes and leave a certificate paired with
+// another process's key.
 func ensureProxyCert(root string) (*proxyCert, error) {
 	defer perf.Track(nil, "tfcache.ensureProxyCert")()
 
@@ -153,6 +165,47 @@ func ensureProxyCert(root string) (*proxyCert, error) {
 	certPath := filepath.Join(dir, tlsCertFile)
 	keyPath := filepath.Join(dir, tlsKeyFile)
 
+	// Fast path: a reusable pair needs no lock.
+	if cert, ok := loadProxyCert(certPath, keyPath); ok {
+		return &proxyCert{Certificate: cert, CertPEMPath: certPath}, nil
+	}
+
+	if err := os.MkdirAll(dir, tlsDirPerm); err != nil {
+		return nil, fmt.Errorf("%w: creating cache TLS dir: %w", errUtils.ErrInvalidConfig, err)
+	}
+	return withProxyCertLock(dir, func() (*proxyCert, error) {
+		return loadOrRegenerateProxyCert(dir, certPath, keyPath)
+	})
+}
+
+// newProxyCertLock creates the lock that serializes certificate regeneration. It is a
+// seam so tests can simulate a lock that cannot be acquired.
+var newProxyCertLock = filecache.NewFileLockAtPath
+
+// withProxyCertLock runs fn while holding the tls directory lock. The lock is
+// best-effort: when it cannot be acquired (another process holds it past the lock
+// timeout, or the platform has no file locks), fn runs without it rather than
+// failing the Terraform run.
+func withProxyCertLock(dir string, fn func() (*proxyCert, error)) (*proxyCert, error) {
+	var result *proxyCert
+	ran := false
+	lockErr := newProxyCertLock(filepath.Join(dir, tlsLockFile)).WithLock(func() error {
+		ran = true
+		var err error
+		result, err = fn()
+		return err
+	})
+	if ran {
+		return result, lockErr
+	}
+	log.Debug("Could not lock the Terraform registry cache certificate directory; continuing without the lock", "dir", dir, "error", lockErr)
+	return fn()
+}
+
+// loadOrRegenerateProxyCert re-checks the cached pair (another process may have
+// written a fresh one while this one waited for the lock) and otherwise generates a
+// new one, keeping a copy of the certificate it replaces.
+func loadOrRegenerateProxyCert(dir, certPath, keyPath string) (*proxyCert, error) {
 	if cert, ok := loadProxyCert(certPath, keyPath); ok {
 		return &proxyCert{Certificate: cert, CertPEMPath: certPath}, nil
 	}
@@ -160,6 +213,9 @@ func ensureProxyCert(root string) (*proxyCert, error) {
 	// A certificate file that exists but was not reusable is being replaced.
 	_, statErr := os.Stat(certPath)
 	replaced := statErr == nil
+	if replaced {
+		keepPreviousProxyCert(dir, certPath)
+	}
 
 	cert, err := generateAndWriteProxyCert(dir, certPath, keyPath)
 	if err != nil {
@@ -279,11 +335,14 @@ func generateAndWriteProxyCert(dir, certPath, keyPath string) (tls.Certificate, 
 	if err := os.MkdirAll(dir, tlsDirPerm); err != nil {
 		return tls.Certificate{}, fmt.Errorf("%w: creating cache TLS dir: %w", errUtils.ErrInvalidConfig, err)
 	}
-	if err := os.WriteFile(certPath, certPEM, tlsCertPerm); err != nil {
-		return tls.Certificate{}, fmt.Errorf("%w: writing cache TLS certificate: %w", errUtils.ErrInvalidConfig, err)
-	}
-	if err := os.WriteFile(keyPath, keyPEM, tlsKeyPerm); err != nil {
+	// Each file is replaced atomically (temp file + rename), so a reader never sees a
+	// partly written certificate or key.
+	fs := filesystem.NewOSFileSystem()
+	if err := fs.WriteFileAtomic(keyPath, keyPEM, tlsKeyPerm); err != nil {
 		return tls.Certificate{}, fmt.Errorf("%w: writing cache TLS key: %w", errUtils.ErrInvalidConfig, err)
+	}
+	if err := fs.WriteFileAtomic(certPath, certPEM, tlsCertPerm); err != nil {
+		return tls.Certificate{}, fmt.Errorf("%w: writing cache TLS certificate: %w", errUtils.ErrInvalidConfig, err)
 	}
 
 	cert, err := tls.X509KeyPair(certPEM, keyPEM)

@@ -2,6 +2,7 @@ package cache
 
 import (
 	"bytes"
+	"encoding/json"
 	stdio "io"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cachepkg "github.com/cloudposse/atmos/pkg/ci/cache"
@@ -79,6 +81,14 @@ func TestCacheResolvedExcludes(t *testing.T) {
 		for i, ex := range cachepkg.DefaultExcludedPaths() {
 			assert.Equal(t, filepath.Join(root, ex), got[i])
 		}
+	})
+
+	t.Run("resolved excludes include a relocated registry certificate dir", func(t *testing.T) {
+		excludes := append(cachepkg.DefaultExcludedPaths(), "tls")
+		got := cacheResolvedExcludes(&cachepkg.Config{Root: root, Excludes: excludes})
+		require.Len(t, got, len(excludes))
+		assert.Equal(t, filepath.Join(root, "aws-sso"), got[0])
+		assert.Equal(t, filepath.Join(root, "tls"), got[len(got)-1])
 	})
 }
 
@@ -185,13 +195,23 @@ func TestRunCachePaths_JSON_ExcludePathsField(t *testing.T) {
 
 	s := out()
 	assert.Contains(t, s, "exclude_paths")
-	// Check for the bare subdir name rather than a joined path: json/yaml
-	// output (unlike the github format) uses raw, OS-native separators with
-	// no slash normalization, and on Windows those get backslash-escaped in
-	// the JSON text, so asserting on the full path is platform-fragile.
-	for _, ex := range cachepkg.DefaultExcludedPaths() {
-		assert.Contains(t, s, ex)
+	// Decode the output rather than matching text: json/yaml output (unlike the
+	// github format) uses raw, OS-native separators, and on Windows those are
+	// backslash-escaped in the JSON text.
+	var got cachePathsData
+	require.NoError(t, json.Unmarshal([]byte(s), &got))
+	assert.Equal(t, expectedResolvedExcludes(root), got.ExcludePaths)
+}
+
+// expectedResolvedExcludes returns the default exclusions joined to root with
+// OS-native separators, as cacheResolvedExcludes renders them.
+func expectedResolvedExcludes(root string) []string {
+	defaults := cachepkg.DefaultExcludedPaths()
+	out := make([]string, 0, len(defaults))
+	for _, ex := range defaults {
+		out = append(out, filepath.Join(root, ex))
 	}
+	return out
 }
 
 func TestRunCachePaths_YAML_ExcludePathsField(t *testing.T) {
@@ -203,9 +223,9 @@ func TestRunCachePaths_YAML_ExcludePathsField(t *testing.T) {
 
 	s := out()
 	assert.Contains(t, s, "exclude_paths")
-	for _, ex := range cachepkg.DefaultExcludedPaths() {
-		assert.Contains(t, s, ex)
-	}
+	var got cachePathsData
+	require.NoError(t, yaml.Unmarshal([]byte(s), &got))
+	assert.Equal(t, expectedResolvedExcludes(root), got.ExcludePaths)
 }
 
 // TestRunCachePaths_Env_ExcludePaths captures real os.Stdout via a pipe

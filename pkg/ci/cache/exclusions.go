@@ -1,8 +1,13 @@
 package cache
 
 import (
+	"path/filepath"
+	"strings"
+
 	"github.com/cloudposse/atmos/pkg/auth/cachepaths"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/schema"
 	tfcachepaths "github.com/cloudposse/atmos/pkg/terraform/cache/cachepaths"
 )
 
@@ -37,6 +42,10 @@ import (
 // Atmos invocation's startup path (auto-restore/save hooks) — has no other
 // reason to depend on.
 //
+// When components.terraform.cache.location moves the registry cache, the
+// certificate directory moves with it; ExcludedPaths adds that location on
+// top of this list.
+//
 // Exported so cmd/ci/cache (the `atmos ci cache paths` command, which feeds
 // the native actions/cache action instead of Atmos's own backend) can render
 // the same exclusions.
@@ -44,4 +53,56 @@ func DefaultExcludedPaths() []string {
 	defer perf.Track(nil, "cache.DefaultExcludedPaths")()
 
 	return append(cachepaths.All(), tfcachepaths.TLSSubdir)
+}
+
+// ExcludedPaths returns the root-relative subpaths excluded from a CI cache
+// archived at root: DefaultExcludedPaths, plus the Terraform registry cache
+// proxy certificate directory at its configured location
+// (components.terraform.cache.location) when that directory lies under root
+// and is not already covered by the default terraform/registry/tls entry.
+// The default entry is always kept so archives saved before the location was
+// moved are still filtered on restore.
+func ExcludedPaths(atmosConfig *schema.AtmosConfiguration, root string) []string {
+	defer perf.Track(atmosConfig, "cache.ExcludedPaths")()
+
+	excludes := DefaultExcludedPaths()
+	rel, ok := registryTLSDirUnder(atmosConfig, root)
+	if !ok || isUnderPrefix(rel, excludes) {
+		return excludes
+	}
+	return append(excludes, rel)
+}
+
+// registryTLSDirUnder returns the registry cache proxy certificate directory
+// relative to root (with forward slashes) when a location is configured and
+// the directory lies under root. The default location needs no extra entry:
+// it is the terraform/registry/tls default exclusion.
+func registryTLSDirUnder(atmosConfig *schema.AtmosConfiguration, root string) (string, bool) {
+	if atmosConfig == nil || atmosConfig.Components.Terraform.Cache == nil {
+		return "", false
+	}
+	location := atmosConfig.Components.Terraform.Cache.Location
+	if location == "" || root == "" {
+		return "", false
+	}
+
+	registryRoot, err := tfcachepaths.RegistryRoot(location)
+	if err != nil {
+		log.Debug("CI cache: could not resolve the Terraform registry cache location", "location", location, "error", err)
+		return "", false
+	}
+	tlsDir, err := filepath.Abs(tfcachepaths.TLSDir(registryRoot))
+	if err != nil {
+		return "", false
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", false
+	}
+
+	rel, err := filepath.Rel(absRoot, tlsDir)
+	if err != nil || rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
 }

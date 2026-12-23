@@ -13,6 +13,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/ui"
 )
 
 // certCommonName is the subject CN used to locate the certificate for removal.
@@ -61,6 +62,10 @@ func TrustInstructions() (required bool, note string) {
 // InstallTrust adds the proxy certificate to the OS trust store so terraform/tofu
 // trust the cache proxy. Used by `atmos terraform cache trust`. It is a no-op (nil)
 // on platforms where Atmos handles trust via SSL_CERT_FILE.
+//
+// After the new certificate is trusted, the entry of the certificate it replaced
+// (kept as proxy-previous.pem) is removed. Failing to remove it only warns: the new
+// certificate is already trusted, and the next trust run retries.
 func InstallTrust(certPath string) error {
 	defer perf.Track(nil, "tfcache.InstallTrust")()
 
@@ -68,29 +73,53 @@ func InstallTrust(certPath string) error {
 		return fmt.Errorf("%w: cache certificate not found at %q (run a terraform command with the cache enabled first): %w", errUtils.ErrInvalidConfig, certPath, err)
 	}
 
+	var err error
 	switch trustRuntimeGOOS {
 	case "darwin":
-		return installMacOSTrust(certPath)
+		err = installMacOSTrust(certPath)
 	case "windows":
-		return installWindowsTrustStore(certPath)
+		err = installWindowsTrustStore(certPath)
 	default:
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+
+	removed, prevErr := removePreviousTrust(certPath)
+	switch {
+	case prevErr != nil:
+		ui.Warning(fmt.Sprintf("Could not remove the previous Terraform registry cache certificate from the trust store "+
+			"(run `atmos terraform cache trust` again to retry): %v", prevErr))
+	case removed:
+		ui.Info("Removed the previous Terraform registry cache certificate from the trust store")
+	}
+	return nil
 }
 
-// RemoveTrust removes the proxy certificate from the OS trust store. Used by
+// RemoveTrust removes the proxy certificate from the OS trust store, along with the
+// certificate it replaced (proxy-previous.pem) when that one is still trusted. Used by
 // `atmos terraform cache untrust`.
 func RemoveTrust(certPath string) error {
 	defer perf.Track(nil, "tfcache.RemoveTrust")()
 
 	switch trustRuntimeGOOS {
-	case "darwin":
-		return removeMacOSTrust(certPath)
-	case "windows":
-		return removeWindowsTrustStore(certPath)
+	case "darwin", "windows":
 	default:
 		return nil
 	}
+
+	// Remove the previous entry first (matched by thumbprint), so removing the current
+	// one by subject name below matches a single certificate.
+	_, prevErr := removePreviousTrust(certPath)
+
+	var err error
+	if trustRuntimeGOOS == "darwin" {
+		err = removeMacOSTrust(certPath)
+	} else {
+		err = removeWindowsTrustStore(certPath)
+	}
+	return errors.Join(prevErr, err)
 }
 
 // installWindowsTrustStore installs the certificate on Windows. CI runners prefer
@@ -118,8 +147,15 @@ func installWindowsTrustStore(certPath string) error {
 // covers a certificate that a fallback install placed in the LocalMachine Root store
 // rather than the enterprise store.
 func removeWindowsTrustStore(certPath string) error {
+	return removeWindowsTrustStoreMatching(certPath, certCommonName)
+}
+
+// removeWindowsTrustStoreMatching is removeWindowsTrustStore with the certutil
+// certificate ID (subject name or SHA-1 thumbprint) to delete. The native remover
+// always matches the exact certificate in certPath.
+func removeWindowsTrustStoreMatching(certPath, certID string) error {
 	if windowsUsesCertutilTrustCommand() {
-		err := runTrustCommandFunc("certutil", "-delstore", "-enterprise", "Root", certCommonName)
+		err := runTrustCommandFunc("certutil", "-delstore", "-enterprise", "Root", certID)
 		if err == nil {
 			return nil
 		}
@@ -176,8 +212,16 @@ func installMacOSLoginKeychainTrust(certPath string) error {
 }
 
 func removeMacOSTrust(certPath string) error {
+	return removeMacOSTrustMatching(certPath, "-c", certCommonName)
+}
+
+// removeMacOSTrustMatching is removeMacOSTrust with the keychain `delete-certificate`
+// selector for the System keychain: "-c" with the subject name, or "-Z" with the SHA-1
+// thumbprint. The login keychain removal always matches the exact certificate in
+// certPath.
+func removeMacOSTrustMatching(certPath, selectorFlag, selector string) error {
 	if macOSUsesSystemTrustStore() {
-		err := runTrustCommandFunc("sudo", macosSecurityCommand, "delete-certificate", "-c", certCommonName, macosSystemKeychainPath)
+		err := runTrustCommandFunc("sudo", macosSecurityCommand, "delete-certificate", selectorFlag, selector, macosSystemKeychainPath)
 		if err == nil {
 			return nil
 		}

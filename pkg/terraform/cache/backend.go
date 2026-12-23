@@ -6,35 +6,30 @@ import (
 	"path/filepath"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/terraform/cache/cachepaths"
 	"github.com/cloudposse/atmos/pkg/xdg"
 )
 
-// cacheSubpath is the XDG cache subdirectory for the registry cache. It is the
-// well-known location the Atmos Native CI cache persists and restores.
-const cacheSubpath = cachepaths.RegistrySubdir
-
 // layoutDirs are the top-level directories ensured under the cache root.
 var layoutDirs = []string{"providers", "modules", "metadata", "objects", "locks"}
 
 // resolveRoot resolves the cache root: the configured location, else the XDG cache
-// directory under terraform/registry.
+// directory under terraform/registry, which is created when missing. The location
+// rules live in cachepaths.RegistryRoot so the CI cache resolves the same root.
 func resolveRoot(cfg *schema.TerraformCacheConfig) (string, error) {
 	defer perf.Track(nil, "tfcache.resolveRoot")()
 
+	root, err := cachepaths.RegistryRoot(cfg.Location)
+	if err != nil {
+		return "", fmt.Errorf("%w: expanding cache location: %w", errUtils.ErrInvalidConfig, err)
+	}
 	if cfg.Location != "" {
-		expanded, err := homedir.Expand(cfg.Location)
-		if err != nil {
-			return "", fmt.Errorf("%w: expanding cache location: %w", errUtils.ErrInvalidConfig, err)
-		}
-		return expanded, nil
+		return root, nil
 	}
 
-	root, err := xdg.GetXDGCacheDir(cacheSubpath, xdg.DefaultCacheDirPerm)
-	if err != nil {
+	if err := os.MkdirAll(root, xdg.DefaultCacheDirPerm); err != nil {
 		return "", fmt.Errorf("%w: resolving cache root: %w", errUtils.ErrInvalidConfig, err)
 	}
 	return root, nil

@@ -37,7 +37,7 @@ then re-run your command. You only need to do this once per machine (until the c
 
 The certificate can only be used for the local cache proxy: it is limited to `localhost`, `127.0.0.1`, and `::1`, and cannot sign certificates for other hosts.
 
-When Atmos replaces the certificate (near expiry, or a certificate created by an older Atmos version without these limits), it shows a warning. If you trusted the previous certificate, run `atmos terraform cache trust` again.
+When Atmos replaces the certificate (near expiry, or a certificate created by an older Atmos version without these limits), it shows a warning. If you trusted the previous certificate, run `atmos terraform cache trust` again; it also removes the previous certificate from the trust store.
 
 ## Usage
 
