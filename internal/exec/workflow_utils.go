@@ -567,9 +567,10 @@ func ExecuteWorkflow(
 		case err != nil && authNeed == workflowPkg.AuthNeeded:
 			return fmt.Errorf("%w: %w", errUtils.ErrFailedToInitializeAuthManager, err)
 		case err != nil:
-			// Only failure handlers need an identity, so a successful run must not depend on the
-			// auth configuration. A handler with an identity fails if it runs.
-			log.Warn("Could not initialize the auth manager; a step that runs after a failure and uses an identity will fail", "workflow", workflow, "error", err)
+			// Only failure handlers or nested children need an identity, so the run must not depend
+			// on the auth configuration before they run: a handler or child with an identity fails
+			// when it runs, and a best-effort group keeps that failure inside the group.
+			log.Warn("Could not initialize the auth manager; a failure handler or nested step that uses an identity will fail", "workflow", workflow, "error", err)
 			authManager = nil
 		}
 	}
@@ -690,8 +691,11 @@ func ExecuteWorkflow(
 			// preflight (workflowPkg.StepsNeedAuth) makes the same call and may not create the manager.
 			mayRun, mayErr := freshness.MayRunBeforeFacts(effectiveWhen, &conditionContext)
 			if mayErr != nil {
-				// The full evaluation below fails the same way; keep earlier step failures with it.
-				return errors.Join(workflowErr, mayErr)
+				// The full evaluation below fails the same way once it is reached, so the step
+				// renders first: a step that fails on its environment is recorded as a step failure,
+				// as when no check runs before rendering.
+				log.Debug("Deferring a `when` condition error to full evaluation", logKeyStep, step.Name, "error", mayErr)
+				mayRun = true
 			}
 			if !mayRun {
 				log.Debug("Skipping workflow step, `when` condition can't match", logKeyStep, step.Name)

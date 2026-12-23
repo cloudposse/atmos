@@ -32,20 +32,21 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
   returns `AuthNeeded` for an identity on a success-path step, or `AuthNeededAfterFailure` when only steps that
   can run after a failure need one. In the second case an auth manager that can't be created is logged as a
   warning instead of stopping a run that never uses it. Identities on nested children of `parallel` and matrix
-  steps now count too. Every top-level condition is checked, and the strongest need wins. Freshness facts are
+  steps now count too, as `AuthNeededByNestedStep`: a manager that can't be created is also a warning there,
+  since the child fails inside its group (which may be best-effort). Every top-level condition is checked, and the strongest need wins. Freshness facts are
   treated as unknown through CEL partial evaluation (`Condition.MayHoldWithUnknownsE` in
   `pkg/condition/partial.go`, `freshness.MayRunBeforeFacts`), so `status == "failure" && checksum.changed` is a
   failure-only condition while `status == "failure" || checksum.changed` can run on the success path. The
   workflow step loop makes the same check before rendering a step's freshness declarations, so a step that
   can't run is skipped before it prepares its identity's environment (the preflight may not have created the
-  auth manager for it). Partial evaluation reports an `all`/`any` branch error only when evaluation reaches
-  that branch whatever the freshness facts are, so the check fails only where the full evaluation fails too.
-  Both keep earlier step failures in the returned error. An error that only some fact values reach stays a
+  auth manager for it). An error from this check does not stop the step: it renders first, so a step that
+  fails on its environment is still a recorded step failure, and the full evaluation then reports the same
+  error with earlier step failures kept. An error that only some fact values reach stays a
   possible error through enclosing `all`/`any`/`not`, so it never becomes a known false that skips a step
   the full evaluation would fail on. Inside one CEL expression, where CEL itself turns `error && unknown` into
   unknown, the expression is evaluated for every combination of the unknown boolean facts to find such an
-  error. An expression whose result depends on `sources` or `artifacts` can't be probed that way, so it is
-  treated as a possible error.
+  error. An expression that references `sources` or `artifacts` (in any branch) can't be probed that way, so
+  it is treated as a possible error.
 - `pkg/condition/cel_status_test.go`: literal, comment and identifier cases, and the runtime gate after a
   failure. Bare identifiers such as `checksum` are the form freshness checks pass; dotted and bracket
   `answers.derived` are the forms computed-field validation (pkg/project/config) passes.

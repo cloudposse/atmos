@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -276,6 +277,35 @@ func TestWorkflowSuccessPathIdentity_BrokenAuthStopsRun(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrFailedToInitializeAuthManager)
 }
 
+// TestWorkflowNestedIdentity_BrokenAuthStaysInBestEffortGroup checks that an identity used only
+// by a nested child does not stop the workflow before it starts: the child fails inside its
+// best-effort group, and its sibling and later steps still run.
+func TestWorkflowNestedIdentity_BrokenAuthStaysInBestEffortGroup(t *testing.T) {
+	tmpDir := t.TempDir()
+	atmosConfig := brokenAuthConfig()
+	atmosConfig.BasePath = tmpDir
+	siblingLog := filepath.Join(tmpDir, "sibling.txt")
+	laterLog := filepath.Join(tmpDir, "later.txt")
+	workflowDefinition := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{
+			{
+				Name: "group", Type: schema.TaskTypeParallel, Fail: &schema.ParallelFailConfig{Mode: "best_effort"},
+				Steps: []schema.WorkflowStep{
+					{Name: "deploy", Command: "echo deploy", Type: "shell", Identity: "broken", WorkingDirectory: tmpDir},
+					{Name: "sibling", Command: appendLineCommand(t, siblingLog), Type: "shell", WorkingDirectory: tmpDir},
+				},
+			},
+			{Name: "later", Command: appendLineCommand(t, laterLog), Type: "shell", WorkingDirectory: tmpDir},
+		},
+	}
+
+	err := ExecuteWorkflow(atmosConfig, "test-broken-auth-nested", "test-workflow.yaml", workflowDefinition, false, "", "", "")
+
+	assert.NotErrorIs(t, err, errUtils.ErrFailedToInitializeAuthManager, "the workflow starts")
+	assert.Equal(t, 1, countLines(t, siblingLog), "the independent sibling runs")
+	assert.Equal(t, 1, countLines(t, laterLog), "the best-effort group keeps the child failure inside it")
+}
+
 // TestWorkflowFailureHandlerIdentity_RunsAfterFailure checks that a failure handler with an
 // identity gets the auth manager and runs after an earlier step fails.
 func TestWorkflowFailureHandlerIdentity_RunsAfterFailure(t *testing.T) {
@@ -370,4 +400,44 @@ func TestWorkflowWhenErrorKeepsEarlierStepFailure(t *testing.T) {
 			assert.Contains(t, err.Error(), "MISSING")
 		})
 	}
+}
+
+// TestWorkflowWhenErrorAfterEnvFailureKeepsGoing records a step that fails on its environment as a
+// step failure even when its `when` would fail full evaluation, so later failure handlers still run.
+func TestWorkflowWhenErrorAfterEnvFailureKeepsGoing(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "src"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "src", "main.go"), []byte("v1"), 0o644))
+	cleanupLog := filepath.Join(tmpDir, "cleanup.txt")
+	workflowDefinition := &schema.WorkflowDefinition{Steps: []schema.WorkflowStep{
+		{Name: "deploy", Command: "exit 3", Type: "shell", WorkingDirectory: tmpDir},
+		{
+			Name:             "notify",
+			Command:          "echo notify",
+			Type:             "shell",
+			WorkingDirectory: tmpDir,
+			Env:              map[string]string{"BROKEN": "{{ .env.HOME | noSuchTemplateFunction }}"},
+			Inputs:           &schema.Inputs{Sources: []string{"src/**"}},
+			When: schema.MustCondition(map[string]any{"all": []any{
+				`!cel status == "failure"`, "!cel env['MISSING'] == 'yes'", "!cel checksum.changed",
+			}}),
+		},
+		{
+			Name:             "cleanup",
+			Command:          appendLineCommand(t, cleanupLog),
+			Type:             "shell",
+			WorkingDirectory: tmpDir,
+			When:             schema.MustCondition(`!cel status == "failure"`),
+		},
+	}}
+	atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+
+	err := ExecuteWorkflow(atmosConfig, "test-when-error-env", "test-workflow.yaml", workflowDefinition, false, "", "", "")
+
+	require.Error(t, err)
+	var exitErr errUtils.ExitCodeError
+	require.ErrorAs(t, err, &exitErr, "the deploy failure must stay in the error: %v", err)
+	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve, "notify fails on its environment")
+	assert.NotContains(t, err.Error(), "MISSING", "full evaluation is never reached")
+	assert.Equal(t, 1, countLines(t, cleanupLog), "the failure handler after notify still runs")
 }
