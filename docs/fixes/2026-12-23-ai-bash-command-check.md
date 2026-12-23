@@ -4,18 +4,10 @@
 
 ## Summary
 
-The AI tool `execute_bash_command` had three gaps:
-
-- The denylist (`rm`, `dd`, `kill`, ...) was checked against the first word only, while the whole
-  string ran through `sh -c`. `true; rm x`, `ls | xargs rm`, `echo $(rm x)`, `/bin/rm x`,
-  `A=1 rm x`, `'rm' x`, `sh -c 'rm x'`, and `eval rm x` all ran.
-- `working_dir` accepted any absolute path and any `../` path, so commands could run outside the
-  Atmos base path.
-- The tool was not restricted, so `atmos mcp start` (which defaults to `mode: allow` because it
-  cannot prompt) ran shell commands with no Atmos-side approval.
-
-Now the whole command line is parsed and every command in it is checked, `working_dir` must stay
-inside the base path, and the tool is restricted.
+`execute_bash_command` runs its command line with `sh -c`. Its denylist (`rm`, `dd`, `kill`, ...)
+now applies to every command in that line instead of the first word only, `working_dir` must stay
+inside the Atmos base path, and the tool is restricted, so `atmos mcp start` (which cannot prompt)
+runs it only when it is listed in `ai.tools.allowed`.
 
 ## Changes
 
