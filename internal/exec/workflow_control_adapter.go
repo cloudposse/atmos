@@ -23,6 +23,8 @@ type workflowControlContext struct {
 	baseEnv             []string
 	persistentEnv       map[string]string
 	authManager         auth.AuthManager
+	// componentAuthManager is the auth manager component lookups use (see componentAuthManager).
+	componentAuthManager auth.AuthManager
 }
 
 func executeWorkflowControlStep(ctx context.Context, control *workflowControlContext, parent *schema.WorkflowStep) error {
@@ -85,7 +87,7 @@ func workflowControlVariables(control *workflowControlContext) *stepPkg.Variable
 	if vars.AtmosConfig == nil {
 		vars.SetAtmosConfig(&control.atmosConfig)
 	}
-	vars.SetScriptComponentInfoResolver(ScriptComponentInfoResolver(vars.AtmosConfig, control.authManager))
+	vars.SetScriptComponentInfoResolver(ScriptComponentInfoResolver(vars.AtmosConfig, control.componentAuthManager))
 	return vars
 }
 

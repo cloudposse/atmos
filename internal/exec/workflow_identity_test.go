@@ -473,28 +473,11 @@ func TestWorkflowFatalRenderErrorKeepsEarlierStepFailure(t *testing.T) {
 }
 
 // TestComponentAuthManager keeps an auth context that only nested children or failure handlers
-// authenticate away from identity-free steps' component lookups.
+// authenticate away from component lookups.
 func TestComponentAuthManager(t *testing.T) {
 	manager := authtypes.NewMockAuthManager(gomock.NewController(t))
-	tests := []struct {
-		name     string
-		need     workflowPkg.AuthNeed
-		identity string
-		want     bool
-	}{
-		{name: "success-path identity shares the manager", need: workflowPkg.AuthNeeded, want: true},
-		{name: "nested-only identity skips an identity-free step", need: workflowPkg.AuthNeededByNestedStep},
-		{name: "failure-only identity skips an identity-free step", need: workflowPkg.AuthNeededAfterFailure},
-		{name: "a step that selects an identity gets the manager", need: workflowPkg.AuthNeededByNestedStep, identity: "prod", want: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := componentAuthManager(manager, tt.need, tt.identity)
-			if tt.want {
-				assert.Equal(t, manager, got)
-			} else {
-				assert.Nil(t, got)
-			}
-		})
-	}
+	assert.Equal(t, manager, componentAuthManager(manager, workflowPkg.AuthNeeded), "a success-path identity shares the manager")
+	assert.Nil(t, componentAuthManager(manager, workflowPkg.AuthNeededByNestedStep), "nested-only identities")
+	assert.Nil(t, componentAuthManager(manager, workflowPkg.AuthNeededAfterFailure), "failure-only identities")
+	assert.Nil(t, componentAuthManager(nil, workflowPkg.AuthNeeded), "no manager")
 }
