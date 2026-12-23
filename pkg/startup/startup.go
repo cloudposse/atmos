@@ -17,6 +17,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/data"
+	"github.com/cloudposse/atmos/pkg/edition"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -31,6 +32,11 @@ const (
 	editionFlagName = "edition"
 	maskFlagName    = "mask"
 )
+
+// maskEnabledBehavior is the edition transition that makes settings.terminal.mask.enabled: false
+// disable masking. Earlier pins ignore the setting and keep masking unless --mask or ATMOS_MASK
+// turns it off.
+const maskEnabledBehavior = "settings.terminal.mask.honor_enabled"
 
 // Configure runs both startup phases back to back for commands that never load configuration.
 // The order is: refine the color profile from parsed flags, synchronize global flags to Viper,
@@ -217,7 +223,10 @@ func ReconcileMasking(cmd *cobra.Command, config *schema.AtmosConfiguration) {
 	if config != nil {
 		disabled := !iolib.MaskingEnabled()
 		if env, _ := os.LookupEnv("ATMOS_MASK"); env == "" && config.Initialized && !config.Settings.Terminal.Mask.Enabled {
-			disabled = true
+			// An invalid pin fails config loading, so an error here only keeps masking on.
+			if honored, err := edition.BehaviorChanged(config.Edition, maskEnabledBehavior); err == nil && honored {
+				disabled = true
+			}
 		}
 		iolib.ApplyMaskingConfig(&iolib.Config{AtmosConfig: *config, DisableMasking: disabled})
 	}

@@ -463,8 +463,18 @@ func TestResolveMaskingDisabled(t *testing.T) {
 // The --mask default is always present in viper, so a loaded config that disables
 // masking must keep the masker state startup resolved, not re-enable it per subprocess.
 func TestResolveMaskingDisabledKeepsStartupPolicyForLoadedConfig(t *testing.T) {
-	for _, maskerEnabled := range []bool{false, true} {
-		t.Run(map[bool]string{false: "settings disabled masking", true: "flag kept masking on"}[maskerEnabled], func(t *testing.T) {
+	tests := []struct {
+		name          string
+		maskerEnabled bool
+		initialized   bool
+		want          bool
+	}{
+		{name: "settings disabled masking", maskerEnabled: false, initialized: true, want: true},
+		{name: "flag kept masking on", maskerEnabled: true, initialized: true, want: false},
+		{name: "config that failed to load re-enables masking", maskerEnabled: false, initialized: false, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			viper.Reset()
 			iolib.Reset()
 			t.Cleanup(func() {
@@ -472,13 +482,13 @@ func TestResolveMaskingDisabledKeepsStartupPolicyForLoadedConfig(t *testing.T) {
 				iolib.Reset()
 			})
 			require.NoError(t, iolib.Initialize())
-			iolib.GetContext().Masker().SetEnabled(maskerEnabled)
+			iolib.GetContext().Masker().SetEnabled(tt.maskerEnabled)
 			viper.SetDefault("mask", true)
 
-			atmosConfig := schema.AtmosConfiguration{Initialized: true}
+			atmosConfig := schema.AtmosConfiguration{Initialized: tt.initialized}
 			atmosConfig.Settings.Terminal.Mask.Enabled = false
 
-			assert.Equal(t, !maskerEnabled, resolveMaskingDisabled(&atmosConfig))
+			assert.Equal(t, tt.want, resolveMaskingDisabled(&atmosConfig))
 		})
 	}
 }
