@@ -586,7 +586,7 @@ Keep your existing `.tfvars` files and import them directly:
 components:
   terraform:
     vpc:
-      vars: !include ./dev.tfvars
+      vars: !include ../components/terraform/vpc/envs/dev.tfvars
 ```
 </File>
 
@@ -698,7 +698,7 @@ When you run `atmos terraform plan vpc -s dev`, these environment variables are 
 components:
   terraform:
     vpc:
-      vars: !include ./dev.tfvars
+      vars: !include ../components/terraform/vpc/envs/dev.tfvars
 ```
 </FAQItem>
 

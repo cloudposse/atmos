@@ -470,6 +470,7 @@ func TestWorkflowFatalRenderErrorKeepsEarlierStepFailure(t *testing.T) {
 	require.ErrorAs(t, err, &exitErr, "the deploy failure must stay in the error: %v", err)
 	assert.Equal(t, 3, exitErr.Code)
 	assert.NotErrorIs(t, err, errUtils.ErrFreshnessEnvResolve, "the render error is fatal, not a step failure")
+	assert.ErrorContains(t, err, "missing", "the render error stays in the error")
 }
 
 // TestComponentAuthManager keeps an auth context that only nested children or failure handlers

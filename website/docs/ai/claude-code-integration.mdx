@@ -35,17 +35,17 @@ Claude Code subagents are specialized AI assistants that enhance your developmen
 └───────────┼─────────────────────────────────────┘
             │ MCP Protocol
             ↓
-   ┌────────────────────┐
-   │ Atmos MCP Server   │  Universal Interface
-   │ • list_stacks      │
-   │ • list_components  │
-   │ • validate_stacks  │
-   └────────┬───────────┘
+   ┌─────────────────────────┐
+   │ Atmos MCP Server        │  Universal Interface
+   │ • atmos_list_stacks     │
+   │ • atmos_list_components │
+   │ • atmos_validate_stacks │
+   └────────┬────────────────┘
             │
             ↓
-   ┌────────────────────┐
-   │ Atmos CLI          │  Your Infrastructure
-   └────────────────────┘
+   ┌─────────────────────────┐
+   │ Atmos CLI               │  Your Infrastructure
+   └─────────────────────────┘
 ```
 
 ## When to Use Subagents vs Built-in AI

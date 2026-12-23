@@ -225,9 +225,10 @@ For Terraform Cloud or Enterprise:
             name: "{{ .vars.namespace }}-{{ .vars.environment }}-{{ .vars.stage }}-{{ .component }}"
     ```
 
-    To give each component and stack its own Terraform Cloud workspace, use the `workspace` template value. It holds
-    the component's Terraform workspace in the stack, the same value Atmos selects with `terraform workspace`,
-    including overrides from `metadata.terraform_workspace`:
+    The `workspace` template value holds the component's Terraform workspace in the stack, the same value Atmos
+    selects with `terraform workspace`, including overrides from `metadata.terraform_workspace`. By default it is the
+    stack name, which components in the same stack share, so combine it with the component name to give each
+    component its own Terraform Cloud workspace:
 
     ```yaml
     terraform:
@@ -236,7 +237,7 @@ For Terraform Cloud or Enterprise:
         cloud:
           organization: acme
           workspaces:
-            name: "{{ .workspace }}"
+            name: "{{ .component }}-{{ .workspace }}"
     ```
 
     The legacy `{terraform_workspace}` token still works in the `backend.cloud` section. Atmos replaces it only when
