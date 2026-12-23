@@ -302,6 +302,20 @@ func TestVendorTargetRenderer(t *testing.T) {
 	got, err = render(src, 4)
 	require.NoError(t, err)
 	assert.Equal(t, "components/terraform/vpc", got)
+
+	// An unlocked range whose target template is invalid reports the template error.
+	broken := &schema.AtmosVendorSource{Component: "vpc", Targets: schema.AtmosVendorTargets{{Path: "{{ .Missing.Field }}", Version: "^1.0.0"}}}
+	_, err = render(broken, 0)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, errUtils.ErrVersionRangeNotLocked)
+
+	// A lock that cannot be read is reported, not treated as an unlocked range.
+	dir := t.TempDir()
+	unreadable := &schema.AtmosConfiguration{BasePath: dir}
+	unreadable.Vendor.LockFile = filepath.Join(dir, "vendor.lock.yaml")
+	require.NoError(t, os.WriteFile(unreadable.Vendor.LockFile, []byte("version: [not, a, number"), 0o600))
+	_, err = vendorTargetRenderer(unreadable)(src, 3)
+	require.ErrorIs(t, err, lockfile.ErrParseVendorLock)
 }
 
 // TestCheckTypeFilterLock fails a --type update on an unreadable lock, and allows a missing one.
@@ -334,4 +348,7 @@ func TestTypeFilterAnchor(t *testing.T) {
 	anchor, err = typeFilterAnchor(config, "terraform", "", false)
 	require.NoError(t, err)
 	assert.Empty(t, anchor, "no vendor manifest")
+
+	_, err = typeFilterAnchor(&schema.AtmosConfiguration{BasePathAbsolute: base, Edition: "not-a-date"}, "terraform", manifest, true)
+	require.Error(t, err, "a malformed edition pin is reported")
 }

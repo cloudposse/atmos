@@ -290,3 +290,14 @@ func TestRenderedTargetPathWarnsOnLockError(t *testing.T) {
 	assert.Equal(t, "{{ .Component }}", renderedTargetPath(src, 0, lockErr))
 	assert.Contains(t, out.String(), "Cannot read the vendor lock")
 }
+
+// TestUpdateRejectsMalformedEdition reports a malformed edition pin before any source is checked.
+func TestUpdateRejectsMalformedEdition(t *testing.T) {
+	config := &schema.AtmosConfiguration{Edition: "not-a-date"}
+
+	_, err := UpdateContext(t.Context(), config, &UpdateParams{})
+	require.Error(t, err)
+
+	_, err = UpdateSourcesContext(t.Context(), config, nil, &UpdateParams{})
+	require.Error(t, err)
+}

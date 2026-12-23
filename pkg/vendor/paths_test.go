@@ -253,6 +253,10 @@ func TestFilterTargetAnchor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "components/terraform", anchor, "targets land next to the root manifest")
 
+	anchor, err = FilterTargetAnchor(&schema.AtmosConfiguration{BasePath: base}, manifest)
+	require.NoError(t, err)
+	assert.Equal(t, "components/terraform", anchor, "the base path is used when no absolute one is set")
+
 	located := &schema.AtmosConfiguration{BasePathAbsolute: base, Vendor: schema.Vendor{BasePath: "components/terraform/vendor.yaml"}}
 	anchor, err = FilterTargetAnchor(located, manifest)
 	require.NoError(t, err)

@@ -231,62 +231,7 @@ func UpdateContext(ctx context.Context, atmosConfig *schema.AtmosConfiguration, 
 	return UpdateSourcesContext(ctx, atmosConfig, sources, params)
 }
 
-// updateWalk bundles the state shared across a single Update run's two source-checking passes
-// (an Options-pattern struct, since the helpers below need enough shared context that a positional
-// argument list would exceed a readable length).
-type updateWalk struct {
-	params *UpdateParams
-	lister version.RemoteLister
-	seen   map[string]bool // Components already checked, so ExtraSources can detect vendor.yaml precedence.
-	index  int             // Running 1-based progress counter, shared across both passes.
-	total  int             // Total sources that will be checked, for OnProgress.
-}
-
-// processVendorFileSources checks every source declared across fileSources, marking each
-// component seen (so ExtraSources can detect vendor.yaml precedence) and reporting progress before
-// each check.
-func processVendorFileSources(fileSources []vendorFileSources, walk *updateWalk) ([]SourceUpdateResult, []error) {
-	var results []SourceUpdateResult
-	var failures []error
-	for _, fs := range fileSources {
-		for i := range fs.sources {
-			walk.seen[fs.sources[i].Component] = true
-			reportProgress(walk.params, fs.file, &fs.sources[i], &walk.index, walk.total)
-			res, err := checkAndUpdateSource(fs.file, &fs.sources[i], "", walk.params, walk.lister)
-			if res != nil {
-				results = append(results, *res)
-			}
-			if err != nil {
-				failures = append(failures, err)
-			}
-		}
-	}
-	return results, failures
-}
-
-// processExtraUpdateSources checks every ExtraSources entry not already seen (a vendor.yaml
-// source of the same component name always wins and skips its ExtraSources duplicate).
-func processExtraUpdateSources(extra []*ResolvedSource, walk *updateWalk) ([]SourceUpdateResult, []error) {
-	var results []SourceUpdateResult
-	var failures []error
-	for _, ex := range extra {
-		if walk.seen[ex.Source.Component] {
-			continue // vendor.yaml already declares this component; it wins.
-		}
-		reportProgress(walk.params, ex.File, ex.Source, &walk.index, walk.total)
-		res, err := updateResolvedSource(ex, walk.params, walk.lister)
-		if res != nil {
-			results = append(results, *res)
-		}
-		if err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return results, failures
-}
-
-// vendorFileSources pairs a manifest file with the sources it declares, loaded up front so
-// Update can compute a post-filter total for progress reporting without re-parsing files.
+// vendorFileSources pairs a manifest file with the sources it declares.
 type vendorFileSources struct {
 	file    string
 	sources []schema.AtmosVendorSource
@@ -303,45 +248,6 @@ func loadVendorFileSources(files []string) ([]vendorFileSources, error) {
 		loaded = append(loaded, vendorFileSources{file: file, sources: sources})
 	}
 	return loaded, nil
-}
-
-// countMatchingSources counts how many sources (across fileSources and extra, applying the same
-// vendor.yaml-wins dedup Update itself applies) will actually be checked once the
-// component/tags/type filters are applied. Used to give OnProgress a stable total.
-func countMatchingSources(fileSources []vendorFileSources, extra []*ResolvedSource, params *UpdateParams) int {
-	seen := map[string]bool{}
-	total := 0
-	for _, fs := range fileSources {
-		for i := range fs.sources {
-			seen[fs.sources[i].Component] = true
-			if sourceMatchesFilter(fs.file, &fs.sources[i], params) {
-				total++
-			}
-		}
-	}
-	for _, ex := range extra {
-		if seen[ex.Source.Component] {
-			continue
-		}
-		if sourceMatchesFilter(ex.File, ex.Source, params) {
-			total++
-		}
-	}
-	return total
-}
-
-// reportProgress invokes params.OnProgress (when set) for a source that passes the active
-// filters, advancing *index. Sources filtered out are not reported and do not advance the index,
-// matching checkAndUpdateSource's own filtering so the numbers stay in sync.
-func reportProgress(params *UpdateParams, file string, src *schema.AtmosVendorSource, index *int, total int) {
-	if params.OnProgress == nil {
-		return
-	}
-	if !sourceMatchesFilter(file, src, params) {
-		return
-	}
-	*index++
-	params.OnProgress(src.Component, *index, total)
 }
 
 // UpdateResolved evaluates and, unless DryRun, updates a single already-resolved component source
