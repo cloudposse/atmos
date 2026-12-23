@@ -102,12 +102,12 @@ func (t *ExecuteBashCommandTool) Execute(ctx context.Context, params map[string]
 
 	if err := validateShellCommand(command); err != nil {
 		log.Warnf("Blocked shell command: %v", err)
-		return &tools.Result{Success: false, Error: err}, nil
+		return failedResult(err), nil
 	}
 
 	workingDir, err := t.resolveWorkingDir(params)
 	if err != nil {
-		return &tools.Result{Success: false, Error: err}, nil
+		return failedResult(err), nil
 	}
 
 	log.Debugf("Executing shell command: %s (in %s)", command, workingDir)
@@ -117,7 +117,9 @@ func (t *ExecuteBashCommandTool) Execute(ctx context.Context, params map[string]
 
 	output, err := cmd.CombinedOutput()
 
-	exitCode := 0
+	// ProcessState is nil when the command did not start (for example, the working
+	// directory does not exist); -1 then says there is no exit code.
+	exitCode := -1
 	if cmd.ProcessState != nil {
 		exitCode = cmd.ProcessState.ExitCode()
 	}
@@ -133,10 +135,24 @@ func (t *ExecuteBashCommandTool) Execute(ctx context.Context, params map[string]
 	}
 
 	if err != nil {
-		result.Error = fmt.Errorf("command failed with exit code %d: %w", exitCode, err)
+		result.Error = commandError(cmd.ProcessState != nil, exitCode, err)
 	}
 
 	return result, nil
+}
+
+// commandError describes a command that failed, or that did not start and has no exit code.
+func commandError(started bool, exitCode int, err error) error {
+	if !started {
+		return fmt.Errorf("command did not start: %w", err)
+	}
+	return fmt.Errorf("command failed with exit code %d: %w", exitCode, err)
+}
+
+// failedResult reports a refused or invalid call. Tool errors go in Result.Error; the Go
+// error return is kept for failures of the tool itself.
+func failedResult(err error) *tools.Result {
+	return &tools.Result{Success: false, Error: err}
 }
 
 // RequiresPermission returns true if this tool needs permission.

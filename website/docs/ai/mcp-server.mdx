@@ -160,8 +160,10 @@ confirm each call. So the server applies `ai.tools` like this:
   <dd>`atmos mcp start` fails and lists the valid values.</dd>
 </dl>
 
-`execute_bash_command` is restricted by the tool itself, so the server refuses it unless `ai.tools.allowed`
-lists it. A non-empty `allowed` list also limits which tools the server offers, so list the other tools you use too:
+`execute_bash_command` is restricted by the tool itself, so outside `mode: yolo` (or the deprecated
+`yolo_mode: true`) the server refuses it unless `ai.tools.allowed` lists it. Its command denylist still
+applies in `mode: yolo`. A non-empty `allowed` list also limits which tools the server offers, so list the
+other tools you use too:
 
 ```yaml
 ai:

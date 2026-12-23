@@ -209,3 +209,89 @@ func TestValidateShellCommand_AllowsCommonCommands(t *testing.T) {
 		assert.NoError(t, validateShellCommand(command), "command: %q", command)
 	}
 }
+
+func TestValidateShellCommand_FindDeleteAction(t *testing.T) {
+	t.Parallel()
+
+	denied := []string{
+		"find . -name '-delete' -delete",
+		`find . -exec echo {} \; -delete`,
+		"find . -exec echo {} + -delete",
+		`find . -exec find . -delete \;`,
+		"find . -fprintf out.txt '%p' -delete",
+	}
+	for _, command := range denied {
+		t.Run("denied "+command, func(t *testing.T) {
+			t.Parallel()
+			err := validateShellCommand(command)
+			require.ErrorIs(t, err, errUtils.ErrAICommandBlacklisted, "command: %q", command)
+		})
+	}
+
+	// -delete as the operand of a test, as an -exec argument, or as a format is data.
+	allowed := []string{
+		"find . -name '-delete'",
+		"find . -name -delete -print",
+		"find . -iname -delete -o -path -delete",
+		`find . -exec echo -delete \;`,
+		"find . -exec echo -delete {} +",
+		"find . -fprintf out.txt -delete",
+		"find . -newermt -delete -print",
+	}
+	for _, command := range allowed {
+		t.Run("allowed "+command, func(t *testing.T) {
+			t.Parallel()
+			assert.NoError(t, validateShellCommand(command), "command: %q", command)
+		})
+	}
+}
+
+func TestValidateShellCommand_QuotedAssignmentsBeforeWrappedCommand(t *testing.T) {
+	t.Parallel()
+
+	denied := []string{
+		"env 'FOO=bar' rm x",
+		`env "FOO=bar" rm x`,
+		"env 'FOO'=bar rm x",
+		`env FOO"=bar" rm x`,
+		"sudo 'FOO=bar' rm x",
+		"env FOO=$X rm x",
+		`env 'FOO=bar' "BAR=$Y" rm x`,
+		"env 1=x rm x",
+		"env FOO-BAR=x rm x",
+	}
+	for _, command := range denied {
+		t.Run("denied "+command, func(t *testing.T) {
+			t.Parallel()
+			err := validateShellCommand(command)
+			require.ErrorIs(t, err, errUtils.ErrAICommandBlacklisted, "command: %q", command)
+		})
+	}
+
+	for _, command := range []string{"env FOO=bar ls", "env FOO=$X ls", "env 'FOO=bar' ls"} {
+		t.Run("allowed "+command, func(t *testing.T) {
+			t.Parallel()
+			assert.NoError(t, validateShellCommand(command), "command: %q", command)
+		})
+	}
+}
+
+func TestValidateShellCommand_CommandLookupOptions(t *testing.T) {
+	t.Parallel()
+
+	// -v and -V only look the command up; -p alone runs it with a default PATH.
+	for _, command := range []string{"command -v rm", "command -pv rm", "command -vp rm", "command -pV rm", "command -p -v rm"} {
+		t.Run("allowed "+command, func(t *testing.T) {
+			t.Parallel()
+			assert.NoError(t, validateShellCommand(command), "command: %q", command)
+		})
+	}
+
+	for _, command := range []string{"command -p rm x", "command -- rm x", "command -px rm x"} {
+		t.Run("denied "+command, func(t *testing.T) {
+			t.Parallel()
+			err := validateShellCommand(command)
+			require.ErrorIs(t, err, errUtils.ErrAICommandBlacklisted, "command: %q", command)
+		})
+	}
+}

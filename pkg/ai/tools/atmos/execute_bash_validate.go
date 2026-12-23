@@ -11,8 +11,12 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 )
 
-// maxScriptDepth limits how deeply nested scripts (sh -c, eval, alias, trap, env -S) are checked.
-const maxScriptDepth = 8
+const (
+	// maxScriptDepth limits how deeply nested scripts (sh -c, eval, alias, trap, env -S) are checked.
+	maxScriptDepth = 8
+	// endOfOptions ends the options of a command; the words after it are operands.
+	endOfOptions = "--"
+)
 
 // shellCommands start a shell that runs a script given with -c, a script file, or standard input.
 var shellCommands = map[string]bool{
@@ -237,38 +241,51 @@ func parseShellOptions(args []*syntax.Word) (shellInvocation, error) {
 		if !ok {
 			return inv, notLiteralError(args[inv.operand])
 		}
-		switch {
-		case word == "--":
-			inv.operand++
+		if inv.readOption(word) {
 			return inv, nil
-		case word == "--version" || word == "--help":
-			inv.infoOnly = true
-			return inv, nil
-		case len(word) < 2 || (word[0] != '-' && word[0] != '+'):
-			return inv, nil
-		case strings.HasPrefix(word, "--"):
-			if shellLongOptionsWithValue[word] {
-				inv.operand++
-			}
-		default:
-			inv.readShortOptions(word)
-			// The -o and -O options take the next word as their value.
-			if strings.ContainsAny(word[1:], "oO") {
-				inv.operand++
-			}
 		}
 	}
 	return inv, nil
 }
 
-// readShortOptions records -c and -s from a group of short options such as -ec.
-func (inv *shellInvocation) readShortOptions(word string) {
-	if word[0] != '-' {
-		return
+// readOption applies one word of a shell command line and reports whether the options end
+// there (at "--", an operand, or an option that only prints information).
+func (inv *shellInvocation) readOption(word string) bool {
+	switch {
+	case word == endOfOptions:
+		inv.operand++
+		return true
+	case word == "--version" || word == "--help":
+		inv.infoOnly = true
+		return true
+	case !isShellOptionWord(word):
+		return true
+	case strings.HasPrefix(word, endOfOptions):
+		if shellLongOptionsWithValue[word] {
+			inv.operand++
+		}
+	default:
+		inv.readShortOptions(word)
 	}
-	flags := word[1:]
-	inv.commandMode = inv.commandMode || strings.Contains(flags, "c")
-	inv.stdinMode = inv.stdinMode || strings.Contains(flags, "s")
+	return false
+}
+
+// isShellOptionWord reports whether a word sets (-x) or unsets (+x) shell options.
+func isShellOptionWord(word string) bool {
+	return len(word) >= 2 && (word[0] == '-' || word[0] == '+')
+}
+
+// readShortOptions records -c and -s from a group of short options such as -ec, and skips
+// the value of -o and -O (or +o and +O), which is the next word.
+func (inv *shellInvocation) readShortOptions(word string) {
+	if word[0] == '-' {
+		flags := word[1:]
+		inv.commandMode = inv.commandMode || strings.Contains(flags, "c")
+		inv.stdinMode = inv.stdinMode || strings.Contains(flags, "s")
+	}
+	if strings.ContainsAny(word[1:], "oO") {
+		inv.operand++
+	}
 }
 
 // checkShellCall checks a shell invocation: the -c script is parsed and checked, a script
@@ -308,7 +325,7 @@ func checkEvalCall(args []*syntax.Word, depth int) error {
 		}
 		parts = append(parts, word)
 	}
-	if len(parts) > 0 && parts[0] == "--" {
+	if len(parts) > 0 && parts[0] == endOfOptions {
 		parts = parts[1:]
 	}
 	return checkScript(strings.Join(parts, " "), depth+1)
@@ -338,7 +355,7 @@ func checkTrapCall(args []*syntax.Word, depth int) error {
 			return notLiteralError(arg)
 		}
 		switch word {
-		case "--", "-p", "-l", "-P":
+		case endOfOptions, "-p", "-l", "-P":
 			continue
 		}
 		return checkScript(word, depth+1)
@@ -346,24 +363,82 @@ func checkTrapCall(args []*syntax.Word, depth int) error {
 	return nil
 }
 
+// findExecActions run the command that follows them, up to ";" (or "+" after "{}").
+var findExecActions = map[string]bool{
+	"-exec":    true,
+	"-execdir": true,
+	"-ok":      true,
+	"-okdir":   true,
+}
+
+// findOperandCounts lists find options and tests that take operands, with how many they take.
+// Their operands are data, so a pattern such as -name -delete is not an action.
+var findOperandCounts = map[string]int{
+	"-name": 1, "-iname": 1, "-path": 1, "-ipath": 1, "-wholename": 1, "-iwholename": 1,
+	"-regex": 1, "-iregex": 1, "-regextype": 1, "-lname": 1, "-ilname": 1,
+	"-type": 1, "-xtype": 1, "-perm": 1, "-user": 1, "-group": 1, "-uid": 1, "-gid": 1,
+	"-size": 1, "-links": 1, "-inum": 1, "-samefile": 1, "-fstype": 1, "-context": 1,
+	"-newer": 1, "-anewer": 1, "-cnewer": 1, "-used": 1,
+	"-mtime": 1, "-atime": 1, "-ctime": 1, "-mmin": 1, "-amin": 1, "-cmin": 1,
+	"-maxdepth": 1, "-mindepth": 1, "-files0-from": 1,
+	"-printf": 1, "-fprint": 1, "-fprint0": 1, "-fls": 1, "-fprintf": 2,
+}
+
+// findNewerPrefix starts the -newerXY tests (such as -newermt), which take one operand.
+const findNewerPrefix = "-newer"
+
+// findOperandCount returns how many operands a find option or test takes.
+func findOperandCount(word string) int {
+	if n, ok := findOperandCounts[word]; ok {
+		return n
+	}
+	if strings.HasPrefix(word, findNewerPrefix) && len(word) == len(findNewerPrefix)+2 {
+		return 1
+	}
+	return 0
+}
+
 // checkFindCall checks the commands that find runs with -exec, -execdir, -ok, and -okdir,
-// and refuses -delete.
+// and refuses the -delete action. Operands of tests (-name -delete) and the words of an
+// -exec command are not actions.
 func checkFindCall(args []*syntax.Word, depth int) error {
-	for i, arg := range args {
-		word, ok := literalWord(arg)
+	for i := 0; i < len(args); i++ {
+		word, ok := literalWord(args[i])
 		if !ok {
 			continue
 		}
-		switch word {
-		case "-delete":
+		switch {
+		case word == "-delete":
 			return fmt.Errorf("%w: find -delete", errUtils.ErrAICommandBlacklisted)
-		case "-exec", "-execdir", "-ok", "-okdir":
-			if i+1 < len(args) {
-				if err := checkCall(args[i+1:], depth); err != nil {
+		case findExecActions[word]:
+			end := findExecEnd(args, i+1)
+			if end > i+1 {
+				if err := checkCall(args[i+1:end], depth); err != nil {
 					return err
 				}
 			}
+			i = end
+		default:
+			i += findOperandCount(word)
 		}
 	}
 	return nil
+}
+
+// findExecEnd returns the index of the word that ends an -exec command: ";", or "+" right
+// after "{}". It returns len(args) when the command is not terminated.
+func findExecEnd(args []*syntax.Word, start int) int {
+	previous := ""
+	for j := start; j < len(args); j++ {
+		word, ok := literalWord(args[j])
+		if !ok {
+			previous = ""
+			continue
+		}
+		if word == ";" || (word == "+" && previous == "{}") {
+			return j
+		}
+		previous = word
+	}
+	return len(args)
 }

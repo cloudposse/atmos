@@ -15,6 +15,10 @@ type wrapperSpec struct {
 	scriptOptions map[string]bool
 	// noRunOptions make the wrapper print information instead of running the command (command -v).
 	noRunOptions map[string]bool
+	// shortFlags are the single-letter options that can be grouped in one word (command -pv),
+	// and noRunFlags are the ones among them that act like noRunOptions.
+	shortFlags string
+	noRunFlags string
 	// skipOperands is the number of operands before the command (the duration for timeout).
 	skipOperands int
 	// assignments allows NAME=value operands before the command (env, sudo).
@@ -49,7 +53,7 @@ var commandWrappers = map[string]wrapperSpec{
 	"setsid":  {},
 	"builtin": {},
 	"busybox": {},
-	"command": {noRunOptions: set("-v", "-V")},
+	"command": {noRunOptions: set("-v", "-V"), shortFlags: "pvV", noRunFlags: "vV"},
 	"exec":    {valueOptions: set("-a")},
 	"timeout": {
 		valueOptions: set("-s", "--signal", "-k", "--kill-after"),
@@ -69,53 +73,143 @@ var commandWrappers = map[string]wrapperSpec{
 	},
 }
 
-// assignmentPattern matches the start of a NAME=value word.
-var assignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+// assignmentPattern matches the start of a NAME=value word. env and sudo take any word with
+// "=" after its first character as an assignment, whether NAME is a valid variable name or
+// not. A word that starts with "-" is an option (--split-string=value).
+var assignmentPattern = regexp.MustCompile(`^[^=-][^=]*=`)
 
-// isAssignmentWord reports whether a word is NAME=value, whatever the value is.
+// isAssignmentWord reports whether a word is NAME=value after quote removal, whatever the
+// value is. Quoted forms ('FOO=bar', 'FOO'=bar) count because the wrapper sees the word
+// without its quotes; a value that is only known at run time (FOO=$X) counts too.
 func isAssignmentWord(word *syntax.Word) bool {
-	if len(word.Parts) == 0 {
-		return false
+	return assignmentPattern.MatchString(literalPrefix(word))
+}
+
+// literalPrefix returns the quote-removed value of the leading parts of a word that are
+// literal, up to the first expansion or substitution (also inside double quotes).
+func literalPrefix(word *syntax.Word) string {
+	var sb strings.Builder
+	for _, part := range word.Parts {
+		if dbl, ok := part.(*syntax.DblQuoted); ok {
+			if !writeLiteralParts(&sb, dbl.Parts) {
+				break
+			}
+			continue
+		}
+		if !writeLiteralParts(&sb, []syntax.WordPart{part}) {
+			break
+		}
 	}
-	lit, ok := word.Parts[0].(*syntax.Lit)
-	return ok && assignmentPattern.MatchString(lit.Value)
+	return sb.String()
+}
+
+// writeLiteralParts writes the quote-removed value of the leading literal parts and reports
+// whether all of them were literal.
+func writeLiteralParts(sb *strings.Builder, parts []syntax.WordPart) bool {
+	for _, part := range parts {
+		value, ok := literalWord(&syntax.Word{Parts: []syntax.WordPart{part}})
+		if !ok {
+			return false
+		}
+		sb.WriteString(value)
+	}
+	return true
+}
+
+// wrapperScan walks the arguments of a wrapper to find the command it runs.
+type wrapperScan struct {
+	spec        *wrapperSpec
+	args        []*syntax.Word
+	depth       int
+	optionsDone bool
+	operands    int
 }
 
 // checkWrappedCall finds the command a wrapper runs and checks it.
 func checkWrappedCall(spec *wrapperSpec, args []*syntax.Word, depth int) error {
-	optionsDone := false
-	operands := 0
+	scan := wrapperScan{spec: spec, args: args, depth: depth}
 	for i := 0; i < len(args); i++ {
-		if spec.assignments && operands == 0 && isAssignmentWord(args[i]) {
-			continue
+		last, done, err := scan.step(i)
+		if done {
+			return err
 		}
-		word, ok := literalWord(args[i])
-		if !ok {
-			return notLiteralError(args[i])
-		}
-		if !optionsDone && len(word) > 1 && word[0] == '-' {
-			if word == "--" {
-				optionsDone = true
-				continue
-			}
-			if spec.noRunOptions[word] {
-				return nil
-			}
-			if value, isScript := scriptOptionValue(spec, word); isScript {
-				return checkSplitString(value, args, i, depth)
-			}
-			if spec.valueOptions[word] {
-				i++
-			}
-			continue
-		}
-		if operands < spec.skipOperands {
-			operands++
-			continue
-		}
-		return checkCall(args[i:], depth)
+		i = last
 	}
 	return nil
+}
+
+// step reads the word at index i. It returns the index of the last word it used, and done
+// when the call is decided: the wrapped command was found and checked, a word cannot be
+// known before it runs, or the wrapper runs nothing.
+func (s *wrapperScan) step(i int) (last int, done bool, err error) {
+	if s.isAssignment(i) {
+		return i, false, nil
+	}
+	word, ok := literalWord(s.args[i])
+	if !ok {
+		return i, true, notLiteralError(s.args[i])
+	}
+	if s.optionsDone || !isWrapperOptionWord(word) {
+		return s.operand(i)
+	}
+	if word == endOfOptions {
+		s.optionsDone = true
+		return i, false, nil
+	}
+	return s.option(word, i)
+}
+
+// isAssignment reports whether the word at index i is a NAME=value word the wrapper takes
+// before its operands.
+func (s *wrapperScan) isAssignment(i int) bool {
+	return s.spec.assignments && s.operands == 0 && isAssignmentWord(s.args[i])
+}
+
+// isWrapperOptionWord reports whether a word is an option (or "--") of a wrapper.
+func isWrapperOptionWord(word string) bool {
+	return len(word) > 1 && word[0] == '-'
+}
+
+// operand reads the operand at index i, with step's results: operands the wrapper uses
+// itself (the timeout duration) are skipped, and the first other one is the command.
+func (s *wrapperScan) operand(i int) (last int, done bool, err error) {
+	if s.operands < s.spec.skipOperands {
+		s.operands++
+		return i, false, nil
+	}
+	return i, true, checkCall(s.args[i:], s.depth)
+}
+
+// option reads the option word at index i, with step's results.
+func (s *wrapperScan) option(word string, i int) (last int, done bool, err error) {
+	if s.spec.isNoRunOption(word) {
+		return i, true, nil
+	}
+	if value, isScript := scriptOptionValue(s.spec, word); isScript {
+		return i, true, checkSplitString(value, s.args, i, s.depth)
+	}
+	if s.spec.valueOptions[word] {
+		return i + 1, false, nil
+	}
+	return i, false, nil
+}
+
+// isNoRunOption reports whether an option makes the wrapper print information instead of
+// running the command, alone (-v) or in a group of short options (-pv).
+func (spec *wrapperSpec) isNoRunOption(word string) bool {
+	if spec.noRunOptions[word] {
+		return true
+	}
+	if spec.noRunFlags == "" || strings.HasPrefix(word, endOfOptions) {
+		return false
+	}
+	flags := word[1:]
+	for _, flag := range flags {
+		if !strings.ContainsRune(spec.shortFlags, flag) {
+			return false
+		}
+	}
+	return strings.ContainsAny(flags, spec.noRunFlags)
 }
 
 // scriptOptionValue reports whether word is a script option and returns its attached value
@@ -125,9 +219,9 @@ func scriptOptionValue(spec *wrapperSpec, word string) (string, bool) {
 		switch {
 		case word == option:
 			return "", true
-		case strings.HasPrefix(option, "--") && strings.HasPrefix(word, option+"="):
+		case strings.HasPrefix(option, endOfOptions) && strings.HasPrefix(word, option+"="):
 			return strings.TrimPrefix(word, option+"="), true
-		case !strings.HasPrefix(option, "--") && strings.HasPrefix(word, option):
+		case !strings.HasPrefix(option, endOfOptions) && strings.HasPrefix(word, option):
 			return strings.TrimPrefix(word, option), true
 		}
 	}

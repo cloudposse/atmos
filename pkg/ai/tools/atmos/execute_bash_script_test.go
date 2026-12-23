@@ -77,6 +77,8 @@ func TestExecuteBashCommandTool_WorkingDirOutsideBasePathIsRefused(t *testing.T)
 	tool := NewExecuteBashCommandTool(&schema.AtmosConfiguration{BasePath: base})
 	for name, workingDir := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			result, err := tool.Execute(context.Background(), map[string]interface{}{
 				"command":     "echo ok",
 				"working_dir": workingDir,
@@ -110,4 +112,23 @@ func TestExecuteBashCommandTool_WorkingDirInsideBasePathRuns(t *testing.T) {
 	require.NoError(t, result.Error)
 	assert.True(t, result.Success)
 	assert.Contains(t, result.Output, "ok")
+}
+
+// TestExecuteBashCommandTool_CommandThatDoesNotStartHasNoExitCodeZero checks that a command
+// that never started (its working directory does not exist) does not report exit code 0.
+func TestExecuteBashCommandTool_CommandThatDoesNotStartHasNoExitCodeZero(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	tool := NewExecuteBashCommandTool(&schema.AtmosConfiguration{BasePath: base})
+	result, err := tool.Execute(context.Background(), map[string]interface{}{
+		"command":     "echo ok",
+		"working_dir": "missing",
+	})
+
+	require.NoError(t, err)
+	assert.False(t, result.Success)
+	require.Error(t, result.Error)
+	assert.NotContains(t, result.Error.Error(), "exit code 0")
+	assert.Equal(t, -1, result.Data["exit_code"])
 }
