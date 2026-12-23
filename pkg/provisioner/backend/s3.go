@@ -234,7 +234,9 @@ func CreateS3Backend(
 	// Apply hardcoded defaults.
 	// If bucket already existed, warnings are returned (not printed directly) to avoid
 	// concurrent output issues when running inside a spinner.
-	warnings, err := applyS3BucketDefaults(ctx, client, config.bucket, bucketAlreadyExisted)
+	// Settings a service does not implement are skipped only for a custom endpoint (an
+	// S3-compatible service); on AWS S3 every setting must be applied.
+	warnings, err := applyS3BucketDefaults(ctx, client, config.bucket, bucketAlreadyExisted, config.endpoint != "")
 	if err != nil {
 		return nil, fmt.Errorf(errFormat, errUtils.ErrApplyBucketDefaults, err)
 	}

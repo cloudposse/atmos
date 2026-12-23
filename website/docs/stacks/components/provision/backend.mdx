@@ -246,9 +246,11 @@ The S3 provisioner also works with S3-compatible object stores, such as Cloudfla
 the backend at the service with the standard Terraform S3 backend settings `endpoints.s3` and `use_path_style`;
 Atmos needs no extra configuration.
 
-Some services implement bucket creation but not every bucket-settings API. When a service answers a settings call
-with `NotImplemented` (HTTP 501), Atmos skips that setting, prints a warning that names the bucket and the setting,
-and continues with the other settings. Any other error, such as access denied, still fails the provisioning.
+Some services implement bucket creation but not every bucket-settings API. When the backend sets a custom
+endpoint (`endpoints.s3` or the legacy `endpoint`) and the service answers a settings call with `NotImplemented`
+(HTTP 501), Atmos skips that setting, prints a warning that names the bucket and the setting, and continues with
+the other settings. Any other error, such as access denied, still fails the provisioning. Without a custom
+endpoint, as on AWS S3, every setting must be applied.
 
 **Cloudflare R2:**
 
@@ -270,9 +272,6 @@ terraform:
       skip_region_validation: true
       skip_requesting_account_id: true
       skip_s3_checksum: true
-  env:
-    AWS_ACCESS_KEY_ID: !secret R2_ACCESS_KEY_ID
-    AWS_SECRET_ACCESS_KEY: !secret R2_SECRET_ACCESS_KEY
 
 components:
   terraform:
@@ -282,6 +281,17 @@ components:
           enabled: true
 ```
 </File>
+
+Atmos creates the bucket in its own process before `terraform init`, so it does not read credentials from the
+component's `env` section. Export the R2 API token's access key ID and secret access key in the shell that runs
+Atmos, where both Atmos and Terraform pick them up:
+
+```shell
+export AWS_ACCESS_KEY_ID=<R2_ACCESS_KEY_ID>
+export AWS_SECRET_ACCESS_KEY=<R2_SECRET_ACCESS_KEY>
+```
+
+An AWS profile (`AWS_PROFILE`) that holds the R2 keys works the same way.
 
 R2 uses `auto` as its region. Native locking (`use_lockfile`) works because R2 supports conditional writes, and
 it needs Terraform 1.10 or later. The `skip_*` settings come from Cloudflare's guide to
@@ -302,6 +312,10 @@ Atmos prints a warning for each one it skips:
 - **Tags**: not available through the S3 API.
 
 R2 accepts the default-encryption call, so Atmos prints no warning for it. R2 encrypts all objects at rest either way.
+
+`atmos terraform backend delete` lists every object version with `ListObjectVersions` before it deletes the
+bucket. If a service does not implement that call, the delete fails before it removes anything; delete the bucket
+in the service's own console or CLI instead.
 
 ### Azure (`azurerm`)
 

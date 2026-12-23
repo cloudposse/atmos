@@ -57,8 +57,12 @@ func r2Recorder() *defaultsRecorder {
 	}
 }
 
-// createWithClient runs CreateS3Backend against the given mock client.
-func createWithClient(t *testing.T, client *mockS3Client, bucketExists bool) (*ProvisionResult, error) {
+// r2Endpoint is a custom S3 endpoint, as an R2 backend sets with endpoints.s3.
+const r2Endpoint = "https://account.r2.cloudflarestorage.com"
+
+// createWithClient runs CreateS3Backend against the given mock client. An empty endpoint leaves
+// endpoints.s3 unset, as on AWS S3 and in the CloudFormation backend.
+func createWithClient(t *testing.T, client *mockS3Client, bucketExists bool, endpoint string) (*ProvisionResult, error) {
 	t.Helper()
 	t.Setenv("AWS_ACCESS_KEY_ID", "test")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
@@ -76,11 +80,13 @@ func createWithClient(t *testing.T, client *mockS3Client, bucketExists bool) (*P
 	t.Cleanup(ResetS3ClientFactory)
 
 	backendConfig := map[string]any{
-		"bucket":         "example-tfstate",
-		"key":            "terraform.tfstate",
-		"region":         "auto",
-		"endpoints":      map[string]any{"s3": "https://account.r2.cloudflarestorage.com"},
-		"use_path_style": true,
+		"bucket": "example-tfstate",
+		"key":    "terraform.tfstate",
+		"region": "auto",
+	}
+	if endpoint != "" {
+		backendConfig["endpoints"] = map[string]any{"s3": endpoint}
+		backendConfig["use_path_style"] = true
 	}
 	return CreateS3Backend(context.Background(), nil, backendConfig, nil)
 }
@@ -106,7 +112,7 @@ func assertSkipWarnings(t *testing.T, warnings []string, settings ...string) {
 func TestCreateS3Backend_S3Compatible_NewBucketSkipsUnsupportedSettings(t *testing.T) {
 	r := r2Recorder()
 
-	result, err := createWithClient(t, r.client(), false)
+	result, err := createWithClient(t, r.client(), false, r2Endpoint)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
@@ -122,7 +128,7 @@ func TestCreateS3Backend_S3Compatible_NewBucketSkipsUnsupportedSettings(t *testi
 func TestCreateS3Backend_S3Compatible_ExistingBucketSkipsUnsupportedSettings(t *testing.T) {
 	r := r2Recorder()
 
-	result, err := createWithClient(t, r.client(), true)
+	result, err := createWithClient(t, r.client(), true, r2Endpoint)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
@@ -132,6 +138,39 @@ func TestCreateS3Backend_S3Compatible_ExistingBucketSkipsUnsupportedSettings(t *
 	assert.Equal(t, 1, r.getTaggingCalls)
 	assert.Nil(t, r.putTagging, "tags are not written when they cannot be read")
 	assert.NotNil(t, r.putEncryption, "a bucket without default encryption still gets the write attempt")
+}
+
+func TestCreateS3Backend_NoCustomEndpointFailsOnUnsupportedSetting(t *testing.T) {
+	// Without endpoints.s3 the bucket is on AWS S3 (or created by the CloudFormation backend,
+	// which sets no endpoint), so a NotImplemented answer still fails the provisioning.
+	r := r2Recorder()
+
+	result, err := createWithClient(t, r.client(), false, "")
+	require.Error(t, err)
+	assert.Nil(t, result)
+	assert.ErrorIs(t, err, errUtils.ErrApplyBucketDefaults)
+	assert.ErrorIs(t, err, errUtils.ErrEnableVersioning)
+	assert.True(t, r.putVersioning)
+	assert.False(t, r.putPublicAccess, "a failed versioning step stops the later steps")
+}
+
+func TestApplyS3BucketDefaults_UnsupportedSettingFailsWhenNotAllowed(t *testing.T) {
+	tests := []struct {
+		name    string
+		r       *defaultsRecorder
+		wantErr error
+	}{
+		{"versioning", &defaultsRecorder{versioningErr: notImplementedErr("PutBucketVersioning")}, errUtils.ErrEnableVersioning},
+		{"public access block", &defaultsRecorder{publicErr: notImplementedErr("PutPublicAccessBlock")}, errUtils.ErrBlockPublicAccess},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			warnings, err := applyS3BucketDefaults(context.Background(), tt.r.client(), "example-tfstate", false, false)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, tt.wantErr)
+			assert.Nil(t, warnings)
+		})
+	}
 }
 
 func TestApplyS3BucketDefaults_OneUnsupportedSettingStillAttemptsTheOthers(t *testing.T) {
@@ -150,7 +189,7 @@ func TestApplyS3BucketDefaults_OneUnsupportedSettingStillAttemptsTheOthers(t *te
 			r := &defaultsRecorder{}
 			tt.set(r)
 
-			warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", false)
+			warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", false, true)
 			require.NoError(t, err)
 
 			assertSkipWarnings(t, warnings, tt.setting)
@@ -180,7 +219,7 @@ func TestApplyS3BucketDefaults_AccessDeniedStillFails(t *testing.T) {
 			r := &defaultsRecorder{encryptionErr: &smithy.GenericAPIError{Code: s3ErrCodeNoEncryptionConfig}}
 			tt.set(r)
 
-			warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", tt.existed)
+			warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", tt.existed, true)
 			require.ErrorIs(t, err, tt.sentinel)
 			assert.Nil(t, warnings)
 			assert.False(t, isS3NotImplemented(err))
@@ -191,7 +230,7 @@ func TestApplyS3BucketDefaults_AccessDeniedStillFails(t *testing.T) {
 func TestApplyS3BucketDefaults_RealErrorStopsLaterStepsAsBefore(t *testing.T) {
 	r := &defaultsRecorder{versioningErr: accessDeniedErr("PutBucketVersioning")}
 
-	_, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", false)
+	_, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", false, true)
 	require.ErrorIs(t, err, errUtils.ErrEnableVersioning)
 	assert.False(t, r.putPublicAccess, "a real versioning error stops the later steps, as before")
 	assert.Nil(t, r.putEncryption)
@@ -204,7 +243,7 @@ func TestApplyS3BucketDefaults_UnsupportedAndFailingSettingsTogether(t *testing.
 		putTaggingErr: accessDeniedErr("PutBucketTagging"),
 	}
 
-	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", false)
+	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", false, true)
 	require.ErrorIs(t, err, errUtils.ErrApplyTags)
 	assert.NotErrorIs(t, err, errUtils.ErrEnableVersioning, "an unsupported setting is not an error")
 	assert.Nil(t, warnings)

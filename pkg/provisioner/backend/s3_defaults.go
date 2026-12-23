@@ -60,8 +60,13 @@ const (
 // If the bucket already existed, a warning is returned to inform the user which settings are
 // applied. Warnings are returned instead of printed directly to avoid concurrent output issues
 // when called inside a spinner.
-func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted bool) ([]string, error) {
-	result := &defaultsResult{bucket: bucket}
+//
+// When allowUnsupported is true, a setting the service answers with NotImplemented is skipped with
+// a warning (see defaultsResult.record). It is set only when the backend names a custom S3
+// endpoint, so a bucket on AWS S3, and every caller that sets no endpoint (for example the
+// CloudFormation backend), still requires every setting to be applied.
+func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted, allowUnsupported bool) ([]string, error) {
+	result := &defaultsResult{bucket: bucket, allowUnsupported: allowUnsupported}
 
 	// Collect warning if modifying pre-existing bucket settings.
 	if alreadyExisted {
@@ -108,18 +113,20 @@ func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket strin
 
 // defaultsResult collects the warnings and errors of the bucket defaults applied to one bucket.
 type defaultsResult struct {
-	bucket   string
-	warnings []string
-	errs     []error
+	bucket           string
+	allowUnsupported bool
+	warnings         []string
+	errs             []error
 }
 
-// record notes the outcome of applying one setting. A setting the service does not implement is
-// a warning, not an error, so S3-compatible services without the bucket-settings APIs (for example
-// Cloudflare R2) can still be provisioned. Every other error is kept.
+// record notes the outcome of applying one setting. When unsupported settings are allowed, a
+// setting the service does not implement is a warning, not an error, so S3-compatible services
+// without the bucket-settings APIs (for example Cloudflare R2) can still be provisioned. Every
+// other error is kept.
 func (r *defaultsResult) record(setting string, err error) {
 	switch {
 	case err == nil:
-	case isS3NotImplemented(err):
+	case r.allowUnsupported && isS3NotImplemented(err):
 		log.Debug("S3 service does not support bucket setting", "bucket", r.bucket, "setting", setting, "error", err)
 		r.warnings = append(r.warnings, unsupportedSettingWarning(r.bucket, setting))
 	default:
