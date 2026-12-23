@@ -47,7 +47,9 @@ Atmos.
   providers and modules under `terraform/registry` are still cached. `atmos ci cache paths`
   uses the same list.
 - `pkg/ci/cache/archive.go`: restore skips entries under the exclusions, so an archive saved by
-  an older Atmos version does not write the old certificate and key back to disk. The matcher
+  an older Atmos version does not write the old certificate and key back to disk. Exclusions
+  are matched ignoring letter case on save and restore, so a directory created later in
+  another spelling on a case-insensitive volume is still excluded. The matcher
   compares paths in slash form, so the multi-segment `terraform/registry/tls` matches an
   OS-native path (`terraform\registry\tls` on Windows) and the other way around.
 - `pkg/terraform/cache/cachepaths`: `RegistryRoot` resolves the configured location (or the
@@ -95,7 +97,9 @@ Atmos.
   `TestResolveConfig_ExcludesRelocatedRegistryTLSDir`, `TestCacheResolvedExcludes`,
   `TestExcludedPaths_DefaultLocationUnderOtherCIRoot` and
   `TestExcludedPaths_SymlinkedLocationAddsResolvedPath`, `TestExcludedPaths_UsesOnDiskLetterCase`
-  (case-insensitive volumes only) and `TestResolveConfig_RejectsRootInsideRegistryTLSDir` fail
+  (case-insensitive volumes only), `TestResolveConfig_RejectsRootInsideRegistryTLSDir`,
+  `TestArchive_ExcludesTLSDirCreatedLaterInOtherLetterCase` and
+  `TestExtractToRoot_SkipsExcludedEntriesInOtherLetterCase` fail
   without the change; `TestExcludedPaths_DefaultLocation` and
   `TestExcludedPaths_CustomLocationOutsideRoot` cover the cases with no extra entry.
 - `TestArchiveRoot_DefaultExcludesAuthCaches` and `TestArchiveRoot_ExcludesTerraformRegistryTLSDir`

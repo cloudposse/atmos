@@ -1,6 +1,8 @@
 package cache
 
 import (
+	"archive/tar"
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -195,4 +197,52 @@ func TestExcludedPaths_UsesOnDiskLetterCase(t *testing.T) {
 
 	got := ExcludedPaths(atmosConfigWithRegistryLocation(filepath.Join(root, "CUSTOM")), root)
 	assert.Contains(t, got, "custom/tls", "the exclusion must match the name the archive walk records")
+}
+
+func TestArchive_ExcludesTLSDirCreatedLaterInOtherLetterCase(t *testing.T) {
+	useTempCacheHome(t)
+	root := t.TempDir()
+
+	// The directory does not exist when the configuration is resolved, so the
+	// exclusion keeps the configured spelling.
+	ac := atmosConfigWithRegistryLocation(filepath.Join(root, "CUSTOM"))
+	ac.CI.Cache.Root = root
+	cfg, err := ResolveConfig(ac)
+	require.NoError(t, err)
+	require.Contains(t, cfg.ExcludedPaths(), "CUSTOM/tls")
+
+	// The proxy later writes its key under another spelling of the same directory.
+	for rel, content := range map[string]string{
+		filepath.Join("custom", "providers", "p.zip"):   "provider",
+		filepath.Join("custom", "tls", "proxy-key.pem"): "key",
+	} {
+		full := filepath.Join(root, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+	}
+	cfg.Key = "k1"
+	path, _, err := NewManager(newFakeBackend(), cfg).buildArchive()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(path) })
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	names := archiveEntryNames(t, data)
+	assert.Contains(t, names, "custom/providers/p.zip", "provider files stay cached")
+	assert.NotContains(t, names, "custom/tls/proxy-key.pem")
+}
+
+func TestExtractToRoot_SkipsExcludedEntriesInOtherLetterCase(t *testing.T) {
+	root := t.TempDir()
+	data := writeGzippedTar(t,
+		[]*tar.Header{
+			{Name: "custom/TLS/proxy-key.pem", Mode: 0o600, Size: 3, Typeflag: tar.TypeReg},
+			{Name: "custom/providers/p.zip", Mode: 0o644, Size: 1, Typeflag: tar.TypeReg},
+		},
+		[][]byte{[]byte("key"), []byte("p")})
+
+	require.NoError(t, extractToRoot(bytes.NewReader(data), root, []string{"custom/tls"}))
+
+	assert.NoFileExists(t, filepath.Join(root, "custom", "TLS", "proxy-key.pem"))
+	assert.FileExists(t, filepath.Join(root, "custom", "providers", "p.zip"))
 }

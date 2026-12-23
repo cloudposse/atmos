@@ -103,7 +103,7 @@ func archiveSkipDecision(rel string, includes, excludes []string, isDir bool) (b
 	// certificate directory), regardless of includes.
 	// Evaluated before the includes check so an explicit
 	// `ci.cache.paths: [auth]` cannot re-include it.
-	if isUnderPrefix(rel, excludes) {
+	if isExcluded(rel, excludes) {
 		return true, pruneAction(isDir)
 	}
 
@@ -212,6 +212,20 @@ func isUnderPrefix(rel string, prefixes []string) bool {
 	return false
 }
 
+// isExcluded reports whether rel equals or is nested under one of the excluded
+// subpaths, ignoring letter case. On a case-insensitive volume (macOS, Windows)
+// a directory can exist in a spelling other than the excluded one, for example
+// when it is created after the exclusions were resolved. Ignoring case on every
+// volume only also excludes directories whose names differ from an excluded
+// one by letter case alone.
+func isExcluded(rel string, excludes []string) bool {
+	lowered := make([]string, len(excludes))
+	for i, ex := range excludes {
+		lowered[i] = strings.ToLower(ex)
+	}
+	return isUnderPrefix(strings.ToLower(rel), lowered)
+}
+
 // slashClean cleans a root-relative path and converts it to slash form.
 func slashClean(p string) string {
 	return filepath.ToSlash(filepath.Clean(p))
@@ -260,7 +274,7 @@ func extractToRoot(r io.Reader, root string, excludes []string) error {
 		if err != nil {
 			return err
 		}
-		if isUnderPrefix(filepath.FromSlash(header.Name), excludes) {
+		if isExcluded(filepath.FromSlash(header.Name), excludes) {
 			continue
 		}
 
