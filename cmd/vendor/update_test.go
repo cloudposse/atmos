@@ -267,19 +267,32 @@ func TestVendorCommands_ScalarLabelsPreserveSpaces(t *testing.T) {
 }
 
 // TestVendorTargetRenderer renders a target with the template data pull uses, preferring the
-// target's own version.
+// target's own version, and refuses a version range no pull has locked yet.
 func TestVendorTargetRenderer(t *testing.T) {
-	render := vendorTargetRenderer(&schema.AtmosConfiguration{})
-	src := &schema.AtmosVendorSource{Component: "vpc", Version: "1.2.0"}
+	render := vendorTargetRenderer(&schema.AtmosConfiguration{BasePath: t.TempDir()})
+	src := &schema.AtmosVendorSource{
+		Component: "vpc",
+		Source:    "github.com/cloudposse/terraform-aws-vpc.git?ref={{ .Version }}",
+		Version:   "1.2.0",
+		Targets: schema.AtmosVendorTargets{
+			{Path: "components/terraform/{{ .Component }}/{{ .Version }}"},
+			{Path: "{{ .Component }}-{{ .Version }}", Version: "2.0.0"},
+			{Path: "{{ .Missing.Field }}"},
+			{Path: "{{ .Component }}", Version: "^1.0.0"},
+		},
+	}
 
-	got, err := render(src, &schema.AtmosVendorTarget{Path: "components/terraform/{{ .Component }}/{{ .Version }}"})
+	got, err := render(src, 0)
 	require.NoError(t, err)
 	assert.Equal(t, "components/terraform/vpc/1.2.0", got)
 
-	got, err = render(src, &schema.AtmosVendorTarget{Path: "{{ .Component }}-{{ .Version }}", Version: "2.0.0"})
+	got, err = render(src, 1)
 	require.NoError(t, err)
 	assert.Equal(t, "vpc-2.0.0", got)
 
-	_, err = render(src, &schema.AtmosVendorTarget{Path: "{{ .Missing.Field }}"})
+	_, err = render(src, 2)
 	require.Error(t, err)
+
+	_, err = render(src, 3)
+	require.ErrorIs(t, err, errUtils.ErrVersionRangeNotLocked)
 }

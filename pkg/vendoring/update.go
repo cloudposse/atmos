@@ -436,8 +436,8 @@ func sourceMatchesFilter(src *schema.AtmosVendorSource, params *UpdateParams) bo
 	return params.Type == "" || sourceTargetsType(src, params.Type, params.ignoreTargetBasePath, params.RenderTarget)
 }
 
-// TargetRenderer renders a vendor target path template the way `atmos vendor pull` does.
-type TargetRenderer func(src *schema.AtmosVendorSource, target *schema.AtmosVendorTarget) (string, error)
+// TargetRenderer renders the path of src.Targets[index] the way `atmos vendor pull` does.
+type TargetRenderer func(src *schema.AtmosVendorSource, index int) (string, error)
 
 // sourceTargetsType reports whether any target of src lands under components/<componentType>. A
 // relative target is matched as placed under the manifest's `spec.settings.base_path`, unless the
@@ -448,7 +448,7 @@ func sourceTargetsType(src *schema.AtmosVendorSource, componentType string, igno
 		basePath = ""
 	}
 	for i := range src.Targets {
-		if targetPathMatchesType(vendor.TargetDisplayPath(basePath, renderedTargetPath(src, &src.Targets[i], render)), componentType) {
+		if targetPathMatchesType(vendor.TargetDisplayPath(basePath, renderedTargetPath(src, i, render)), componentType) {
 			return true
 		}
 	}
@@ -457,14 +457,15 @@ func sourceTargetsType(src *schema.AtmosVendorSource, componentType string, igno
 
 // renderedTargetPath returns the target path rendered with render, or as written when render is
 // nil or fails.
-func renderedTargetPath(src *schema.AtmosVendorSource, target *schema.AtmosVendorTarget, render TargetRenderer) string {
+func renderedTargetPath(src *schema.AtmosVendorSource, index int, render TargetRenderer) string {
+	target := src.Targets[index].Path
 	if render == nil {
-		return target.Path
+		return target
 	}
-	rendered, err := render(src, target)
+	rendered, err := render(src, index)
 	if err != nil {
-		log.Debug("Cannot render the vendor target for the type filter", "component", src.Component, "target", target.Path, "error", err)
-		return target.Path
+		log.Debug("Cannot render the vendor target for the type filter", "component", src.Component, "target", target, "error", err)
+		return target
 	}
 	return rendered
 }

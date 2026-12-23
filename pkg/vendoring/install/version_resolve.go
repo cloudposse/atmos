@@ -169,6 +169,22 @@ func ResolveEffectiveVersionContext(ctx context.Context, in *ResolveEffectiveVer
 	return resolved, raw, nil
 }
 
+// LookupLockedVersion returns the version ResolveEffectiveVersion would template with, read from
+// vendor.lock.yaml only: no network access and no lock writes. An exact version is returned
+// unchanged. For a semver range, found is false when no pull has resolved it yet.
+func LookupLockedVersion(in *ResolveEffectiveVersionInputs) (resolved string, found bool, err error) {
+	defer perf.Track(in.AtmosConfig, "install.LookupLockedVersion")()
+
+	if !version.IsSemverConstraint(in.RawVersion) {
+		return in.RawVersion, true, nil
+	}
+	id, err := versionResolveArtifactID(in.AtmosConfig, effectiveVersionName(in.Name, in.Source), in.Discriminator, version.ExtractGitURI(in.Source))
+	if err != nil {
+		return "", false, err
+	}
+	return lookupResolvedVersion(in.AtmosConfig, id, in.RawVersion)
+}
+
 // effectiveVersionName falls back to the raw source URI as the lock cache key's identity when a
 // source declares no component name.
 func effectiveVersionName(name, source string) string {

@@ -191,14 +191,22 @@ func updateDeclarationMatches(src *ResolvedSource) (bool, error) {
 	return false, nil
 }
 
+// warnedTargetBasePathManifests records the manifests already warned about in this process, so an
+// update that runs more than one pass (a discovery pass before the update) warns only once.
+var warnedTargetBasePathManifests sync.Map
+
 // warnIgnoredTargetBasePaths warns once per declaring manifest whose `spec.settings.base_path` the
 // active edition ignores, as `vendor pull` does. The sources keep their base path metadata, which
 // declaration validation compares against the manifest before writing.
 func warnIgnoredTargetBasePaths(sources []*ResolvedSource) {
 	var manifests []string
 	for _, src := range sources {
-		if src.Source.TargetBasePath != "" && !slices.Contains(manifests, src.Source.TargetBasePathManifest) {
-			manifests = append(manifests, src.Source.TargetBasePathManifest)
+		manifest := src.Source.TargetBasePathManifest
+		if src.Source.TargetBasePath == "" || slices.Contains(manifests, manifest) {
+			continue
+		}
+		if _, warned := warnedTargetBasePathManifests.LoadOrStore(manifest, true); !warned {
+			manifests = append(manifests, manifest)
 		}
 	}
 	slices.Sort(manifests)

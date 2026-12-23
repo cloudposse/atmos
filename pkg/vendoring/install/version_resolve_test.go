@@ -270,3 +270,41 @@ func TestResolveDeclaredVersion_DiscriminatorDisambiguatesSharedNames(t *testing
 	require.NoError(t, err)
 	assert.Len(t, lock.Artifacts, 2, "distinct discriminators must produce distinct lock entries")
 }
+
+// TestLookupLockedVersion reads the version pull templates with from the lock alone: an exact
+// version as is, a range only after a pull resolved it, and never a lock write.
+func TestLookupLockedVersion(t *testing.T) {
+	atmosConfig := newVersionResolveConfig(t)
+	in := &ResolveEffectiveVersionInputs{
+		AtmosConfig: atmosConfig,
+		Name:        "vpc",
+		Source:      "github.com/cloudposse/terraform-aws-vpc",
+		RawVersion:  "^1.0.0",
+		Lister:      &panicLister{t: t},
+	}
+
+	exact := *in
+	exact.RawVersion = "v1.2.3"
+	resolved, found, err := LookupLockedVersion(&exact)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "v1.2.3", resolved)
+
+	_, found, err = LookupLockedVersion(in)
+	require.NoError(t, err)
+	assert.False(t, found, "a range no pull resolved has no locked version")
+	lock, err := lockfile.Load(atmosConfig)
+	require.NoError(t, err)
+	assert.Empty(t, lock.Artifacts, "the lookup must never write the lock")
+
+	pulled := *in
+	pulled.Lister = &countingLister{tags: []string{"v1.0.0", "v1.5.0", "v2.0.0"}}
+	want, _, err := ResolveEffectiveVersionContext(context.Background(), &pulled)
+	require.NoError(t, err)
+
+	resolved, found, err = LookupLockedVersion(in)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, want, resolved)
+	assert.Equal(t, "v1.5.0", resolved)
+}

@@ -3,6 +3,7 @@ package vendor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -397,14 +398,23 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 }
 
 // vendorTargetRenderer renders a target path with the template data `atmos vendor pull` uses, so
-// the --type filter matches where the target lands. The version is the one written in the
-// manifest (a target's own version first); pull resolves a version range first, so only the
-// version text in a rendered path can differ.
+// the --type filter matches where the target lands. A version range is replaced by the version a
+// pull locked for it, read without network access or lock writes. A range no pull has resolved
+// yet returns an error, so the filter matches the target as written.
 func vendorTargetRenderer(config *schema.AtmosConfiguration) vendoring.TargetRenderer {
-	return func(src *schema.AtmosVendorSource, target *schema.AtmosVendorTarget) (string, error) {
-		version := src.Version
+	return func(src *schema.AtmosVendorSource, index int) (string, error) {
+		target := src.Targets[index]
+		in := &install.ResolveEffectiveVersionInputs{AtmosConfig: config, Name: src.Component, Source: src.Source, RawVersion: src.Version}
 		if target.Version != "" {
-			version = target.Version
+			in.RawVersion = target.Version
+			in.Discriminator = fmt.Sprintf("target-%d", index)
+		}
+		version, found, err := install.LookupLockedVersion(in)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "", fmt.Errorf("%w: %s", errUtils.ErrVersionRangeNotLocked, in.RawVersion)
 		}
 		data := struct{ Component, Version string }{Component: src.Component, Version: version}
 		return e.ProcessTmpl(config, "vendor-target", target.Path, data, false)

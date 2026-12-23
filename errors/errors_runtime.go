@@ -128,6 +128,8 @@ var (
 	// entire purpose is to bound what `atmos vendor update` can bump an *exact* pin to; that purpose
 	// no longer applies once version: is itself already a range.
 	ErrVersionRangeConflictsWithConstraints = errors.New("version: is a semver range; constraints.version is also set. These are mutually exclusive; remove one")
+	// ErrVersionRangeNotLocked indicates a semver range that no pull has resolved into vendor.lock.yaml yet.
+	ErrVersionRangeNotLocked = errors.New("version range is not resolved in vendor.lock.yaml")
 	// ErrVendorSourceNotFound indicates a requested component/source was not found in the vendor manifest.
 	ErrVendorSourceNotFound = errors.New("vendor source not found")
 	// ErrVendorSourceNotGit indicates a vendor source is not a Git repository (unsupported for update/diff).

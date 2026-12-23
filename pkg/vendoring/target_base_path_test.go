@@ -94,8 +94,8 @@ func TestSourceTargetsType_TargetBasePath(t *testing.T) {
 // that renders to an absolute path ignores the base path.
 func TestSourceTargetsType_RendersTargets(t *testing.T) {
 	absolute := filepath.Join(t.TempDir(), "generated", "vpc")
-	render := func(_ *schema.AtmosVendorSource, target *schema.AtmosVendorTarget) (string, error) {
-		switch target.Path {
+	render := func(src *schema.AtmosVendorSource, index int) (string, error) {
+		switch src.Targets[index].Path {
 		case "{{ .Absolute }}":
 			return absolute, nil
 		case "{{ .Component }}":
@@ -184,8 +184,11 @@ func TestUpdateWarnsOnceWhenEditionIgnoresBasePath(t *testing.T) {
 			t.Cleanup(iolib.PushUIWriter(&out))
 
 			config := &schema.AtmosConfiguration{Edition: tt.edition}
-			_, err := Update(config, &UpdateParams{VendorFiles: []string{file}, DryRun: true, Lister: newFakeLister()})
-			require.NoError(t, err)
+			// Two passes, as `vendor update --pull-request` and `--group` run a discovery pass first.
+			for range 2 {
+				_, err := Update(config, &UpdateParams{VendorFiles: []string{file}, DryRun: true, Lister: newFakeLister()})
+				require.NoError(t, err)
+			}
 
 			if !tt.wantWarn {
 				assert.NotContains(t, out.String(), "is ignored")
