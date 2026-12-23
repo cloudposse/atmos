@@ -316,3 +316,22 @@ func TestCheckTypeFilterLock(t *testing.T) {
 	require.ErrorIs(t, checkTypeFilterLock(config, "terraform"), lockfile.ErrParseVendorLock)
 	require.NoError(t, checkTypeFilterLock(config, ""), "an update without --type does not read the lock")
 }
+
+// TestTypeFilterAnchor computes the anchor only for a --type update of a vendor manifest.
+func TestTypeFilterAnchor(t *testing.T) {
+	base := t.TempDir()
+	config := &schema.AtmosConfiguration{BasePathAbsolute: base}
+	manifest := filepath.Join(base, "components", "terraform", "vendor.yaml")
+
+	anchor, err := typeFilterAnchor(config, "terraform", manifest, true)
+	require.NoError(t, err)
+	assert.Equal(t, "components/terraform", anchor)
+
+	anchor, err = typeFilterAnchor(config, "", manifest, true)
+	require.NoError(t, err)
+	assert.Empty(t, anchor, "no type filter")
+
+	anchor, err = typeFilterAnchor(config, "terraform", "", false)
+	require.NoError(t, err)
+	assert.Empty(t, anchor, "no vendor manifest")
+}

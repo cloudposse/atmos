@@ -32,7 +32,8 @@ func UpdateSourcesContext(ctx context.Context, config *schema.AtmosConfiguration
 	if err != nil {
 		return nil, err
 	}
-	if err := params.applyTargetBasePathEdition(config); err != nil {
+	params, err = params.forInvocation(config)
+	if err != nil {
 		return nil, err
 	}
 	if params.ignoreTargetBasePath {
@@ -209,7 +210,7 @@ func warnIgnoredTargetBasePaths(sources []*ResolvedSource) {
 func selectUpdateSources(sources []*ResolvedSource, params *UpdateParams) []*ResolvedSource {
 	selected := make([]*ResolvedSource, 0, len(sources))
 	for _, src := range sources {
-		if sourceMatchesFilter(src.Source, params) {
+		if sourceMatchesFilter(src.File, src.Source, params) {
 			selected = append(selected, src)
 		}
 	}

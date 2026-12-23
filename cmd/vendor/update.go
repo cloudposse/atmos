@@ -27,6 +27,7 @@ import (
 	// Aliased: this file already has a local "tags" variable (the --tags flag's parsed value).
 	pkgtags "github.com/cloudposse/atmos/pkg/tags"
 	"github.com/cloudposse/atmos/pkg/ui/batch"
+	pkgvendor "github.com/cloudposse/atmos/pkg/vendor"
 	"github.com/cloudposse/atmos/pkg/vendoring"
 	"github.com/cloudposse/atmos/pkg/vendoring/concurrency"
 	"github.com/cloudposse/atmos/pkg/vendoring/install"
@@ -384,6 +385,10 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 	if err := checkTypeFilterLock(p.config, updateType); err != nil {
 		return nil, err
 	}
+	anchor, err := typeFilterAnchor(p.config, updateType, vendorFile, hasVendorFile)
+	if err != nil {
+		return nil, err
+	}
 
 	ctx := p.ctx
 	if ctx == nil {
@@ -398,7 +403,17 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 		DryRun:       p.check,
 		OnProgress:   p.onProgress,
 		RenderTarget: vendorTargetRenderer(p.config),
+		TargetAnchor: anchor,
 	})
+}
+
+// typeFilterAnchor returns the directory the --type filter places relative targets of the vendor
+// manifest under, as pull does; "" when there is no type filter or no manifest.
+func typeFilterAnchor(config *schema.AtmosConfiguration, updateType, vendorFile string, hasVendorFile bool) (string, error) {
+	if updateType == "" || !hasVendorFile {
+		return "", nil
+	}
+	return pkgvendor.FilterTargetAnchor(config, vendorFile)
 }
 
 // checkTypeFilterLock reads vendor.lock.yaml once before a --type update: the filter renders

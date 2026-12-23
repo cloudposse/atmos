@@ -242,3 +242,31 @@ func TestDetermineSourceType(t *testing.T) {
 		assert.Equal(t, source, uri)
 	}
 }
+
+// TestFilterTargetAnchor returns the directory pull places relative targets under, relative to
+// the Atmos base path.
+func TestFilterTargetAnchor(t *testing.T) {
+	base := t.TempDir()
+	manifest := filepath.Join(base, "components", "terraform", "vendor.yaml")
+
+	anchor, err := FilterTargetAnchor(&schema.AtmosConfiguration{BasePathAbsolute: base}, manifest)
+	require.NoError(t, err)
+	assert.Equal(t, "components/terraform", anchor, "targets land next to the root manifest")
+
+	located := &schema.AtmosConfiguration{BasePathAbsolute: base, Vendor: schema.Vendor{BasePath: "components/terraform/vendor.yaml"}}
+	anchor, err = FilterTargetAnchor(located, manifest)
+	require.NoError(t, err)
+	assert.Equal(t, ".", anchor, "vendor.base_path anchors targets to the Atmos base path")
+
+	located.Edition = "2026-01-01"
+	anchor, err = FilterTargetAnchor(located, manifest)
+	require.NoError(t, err)
+	assert.Equal(t, "components/terraform", anchor, "earlier editions keep the root manifest's directory")
+
+	anchor, err = FilterTargetAnchor(&schema.AtmosConfiguration{BasePathAbsolute: filepath.Join(base, "project")}, manifest)
+	require.NoError(t, err)
+	assert.Empty(t, anchor, "a directory outside the base path has no anchor")
+
+	_, err = FilterTargetAnchor(&schema.AtmosConfiguration{BasePathAbsolute: base, Edition: "not-a-date"}, manifest)
+	require.Error(t, err)
+}

@@ -7,10 +7,61 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cloudposse/atmos/pkg/edition"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
+
+// RelativePathAnchorsBehavior is the edition behavior key for the current relative path anchors:
+// relative targets against the Atmos base path when `vendor.base_path` locates the manifest, and
+// relative local sources in imported manifests against the manifest that declares them.
+const RelativePathAnchorsBehavior = "vendor.relative_path_anchors"
+
+// DeclaringFileAnchors reports whether the active edition uses the current relative path anchors.
+// Unpinned projects get them; a malformed pin is an error.
+func DeclaringFileAnchors(atmosConfig *schema.AtmosConfiguration) (bool, error) {
+	pin := ""
+	if atmosConfig != nil {
+		pin = atmosConfig.Edition
+	}
+	return edition.BehaviorChanged(pin, RelativePathAnchorsBehavior)
+}
+
+// FilterTargetAnchor returns the directory relative targets of manifest are placed under, as
+// `atmos vendor pull` resolves it, relative to the Atmos base path and with forward slashes, for
+// filters that match target paths against `components/<type>`. It returns "" when that directory
+// is outside the base path.
+func FilterTargetAnchor(atmosConfig *schema.AtmosConfiguration, manifest string) (string, error) {
+	defer perf.Track(atmosConfig, "vendor.FilterTargetAnchor")()
+
+	anchors, err := DeclaringFileAnchors(atmosConfig)
+	if err != nil {
+		return "", err
+	}
+	base := ""
+	if atmosConfig != nil {
+		base = atmosConfig.BasePathAbsolute
+		if base == "" {
+			base = atmosConfig.BasePath
+		}
+	}
+	dir := ResolveTargetBasePath(atmosConfig, base, manifest, anchors)
+	absBase, err := filepath.Abs(base)
+	if err != nil {
+		return "", err
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(absBase, absDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", nil //nolint:nilerr // A directory outside the base path has no anchor for the filter.
+	}
+	return filepath.ToSlash(rel), nil
+}
 
 // ResolveTargetBasePath returns the directory that relative `targets` paths in the vendor
 // manifest are resolved against. The caller supplies the resolved Atmos base path.

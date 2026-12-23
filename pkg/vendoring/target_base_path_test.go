@@ -14,6 +14,7 @@ import (
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
+	"github.com/cloudposse/atmos/pkg/vendoring/lockfile"
 )
 
 const targetBasePathManifest = `apiVersion: atmos/v1
@@ -85,7 +86,7 @@ func TestSourceTargetsType_TargetBasePath(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, sourceTargetsType(tt.src, tt.componentType, tt.ignore, nil))
+			assert.Equal(t, tt.want, sourceTargetsType(tt.src, &typeFilter{componentType: tt.componentType, ignoreTargetBasePath: tt.ignore}))
 		})
 	}
 }
@@ -122,7 +123,7 @@ func TestSourceTargetsType_RendersTargets(t *testing.T) {
 				TargetBasePath: "components/terraform",
 				Targets:        schema.AtmosVendorTargets{{Path: tt.target}},
 			}
-			assert.Equal(t, tt.want, sourceTargetsType(src, "terraform", false, tt.render))
+			assert.Equal(t, tt.want, sourceTargetsType(src, &typeFilter{componentType: "terraform", render: tt.render}))
 		})
 	}
 }
@@ -141,8 +142,7 @@ func TestApplyTargetBasePathEditionOnUpdateParams(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			params := &UpdateParams{}
-			err := params.applyTargetBasePathEdition(tt.config)
+			params, err := (&UpdateParams{}).forInvocation(tt.config)
 			if tt.wantErr {
 				require.Error(t, err)
 				return
@@ -155,7 +155,7 @@ func TestApplyTargetBasePathEditionOnUpdateParams(t *testing.T) {
 				Targets:        schema.AtmosVendorTargets{{Path: "vpc"}},
 			}
 			params.Type = "terraform"
-			assert.Equal(t, !tt.wantIgnore, sourceMatchesFilter(src, params))
+			assert.Equal(t, !tt.wantIgnore, sourceMatchesFilter("", src, params))
 		})
 	}
 }
@@ -228,4 +228,65 @@ func TestMemoizeTargetRenderer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/outside/vpc", other, "each target is rendered on its own")
 	assert.Equal(t, 2, calls)
+}
+
+// TestSourceTargetsType_Anchor matches a relative target of a vendor manifest as placed under the
+// directory pull resolves it against, and leaves other sources' full targets alone.
+func TestSourceTargetsType_Anchor(t *testing.T) {
+	manifest := filepath.Join("components", "terraform", "vendor.yaml")
+	src := &schema.AtmosVendorSource{Component: "vpc", Targets: schema.AtmosVendorTargets{{Path: "vpc"}}}
+	params := &UpdateParams{VendorFiles: []string{manifest}, Type: "terraform", TargetAnchor: "components/terraform"}
+
+	assert.True(t, sourceMatchesFilter(manifest, src, params), "a target next to the manifest lands under components/terraform")
+	assert.False(t, sourceMatchesFilter(filepath.Join("components", "terraform", "vpc", "component.yaml"), src, params),
+		"the anchor applies only to sources of the vendor manifests")
+	params.TargetAnchor = ""
+	assert.False(t, sourceMatchesFilter(manifest, src, params))
+}
+
+// TestForInvocationKeepsCallerParams runs each update with its own copy of params and a fresh
+// render cache, so reusing params never carries a previous decision into the next update.
+func TestForInvocationKeepsCallerParams(t *testing.T) {
+	calls := 0
+	params := &UpdateParams{RenderTarget: func(src *schema.AtmosVendorSource, index int) (string, error) {
+		calls++
+		return src.Targets[index].Path, nil
+	}}
+	src := &schema.AtmosVendorSource{Component: "vpc", Targets: schema.AtmosVendorTargets{{Path: "vpc"}}}
+
+	first, err := params.forInvocation(nil)
+	require.NoError(t, err)
+	assert.Nil(t, params.renderTarget, "the caller's params are not changed")
+	_, _ = first.targetRenderer()(src, 0)
+	_, _ = first.targetRenderer()(src, 0)
+	assert.Equal(t, 1, calls, "one invocation keeps its decision")
+
+	nested, err := first.forInvocation(nil)
+	require.NoError(t, err)
+	_, _ = nested.targetRenderer()(src, 0)
+	assert.Equal(t, 1, calls, "a nested call keeps the invocation's cache")
+
+	second, err := params.forInvocation(nil)
+	require.NoError(t, err)
+	_, _ = second.targetRenderer()(src, 0)
+	assert.Equal(t, 2, calls, "the next invocation starts a fresh cache")
+}
+
+// TestRenderedTargetPathWarnsOnLockError tells a lock read failure apart from a template failure.
+func TestRenderedTargetPathWarnsOnLockError(t *testing.T) {
+	ioCtx, err := iolib.NewContext()
+	require.NoError(t, err)
+	ui.InitFormatter(ioCtx)
+	t.Cleanup(ui.Reset)
+	var out bytes.Buffer
+	t.Cleanup(iolib.PushUIWriter(&out))
+
+	src := &schema.AtmosVendorSource{Component: "vpc", Targets: schema.AtmosVendorTargets{{Path: "{{ .Component }}"}}}
+	lockErr := func(*schema.AtmosVendorSource, int) (string, error) { return "", lockfile.ErrParseVendorLock }
+	templateErr := func(*schema.AtmosVendorSource, int) (string, error) { return "", errUtils.ErrInvalidTemplateFunc }
+
+	assert.Equal(t, "{{ .Component }}", renderedTargetPath(src, 0, templateErr))
+	assert.Empty(t, out.String(), "a template failure is not a warning")
+	assert.Equal(t, "{{ .Component }}", renderedTargetPath(src, 0, lockErr))
+	assert.Contains(t, out.String(), "Cannot read the vendor lock")
 }
