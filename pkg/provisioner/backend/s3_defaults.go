@@ -122,10 +122,13 @@ type defaultsResult struct {
 // setting the service does not implement is a warning, not an error, so S3-compatible services
 // without the bucket-settings APIs (for example Cloudflare R2) can still be provisioned. Every
 // other error is kept.
+//
+// A failed read of an existing bucket's default encryption is never skipped: without the read,
+// Atmos cannot tell whether the bucket is protected, and it must not replace a rule it cannot see.
 func (r *defaultsResult) record(setting string, err error) {
 	switch {
 	case err == nil:
-	case r.allowUnsupported && isS3NotImplemented(err):
+	case r.allowUnsupported && isS3NotImplemented(err) && !errors.Is(err, errUtils.ErrReadBucketEncryption):
 		log.Debug("S3 service does not support bucket setting", "bucket", r.bucket, "setting", setting, "error", err)
 		r.warnings = append(r.warnings, unsupportedSettingWarning(r.bucket, setting))
 		r.skipped = append(r.skipped, setting)

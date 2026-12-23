@@ -250,7 +250,9 @@ Some services implement bucket creation but not every bucket-settings API. When 
 endpoint (`endpoints.s3` or the legacy `endpoint`) and the service answers a settings call with `NotImplemented`
 (HTTP 501), Atmos skips that setting, prints a warning that names the bucket and the setting, and continues with
 the other settings. Any other error, such as access denied, still fails the provisioning, and the error names
-the settings skipped before it. Without a custom endpoint, as on AWS S3, every setting must be applied.
+the settings skipped before it. Reading an existing bucket's default encryption is never skipped: if the service
+cannot report it, provisioning stops, because Atmos cannot confirm that the bucket is encrypted. Without a custom
+endpoint, as on AWS S3, every setting must be applied.
 
 **Cloudflare R2:**
 

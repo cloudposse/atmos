@@ -222,6 +222,19 @@ func TestApplyS3BucketDefaults_AccessDeniedStillFails(t *testing.T) {
 	}
 }
 
+func TestApplyS3BucketDefaults_UnreadableEncryptionStillFails(t *testing.T) {
+	// The service cannot report the existing bucket's default encryption, so Atmos cannot confirm
+	// the bucket is protected and must not replace a rule it cannot see.
+	r := &defaultsRecorder{encryptionErr: notImplementedErr("GetBucketEncryption")}
+
+	warnings, err := applyBucketDefaults(context.Background(), r.client(), "example-tfstate", true, true)
+	require.ErrorIs(t, err, errUtils.ErrReadBucketEncryption)
+	assert.Nil(t, warnings)
+	assert.Nil(t, r.putEncryption, "an unreadable encryption rule is not overwritten")
+	assert.True(t, r.putPublicAccess, "the public access block is still attempted")
+	assert.Nil(t, r.putTagging, "tags are not applied after a failed protection step")
+}
+
 func TestApplyS3BucketDefaults_RealErrorStopsLaterStepsAsBefore(t *testing.T) {
 	r := &defaultsRecorder{versioningErr: accessDeniedErr("PutBucketVersioning")}
 
