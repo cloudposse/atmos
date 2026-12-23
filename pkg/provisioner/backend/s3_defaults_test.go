@@ -123,7 +123,7 @@ func assertAES256Applied(t *testing.T, input *s3.PutBucketEncryptionInput) {
 func TestApplyS3BucketDefaults_ExistingKMSBucketKeepsKMS(t *testing.T) {
 	r := &defaultsRecorder{encryption: kmsEncryption()}
 
-	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true, false)
+	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, r.getEncryptionCalls, "the existing encryption must be read")
@@ -156,7 +156,7 @@ func TestApplyS3BucketDefaults_ExistingBucketEncryption(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := applyS3BucketDefaults(context.Background(), tt.recorder.client(), "existing-bucket", true, false)
+			_, err := applyS3BucketDefaults(context.Background(), tt.recorder.client(), "existing-bucket", true)
 			require.NoError(t, err)
 			if tt.wantAES256 {
 				assertAES256Applied(t, tt.recorder.putEncryption)
@@ -171,7 +171,7 @@ func TestApplyS3BucketDefaults_ExistingBucketTagsMerged(t *testing.T) {
 	existing := []types.Tag{tag("team", "platform"), tag("ManagedBy", "Terraform"), tag("cost-center", "42")}
 	r := &defaultsRecorder{encryption: kmsEncryption(), tags: existing}
 
-	_, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true, false)
+	_, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
 	require.NoError(t, err)
 
 	require.NotNil(t, r.putTagging)
@@ -196,7 +196,7 @@ func TestApplyS3BucketDefaults_ExistingBucketWithoutTags(t *testing.T) {
 		tagsErr:    &smithy.GenericAPIError{Code: s3ErrCodeNoTagSet, Message: "no tags"},
 	}
 
-	_, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true, false)
+	_, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
 	require.NoError(t, err)
 	require.NotNil(t, r.putTagging)
 	assert.Equal(t, map[string]string{"Name": "existing-bucket", "ManagedBy": "Atmos"}, tagMap(r.putTagging.Tagging.TagSet))
@@ -207,7 +207,7 @@ func TestApplyS3BucketDefaults_ExistingBucketWithoutTags(t *testing.T) {
 func TestApplyS3BucketDefaults_NewBucketDoesNotReadExistingSettings(t *testing.T) {
 	r := &defaultsRecorder{encryption: kmsEncryption(), tags: []types.Tag{tag("team", "platform")}}
 
-	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "new-bucket", false, false)
+	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "new-bucket", false)
 	require.NoError(t, err)
 
 	assert.Empty(t, warnings)
@@ -248,7 +248,7 @@ func TestApplyS3BucketDefaults_ExistingBucketReadFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			warnings, err := applyS3BucketDefaults(context.Background(), tt.recorder.client(), "existing-bucket", true, false)
+			warnings, err := applyS3BucketDefaults(context.Background(), tt.recorder.client(), "existing-bucket", true)
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Nil(t, warnings)
 			assert.Nil(t, tt.recorder.putEncryption, "encryption must not be written after a failed read")
@@ -347,7 +347,7 @@ func TestMergeStandardTags_TagLimit(t *testing.T) {
 // With no room for any standard tag, the existing tags are left untouched and nothing is written.
 func TestEnsureStandardTags_FullTagSetIsNotRewritten(t *testing.T) {
 	r := &defaultsRecorder{encryption: kmsEncryption(), tags: customTags(50)}
-	_, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true, false)
+	_, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
 	require.NoError(t, err)
 	assert.Nil(t, r.putTagging)
 }
@@ -370,7 +370,7 @@ func TestApplyS3BucketDefaults_SkipUnsupportedTestOps(t *testing.T) {
 	t.Cleanup(func() { SetS3SkipUnsupportedTestOps(false) })
 
 	r := &defaultsRecorder{encryption: kmsEncryption()}
-	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true, false)
+	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
 	require.NoError(t, err)
 	require.Len(t, warnings, 1)
 	assert.True(t, r.putVersioning)
@@ -394,7 +394,7 @@ func TestApplyS3BucketDefaults_ReportsSkippedStandardTags(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &defaultsRecorder{encryption: kmsEncryption(), tags: tt.existing}
-			warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true, false)
+			warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
 			require.NoError(t, err)
 			require.Len(t, warnings, 2, "the existing-bucket warning and the skipped-tags warning")
 			assert.Contains(t, warnings[1], "Standard tags not applied to bucket `existing-bucket`: "+tt.wantSkipped)
@@ -406,7 +406,7 @@ func TestApplyS3BucketDefaults_ReportsSkippedStandardTags(t *testing.T) {
 // With room for both standard tags, no skipped-tags warning is returned.
 func TestApplyS3BucketDefaults_NoSkippedTagsWarningWhenTagsFit(t *testing.T) {
 	r := &defaultsRecorder{encryption: kmsEncryption(), tags: customTags(48)}
-	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true, false)
+	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "existing-bucket", true)
 	require.NoError(t, err)
 	require.Len(t, warnings, 1)
 	assert.NotContains(t, warnings[0], "not applied")
@@ -442,7 +442,7 @@ func TestApplyS3BucketDefaults_PublicAccessFailureStillAppliesEncryption(t *test
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			warnings, err := applyS3BucketDefaults(context.Background(), tt.recorder.client(), "bucket", tt.alreadyExisted, false)
+			warnings, err := applyS3BucketDefaults(context.Background(), tt.recorder.client(), "bucket", tt.alreadyExisted)
 			for _, want := range tt.wantErrs {
 				require.ErrorIs(t, err, want)
 			}

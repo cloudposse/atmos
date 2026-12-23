@@ -49,4 +49,4 @@ Running `atmos terraform plan example -s <stack>` or [`atmos terraform backend c
 
 ## What still fails
 
-Only a `NotImplemented` answer with HTTP status 501, from a backend with a custom `endpoints.s3`, is treated as an unsupported setting. Access denied, network errors and every other error still stop the provisioning, and nothing changes for buckets on AWS S3.
+Only a `NotImplemented` answer with HTTP status 501, from a backend with a custom endpoint (`endpoints.s3` or the legacy `endpoint`), is treated as an unsupported setting. Access denied, network errors and every other error still stop the provisioning, and nothing changes for buckets on AWS S3.

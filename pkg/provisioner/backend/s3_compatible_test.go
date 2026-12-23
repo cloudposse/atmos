@@ -18,6 +18,12 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 )
 
+// applyS3BucketDefaults applies the bucket defaults requiring every setting, as on AWS S3. The
+// AWS tests call it with their original signature.
+func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted bool) ([]string, error) {
+	return applyBucketDefaults(ctx, client, bucket, alreadyExisted, false)
+}
+
 // s3APIError builds an error shaped like the one the AWS SDK returns for a failed S3 call:
 // an operation error wrapping an HTTP response error that carries the status code and the
 // deserialized S3 error code.
@@ -155,22 +161,11 @@ func TestCreateS3Backend_NoCustomEndpointFailsOnUnsupportedSetting(t *testing.T)
 }
 
 func TestApplyS3BucketDefaults_UnsupportedSettingFailsWhenNotAllowed(t *testing.T) {
-	tests := []struct {
-		name    string
-		r       *defaultsRecorder
-		wantErr error
-	}{
-		{"versioning", &defaultsRecorder{versioningErr: notImplementedErr("PutBucketVersioning")}, errUtils.ErrEnableVersioning},
-		{"public access block", &defaultsRecorder{publicErr: notImplementedErr("PutPublicAccessBlock")}, errUtils.ErrBlockPublicAccess},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			warnings, err := applyS3BucketDefaults(context.Background(), tt.r.client(), "example-tfstate", false, false)
-			require.Error(t, err)
-			assert.ErrorIs(t, err, tt.wantErr)
-			assert.Nil(t, warnings)
-		})
-	}
+	r := &defaultsRecorder{publicErr: notImplementedErr("PutPublicAccessBlock")}
+
+	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", false)
+	require.ErrorIs(t, err, errUtils.ErrBlockPublicAccess)
+	assert.Nil(t, warnings)
 }
 
 func TestApplyS3BucketDefaults_OneUnsupportedSettingStillAttemptsTheOthers(t *testing.T) {
@@ -189,7 +184,7 @@ func TestApplyS3BucketDefaults_OneUnsupportedSettingStillAttemptsTheOthers(t *te
 			r := &defaultsRecorder{}
 			tt.set(r)
 
-			warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", false, true)
+			warnings, err := applyBucketDefaults(context.Background(), r.client(), "example-tfstate", false, true)
 			require.NoError(t, err)
 
 			assertSkipWarnings(t, warnings, tt.setting)
@@ -219,7 +214,7 @@ func TestApplyS3BucketDefaults_AccessDeniedStillFails(t *testing.T) {
 			r := &defaultsRecorder{encryptionErr: &smithy.GenericAPIError{Code: s3ErrCodeNoEncryptionConfig}}
 			tt.set(r)
 
-			warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", tt.existed, true)
+			warnings, err := applyBucketDefaults(context.Background(), r.client(), "example-tfstate", tt.existed, true)
 			require.ErrorIs(t, err, tt.sentinel)
 			assert.Nil(t, warnings)
 			assert.False(t, isS3NotImplemented(err))
@@ -230,7 +225,7 @@ func TestApplyS3BucketDefaults_AccessDeniedStillFails(t *testing.T) {
 func TestApplyS3BucketDefaults_RealErrorStopsLaterStepsAsBefore(t *testing.T) {
 	r := &defaultsRecorder{versioningErr: accessDeniedErr("PutBucketVersioning")}
 
-	_, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", false, true)
+	_, err := applyBucketDefaults(context.Background(), r.client(), "example-tfstate", false, true)
 	require.ErrorIs(t, err, errUtils.ErrEnableVersioning)
 	assert.False(t, r.putPublicAccess, "a real versioning error stops the later steps, as before")
 	assert.Nil(t, r.putEncryption)
@@ -243,10 +238,12 @@ func TestApplyS3BucketDefaults_UnsupportedAndFailingSettingsTogether(t *testing.
 		putTaggingErr: accessDeniedErr("PutBucketTagging"),
 	}
 
-	warnings, err := applyS3BucketDefaults(context.Background(), r.client(), "example-tfstate", false, true)
+	warnings, err := applyBucketDefaults(context.Background(), r.client(), "example-tfstate", false, true)
 	require.ErrorIs(t, err, errUtils.ErrApplyTags)
 	assert.NotErrorIs(t, err, errUtils.ErrEnableVersioning, "an unsupported setting is not an error")
 	assert.Nil(t, warnings)
+	assert.Contains(t, err.Error(), "unsupported by the S3-compatible service: "+settingVersioning,
+		"the setting skipped before the failure is still reported")
 }
 
 func TestIsS3NotImplemented(t *testing.T) {

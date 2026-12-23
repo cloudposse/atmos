@@ -41,7 +41,7 @@ const (
 	settingTags         = "tags"
 )
 
-// applyS3BucketDefaults applies hardcoded defaults to an S3 bucket.
+// applyBucketDefaults applies hardcoded defaults to an S3 bucket.
 //
 // On a new bucket (alreadyExisted=false) it sets:
 // - Versioning: ENABLED
@@ -61,11 +61,9 @@ const (
 // applied. Warnings are returned instead of printed directly to avoid concurrent output issues
 // when called inside a spinner.
 //
-// When allowUnsupported is true, a setting the service answers with NotImplemented is skipped with
-// a warning (see defaultsResult.record). It is set only when the backend names a custom S3
-// endpoint, so a bucket on AWS S3, and every caller that sets no endpoint (for example the
-// CloudFormation backend), still requires every setting to be applied.
-func applyS3BucketDefaults(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted, allowUnsupported bool) ([]string, error) {
+// When allowUnsupported is true, a setting the service answers with NotImplemented (HTTP 501) is
+// skipped with a warning instead of failing.
+func applyBucketDefaults(ctx context.Context, client S3ClientAPI, bucket string, alreadyExisted, allowUnsupported bool) ([]string, error) {
 	result := &defaultsResult{bucket: bucket, allowUnsupported: allowUnsupported}
 
 	// Collect warning if modifying pre-existing bucket settings.
@@ -116,6 +114,7 @@ type defaultsResult struct {
 	bucket           string
 	allowUnsupported bool
 	warnings         []string
+	skipped          []string
 	errs             []error
 }
 
@@ -129,17 +128,23 @@ func (r *defaultsResult) record(setting string, err error) {
 	case r.allowUnsupported && isS3NotImplemented(err):
 		log.Debug("S3 service does not support bucket setting", "bucket", r.bucket, "setting", setting, "error", err)
 		r.warnings = append(r.warnings, unsupportedSettingWarning(r.bucket, setting))
+		r.skipped = append(r.skipped, setting)
 	default:
 		r.errs = append(r.errs, err)
 	}
 }
 
-// finish returns the warnings, or all errors joined when any setting failed.
+// finish returns the warnings, or all errors joined when any setting failed. The error names the
+// settings skipped as unsupported, so they are still reported when provisioning fails.
 func (r *defaultsResult) finish() ([]string, error) {
-	if err := errors.Join(r.errs...); err != nil {
-		return nil, err
+	err := errors.Join(r.errs...)
+	if err == nil {
+		return r.warnings, nil
 	}
-	return r.warnings, nil
+	if len(r.skipped) > 0 {
+		err = fmt.Errorf("%w\n(not applied, unsupported by the S3-compatible service: %s)", err, strings.Join(r.skipped, ", "))
+	}
+	return nil, err
 }
 
 // isS3NotImplemented reports whether err is the answer of a service that does not implement the
