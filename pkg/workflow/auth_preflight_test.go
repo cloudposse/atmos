@@ -67,7 +67,7 @@ func TestStepsNeedAuth(t *testing.T) {
 				Name: "group", Type: schema.TaskTypeParallel,
 				Steps: []schema.WorkflowStep{{Name: "deploy", Command: "echo deploy", Identity: "prod"}},
 			}},
-			want: AuthNeeded,
+			want: AuthNeededByNestedStep,
 		},
 		{
 			name: "identity two levels below a group",
@@ -78,7 +78,7 @@ func TestStepsNeedAuth(t *testing.T) {
 					Steps: []schema.WorkflowStep{{Name: "deploy", Command: "echo deploy", Identity: "prod"}},
 				}},
 			}},
-			want: AuthNeeded,
+			want: AuthNeededByNestedStep,
 		},
 		{
 			name: "identity on a sleep child is unused",
@@ -94,7 +94,7 @@ func TestStepsNeedAuth(t *testing.T) {
 				Name: "group", Type: schema.TaskTypeParallel,
 				Steps: []schema.WorkflowStep{{Name: "run", Type: schema.TaskTypeScript, Identity: "prod"}},
 			}},
-			want: AuthNeeded,
+			want: AuthNeededByNestedStep,
 		},
 		{
 			name: "parallel group without identities",
@@ -112,6 +112,14 @@ func TestStepsNeedAuth(t *testing.T) {
 				Steps: []schema.WorkflowStep{{Name: "deploy", Command: "echo deploy", Identity: "prod"}},
 			}},
 			want: AuthNotNeeded,
+		},
+		{
+			name: "a step's own identity wins over a child identity",
+			steps: []schema.WorkflowStep{{
+				Name: "group", Type: schema.TaskTypeParallel, Identity: "prod",
+				Steps: []schema.WorkflowStep{{Name: "deploy", Command: "echo deploy", Identity: "prod"}},
+			}},
+			want: AuthNeeded,
 		},
 		{
 			name: "success-path identity wins over a failure handler",

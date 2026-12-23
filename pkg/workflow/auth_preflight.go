@@ -17,7 +17,12 @@ const (
 	// AuthNeededAfterFailure means only steps that run after an earlier failure (failure
 	// handlers) declare an identity. A successful run never uses the auth manager.
 	AuthNeededAfterFailure
-	// AuthNeeded means a step that runs on the success path declares an identity.
+	// AuthNeededByNestedStep means only nested children of steps on the success path (parallel or
+	// matrix steps) declare an identity. A child that cannot get its credentials fails inside its
+	// group, which may be best-effort, so the workflow does not need the manager to start.
+	AuthNeededByNestedStep
+	// AuthNeeded means a step that runs on the success path declares an identity itself, or the
+	// command line selects one.
 	AuthNeeded
 )
 
@@ -39,8 +44,8 @@ type AuthPreflight struct {
 // running when its condition can still be true. A step that does not run at startup but whose
 // condition references the lifecycle status (success, failure, always, or the CEL `status`
 // identifier) may still run after an earlier failure, so its identity yields
-// AuthNeededAfterFailure. An identity on a nested child of a step counts the same way as one on
-// the step. The strongest need across all steps wins.
+// AuthNeededAfterFailure. An identity only on a nested child of a step on the success path yields
+// AuthNeededByNestedStep. The strongest need across all steps wins.
 func StepsNeedAuth(steps []schema.WorkflowStep, p AuthPreflight) (AuthNeed, error) {
 	defer perf.Track(nil, "workflow.StepsNeedAuth")()
 
@@ -54,8 +59,8 @@ func StepsNeedAuth(steps []schema.WorkflowStep, p AuthPreflight) (AuthNeed, erro
 		if err != nil {
 			return AuthNotNeeded, err
 		}
-		if stepNeed > need && stepDeclaresIdentity(step, p.CommandLineIdentity) {
-			need = stepNeed
+		if identityNeed := stepIdentityNeed(step, stepNeed, p.CommandLineIdentity); identityNeed > need {
+			need = identityNeed
 		}
 	}
 	return need, nil
@@ -87,11 +92,20 @@ func stepRunNeed(step *schema.WorkflowStep, p AuthPreflight) (AuthNeed, error) {
 	}
 }
 
-// stepDeclaresIdentity reports whether step, through the command line, its own identity, or an
-// identity on any nested child (parallel or matrix steps), needs an identity. Child conditions are
-// not evaluated: the runtime decides them in the parent's context, after the parent runs.
-func stepDeclaresIdentity(step *schema.WorkflowStep, commandLineIdentity string) bool {
-	return commandLineIdentity != "" || strings.TrimSpace(step.Identity) != "" || hasNestedIdentity(step.Steps)
+// stepIdentityNeed returns the auth need of step, which runs as runNeed says: runNeed when the
+// command line or the step itself selects an identity, at most AuthNeededByNestedStep when only a
+// nested child (parallel or matrix steps) declares one, and AuthNotNeeded otherwise. Child
+// conditions are not evaluated: the runtime decides them in the parent's context, after the parent
+// runs.
+func stepIdentityNeed(step *schema.WorkflowStep, runNeed AuthNeed, commandLineIdentity string) AuthNeed {
+	switch {
+	case commandLineIdentity != "" || strings.TrimSpace(step.Identity) != "":
+		return runNeed
+	case hasNestedIdentity(step.Steps):
+		return min(runNeed, AuthNeededByNestedStep)
+	default:
+		return AuthNotNeeded
+	}
 }
 
 // hasNestedIdentity reports whether any step in steps, or below them, declares an identity that
