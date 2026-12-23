@@ -107,7 +107,7 @@ vendor:
 
     Transient failures, such as network errors, timeouts, `429` and most `5xx` responses, are retried; Git decides from its error text. See [vendor source retries](/vendor/config/sources#retry) for the details.
 
-    Without a `retry` block, a download runs once. The exception: when Atmos has brokered credentials in the current process, such as a freshly issued GitHub token, a Git fetch retries for up to 30 seconds so a briefly rejected token does not fail the pull.
+    Without a `retry` block, a download runs once. The exception: when Atmos has brokered credentials in the current process, such as a freshly issued GitHub token, each Git command of the fetch keeps starting new attempts for up to 30 seconds, so a briefly rejected token does not fail the pull. An attempt that starts within that window can finish after it.
 
     <dl>
       <dt>`retry.max_attempts`</dt>

@@ -140,7 +140,7 @@ spec:
   - A cancelled command is never retried.
 
   :::note
-  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`, and fields set on the source override the matching global fields. With neither, the download runs once, except that a Git fetch retries for up to 30 seconds when Atmos has brokered credentials in the current process. When you set any field, also set `max_attempts`: without it, attempts are limited only by `max_elapsed_time` and the fetch timeout. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
+  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`, and fields set on the source override the matching global fields. With neither, the download runs once, except that each Git command starts new attempts for up to 30 seconds when Atmos has brokered credentials in the current process. When you set any field, also set `max_attempts`: without it, attempts are limited only by `max_elapsed_time` and the fetch timeout. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
   :::
 
   ```yaml
