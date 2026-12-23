@@ -176,7 +176,7 @@ func withFailedStepExplanation(builder *errUtils.ErrorBuilder, failedCmd string,
 // This function merges workflow env, persistent env-step values, and step env on
 // top, then handles auth if needed.
 // Returns the environment variables to use for the step.
-// stepCredentialMu serializes step credential preparation (see prepareStepEnvironment).
+// Step credential preparation runs one step at a time; see prepareStepEnvironment.
 var stepCredentialMu sync.Mutex
 
 func prepareStepEnvironment(
