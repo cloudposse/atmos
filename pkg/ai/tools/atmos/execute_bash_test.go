@@ -2,11 +2,16 @@ package atmos
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
-	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 func TestExecuteBashCommandTool_Interface(t *testing.T) {
@@ -21,7 +26,7 @@ func TestExecuteBashCommandTool_Interface(t *testing.T) {
 	assert.Equal(t, "execute_bash_command", tool.Name())
 	assert.NotEmpty(t, tool.Description())
 	assert.True(t, tool.RequiresPermission())
-	assert.False(t, tool.IsRestricted())
+	assert.True(t, tool.IsRestricted(), "shell commands always need confirmation")
 
 	params := tool.Parameters()
 	assert.Len(t, params, 2)
@@ -124,7 +129,7 @@ func TestExecuteBashCommandTool_Execute_BlacklistedCommand(t *testing.T) {
 		assert.NoError(t, err, "Command: %s", cmd)
 		assert.False(t, result.Success, "Command: %s", cmd)
 		assert.Error(t, result.Error, "Command: %s", cmd)
-		assert.Contains(t, result.Error.Error(), "blacklisted", "Command: %s", cmd)
+		assert.ErrorIs(t, result.Error, errUtils.ErrAICommandBlacklisted, "Command: %s", cmd)
 	}
 }
 
@@ -135,23 +140,25 @@ func TestExecuteBashCommandTool_Execute_WorkingDirectory(t *testing.T) {
 		t.Skip("Skipping test that requires bash on Windows")
 	}
 
-	config := &schema.AtmosConfiguration{
-		BasePath: "/tmp",
-	}
+	base := t.TempDir()
+	sub := filepath.Join(base, "sub")
+	require.NoError(t, os.Mkdir(sub, 0o755))
+	expected, err := filepath.EvalSymlinks(sub)
+	require.NoError(t, err)
 
-	tool := NewExecuteBashCommandTool(config)
+	tool := NewExecuteBashCommandTool(&schema.AtmosConfiguration{BasePath: base})
 	ctx := context.Background()
 
-	// Test with absolute working directory.
+	// Test with a working directory relative to the base path.
 	result, err := tool.Execute(ctx, map[string]interface{}{
 		"command":     "pwd",
-		"working_dir": "/tmp",
+		"working_dir": "sub",
 	})
 
 	assert.NoError(t, err)
 	assert.True(t, result.Success)
-	assert.Contains(t, result.Output, "/tmp")
-	assert.Equal(t, "/tmp", result.Data["working_dir"])
+	assert.Contains(t, result.Output, "sub")
+	assert.Equal(t, expected, result.Data["working_dir"])
 }
 
 func TestExecuteBashCommandTool_Execute_CommandFails(t *testing.T) {

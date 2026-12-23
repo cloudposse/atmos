@@ -310,14 +310,24 @@ hint. See [MCP Server Tool Permissions](/ai/mcp-server#tool-permissions).
 
 <dl>
   <dt>`execute_bash_command`</dt>
-  <dd>Execute shell commands. Requires confirmation by default.</dd>
+  <dd>Execute shell commands. Restricted: requires confirmation by default, and `atmos mcp start` refuses it unless it is in `allowed`.</dd>
 </dl>
 
-`execute_bash_command` also refuses any command whose first word is on a fixed denylist: `rm`, `dd`,
-`mkfs` (including `mkfs.*` variants), `format`, `fdisk`, `parted`, `kill`, `killall`, `pkill`,
-`reboot`, `shutdown`, `halt`, `poweroff`, and `init`. The denylist is not configurable and applies in
-every mode, including `mode: yolo`; a refused command returns an error to the AI instead of running.
-Only the first word is checked, so treat the denylist as a guard rail, not a sandbox.
+`execute_bash_command` also refuses a command line that would run anything on a fixed denylist: `rm`,
+`dd`, `mkfs` (including `mkfs.*` variants), `format`, `fdisk`, `parted`, `kill`, `killall`, `pkill`,
+`reboot`, `shutdown`, `halt`, `poweroff`, and `init`. The whole command line is parsed, so every
+command in it is checked:
+
+- after `;`, `&&`, `||`, and `|`, and inside `$(...)`, backticks, and subshells;
+- by path or with quotes (`/bin/rm`, `'rm'`);
+- when started through `sh -c`, `eval`, `env`, `sudo`, `xargs`, `find -exec`, and similar wrappers.
+
+A command name built when the command runs (such as `$CMD`), a parse error, and a shell that reads its
+script from standard input are refused too. The denylist is not configurable and applies in every mode,
+including `mode: yolo`; a refused command returns an error to the AI instead of running. It is a guard
+rail: a script file or another program can still change files.
+
+`working_dir` must be inside the Atmos base path, after symlinks are followed.
 
 ### Validation and Web
 
