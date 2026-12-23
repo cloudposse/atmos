@@ -64,12 +64,19 @@ func TestModuleSourceProxyURL_RoundTripsThroughGoGetter(t *testing.T) {
 	const proxyBase = "https://127.0.0.1:55555/"
 	const original = "git::https://github.com/org/repo.git//modules/foo?ref=v1"
 
+	m := NewModuleMirror(&fakeResolver{})
 	base, subdir := splitModuleSource(original)
-	rewritten := moduleSourceProxyURL(proxyBase, base, subdir)
+	segment := m.sourceSegment(base)
+	rewritten := moduleSourceProxyURL(proxyBase, segment, subdir)
 
 	getURL, gotSubdir := getter.SourceDirSubdir(rewritten)
 	assert.Equal(t, "modules/foo", gotSubdir, "subdir must survive for client-side extraction")
-	assert.Equal(t, proxyBase+"modules/"+moduleSourceSegment+"/"+encodeModuleSource(base)+sourceExt, getURL)
+	assert.Equal(t, proxyBase+"modules/"+moduleSourceSegment+"/"+segment+sourceExt, getURL)
+
+	// The segment the client sends back verifies to the original base source.
+	gotBase, err := m.verifySourceSegment(segment)
+	require.NoError(t, err)
+	assert.Equal(t, base, gotBase)
 }
 
 func TestParseProviderArchive(t *testing.T) {

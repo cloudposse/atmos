@@ -28,6 +28,7 @@
 //   - Atomic commit: stream to a temp file, hash, verify, then rename into place.
 //   - Per-run, in-memory statistics only (hits + bytes saved) for the savings
 //     report — no persistent hit/miss store.
-//   - Credentials and headers are forwarded to upstream so private registries keep
-//     working, and Terraform's User-Agent is forwarded verbatim.
+//   - Headers are forwarded to upstream so private registries keep working, and
+//     Terraform's User-Agent is forwarded verbatim. Credential headers are forwarded
+//     only to the route's own registry host over https.
 package proxy

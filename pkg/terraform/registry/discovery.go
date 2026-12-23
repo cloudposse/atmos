@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -62,8 +63,8 @@ func (d *discovery) fetchServices(ctx context.Context, fetch proxy.Fetcher, host
 		modulesV1:   fmt.Sprintf("https://%s/v1/modules/", host),
 	}
 
-	url := fmt.Sprintf("https://%s/.well-known/terraform.json", host)
-	resp, err := fetch(ctx, proxy.UpstreamRequest{URL: url})
+	discoveryURL := fmt.Sprintf("https://%s/.well-known/terraform.json", host)
+	resp, err := fetch(ctx, proxy.UpstreamRequest{URL: discoveryURL})
 	if err != nil {
 		return fallback
 	}
@@ -86,41 +87,52 @@ func (d *discovery) fetchServices(ctx context.Context, fetch proxy.Fetcher, host
 	}
 
 	resolved := fallback
-	if doc.ProvidersV1 != "" {
-		resolved.providersV1 = absoluteBase(host, doc.ProvidersV1)
+	if base, ok := absoluteBase(discoveryURL, doc.ProvidersV1); ok {
+		resolved.providersV1 = base
 	}
-	if doc.ModulesV1 != "" {
-		resolved.modulesV1 = absoluteBase(host, doc.ModulesV1)
+	if base, ok := absoluteBase(discoveryURL, doc.ModulesV1); ok {
+		resolved.modulesV1 = base
 	}
 	return resolved
 }
 
-// absoluteBase resolves a (possibly relative) service path against the host and
-// ensures a trailing slash so endpoint segments can be appended directly.
-func absoluteBase(host, p string) string {
-	var base string
-	switch {
-	case strings.HasPrefix(p, "http://"), strings.HasPrefix(p, "https://"):
-		base = p
-	default:
-		base = fmt.Sprintf("https://%s%s", host, p)
+// absoluteBase resolves a (possibly relative) service URL against the discovery
+// document URL and ensures a trailing slash so endpoint segments can be appended
+// directly. Only https service URLs are accepted; anything else (http, other schemes,
+// unparseable values) reports false so the caller keeps the conventional https path.
+func absoluteBase(discoveryURL, p string) (string, bool) {
+	if p == "" {
+		return "", false
 	}
+	docURL, err := url.Parse(discoveryURL)
+	if err != nil {
+		return "", false
+	}
+	ref, err := url.Parse(p)
+	if err != nil {
+		return "", false
+	}
+	resolved := docURL.ResolveReference(ref)
+	if !strings.EqualFold(resolved.Scheme, "https") || resolved.Host == "" {
+		return "", false
+	}
+	base := resolved.String()
 	if !strings.HasSuffix(base, "/") {
 		base += "/"
 	}
-	return base
+	return base, true
 }
 
 // fetchJSON performs a propagated GET and decodes the JSON body into T.
-func fetchJSON[T any](ctx context.Context, fetch proxy.Fetcher, url string) (T, error) {
+func fetchJSON[T any](ctx context.Context, fetch proxy.Fetcher, endpoint string) (T, error) {
 	var out T
-	resp, err := fetch(ctx, proxy.UpstreamRequest{URL: url})
+	resp, err := fetch(ctx, proxy.UpstreamRequest{URL: endpoint})
 	if err != nil {
 		return out, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return out, fmt.Errorf("%w: %d for %s", ErrUpstreamStatus, resp.StatusCode, url)
+		return out, fmt.Errorf("%w: %d for %s", ErrUpstreamStatus, resp.StatusCode, endpoint)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDiscoveryBody))
 	if err != nil {
@@ -133,9 +145,13 @@ func fetchJSON[T any](ctx context.Context, fetch proxy.Fetcher, url string) (T, 
 }
 
 // httpFetcher adapts a proxy.Doer + inbound request into a propagated Fetcher for
-// mirror pre-flight calls made during Route (discovery, archive resolution).
-func httpFetcher(client proxy.Doer, inbound *http.Request) proxy.Fetcher {
+// mirror pre-flight calls made during Route (discovery, archive resolution). Inbound
+// credentials are forwarded only to credentialHost over https.
+func httpFetcher(client proxy.Doer, inbound *http.Request, credentialHost string) proxy.Fetcher {
 	return func(ctx context.Context, up proxy.UpstreamRequest) (*http.Response, error) {
+		if up.CredentialHost == "" {
+			up.CredentialHost = credentialHost
+		}
 		req, err := proxy.BuildUpstreamRequest(ctx, inbound, up)
 		if err != nil {
 			return nil, err

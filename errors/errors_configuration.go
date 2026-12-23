@@ -51,6 +51,7 @@ var (
 	ErrRelPath               = errors.New("error determining relative path")
 	ErrHTTPRequestFailed     = errors.New("HTTP request failed")
 	ErrRedirectLimitExceeded = errors.New("stopped after 10 redirects")
+	ErrRedirectDowngrade     = errors.New("redirect from https to http is not allowed")
 
 	// Config loading errors.
 	ErrAtmosDirConfigNotFound      = errors.New("atmos config directory not found")

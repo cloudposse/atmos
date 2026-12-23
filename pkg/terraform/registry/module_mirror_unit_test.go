@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/http/proxy"
 )
 
@@ -50,9 +51,9 @@ func TestModuleMirror_Route(t *testing.T) {
 	})
 
 	t.Run("source sub-route with undecodable encoding", func(t *testing.T) {
-		// "@@@" is URL-legal but not valid base64url, so decoding the source fails.
+		// "@@@" is URL-legal but not valid base64url and carries no signature.
 		_, err := m.routeSource("@@@")
-		require.Error(t, err)
+		require.ErrorIs(t, err, errUtils.ErrRegistryCacheRequestRejected)
 	})
 }
 
@@ -94,7 +95,7 @@ func TestExtractModuleSource(t *testing.T) {
 
 func TestServeDownloadResolution_DecodeError(t *testing.T) {
 	rec := httptest.NewRecorder()
-	err := serveDownloadResolution(rec, strings.NewReader("not json"), "https://proxy.local/")
+	err := NewModuleMirror(&fakeResolver{}).serveDownloadResolution(rec, strings.NewReader("not json"), "https://proxy.local/")
 	require.Error(t, err)
 }
 
@@ -149,6 +150,64 @@ func TestTarGzDir_PacksDirsFilesAndSymlinks(t *testing.T) {
 	assert.Equal(t, "alpha", contents["nested/a.txt"])
 	if wantSymlink {
 		assert.Contains(t, names, "link")
+	}
+}
+
+func TestTarGzDir_SkipsSymlinksOutsideRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs extra privileges on Windows")
+	}
+	parent := t.TempDir()
+	root := filepath.Join(parent, "module")
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "nested"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "nested", "a.txt"), []byte("alpha"), 0o644))
+	outside := filepath.Join(parent, "outside.txt")
+	require.NoError(t, os.WriteFile(outside, []byte("not part of the module"), 0o644))
+
+	links := map[string]string{
+		"in-tree":                      "nested/a.txt",
+		filepath.Join("nested", "up"):  "../nested/a.txt",
+		"absolute":                     outside,
+		"escapes":                      "../outside.txt",
+		filepath.Join("nested", "esc"): "../../outside.txt",
+	}
+	for name, target := range links {
+		require.NoError(t, os.Symlink(target, filepath.Join(root, name)))
+	}
+
+	var buf strings.Builder
+	require.NoError(t, tarGzDir(root, &stringWriter{&buf}))
+	names, _ := readGzTarRaw(t, strings.NewReader(buf.String()))
+
+	assert.Contains(t, names, "in-tree")
+	assert.Contains(t, names, "nested/up")
+	assert.Contains(t, names, "nested/a.txt")
+	assert.NotContains(t, names, "absolute")
+	assert.NotContains(t, names, "escapes")
+	assert.NotContains(t, names, "nested/esc")
+}
+
+func TestSymlinkInTree(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "root")
+	tests := []struct {
+		name string
+		path string
+		link string
+		want bool
+	}{
+		{"sibling", filepath.Join(root, "l"), "a.txt", true},
+		{"self dir", filepath.Join(root, "l"), ".", true},
+		{"up and back in", filepath.Join(root, "d", "l"), filepath.Join("..", "a.txt"), true},
+		{"parent of root", filepath.Join(root, "l"), "..", false},
+		{"escape", filepath.Join(root, "d", "l"), filepath.Join("..", "..", "x"), false},
+		{"absolute", filepath.Join(root, "l"), filepath.Join(root, "a.txt"), false},
+		{"rooted", filepath.Join(root, "l"), "/a.txt", false},
+		{"empty", filepath.Join(root, "l"), "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, symlinkInTree(root, tt.path, tt.link))
+		})
 	}
 }
 

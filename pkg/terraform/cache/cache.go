@@ -148,7 +148,7 @@ func Start(ctx context.Context, atmosConfig *schema.AtmosConfiguration) (*Setup,
 		ui.Success(fmt.Sprintf("Generated Terraform registry cache certificate (%s)", cert.CertPEMPath))
 	}
 
-	client := httppkg.NewDefaultClient(httppkg.WithGitHubToken(httppkg.GetGitHubTokenFromEnv()))
+	client := newUpstreamClient()
 	store := proxy.NewFileStore(root)
 	resolver := goGetterResolver{downloader: downloader.NewGoGetterDownloader(atmosConfig)}
 	mirrors := []proxy.Mirror{
@@ -238,6 +238,17 @@ func (s *Setup) Close(ctx context.Context) error {
 
 	printSavingsReport(s.server.Stats())
 	return s.server.Shutdown(ctx)
+}
+
+// newUpstreamClient builds the client the proxy uses for registry and download
+// fetches. Redirects are strict: the proxy forwards Terraform's registry credentials
+// upstream, so a redirect to another origin drops them and an https to http redirect
+// is refused.
+func newUpstreamClient() *httppkg.DefaultClient {
+	return httppkg.NewDefaultClient(
+		httppkg.WithGitHubToken(httppkg.GetGitHubTokenFromEnv()),
+		httppkg.WithStrictRedirects(),
+	)
 }
 
 // parseDuration parses a Go duration string, falling back to def on empty/invalid.

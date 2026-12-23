@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/http/proxy"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -52,13 +53,18 @@ type SourceResolver interface {
 // are cached just like HTTP archives.
 type ModuleMirror struct {
 	resolver SourceResolver
+	// sourceKey signs the _source URLs this mirror issues. It is random per mirror (one
+	// mirror per proxy run), so the proxy only serves module sources it issued during the
+	// current run. Cached tarballs are keyed by the source alone, so a new key still
+	// hits a warm cache.
+	sourceKey []byte
 }
 
 // NewModuleMirror constructs a module mirror that resolves module sources via resolver.
 func NewModuleMirror(resolver SourceResolver) *ModuleMirror {
 	defer perf.Track(nil, "registry.NewModuleMirror")()
 
-	return &ModuleMirror{resolver: resolver}
+	return &ModuleMirror{resolver: resolver, sourceKey: newSourceKey()}
 }
 
 // Handles reports whether the request is a module registry request.
@@ -75,10 +81,10 @@ func (m *ModuleMirror) Route(r *http.Request) (proxy.Route, error) {
 	rest := strings.TrimPrefix(r.URL.Path, modulePrefix)
 	parts := strings.Split(rest, "/")
 
-	// Cached source sub-route: /modules/_source/<base64url(base-source)>.tar. The
-	// Terraform-side go-getter strips any //subdir before this GET (it extracts the
-	// subdir locally after unpacking) and detects the tar from the .tar suffix, so only
-	// the two-segment, extension-tagged form reaches the proxy.
+	// Cached source sub-route: /modules/_source/<base64url(base-source)>.<sig>.tar.gz.
+	// The Terraform-side go-getter strips any //subdir before this GET (it extracts the
+	// subdir locally after unpacking) and detects the archive from the .tar.gz suffix, so
+	// only the two-segment, extension-tagged form reaches the proxy.
 	if len(parts) == moduleSourceParts && parts[0] == moduleSourceSegment {
 		return m.routeSource(strings.TrimSuffix(parts[1], sourceExt))
 	}
@@ -106,9 +112,10 @@ func (m *ModuleMirror) Route(r *http.Request) (proxy.Route, error) {
 // routeVersions caches the module version listing verbatim.
 func (m *ModuleMirror) routeVersions(host, namespace, name, provider string) proxy.Route {
 	return proxy.Route{
-		Key:         moduleVersionsKey(host, namespace, name, provider),
-		Kind:        proxy.KindMetadata,
-		ContentType: contentTypeJSON,
+		Key:            moduleVersionsKey(host, namespace, name, provider),
+		Kind:           proxy.KindMetadata,
+		ContentType:    contentTypeJSON,
+		CredentialHost: host,
 		Upstream: proxy.UpstreamRequest{
 			URL: m.endpoint(host, namespace, name, provider, "versions"),
 		},
@@ -134,9 +141,10 @@ type downloadResolution struct {
 func (m *ModuleMirror) routeDownload(host, namespace, name, provider, version string) proxy.Route {
 	endpoint := m.endpoint(host, namespace, name, provider, version, "download")
 	return proxy.Route{
-		Key:         moduleDownloadKey(host, namespace, name, provider, version),
-		Kind:        proxy.KindMetadata,
-		ContentType: contentTypeJSON,
+		Key:            moduleDownloadKey(host, namespace, name, provider, version),
+		Kind:           proxy.KindMetadata,
+		ContentType:    contentTypeJSON,
+		CredentialHost: host,
 		Produce: func(ctx context.Context, fetch proxy.Fetcher, _ string) ([]byte, string, error) {
 			resp, err := fetch(ctx, proxy.UpstreamRequest{URL: endpoint})
 			if err != nil {
@@ -154,7 +162,7 @@ func (m *ModuleMirror) routeDownload(host, namespace, name, provider, version st
 			}
 			return payload, contentTypeJSON, nil
 		},
-		Serve: serveDownloadResolution,
+		Serve: m.serveDownloadResolution,
 	}
 }
 
@@ -181,16 +189,19 @@ func extractModuleSource(resp *http.Response) (source string, viaHeader bool, er
 }
 
 // serveDownloadResolution renders a cached download resolution, rewriting the source to
-// the current run's _source URL and re-emitting it in the same protocol form the
-// upstream used.
-func serveDownloadResolution(w http.ResponseWriter, body io.Reader, proxyBaseURL string) error {
+// the current run's signed _source URL and re-emitting it in the same protocol form the
+// upstream used. A source the cache does not fetch (a local path or file:// source) is
+// emitted unchanged, so Terraform handles it exactly as it would without the cache.
+func (m *ModuleMirror) serveDownloadResolution(w http.ResponseWriter, body io.Reader, proxyBaseURL string) error {
 	var res downloadResolution
 	if err := json.NewDecoder(body).Decode(&res); err != nil {
 		return err
 	}
 
-	base, subdir := splitModuleSource(res.Source)
-	rewritten := moduleSourceProxyURL(proxyBaseURL, base, subdir)
+	rewritten := res.Source
+	if base, subdir := splitModuleSource(res.Source); moduleSourceAllowed(base) {
+		rewritten = moduleSourceProxyURL(proxyBaseURL, m.sourceSegment(base), subdir)
+	}
 
 	if res.ViaHeader {
 		w.Header().Set(xTerraformGetHeader, rewritten)
@@ -203,10 +214,11 @@ func serveDownloadResolution(w http.ResponseWriter, body io.Reader, proxyBaseURL
 }
 
 // routeSource resolves and caches a module source whose base go-getter string is
-// carried (base64url-encoded) in the request path. The resolved working tree is packed
-// into a single uncompressed tar and stored as an immutable artifact.
-func (m *ModuleMirror) routeSource(encoded string) (proxy.Route, error) {
-	base, err := decodeModuleSource(encoded)
+// carried (base64url-encoded and signed) in the request path. Only segments this mirror
+// issued are accepted. The resolved working tree is packed into a gzipped tar and
+// stored as an immutable artifact keyed by the source alone.
+func (m *ModuleMirror) routeSource(segment string) (proxy.Route, error) {
+	base, err := m.verifySourceSegment(segment)
 	if err != nil {
 		return proxy.Route{}, err
 	}
@@ -224,7 +236,8 @@ func (m *ModuleMirror) routeSource(encoded string) (proxy.Route, error) {
 func (m *ModuleMirror) routePassthrough(host, namespace, name, provider string, tail []string) proxy.Route {
 	segments := append([]string{namespace, name, provider}, tail...)
 	return proxy.Route{
-		Kind: proxy.KindPassthrough,
+		Kind:           proxy.KindPassthrough,
+		CredentialHost: host,
 		Upstream: proxy.UpstreamRequest{
 			URL: fmt.Sprintf("https://%s/v1/modules/%s", host, strings.Join(segments, "/")),
 		},
@@ -269,7 +282,8 @@ func (m *ModuleMirror) endpoint(host, namespace, name, provider string, parts ..
 }
 
 // tarGzDir writes a gzip-compressed tar of root's contents (entries relative to root) to
-// w, preserving file modes and symlinks so the module extracts faithfully. Gzip (rather
+// w, preserving file modes and in-tree symlinks so the module extracts faithfully.
+// Symlinks whose target is absolute or lies outside root are left out. Gzip (rather
 // than a bare tar) is required: the Terraform-side go-getter only recognizes the
 // compressed forms (.tar.gz/.tgz/.zip), not a plain .tar.
 func tarGzDir(root string, w io.Writer) error {
@@ -309,6 +323,10 @@ func writeTarEntry(tw *tar.Writer, root, path string, d fs.DirEntry) error {
 		if link, err = os.Readlink(path); err != nil {
 			return err
 		}
+		if !symlinkInTree(root, path, link) {
+			log.Debug("Module source: skipping symlink that points outside the module", "path", path, "target", link)
+			return nil
+		}
 	}
 
 	hdr, err := tar.FileInfoHeader(info, link)
@@ -337,6 +355,21 @@ func writeTarEntry(tw *tar.Writer, root, path string, d fs.DirEntry) error {
 	defer f.Close()
 	_, err = io.Copy(tw, f)
 	return err
+}
+
+// symlinkInTree reports whether a symlink at path with target link resolves inside
+// root. Absolute and rooted targets are never in-tree; relative targets are resolved
+// against the link's own directory.
+func symlinkInTree(root, path, link string) bool {
+	if link == "" || filepath.IsAbs(link) || filepath.VolumeName(link) != "" ||
+		strings.HasPrefix(link, "/") || strings.HasPrefix(link, `\`) {
+		return false
+	}
+	rel, err := filepath.Rel(root, filepath.Join(filepath.Dir(path), link))
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // cleanupReadCloser wraps a reader with a Close that also runs cleanup (removing the

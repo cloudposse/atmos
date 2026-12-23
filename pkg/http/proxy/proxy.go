@@ -66,6 +66,10 @@ type UpstreamRequest struct {
 	// Header carries mirror-supplied headers (e.g. Accept). The proxy merges
 	// credential and User-Agent headers on top, never dropping the Atmos UA.
 	Header http.Header
+	// CredentialHost is the registry host ("host" or "host:port") the inbound request
+	// is addressed to. Inbound Authorization and Cookie headers are forwarded only when
+	// URL is https and its host and port equal CredentialHost. Empty forwards neither.
+	CredentialHost string
 }
 
 // Fetcher performs a propagated upstream fetch: it builds the request with the
@@ -117,6 +121,10 @@ type Route struct {
 	Serve func(w http.ResponseWriter, body io.Reader, proxyBaseURL string) error
 	// ContentType for the served response. Falls back to the upstream Content-Type.
 	ContentType string
+	// CredentialHost is the registry host this route serves. The proxy applies it to
+	// every upstream fetch of the route that does not set its own, so inbound
+	// credentials reach that host only (see UpstreamRequest.CredentialHost).
+	CredentialHost string
 }
 
 // Mirror maps an inbound proxy request to a Route. Adapters (provider/module

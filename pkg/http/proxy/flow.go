@@ -239,7 +239,7 @@ func (s *Server) bodyForCommit(route *Route, res *upstreamResult) (io.Reader, er
 // produceCommit runs a mirror's composite Produce and commits the result as
 // metadata. It does not write to any client. Runs under the per-key file lock.
 func (s *Server) produceCommit(r *http.Request, route *Route) (fillResult, error) {
-	fetch := s.boundFetcher(r)
+	fetch := s.boundFetcher(r, route.CredentialHost)
 	body, contentType, err := route.Produce(s.baseCtx, fetch, s.baseURL)
 	if err != nil {
 		return fillResult{}, err
@@ -318,10 +318,10 @@ func (s *Server) serveStored(w http.ResponseWriter, route *Route) (int64, error)
 }
 
 // boundFetcher returns a Fetcher that applies the same propagation as the main
-// fetch path, bound to the inbound request.
-func (s *Server) boundFetcher(inbound *http.Request) Fetcher {
+// fetch path, bound to the inbound request and the route's credential host.
+func (s *Server) boundFetcher(inbound *http.Request, credentialHost string) Fetcher {
 	return func(ctx context.Context, up UpstreamRequest) (*http.Response, error) {
-		req, err := buildUpstreamRequest(ctx, inbound, up)
+		req, err := buildUpstreamRequest(ctx, inbound, withCredentialHost(up, credentialHost))
 		if err != nil {
 			return nil, err
 		}
@@ -332,7 +332,7 @@ func (s *Server) boundFetcher(inbound *http.Request) Fetcher {
 // fetchUpstream performs the upstream request exactly once (no retries — the
 // caller owns retry/backoff).
 func (s *Server) fetchUpstream(ctx context.Context, inbound *http.Request, route *Route) (*upstreamResult, error) {
-	req, err := buildUpstreamRequest(ctx, inbound, route.Upstream)
+	req, err := buildUpstreamRequest(ctx, inbound, withCredentialHost(route.Upstream, route.CredentialHost))
 	if err != nil {
 		return nil, err
 	}
