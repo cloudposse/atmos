@@ -40,7 +40,9 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
   can't run is skipped before it prepares its identity's environment (the preflight may not have created the
   auth manager for it). Partial evaluation reports an `all`/`any` branch error only when evaluation reaches
   that branch whatever the freshness facts are, so the check fails only where the full evaluation fails too.
-  Both keep earlier step failures in the returned error.
+  Both keep earlier step failures in the returned error. An error that only some fact values reach stays a
+  possible error through enclosing `all`/`any`/`not`, so it never becomes a known false that skips a step
+  the full evaluation would fail on.
 - `pkg/condition/cel_status_test.go`: literal, comment and identifier cases, and the runtime gate after a
   failure. Bare identifiers such as `checksum` are the form freshness checks pass; dotted and bracket
   `answers.derived` are the forms computed-field validation (pkg/project/config) passes.
