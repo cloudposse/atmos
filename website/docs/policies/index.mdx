@@ -16,21 +16,15 @@ that violate your rules. Policies use CEL, Starlark, [OPA or JSON Schema](/polic
 
 <Experimental />
 
-## Sharing a policy directory with Atmos Pro
+## Sharing a policy directory
 
-During automatic discovery, Core warns and skips Pro `Policy` documents such as
-`apiVersion: pro.atmos.tools/v1` with a nonempty `metadata.name` and a nonempty
-`spec` mapping. Only Atmos Pro can validate and enforce the Pro rules. Core still
-enforces every `atmos/v1` policy in the same directory. If a directory contains
-only Pro documents, discovery continues to the next candidate. With no Core
-bundle, normal commands run without Core policies and policy inspection reports
-a missing bundle.
+During [automatic discovery](/policies/configuration#default-discovery), Atmos
+selects documents with `apiVersion: atmos/v1` and `kind: Policy`. It warns and
+skips other types before decoding their specs. This includes newer API versions,
+so a policy written for a newer release may have no effect on an older runtime.
 
-Use `ATMOS_POLICY_DIR` to require a protected, Core-only bundle. Explicit paths
-reject Pro documents, even alongside Core policies. Empty directories, malformed
-envelopes, unknown API groups, unsupported Core versions and unknown Core fields
-remain errors. Skipping an unsupported Core version could remove a required denial
-or approval.
+For mandatory enforcement, set `ATMOS_POLICY_DIR` to a protected directory
+containing only supported policies. An unsupported document then blocks the command.
 
 ## Choose an input
 

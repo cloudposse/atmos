@@ -89,7 +89,7 @@ func LoadFromEnvironment() (*Bundle, error) {
 	return bundle, err
 }
 
-// A Pro-only directory must not shadow a governing bundle farther up the search path.
+// A directory containing only unrelated documents must not shadow a governing bundle farther up the search path.
 func findDefaultDirectory(accept func(string) (bool, error)) (string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -477,9 +477,15 @@ func readPolicyDocument(path string, discovery bool) (*planPolicyDocument, error
 	if err != nil || len(data) > maxPolicyDocumentBytes {
 		return nil, fmt.Errorf("%w: policy document unreadable or too large", errUtils.ErrPolicyInvalid)
 	}
-	if discovery && isProPolicy(data) {
-		log.Warn("Skipping Pro policy during Core discovery. Use Atmos Pro to enforce this document", "file", path)
-		return nil, nil
+	if discovery {
+		supported, err := discoverPolicyType(data)
+		if err != nil {
+			return nil, err
+		}
+		if !supported {
+			log.Warn("Skipping unsupported document during policy discovery. Use atmos/v1 Policy for Core enforcement", "file", path)
+			return nil, nil
+		}
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
@@ -496,7 +502,7 @@ func readPolicyDocument(path string, discovery bool) (*planPolicyDocument, error
 }
 
 func (d *planPolicyDocument) rules() ([]Rule, error) {
-	if d.APIVersion != "atmos/v1" || d.Kind != "Policy" || strings.TrimSpace(d.Metadata.Name) == "" || len(d.Spec.Policies) == 0 {
+	if !supportsPolicyType(d.APIVersion, d.Kind) || strings.TrimSpace(d.Metadata.Name) == "" || len(d.Spec.Policies) == 0 {
 		return nil, fmt.Errorf("%w: expected atmos/v1 Policy with metadata.name and spec.policies", errUtils.ErrPolicyInvalid)
 	}
 	names := make([]string, 0, len(d.Spec.Policies))
