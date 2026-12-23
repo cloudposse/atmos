@@ -163,12 +163,7 @@ func isFindPattern(word *syntax.Word) bool {
 			return false
 		}
 	}
-	for _, part := range word.Parts {
-		if lit, ok := part.(*syntax.Lit); ok && hasPatternChars(lit.Value) {
-			return true
-		}
-	}
-	return false
+	return wordHasPattern(word)
 }
 
 // findPatternCanBeOption reports whether a pattern in a find argument could expand to a

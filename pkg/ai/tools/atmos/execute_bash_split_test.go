@@ -142,3 +142,10 @@ func TestHasBracePattern(t *testing.T) {
 		assert.Equal(t, want, hasBracePattern(raw), raw)
 	}
 }
+
+func TestValidateShellCommand_BraceListAcrossQuotedParts(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandNotLiteral, `r{m,"m"} victim`, `r{m,'m'} victim`, `env r{m,"m"} victim`)
+	assertAllowed(t, `echo '{a,b}'`, `echo "{a,b}"`, `ls "{x}"`)
+}

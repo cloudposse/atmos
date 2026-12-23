@@ -57,12 +57,30 @@ func printWord(word *syntax.Word) string {
 // commandName returns the value of a word used as a command name. It fails when the
 // word is not fully literal or contains unquoted pattern characters (globs or braces).
 func commandName(word *syntax.Word) (string, bool) {
-	for _, part := range word.Parts {
-		if lit, ok := part.(*syntax.Lit); ok && hasPatternChars(lit.Value) {
-			return "", false
-		}
+	if wordHasPattern(word) {
+		return "", false
 	}
 	return literalWord(word)
+}
+
+// wordHasPattern reports whether a word has unquoted glob characters in one of its literal
+// parts, or a brace expansion. Braces are matched across the whole word, because a brace
+// list can span quoted or expanded parts (r{m,"m"}); those parts count as one plain
+// character, so quoted braces stay literal.
+func wordHasPattern(word *syntax.Word) bool {
+	var shape strings.Builder
+	for _, part := range word.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok {
+			shape.WriteByte('q')
+			continue
+		}
+		if hasGlobPattern(lit.Value) {
+			return true
+		}
+		shape.WriteString(lit.Value)
+	}
+	return hasBracePattern(shape.String())
 }
 
 // literalWord returns the value of a word after quote removal. It fails when the word
@@ -127,11 +145,6 @@ func unescape(raw, escapable string) string {
 		sb.WriteByte(c)
 	}
 	return sb.String()
-}
-
-// hasPatternChars reports whether an unquoted literal contains glob or brace patterns.
-func hasPatternChars(raw string) bool {
-	return hasGlobPattern(raw) || hasBracePattern(raw)
 }
 
 // hasGlobPattern reports whether an unquoted literal contains *, ?, or a [...] class.
@@ -228,12 +241,12 @@ func writeLiteralParts(sb *strings.Builder, parts []syntax.WordPart) bool {
 // unquoted expansion, substitution or pattern, and nothing inside double quotes that
 // expands to several words.
 func expandsToOneWord(word *syntax.Word) bool {
+	if wordHasPattern(word) {
+		return false
+	}
 	for _, part := range word.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			if hasPatternChars(p.Value) {
-				return false
-			}
 		case *syntax.SglQuoted:
 		case *syntax.DblQuoted:
 			if !quotedPartsAreOneWord(p.Parts) {
