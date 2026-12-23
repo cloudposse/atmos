@@ -57,8 +57,6 @@ func runSecretGet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// A one-reference batch costs 1Password service accounts half the quota of a single lookup.
-	svc.Prefetch([]string{name})
 	value, err := svc.Get(name, secrets.ResolveOptions{Path: path})
 	if err != nil {
 		return err

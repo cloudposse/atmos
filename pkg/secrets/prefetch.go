@@ -1,8 +1,6 @@
 package secrets
 
 import (
-	"sort"
-
 	fntag "github.com/cloudposse/atmos/pkg/function/tag"
 	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -26,18 +24,20 @@ func Prefetch(atmosConfig *schema.AtmosConfiguration, section map[string]any, st
 	if stackInfo == nil || stackInfo.SecretsMaskOnly {
 		return
 	}
-	names := map[string]bool{}
-	collectSecretNames(section, names)
-	if len(names) == 0 {
+	// Without declarations there is nothing to batch, so skip walking the section.
+	declared := ExtractDeclarations(stackInfo.ComponentSection)
+	if len(declared) == 0 {
 		return
 	}
+	names := map[string]bool{}
+	collectSecretNames(section, names)
 	req := providerRequest{
 		atmosConfig: atmosConfig,
 		section:     stackInfo.ComponentSection,
 		stack:       stack,
 		component:   componentName(stackInfo),
 	}
-	prefetchDeclared(&req, sortedNames(names), sendValuePrefetch)
+	prefetchDeclared(&req, pickDeclarations(declared, sortedKeys(names)), sendValuePrefetch)
 }
 
 // Prefetch loads the named secrets in one request per store that can batch, so the Get calls
@@ -46,13 +46,8 @@ func Prefetch(atmosConfig *schema.AtmosConfiguration, section map[string]any, st
 func (s *Service) Prefetch(names []string) {
 	defer perf.Track(s.atmosConfig, "secrets.Service.Prefetch")()
 
-	req := providerRequest{
-		atmosConfig: s.atmosConfig,
-		section:     s.componentSection,
-		stack:       s.stack,
-		component:   s.component,
-	}
-	prefetchDeclared(&req, names, sendValuePrefetch)
+	req := s.request()
+	prefetchDeclared(&req, pickDeclarations(ExtractDeclarations(s.componentSection), names), sendValuePrefetch)
 }
 
 // prefetchStatus prepares the existence checks for decls with one batch per store that
@@ -62,17 +57,19 @@ func (s *Service) prefetchStatus(decls []Declaration, verify bool) {
 	if !verify {
 		return
 	}
-	names := make([]string, len(decls))
-	for i := range decls {
-		names[i] = decls[i].Name
+	req := s.request()
+	prefetchDeclared(&req, decls, sendStatusPrefetch)
+}
+
+// pickDeclarations returns the declarations of names, in order, leaving out undeclared names.
+func pickDeclarations(declared map[string]Declaration, names []string) []Declaration {
+	decls := make([]Declaration, 0, len(names))
+	for _, name := range names {
+		if decl, ok := declared[name]; ok {
+			decls = append(decls, decl)
+		}
 	}
-	req := providerRequest{
-		atmosConfig: s.atmosConfig,
-		section:     s.componentSection,
-		stack:       s.stack,
-		component:   s.component,
-	}
-	prefetchDeclared(&req, names, sendStatusPrefetch)
+	return decls
 }
 
 // prefetchBatch is the coordinates to prefetch from one backend.
@@ -102,10 +99,10 @@ func sendStatusPrefetch(provider providers.Provider, coords []providers.Coordina
 	return nil
 }
 
-// prefetchDeclared groups the named declarations by store and sends one batch per store with
-// send. Failures are only logged: the lookups that follow report them.
-func prefetchDeclared(req *providerRequest, names []string, send prefetchSender) {
-	backends, batches := groupPrefetchBatches(req, names)
+// prefetchDeclared groups decls by store and sends one batch per store with send. Failures are
+// only logged: the lookups that follow report them.
+func prefetchDeclared(req *providerRequest, decls []Declaration, send prefetchSender) {
+	backends, batches := groupPrefetchBatches(req, decls)
 	for _, backend := range backends {
 		batch := batches[backend]
 		if batch == nil || len(batch.coords) == 0 {
@@ -118,27 +115,27 @@ func prefetchDeclared(req *providerRequest, names []string, send prefetchSender)
 }
 
 // groupPrefetchBatches returns the stores in first-use order and the coordinates to prefetch
-// from each. Declarations that are undeclared, scope-conflicting, SOPS-backed or
-// selector-backed are skipped; their lookup reports or resolves them as it does today. A store
-// whose provider cannot be built maps to nil.
-func groupPrefetchBatches(req *providerRequest, names []string) ([]string, map[string]*prefetchBatch) {
+// from each. Declarations that are scope-conflicting, SOPS-backed or selector-backed are
+// skipped; their lookup reports or resolves them as it does today. A store whose provider cannot
+// be built maps to nil.
+func groupPrefetchBatches(req *providerRequest, decls []Declaration) ([]string, map[string]*prefetchBatch) {
 	batches := map[string]*prefetchBatch{}
 	var backends []string
-	for _, name := range names {
-		decl, ok := LookupDeclaration(req.section, name)
-		if !ok || !prefetchable(&decl) {
+	for i := range decls {
+		decl := &decls[i]
+		if !prefetchable(decl) {
 			continue
 		}
 		batch, seen := batches[decl.BackendName]
 		if !seen {
-			batch = newPrefetchBatch(req, &decl)
+			batch = newPrefetchBatch(req, decl)
 			batches[decl.BackendName] = batch
 			backends = append(backends, decl.BackendName)
 		}
 		if batch == nil {
 			continue
 		}
-		if coord := coordinateForDeclaration(&decl, req.stack, req.component); batch.provider.SupportsScope(coord.Scope) {
+		if coord := coordinateForDeclaration(decl, req.stack, req.component); batch.provider.SupportsScope(coord.Scope) {
 			batch.coords = append(batch.coords, coord)
 		}
 	}
@@ -184,13 +181,4 @@ func collectSecretNames(value any, names map[string]bool) {
 			collectSecretNames(item, names)
 		}
 	}
-}
-
-func sortedNames(names map[string]bool) []string {
-	out := make([]string, 0, len(names))
-	for name := range names {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
 }

@@ -214,14 +214,14 @@ func (c *sdkClient) Resolve(ctx context.Context, reference string) (string, erro
 	if cached, ok := c.cached(reference); ok {
 		return cached.value, cached.err
 	}
-	api, err := c.get(ctx)
-	if err != nil {
-		return "", err
-	}
 	if c.Prefetch(ctx, []string{reference}) == nil {
 		if cached, ok := c.cached(reference); ok {
 			return cached.value, cached.err
 		}
+	}
+	api, err := c.get(ctx)
+	if err != nil {
+		return "", err
 	}
 	value, err := api.Resolve(ctx, reference)
 	if err != nil {

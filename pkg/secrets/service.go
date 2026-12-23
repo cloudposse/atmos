@@ -44,14 +44,19 @@ func NewService(atmosConfig *schema.AtmosConfiguration, stack, component string,
 // provider resolves the backend provider for a declaration, lazily evaluating any backend selector
 // for that declaration only.
 func (s *Service) provider(decl *Declaration) (providers.Provider, error) {
-	req := providerRequest{
+	req := s.request()
+	return req.provider(decl)
+}
+
+// request returns the provider request for the service's scope.
+func (s *Service) request() providerRequest {
+	return providerRequest{
 		atmosConfig: s.atmosConfig,
 		section:     s.componentSection,
 		stack:       s.stack,
 		component:   s.component,
 		evaluator:   s.evaluator,
 	}
-	return req.provider(decl)
 }
 
 // Declarations returns the declared secrets for the service's scope, sorted by name.

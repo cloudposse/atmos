@@ -56,7 +56,7 @@ func runSecretPull(cmd *cobra.Command, args []string) error {
 
 	values := make(map[string]any)
 	decls := svc.Declarations()
-	svc.Prefetch(declarationNames(decls))
+	svc.Prefetch(declaredNames(svc))
 	for _, decl := range decls {
 		value, getErr := svc.Get(decl.Name, secrets.ResolveOptions{})
 		if getErr != nil {

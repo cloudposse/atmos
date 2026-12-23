@@ -164,11 +164,8 @@ func enumeratedSecretRows(facet secretScope, verify bool) ([]map[string]any, err
 		}
 		for i := range statuses {
 			st := &statuses[i]
-			key := sharedSecretKey(entry.Stack, &st.Declaration)
-			if key != "" {
-				if seenShared[key] {
-					continue
-				}
+			// Status already left out shared secrets listed earlier.
+			if key := sharedSecretKey(entry.Stack, &st.Declaration); key != "" {
 				seenShared[key] = true
 			}
 			switch st.Declaration.Scope {

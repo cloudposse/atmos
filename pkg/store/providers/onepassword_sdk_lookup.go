@@ -103,7 +103,8 @@ func (c *opLookupCache) itemFields(loc opItemLoc) ([]opFieldMeta, bool) {
 	return fields, ok
 }
 
-func (c *opLookupCache) setItemFields(loc opItemLoc, item *onepassword.Item) {
+// setItemFields caches and returns the item's field metadata.
+func (c *opLookupCache) setItemFields(loc opItemLoc, item *onepassword.Item) []opFieldMeta {
 	meta := make([]opFieldMeta, len(item.Fields))
 	for i := range item.Fields {
 		meta[i] = opFieldMeta{
@@ -118,6 +119,7 @@ func (c *opLookupCache) setItemFields(loc opItemLoc, item *onepassword.Item) {
 		c.fields = map[string][]opFieldMeta{}
 	}
 	c.fields[loc.key()] = meta
+	return meta
 }
 
 // looksLikeOPID reports whether a reference segment has the shape of a 1Password ID: 26
@@ -204,9 +206,7 @@ func (c *sdkClient) fieldsOf(ctx context.Context, api opSDKAPI, loc opItemLoc) (
 	if err != nil {
 		return nil, err
 	}
-	c.lookups.setItemFields(loc, &item)
-	fields, _ := c.lookups.itemFields(loc)
-	return fields, nil
+	return c.lookups.setItemFields(loc, &item), nil
 }
 
 // Exists reports whether the field the reference points to exists, WITHOUT returning its value.

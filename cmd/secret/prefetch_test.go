@@ -28,18 +28,6 @@ func TestRunSecretPull_PrefetchesBeforeReading(t *testing.T) {
 	require.Len(t, svc.getCalls, 2)
 }
 
-func TestRunSecretGet_PrefetchesBeforeReading(t *testing.T) {
-	setupIO(t)
-	svc := newFakeSecretService()
-	svc.getValues["API_KEY"] = "s3cr3t"
-	installService(t, svc, nil)
-
-	require.NoError(t, runSecretSubcommand(t, "get", "API_KEY", "--stack", "dev", "--component", "api"))
-
-	assert.Equal(t, [][]string{{"API_KEY"}}, svc.prefetchCalls)
-	assert.Equal(t, []int{0}, svc.getsBeforePrefetch)
-}
-
 func TestResolveSecretEnv_PrefetchesBeforeReading(t *testing.T) {
 	setupIO(t)
 	svc := newFakeSecretService()
