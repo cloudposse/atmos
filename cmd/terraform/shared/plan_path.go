@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"al.essio.dev/pkg/shellescape"
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/cobra"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -19,6 +20,7 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/template/delimiters"
 )
 
 // describeComponentFn is the seam that renders one component's templates for plan path discovery.
@@ -115,7 +117,7 @@ func matchingPlanTargets(config *schema.AtmosConfiguration, stacks map[string]an
 // returned when rendering fails.
 func resolveTemplatedComponent(config *schema.AtmosConfiguration, stack, name string, entry map[string]any) map[string]any {
 	physical, _ := entry["component"].(string)
-	if !strings.Contains(physical, "{{") {
+	if !hasTemplate(config, entry, physical) {
 		return entry
 	}
 	resolved, err := describeComponentFn(&e.ExecuteDescribeComponentParams{
@@ -126,12 +128,31 @@ func resolveTemplatedComponent(config *schema.AtmosConfiguration, stack, name st
 		ProcessTemplates:    true,
 		AuthDisabled:        true,
 		StaticTemplatesOnly: true,
+		// Render only the fields that decide the folder and what they reference, so an unrelated
+		// value that needs live data cannot prevent the match.
+		ErrorOptions: e.DescribeStacksErrorOptions{EvaluationPaths: [][]string{{"component"}}},
 	})
 	if err != nil {
 		log.Debug("Cannot render the templated component for plan path discovery", "component", name, "stack", stack, "error", err)
 		return entry
 	}
 	return resolved
+}
+
+// hasTemplate reports whether the value contains the template opener the component renderer uses:
+// the component's own `settings.templates.settings.delimiters`, else the one from `atmos.yaml`,
+// else `{{`.
+func hasTemplate(config *schema.AtmosConfiguration, entry map[string]any, value string) bool {
+	var settings schema.Settings
+	if raw, ok := entry["settings"].(map[string]any); ok {
+		// A settings section that cannot be decoded falls back to the project-wide delimiters.
+		_ = mapstructure.Decode(raw, &settings)
+	}
+	opener := "{{"
+	if pair := delimiters.ForComponent(config, &settings); len(pair) == 2 && pair[0] != "" {
+		opener = pair[0]
+	}
+	return strings.Contains(value, opener)
 }
 
 func planSourcePath(config *schema.AtmosConfiguration, name string, entry map[string]any, directory bool) string {

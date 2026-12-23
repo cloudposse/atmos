@@ -187,3 +187,50 @@ func TestSelectPlanPathMatchesTemplatedComponentInTrack(t *testing.T) {
 	require.Equal(t, "network", name)
 	require.Equal(t, "prod", stack)
 }
+
+func TestResolveTemplatedComponentDelimitersAndScope(t *testing.T) {
+	original := describeComponentFn
+	t.Cleanup(func() { describeComponentFn = original })
+
+	tests := []struct {
+		name         string
+		projectDelim []string
+		entry        map[string]any
+		wantRender   bool
+	}{
+		{name: "default delimiters", entry: map[string]any{"component": "{{ .settings.folder }}"}, wantRender: true},
+		{name: "project delimiters", projectDelim: []string{"[[", "]]"}, entry: map[string]any{"component": "[[ .settings.folder ]]"}, wantRender: true},
+		{name: "project delimiters ignore the default pair", projectDelim: []string{"[[", "]]"}, entry: map[string]any{"component": "{{ .settings.folder }}"}},
+		{
+			name: "component delimiters win over the project pair",
+			entry: map[string]any{
+				"component": "<% .settings.folder %>",
+				"settings":  map[string]any{"templates": map[string]any{"settings": map[string]any{"delimiters": []any{"<%", "%>"}}}},
+			},
+			wantRender: true,
+		},
+		{name: "no template", entry: map[string]any{"component": "vpc"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := schema.AtmosConfiguration{}
+			config.Templates.Settings.Delimiters = tt.projectDelim
+			var params *e.ExecuteDescribeComponentParams
+			describeComponentFn = func(p *e.ExecuteDescribeComponentParams) (map[string]any, error) {
+				params = p
+				return map[string]any{"component": "vpc"}, nil
+			}
+			resolved := resolveTemplatedComponent(&config, "prod", "network", tt.entry)
+			if !tt.wantRender {
+				require.Nil(t, params)
+				require.Equal(t, tt.entry, resolved)
+				return
+			}
+			require.NotNil(t, params)
+			require.Equal(t, "vpc", resolved["component"])
+			// Only the folder-deciding field is requested, so unrelated live-data values are not rendered.
+			require.Equal(t, [][]string{{"component"}}, params.ErrorOptions.EvaluationPaths)
+			require.True(t, params.StaticTemplatesOnly)
+		})
+	}
+}

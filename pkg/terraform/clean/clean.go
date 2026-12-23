@@ -363,7 +363,11 @@ func (s *Service) getComponentsToClean(info *schema.ConfigAndStacksInfo, atmosCo
 			componentToClean = info.ComponentFromArg
 		}
 		log.Debug("Clean: Using component from arg", "ComponentFromArg", info.ComponentFromArg, "FinalComponent", info.FinalComponent, "BaseComponent", info.Context.BaseComponent, "componentToClean", componentToClean)
-		// A stack-level `components.terraform.base_path` places the component under its track folder.
+		// The folder prefix already holds the nested folder of `metadata.component` and the track selected by
+		// a stack-level `components.terraform.base_path`, so it is joined with the final component name.
+		if info.FinalComponent != "" && info.ComponentFolderPrefix != "" {
+			return []string{filepath.Join(filepath.FromSlash(info.ComponentFolderPrefix), info.FinalComponent)}, nil
+		}
 		componentToClean, err := basepath.Folder(atmosConfig, info.ComponentSection, componentToClean)
 		if err != nil {
 			return nil, err

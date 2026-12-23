@@ -1336,3 +1336,55 @@ func TestService_getComponentsToClean_BasePathTrack(t *testing.T) {
 		assert.Equal(t, "vpc", prod["component"])
 	})
 }
+
+// TestService_getComponentsToClean_NestedBasePathTrack verifies that a nested `metadata.component`
+// under a stack track keeps its nested folder, and that an unrelated component is not touched.
+func TestService_getComponentsToClean_NestedBasePathTrack(t *testing.T) {
+	project := t.TempDir()
+	terraformDir := filepath.Join(project, "components", "terraform")
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePathAbsolute:         project,
+		TerraformDirAbsolutePath: terraformDir,
+	}
+	track := filepath.Join("components", "terraform", "prod")
+
+	nested := filepath.Join(terraformDir, "prod", "network", "vpc")
+	unrelated := filepath.Join(terraformDir, "prod", "vpc")
+	for _, dir := range []string{nested, unrelated} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "terraform.tfvars.json"), []byte("{}"), 0o600))
+	}
+
+	t.Run("component from arg", func(t *testing.T) {
+		service := NewService(&mockStackProcessor{})
+		info := &schema.ConfigAndStacksInfo{
+			ComponentFromArg:      "vpc",
+			FinalComponent:        "vpc",
+			ComponentFolderPrefix: "prod/network",
+			ComponentSection:      map[string]any{"base_path": track},
+		}
+		paths, err := service.getComponentsToClean(info, atmosConfig)
+		require.NoError(t, err)
+		require.Equal(t, []string{filepath.Join("prod", "network", "vpc")}, paths)
+
+		folders, err := CollectComponentsDirectoryObjects(terraformDir, paths, []string{"terraform.tfvars.json"})
+		require.NoError(t, err)
+		require.Len(t, folders, 1)
+		assert.Equal(t, nested, folders[0].FullPath)
+		assert.FileExists(t, filepath.Join(unrelated, "terraform.tfvars.json"))
+	})
+
+	t.Run("all components", func(t *testing.T) {
+		stacks := map[string]any{"prod": map[string]any{"components": map[string]any{"terraform": map[string]any{
+			"vpc": map[string]any{"component": "network/vpc", "base_path": track},
+		}}}}
+		service := NewService(&mockStackProcessor{
+			executeDescribeStacksFn: func(*schema.AtmosConfiguration, string, []string) (map[string]any, error) {
+				return stacks, nil
+			},
+		})
+		paths, err := service.getComponentsToClean(&schema.ConfigAndStacksInfo{}, atmosConfig)
+		require.NoError(t, err)
+		assert.Equal(t, []string{filepath.Join("prod", "network", "vpc")}, paths)
+	})
+}
