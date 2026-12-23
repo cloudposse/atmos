@@ -725,6 +725,11 @@ const config = {
                         label: 'Learn',
                     },
                     {
+                        to: '/migrate',
+                        position: 'left',
+                        label: 'Migrate',
+                    },
+                    {
                         type: 'docSidebar',
                         sidebarId: 'cli',
                         position: 'left',

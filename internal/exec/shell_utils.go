@@ -137,6 +137,11 @@ func resolveMaskingDisabled(atmosConfig *schema.AtmosConfiguration) bool {
 			disableMasking = !atmosConfig.Settings.Terminal.Mask.Enabled
 		}
 	})
+	// The --mask default makes "mask" always set, so the branch above never sees
+	// settings.terminal.mask.enabled. Keep the policy startup resolved from it.
+	if !disableMasking && atmosConfig.Initialized && !atmosConfig.Settings.Terminal.Mask.Enabled {
+		return !ioLayer.MaskingEnabled()
+	}
 	return disableMasking
 }
 

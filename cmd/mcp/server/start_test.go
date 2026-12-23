@@ -3375,14 +3375,21 @@ func requireMCPStdioReadiness(t *testing.T, stdin stdio.Writer, stdout stdio.Rea
 // The fakeCommandProvider type registers a small command tree for the test binary.
 type fakeCommandProvider struct{ cmd *cobra.Command }
 
-func (p *fakeCommandProvider) GetCommand() *cobra.Command                                 { return p.cmd }
-func (p *fakeCommandProvider) GetName() string                                            { return p.cmd.Name() }
-func (p *fakeCommandProvider) GetGroup() string                                           { return "Test Group" }
-func (p *fakeCommandProvider) GetFlagsBuilder() flags.Builder                             { return nil }
-func (p *fakeCommandProvider) GetPositionalArgsBuilder() *flags.PositionalArgsBuilder     { return nil }
+func (p *fakeCommandProvider) GetCommand() *cobra.Command { return p.cmd }
+
+func (p *fakeCommandProvider) GetName() string { return p.cmd.Name() }
+
+func (p *fakeCommandProvider) GetGroup() string { return "Test Group" }
+
+func (p *fakeCommandProvider) GetFlagsBuilder() flags.Builder { return nil }
+
+func (p *fakeCommandProvider) GetPositionalArgsBuilder() *flags.PositionalArgsBuilder { return nil }
+
 func (p *fakeCommandProvider) GetCompatibilityFlags() map[string]compat.CompatibilityFlag { return nil }
-func (p *fakeCommandProvider) GetAliases() []internal.CommandAlias                        { return nil }
-func (p *fakeCommandProvider) IsExperimental() bool                                       { return false }
+
+func (p *fakeCommandProvider) GetAliases() []internal.CommandAlias { return nil }
+
+func (p *fakeCommandProvider) IsExperimental() bool { return false }
 
 // TestCommandTree_ProvidesRegisteredCommands verifies the server's command tools see the commands in
 // the command registry.
