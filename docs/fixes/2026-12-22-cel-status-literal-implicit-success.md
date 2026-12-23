@@ -32,13 +32,18 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
   returns `AuthNeeded` for an identity on a success-path step, or `AuthNeededAfterFailure` when only steps that
   can run after a failure need one. In the second case an auth manager that can't be created is logged as a
   warning instead of stopping a run that never uses it. Identities on nested children of `parallel` and matrix
-  steps now count too.
+  steps now count too. Every top-level condition is checked, and the strongest need wins. Freshness facts are
+  treated as unknown through CEL partial evaluation (`Condition.MayHoldWithUnknownsE` in
+  `pkg/condition/partial.go`, `freshness.MayRunBeforeFacts`), so `status == "failure" && checksum.changed` is a
+  failure-only condition while `status == "failure" || checksum.changed` can run on the success path.
 - `pkg/condition/cel_status_test.go`: literal, comment and identifier cases, and the runtime gate after a
   failure. Bare identifiers such as `checksum` are the form freshness checks pass; dotted and bracket
   `answers.derived` are the forms computed-field validation (pkg/project/config) passes.
 - `pkg/workflow/auth_preflight_test.go`: failure handlers with an identity (CEL `status`, the `failure`
   predicate, and a quoted word next to `status`), nested child identities, skipped steps, the command-line
   identity, and condition errors at startup.
+- `pkg/condition/partial_test.go`: three-valued results for CEL, `all`, `any` and `not` with unknown freshness
+  facts, error reporting, and the unset condition.
 - `internal/exec/workflow_identity_test.go`: a failure handler with an identity runs after a failed step (fails
   on main), a broken auth configuration does not stop a successful run that only has such a handler, and still
   stops a run whose success-path step needs an identity.

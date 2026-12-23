@@ -33,13 +33,14 @@ type AuthPreflight struct {
 // StepsNeedAuth reports whether the steps need the auth manager, so the caller can create it once
 // before the first step.
 //
-// The check runs before any step, so the run status is still success. Each condition is evaluated
-// against that startup context, so a condition error stops the workflow before any work runs. A
-// step whose condition references a freshness fact can't be decided yet (facts are computed per
-// step) and counts as running. A step that does not run at startup but whose condition references
-// the lifecycle status (success, failure, always, or the CEL `status` identifier) may still run
-// after an earlier failure, so its identity yields AuthNeededAfterFailure. An identity on a nested
-// child of a step counts the same way as one on the step.
+// The check runs before any step, so the run status is still success. Every top-level condition is
+// evaluated against that startup context, so a condition error stops the workflow before any work
+// runs. Freshness facts are computed per step, so they are treated as unknown: a step counts as
+// running when its condition can still be true. A step that does not run at startup but whose
+// condition references the lifecycle status (success, failure, always, or the CEL `status`
+// identifier) may still run after an earlier failure, so its identity yields
+// AuthNeededAfterFailure. An identity on a nested child of a step counts the same way as one on
+// the step. The strongest need across all steps wins.
 func StepsNeedAuth(steps []schema.WorkflowStep, p AuthPreflight) (AuthNeed, error) {
 	defer perf.Track(nil, "workflow.StepsNeedAuth")()
 
@@ -53,13 +54,9 @@ func StepsNeedAuth(steps []schema.WorkflowStep, p AuthPreflight) (AuthNeed, erro
 		if err != nil {
 			return AuthNotNeeded, err
 		}
-		if stepNeed == AuthNotNeeded || !stepDeclaresIdentity(step, p.CommandLineIdentity) {
-			continue
+		if stepNeed > need && stepDeclaresIdentity(step, p.CommandLineIdentity) {
+			need = stepNeed
 		}
-		if stepNeed == AuthNeeded {
-			return AuthNeeded, nil
-		}
-		need = AuthNeededAfterFailure
 	}
 	return need, nil
 }
@@ -67,11 +64,16 @@ func StepsNeedAuth(steps []schema.WorkflowStep, p AuthPreflight) (AuthNeed, erro
 // stepRunNeed reports whether step runs on the success path (AuthNeeded), only after a failure
 // (AuthNeededAfterFailure), or not at all (AuthNotNeeded), as far as the preflight can tell.
 func stepRunNeed(step *schema.WorkflowStep, p AuthPreflight) (AuthNeed, error) {
+	ctx := BuildConditionContext(p.Workflow, p.Definition, step, p.CommandLineStack, p.Env)
 	declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
-	if freshness.MentionsAnyFreshnessFact(freshness.EffectiveWhen(step.When, declared)) {
-		return AuthNeeded, nil
+	effective := freshness.EffectiveWhen(step.When, declared)
+	var runs bool
+	var err error
+	if freshness.MentionsAnyFreshnessFact(effective) {
+		runs, err = freshness.MayRunBeforeFacts(effective, ctx)
+	} else {
+		runs, err = step.When.EvaluateWithImplicitSuccessE(ctx)
 	}
-	runs, err := step.When.EvaluateWithImplicitSuccessE(BuildConditionContext(p.Workflow, p.Definition, step, p.CommandLineStack, p.Env))
 	if err != nil {
 		return AuthNotNeeded, err
 	}
@@ -92,12 +94,25 @@ func stepDeclaresIdentity(step *schema.WorkflowStep, commandLineIdentity string)
 	return commandLineIdentity != "" || strings.TrimSpace(step.Identity) != "" || hasNestedIdentity(step.Steps)
 }
 
-// hasNestedIdentity reports whether any step in steps, or below them, declares an identity.
+// hasNestedIdentity reports whether any step in steps, or below them, declares an identity that
+// its executor uses.
 func hasNestedIdentity(steps []schema.WorkflowStep) bool {
 	for i := range steps {
-		if strings.TrimSpace(steps[i].Identity) != "" || hasNestedIdentity(steps[i].Steps) {
+		if (controlChildUsesIdentity(&steps[i]) && strings.TrimSpace(steps[i].Identity) != "") || hasNestedIdentity(steps[i].Steps) {
 			return true
 		}
 	}
 	return false
+}
+
+// controlChildUsesIdentity reports whether a nested child of a parallel or matrix step runs with
+// its identity's credentials. ControlCommandExecutor.Execute prepares credentials for shell, atmos
+// (the default type) and script children; a sleep child never uses them.
+func controlChildUsesIdentity(step *schema.WorkflowStep) bool {
+	switch strings.TrimSpace(step.Type) {
+	case "", schema.TaskTypeShell, schema.TaskTypeAtmos, schema.TaskTypeScript:
+		return true
+	default:
+		return false
+	}
 }

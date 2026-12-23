@@ -293,7 +293,7 @@ func TestWorkflowFailureHandlerIdentity_RunsAfterFailure(t *testing.T) {
 	workflowDefinition := &schema.WorkflowDefinition{
 		Steps: []schema.WorkflowStep{
 			{Name: "deploy", Command: "exit 1", Type: "shell"},
-			{Name: "rollback", Command: "echo ran > " + marker, Type: "shell", Identity: "mock-identity", When: schema.MustCondition(`!cel status == "failure"`)},
+			{Name: "rollback", Command: "echo ran > '" + marker + "'", Type: "shell", Identity: "mock-identity", When: schema.MustCondition(`!cel status == "failure"`)},
 		},
 	}
 
