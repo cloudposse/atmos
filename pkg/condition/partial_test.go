@@ -108,10 +108,20 @@ func TestMayHoldWithUnknownsEErrorAfterUnknownBranch(t *testing.T) {
 		})
 	}
 
-	// A branch that can only be false or true, never an error, is still decided early.
-	c, err := New(map[string]any{"all": []any{"!cel checksum.changed", "!cel false"}})
+	// Inside one CEL expression `error && unknown` is unknown; the error some fact values reach is
+	// still found, so a later false branch does not skip the step early.
+	c, err := New(map[string]any{"all": []any{"!cel env['MISSING'] == 'yes' && checksum.changed", "!cel false"}})
 	require.NoError(t, err)
 	ok, err := c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum")
+	require.NoError(t, err)
+	assert.True(t, ok, "full evaluation fails when checksum.changed is true")
+	_, err = c.EvaluateWithImplicitSuccessE(Context{Status: PredicateSuccess, ChecksumChanged: true})
+	require.Error(t, err)
+
+	// A branch that can only be false or true, never an error, is still decided early.
+	c, err = New(map[string]any{"all": []any{"!cel checksum.changed", "!cel false"}})
+	require.NoError(t, err)
+	ok, err = c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum")
 	require.NoError(t, err)
 	assert.False(t, ok)
 
