@@ -249,8 +249,6 @@ func TestArchiveRoot_NonExistentRoot(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrCacheArchiveFailed)
 }
 
-// writeGzippedTar builds a gzip-compressed tar from the given entries so extract
-// edge cases can be exercised with hand-crafted headers.
 // archiveEntryNames returns the entry names of a gzip-compressed tar archive,
 // without extracting it.
 func archiveEntryNames(t *testing.T, data []byte) []string {
@@ -273,6 +271,8 @@ func archiveEntryNames(t *testing.T, data []byte) []string {
 	return names
 }
 
+// writeGzippedTar builds a gzip-compressed tar from the given entries so extract
+// edge cases can be exercised with hand-crafted headers.
 func writeGzippedTar(t *testing.T, entries []*tar.Header, bodies [][]byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer

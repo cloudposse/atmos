@@ -105,10 +105,8 @@ func TestGenerateAndWriteProxyCert_ReplacesFilesAtomically(t *testing.T) {
 	keyPath := filepath.Join(dir, tlsKeyFile)
 	_, err := generateAndWriteProxyCert(dir, certPath, keyPath)
 	require.NoError(t, err)
-	oldCert, err := os.Stat(certPath)
-	require.NoError(t, err)
-	oldKey, err := os.Stat(keyPath)
-	require.NoError(t, err)
+	oldCert := statThroughHandle(t, certPath)
+	oldKey := statThroughHandle(t, keyPath)
 
 	_, err = generateAndWriteProxyCert(dir, certPath, keyPath)
 	require.NoError(t, err)
@@ -132,4 +130,18 @@ func TestGenerateAndWriteProxyCert_ReplacesFilesAtomically(t *testing.T) {
 		names = append(names, e.Name())
 	}
 	assert.ElementsMatch(t, []string{tlsCertFile, tlsKeyFile}, names, "no temporary files may be left behind")
+}
+
+// statThroughHandle returns the file info of path through an open handle, which
+// captures the file's identity now. On Windows os.Stat by path loads the identity
+// only when os.SameFile runs, so a replaced file would compare equal to its
+// replacement. The handle is closed before returning so it does not block a rename.
+func statThroughHandle(t *testing.T, path string) os.FileInfo {
+	t.Helper()
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+	info, err := f.Stat()
+	require.NoError(t, err)
+	return info
 }

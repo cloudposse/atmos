@@ -90,7 +90,9 @@ func removePreviousTrust(certPath string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		// Nothing usable to remove: drop the unreadable copy.
+		// Nothing usable to remove: drop the unreadable copy. This is not an error for
+		// the caller, whose own certificate is already in place.
+		log.Debug("Dropping unreadable previous proxy certificate", "path", prevPath, "error", err)
 		_ = os.Remove(prevPath)
 		return false, nil
 	}
@@ -117,9 +119,9 @@ func removePreviousTrust(certPath string) (bool, error) {
 // current certificate (same subject name) is left in place.
 func removeTrustByThumbprint(certPath, thumbprint string) error {
 	switch trustRuntimeGOOS {
-	case "darwin":
+	case goosDarwin:
 		return removeMacOSTrustMatching(certPath, "-Z", thumbprint)
-	case "windows":
+	case goosWindows:
 		return removeWindowsTrustStoreMatching(certPath, thumbprint)
 	default:
 		return nil

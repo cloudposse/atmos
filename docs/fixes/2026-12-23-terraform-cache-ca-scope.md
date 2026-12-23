@@ -54,9 +54,12 @@ Atmos.
   XDG default) without creating it, and `TLSDir` names the certificate directory. Both the
   registry cache (`backend.go`) and the CI cache use them, so the location rules live in one
   place. The package depends only on `homedir`, `perf` and `xdg`.
-- `pkg/ci/cache`: `ExcludedPaths(atmosConfig, root)` adds the certificate directory at the
-  configured location, relative to the CI cache root, when it lies under that root. The default
-  `terraform/registry/tls` entry is kept for archives saved before the location moved.
+- `pkg/ci/cache`: `ExcludedPaths(atmosConfig, root)` resolves the certificate directory from
+  the configured location (or the XDG default) and adds it relative to the actual CI cache
+  root when it lies under that root, both as written and with symlinks resolved. The default
+  `terraform/registry/tls` entry is always kept. An archive saved while the registry cache was
+  at a different custom location is not filtered for that old location on restore; delete
+  such archives after moving the location.
   `ResolveConfig` stores the result in `Config.Excludes`; archiving, restore and
   `atmos ci cache paths` use `Config.ExcludedPaths()`, which falls back to the defaults.
 - `pkg/terraform/cache/tls.go`: regeneration runs under a cross-process lock on
@@ -87,8 +90,9 @@ Atmos.
   - `TestDefaultExcludedPaths_*`, `TestArchiveRoot_ExcludesTerraformRegistryTLSDir`,
     `TestExtractToRoot_SkipsDefaultExcludedEntries`.
 - Configured location: `TestExcludedPaths_CustomLocationUnderRoot`,
-  `TestResolveConfig_ExcludesRelocatedRegistryTLSDir` and `TestCacheResolvedExcludes` fail
-  without `ExcludedPaths`; `TestExcludedPaths_DefaultLocation` and
+  `TestResolveConfig_ExcludesRelocatedRegistryTLSDir`, `TestCacheResolvedExcludes`,
+  `TestExcludedPaths_DefaultLocationUnderOtherCIRoot` and
+  `TestExcludedPaths_SymlinkedLocationAddsResolvedPath` fail without the change; `TestExcludedPaths_DefaultLocation` and
   `TestExcludedPaths_CustomLocationOutsideRoot` cover the cases with no extra entry.
 - `TestArchiveRoot_DefaultExcludesAuthCaches` and `TestArchiveRoot_ExcludesTerraformRegistryTLSDir`
   read the archive headers before extraction and fail when archiving ignores the exclusions.

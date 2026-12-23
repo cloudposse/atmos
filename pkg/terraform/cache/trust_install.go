@@ -26,6 +26,12 @@ const (
 
 type windowsTrustStoreScope string
 
+// GOOS values that have an OS trust store Atmos manages.
+const (
+	goosDarwin  = "darwin"
+	goosWindows = "windows"
+)
+
 const (
 	windowsTrustStoreCurrentUser  windowsTrustStoreScope = "CurrentUser"
 	windowsTrustStoreLocalMachine windowsTrustStoreScope = "LocalMachine"
@@ -47,12 +53,12 @@ func TrustInstructions() (required bool, note string) {
 	defer perf.Track(nil, "cache.TrustInstructions")()
 
 	switch trustRuntimeGOOS {
-	case "darwin":
+	case goosDarwin:
 		if macOSUsesSystemTrustStore() {
 			return true, "Installs the certificate into the macOS System keychain."
 		}
 		return true, "Installs the certificate into your login keychain (you may be prompted for your password)."
-	case "windows":
+	case goosWindows:
 		return true, fmt.Sprintf("Installs the certificate into the Windows %s Root certificate store.", windowsTrustStoreScopeForInstall())
 	default:
 		return false, "Not required on this platform: Atmos trusts the cache certificate via SSL_CERT_FILE automatically."
@@ -75,9 +81,9 @@ func InstallTrust(certPath string) error {
 
 	var err error
 	switch trustRuntimeGOOS {
-	case "darwin":
+	case goosDarwin:
 		err = installMacOSTrust(certPath)
-	case "windows":
+	case goosWindows:
 		err = installWindowsTrustStore(certPath)
 	default:
 		return nil
@@ -104,7 +110,7 @@ func RemoveTrust(certPath string) error {
 	defer perf.Track(nil, "tfcache.RemoveTrust")()
 
 	switch trustRuntimeGOOS {
-	case "darwin", "windows":
+	case goosDarwin, goosWindows:
 	default:
 		return nil
 	}
@@ -114,7 +120,7 @@ func RemoveTrust(certPath string) error {
 	_, prevErr := removePreviousTrust(certPath)
 
 	var err error
-	if trustRuntimeGOOS == "darwin" {
+	if trustRuntimeGOOS == goosDarwin {
 		err = removeMacOSTrust(certPath)
 	} else {
 		err = removeWindowsTrustStore(certPath)

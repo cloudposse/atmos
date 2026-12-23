@@ -2,6 +2,7 @@ package cache
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cloudposse/atmos/pkg/auth/cachepaths"
@@ -57,41 +58,78 @@ func DefaultExcludedPaths() []string {
 
 // ExcludedPaths returns the root-relative subpaths excluded from a CI cache
 // archived at root: DefaultExcludedPaths, plus the Terraform registry cache
-// proxy certificate directory at its configured location
-// (components.terraform.cache.location) when that directory lies under root
-// and is not already covered by the default terraform/registry/tls entry.
-// The default entry is always kept so archives saved before the location was
-// moved are still filtered on restore.
+// proxy certificate directory as it lies under root. That directory is
+// resolved from components.terraform.cache.location (or the default XDG
+// location) and added both as written and with symlinks resolved, since the
+// archive walk can reach it through either path. The default
+// terraform/registry/tls entry is always kept so archives saved with the
+// default layout are still filtered on restore.
 func ExcludedPaths(atmosConfig *schema.AtmosConfiguration, root string) []string {
 	defer perf.Track(atmosConfig, "cache.ExcludedPaths")()
 
 	excludes := DefaultExcludedPaths()
-	rel, ok := registryTLSDirUnder(atmosConfig, root)
-	if !ok || isUnderPrefix(rel, excludes) {
-		return excludes
+	for _, rel := range registryTLSDirsUnder(atmosConfig, root) {
+		if !isUnderPrefix(rel, excludes) {
+			excludes = append(excludes, rel)
+		}
 	}
-	return append(excludes, rel)
+	return excludes
 }
 
-// registryTLSDirUnder returns the registry cache proxy certificate directory
-// relative to root (with forward slashes) when a location is configured and
-// the directory lies under root. The default location needs no extra entry:
-// it is the terraform/registry/tls default exclusion.
-func registryTLSDirUnder(atmosConfig *schema.AtmosConfiguration, root string) (string, bool) {
-	if atmosConfig == nil || atmosConfig.Components.Terraform.Cache == nil {
-		return "", false
+// registryTLSDirsUnder returns the registry cache proxy certificate directory
+// relative to root (with forward slashes), as written and with symlinks
+// resolved, for each form that lies under root.
+func registryTLSDirsUnder(atmosConfig *schema.AtmosConfiguration, root string) []string {
+	if root == "" {
+		return nil
 	}
-	location := atmosConfig.Components.Terraform.Cache.Location
-	if location == "" || root == "" {
-		return "", false
+	location := ""
+	if atmosConfig != nil && atmosConfig.Components.Terraform.Cache != nil {
+		location = atmosConfig.Components.Terraform.Cache.Location
 	}
-
 	registryRoot, err := tfcachepaths.RegistryRoot(location)
 	if err != nil {
 		log.Debug("CI cache: could not resolve the Terraform registry cache location", "location", location, "error", err)
-		return "", false
+		return nil
 	}
-	tlsDir, err := filepath.Abs(tfcachepaths.TLSDir(registryRoot))
+	tlsDir := tfcachepaths.TLSDir(registryRoot)
+
+	var rels []string
+	if rel, ok := relativeBelow(root, tlsDir); ok {
+		rels = append(rels, rel)
+	}
+	if rel, ok := relativeBelow(resolveExisting(root), resolveExisting(tlsDir)); ok && !slices.Contains(rels, rel) {
+		rels = append(rels, rel)
+	}
+	return rels
+}
+
+// resolveExisting returns p made absolute with symlinks resolved in its longest
+// existing leading part; the rest is appended unchanged. It returns p when it
+// cannot be made absolute.
+func resolveExisting(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	current, rest := abs, ""
+	for {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
+}
+
+// relativeBelow returns path relative to root, in slash form, when path lies strictly
+// below root.
+func relativeBelow(root, path string) (string, bool) {
+	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return "", false
 	}
@@ -100,7 +138,7 @@ func registryTLSDirUnder(atmosConfig *schema.AtmosConfiguration, root string) (s
 		return "", false
 	}
 
-	rel, err := filepath.Rel(absRoot, tlsDir)
+	rel, err := filepath.Rel(absRoot, absPath)
 	if err != nil || rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false
 	}

@@ -37,6 +37,7 @@ func atmosConfigWithRegistryLocation(location string) *schema.AtmosConfiguration
 }
 
 func TestExcludedPaths_DefaultLocation(t *testing.T) {
+	useTempCacheHome(t)
 	root := t.TempDir()
 
 	// No configuration, no cache block, and an unset location all keep the defaults.
@@ -47,6 +48,44 @@ func TestExcludedPaths_DefaultLocation(t *testing.T) {
 	// A location set to the default registry root adds no duplicate entry.
 	explicitDefault := filepath.Join(root, "terraform", "registry")
 	assert.Equal(t, DefaultExcludedPaths(), ExcludedPaths(atmosConfigWithRegistryLocation(explicitDefault), root))
+}
+
+func TestExcludedPaths_DefaultLocationUnderOtherCIRoot(t *testing.T) {
+	cacheHome := t.TempDir()
+	t.Setenv("ATMOS_XDG_CACHE_HOME", cacheHome)
+
+	tests := []struct {
+		name string
+		root string
+		want string
+	}{
+		{name: "CI root is the registry root", root: filepath.Join(cacheHome, "atmos", "terraform", "registry"), want: "tls"},
+		{name: "CI root contains the Atmos cache root", root: cacheHome, want: "atmos/terraform/registry/tls"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ExcludedPaths(nil, tt.root)
+			defaults := DefaultExcludedPaths()
+			assert.Equal(t, defaults, got[:len(defaults)], "the default entries are kept")
+			assert.Contains(t, got[len(defaults):], tt.want)
+		})
+	}
+}
+
+func TestExcludedPaths_SymlinkedLocationAddsResolvedPath(t *testing.T) {
+	useTempCacheHome(t)
+	root := t.TempDir()
+	realDir := filepath.Join(root, "real")
+	require.NoError(t, os.MkdirAll(filepath.Join(realDir, "tls"), 0o755))
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+
+	got := ExcludedPaths(atmosConfigWithRegistryLocation(link), root)
+	assert.Contains(t, got, "link/tls", "the path as configured is excluded")
+	assert.Contains(t, got, "real/tls", "the path the archive walk reaches through the symlink target is excluded")
+	assert.NotContains(t, got, "real", "the rest of the registry cache is kept")
 }
 
 func TestExcludedPaths_CustomLocationUnderRoot(t *testing.T) {
