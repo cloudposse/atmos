@@ -23,7 +23,8 @@ const (
 // only when the condition is false whatever those values turn out to be. For example, with
 // checksum unknown and a success status, `status == "failure" && checksum.changed` is false, while
 // `status == "failure" || checksum.changed` may hold. The implicit success gate applies as in
-// EvaluateWithImplicitSuccessE.
+// EvaluateWithImplicitSuccessE. It returns an evaluation error only when full evaluation reaches
+// the failing expression whatever the unknown values are, so the error is one EvaluateE returns too.
 //
 //nolint:gocritic,lintroller // Public API keeps Context by value like EvaluateE; condition cannot import perf.
 func (c Condition) MayHoldWithUnknownsE(ctx Context, unknown ...string) (bool, error) {
@@ -71,6 +72,10 @@ func (n Node) evaluateAllPartial(ctx Context, unknown []string) (partialResult, 
 	result := partialTrue
 	for _, child := range n.Children {
 		childResult, err := child.evaluatePartial(ctx, unknown)
+		if err != nil && result == partialUnknown {
+			// An earlier unknown branch can be false, so evaluation may never reach this one.
+			return partialUnknown, nil
+		}
 		if err != nil || childResult == partialFalse {
 			return partialFalse, err
 		}
@@ -86,6 +91,10 @@ func (n Node) evaluateAnyPartial(ctx Context, unknown []string) (partialResult, 
 	result := partialFalse
 	for _, child := range n.Children {
 		childResult, err := child.evaluatePartial(ctx, unknown)
+		if err != nil && result == partialUnknown {
+			// An earlier unknown branch can be true, so evaluation may never reach this one.
+			return partialUnknown, nil
+		}
 		if err != nil {
 			return partialFalse, err
 		}

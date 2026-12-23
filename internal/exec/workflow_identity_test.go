@@ -329,3 +329,45 @@ func TestWorkflowKnownFalseFreshnessStepWithIdentitySkips(t *testing.T) {
 	require.NoError(t, err)
 	assert.NoFileExists(t, marker, "the step must be skipped")
 }
+
+// TestWorkflowWhenErrorKeepsEarlierStepFailure checks that a `when` that can't be evaluated
+// stops the workflow with the earlier step failure kept in the returned error, both in the check
+// made before rendering freshness declarations and in the full evaluation.
+func TestWorkflowWhenErrorKeepsEarlierStepFailure(t *testing.T) {
+	tests := []struct {
+		name   string
+		inputs *schema.Inputs
+	}{
+		{name: "check before rendering declarations", inputs: &schema.Inputs{Sources: []string{"src/**"}}},
+		{name: "full evaluation"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+			workflowDefinition := &schema.WorkflowDefinition{
+				Steps: []schema.WorkflowStep{
+					{Name: "deploy", Command: "exit 3", Type: "shell", WorkingDirectory: tmpDir},
+					{
+						Name:             "notify",
+						Command:          "echo notify",
+						Type:             "shell",
+						WorkingDirectory: tmpDir,
+						Inputs:           tt.inputs,
+						When: schema.MustCondition(map[string]any{"all": []any{
+							`!cel status == "failure"`, "!cel env['MISSING'] == 'yes'", "!cel checksum.changed",
+						}}),
+					},
+				},
+			}
+
+			err := ExecuteWorkflow(atmosConfig, "test-when-error", "test-workflow.yaml", workflowDefinition, false, "", "", "")
+
+			require.Error(t, err)
+			var exitErr errUtils.ExitCodeError
+			require.ErrorAs(t, err, &exitErr, "the deploy failure must stay in the error: %v", err)
+			assert.Equal(t, 3, exitErr.Code)
+			assert.Contains(t, err.Error(), "MISSING")
+		})
+	}
+}
