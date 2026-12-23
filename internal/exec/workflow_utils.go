@@ -171,14 +171,14 @@ func withFailedStepExplanation(builder *errUtils.ErrorBuilder, failedCmd string,
 	}
 }
 
+// Step credential preparation runs one step at a time; see prepareStepEnvironment.
+var stepCredentialMu sync.Mutex
+
 // prepareStepEnvironment prepares environment variables for a workflow step.
 // baseEnv should already contain system env + global env + toolchain PATH.
 // This function merges workflow env, persistent env-step values, and step env on
 // top, then handles auth if needed.
 // Returns the environment variables to use for the step.
-// Step credential preparation runs one step at a time; see prepareStepEnvironment.
-var stepCredentialMu sync.Mutex
-
 func prepareStepEnvironment(
 	ctx context.Context,
 	baseEnv []string,
