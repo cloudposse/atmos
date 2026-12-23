@@ -365,7 +365,7 @@ func TestTerraformCaptureShellOpts_AlwaysWiresCaptureAndParser(t *testing.T) {
 
 	require.NotNil(t, stdoutBuf)
 	require.NotNil(t, stderrBuf)
-	require.Len(t, opts, 4, "WithStdoutCapture, WithStderrCapture, WithExecMetadataParser, WithDeferredExecMetadata")
+	require.Len(t, opts, 5, "WithStdoutCapture, WithStderrCapture, WithExecMetadataParser, WithDeferredExecMetadata, WithExecMetadataFailureMarker")
 }
 
 // TestTerraformExecMetadataParserFunc_UsesSuppliedOutput verifies the closure
@@ -796,9 +796,9 @@ func TestFlushExecMetadata_MarksRecordFailedOnlyWhenAfterHookFailed(t *testing.T
 			sends := 0
 
 			pendingExecMetadata = &component.DeferredExecMetadata{}
-			pendingExecMetadata.Defer(func(postErr error, markFailed func(any)) {
+			pendingExecMetadata.Defer(func(postErr error) {
 				if postErr != nil {
-					markFailed(data)
+					markExecDataFailed(data)
 				}
 				sent = data
 				sends++

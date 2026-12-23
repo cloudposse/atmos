@@ -68,6 +68,13 @@ func WithDeferredExecMetadata(d *component.DeferredExecMetadata) ShellCommandOpt
 	return component.WithDeferredExecMetadata(d)
 }
 
+// WithExecMetadataFailureMarker supplies the function that classifies a record's data as failed.
+func WithExecMetadataFailureMarker(fn func(data any)) ShellCommandOption {
+	defer perf.Track(nil, "exec.WithExecMetadataFailureMarker")()
+
+	return component.WithExecMetadataFailureMarker(fn)
+}
+
 // execMetadataParserFromOpts returns the command-result parser, or nil when none was supplied.
 func execMetadataParserFromOpts(opts ...ShellCommandOption) func(string, string, int, string) any {
 	return component.MetadataParserFromOptions(opts...)

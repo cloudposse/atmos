@@ -12,11 +12,11 @@ import (
 // command that has not completed.
 type DeferredExecMetadata struct {
 	mu   sync.Mutex
-	send func(postErr error, markFailed func(data any))
+	send func(postErr error)
 }
 
 // Defer stores the function that sends the record. A later call replaces an earlier one.
-func (d *DeferredExecMetadata) Defer(send func(postErr error, markFailed func(data any))) {
+func (d *DeferredExecMetadata) Defer(send func(postErr error)) {
 	defer perf.Track(nil, "component.DeferredExecMetadata.Defer")()
 
 	d.mu.Lock()
@@ -25,9 +25,9 @@ func (d *DeferredExecMetadata) Defer(send func(postErr error, markFailed func(da
 }
 
 // Flush sends the held record at most once and reports whether one was sent. A non-nil postErr is
-// the failure of the after-hooks: markFailed is then applied to the record's data first, so the
-// record classifies the operation as failed. It is a no-op when nothing is held.
-func (d *DeferredExecMetadata) Flush(postErr error, markFailed func(data any)) bool {
+// the failure of the after-hooks, which the sender uses to classify the operation as failed.
+// It is a no-op when nothing is held.
+func (d *DeferredExecMetadata) Flush(postErr error) bool {
 	defer perf.Track(nil, "component.DeferredExecMetadata.Flush")()
 
 	if d == nil {
@@ -40,7 +40,7 @@ func (d *DeferredExecMetadata) Flush(postErr error, markFailed func(data any)) b
 	if send == nil {
 		return false
 	}
-	send(postErr, markFailed)
+	send(postErr)
 	return true
 }
 
@@ -62,4 +62,24 @@ func DeferredExecMetadataFromOptions(opts ...ExecutionOption) *DeferredExecMetad
 		opt(&cfg)
 	}
 	return cfg.DeferredExecMetadata
+}
+
+// WithExecMetadataFailureMarker supplies the function that classifies an execution record's data as failed.
+func WithExecMetadataFailureMarker(fn func(data any)) ExecutionOption {
+	defer perf.Track(nil, "component.WithExecMetadataFailureMarker")()
+
+	return func(c *ExecutionOptions) {
+		c.ExecMetadataFailureMarker = fn
+	}
+}
+
+// ExecMetadataFailureMarkerFromOptions extracts the marker (if any) set via WithExecMetadataFailureMarker.
+func ExecMetadataFailureMarkerFromOptions(opts ...ExecutionOption) func(data any) {
+	defer perf.Track(nil, "component.ExecMetadataFailureMarkerFromOptions")()
+
+	var cfg ExecutionOptions
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	return cfg.ExecMetadataFailureMarker
 }

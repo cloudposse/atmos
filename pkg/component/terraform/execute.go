@@ -220,10 +220,11 @@ func (e *Executor) execute(info schema.ConfigAndStacksInfo, opts ...component.Ex
 		// Test hooks already ran before authentication to bootstrap their fixtures.
 		err := e.executeTerragruntUnit(component.ContextFromOptions(opts...), &atmosConfig, &info, terragruntUnitRun{shouldProcess: shouldProcess, runHooks: fixtureState == nil}, opts...)
 		captureExecMetadataSync(&atmosConfig, originalSubCommand, &info, execMetadataSyncParams{
-			Cmd:      component.InvokingCommandFromOptions(opts...),
-			Parser:   component.MetadataParserFromOptions(opts...),
-			Err:      err,
-			Deferred: component.DeferredExecMetadataFromOptions(opts...),
+			Cmd:        component.InvokingCommandFromOptions(opts...),
+			Parser:     component.MetadataParserFromOptions(opts...),
+			Err:        err,
+			Deferred:   component.DeferredExecMetadataFromOptions(opts...),
+			MarkFailed: component.ExecMetadataFailureMarkerFromOptions(opts...),
 		})
 		return err
 	}
@@ -258,10 +259,11 @@ func (e *Executor) execute(info schema.ConfigAndStacksInfo, opts ...component.Ex
 	invalidateTerraformExecutionCaches(&info)
 
 	captureExecMetadataSync(&atmosConfig, originalSubCommand, &info, execMetadataSyncParams{
-		Cmd:      component.InvokingCommandFromOptions(opts...),
-		Parser:   component.MetadataParserFromOptions(opts...),
-		Err:      err,
-		Deferred: component.DeferredExecMetadataFromOptions(opts...),
+		Cmd:        component.InvokingCommandFromOptions(opts...),
+		Parser:     component.MetadataParserFromOptions(opts...),
+		Err:        err,
+		Deferred:   component.DeferredExecMetadataFromOptions(opts...),
+		MarkFailed: component.ExecMetadataFailureMarkerFromOptions(opts...),
 	})
 
 	return err
@@ -324,6 +326,8 @@ type execMetadataSyncParams struct {
 	Err    error
 	// Deferred, when set, holds the record for the caller to send once its after-hooks finish.
 	Deferred *component.DeferredExecMetadata
+	// MarkFailed classifies the parsed data as failed, keeping its raw exit code.
+	MarkFailed func(data any)
 }
 
 func captureExecMetadataSync(atmosConfig *schema.AtmosConfiguration, subCommand string, info *schema.ConfigAndStacksInfo, params execMetadataSyncParams) {
@@ -374,6 +378,12 @@ func captureExecMetadataSync(atmosConfig *schema.AtmosConfiguration, subCommand 
 		// records it as an apply.
 		command := execution.RecordedCommandName(subCommand, info.AdditionalArgsAndFlags)
 		data = params.Parser(command, info.ComponentFromArg, rawExitCode, info.ExecMetadataRawOutput)
+		// Exit 2 means "changes present" only for the detailed plan's own result. A prerequisite
+		// or any other failure that merely exits 2 would classify as out_of_sync from the code
+		// alone, so it is marked failed here, as the multi-component path does.
+		if rawExitCode == detailedPlanChangesExitCode && !isDetailedPlanChangesResult(params.Err) && params.MarkFailed != nil {
+			params.MarkFailed(data)
+		}
 		// A saved plan can describe a teardown, so a successful apply from it asserts no sync state.
 		if proexec.AppliesSavedPlan(command, info) {
 			proexec.WithholdStateOnSuccess(data)
@@ -388,10 +398,10 @@ func captureExecMetadataSync(atmosConfig *schema.AtmosConfiguration, subCommand 
 	metrics, _ := info.ExecMetadataRawMetrics.(*metricsprocess.ProcessMetrics)
 
 	in := &proexec.ExecRecordInput{Command: "terraform " + subCommand, Args: args, Flags: flags, ExitCode: exitCode, Data: data, Metrics: metrics}
-	send := func(postErr error, markFailed func(data any)) {
+	send := func(postErr error) {
 		// A failed required after-hook fails the operation without changing the raw exit code.
-		if postErr != nil && markFailed != nil {
-			markFailed(in.Data)
+		if postErr != nil && params.MarkFailed != nil {
+			params.MarkFailed(in.Data)
 		}
 		if syncErr := proexec.CaptureSync(atmosConfig, in); syncErr != nil {
 			log.Debug("Exec-metadata sync capture returned an error.", "error", syncErr)
@@ -401,7 +411,7 @@ func captureExecMetadataSync(atmosConfig *schema.AtmosConfiguration, subCommand 
 		params.Deferred.Defer(send)
 		return
 	}
-	send(nil, nil)
+	send(nil)
 }
 
 // configurePluginCache returns environment variables for Terraform plugin caching.
@@ -531,4 +541,19 @@ func (e *Executor) processExecutionStacks(config *schema.AtmosConfiguration, inf
 		return *info, nil
 	}
 	return e.services.ProcessStacks(config, *info, check, info.ProcessTemplates, info.ProcessFunctions, info.Skip, manager)
+}
+
+// detailedPlanChangesExitCode is the exit code of `terraform plan -detailed-exitcode` when changes are present.
+const detailedPlanChangesExitCode = 2
+
+// isDetailedPlanChangesResult reports whether err leaves an exit code 2 as the detailed plan's own
+// "changes present" result. The executor neutralizes that result to a nil error, so a nil error
+// qualifies. Any other error, and any before-command prerequisite failure, is an ordinary failure
+// that merely carries code 2.
+func isDetailedPlanChangesResult(err error) bool {
+	if err == nil {
+		return true
+	}
+	var prerequisite *errUtils.PrerequisiteError
+	return errUtils.IsDetailedPlanChanges(err) && !errors.As(err, &prerequisite)
 }

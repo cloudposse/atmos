@@ -1169,6 +1169,7 @@ func terraformCaptureShellOpts(stack string) (opts []e.ShellCommandOption, stdou
 		e.WithStderrCapture(stderrBuf),
 		e.WithExecMetadataParser(terraformExecMetadataParserFunc(stack)),
 		e.WithDeferredExecMetadata(deferral),
+		e.WithExecMetadataFailureMarker(markExecDataFailed),
 	}
 	return opts, stdoutBuf, stderrBuf
 }
@@ -1182,7 +1183,7 @@ var pendingExecMetadata *component.DeferredExecMetadata
 // sees an in_sync result for a command that did not complete. It is a no-op when nothing is held,
 // including for multi-component runs, which report one aggregate record instead.
 func flushExecMetadata(hookErr error) {
-	pendingExecMetadata.Flush(hookErr, markExecDataFailed)
+	pendingExecMetadata.Flush(hookErr)
 }
 
 // markExecDataFailed classifies every component entry of a wrapped record as failed,
