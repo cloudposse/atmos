@@ -460,6 +460,29 @@ func TestResolveMaskingDisabled(t *testing.T) {
 	}
 }
 
+// The --mask default is always present in viper, so a loaded config that disables
+// masking must keep the masker state startup resolved, not re-enable it per subprocess.
+func TestResolveMaskingDisabledKeepsStartupPolicyForLoadedConfig(t *testing.T) {
+	for _, maskerEnabled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "settings disabled masking", true: "flag kept masking on"}[maskerEnabled], func(t *testing.T) {
+			viper.Reset()
+			iolib.Reset()
+			t.Cleanup(func() {
+				viper.Reset()
+				iolib.Reset()
+			})
+			require.NoError(t, iolib.Initialize())
+			iolib.GetContext().Masker().SetEnabled(maskerEnabled)
+			viper.SetDefault("mask", true)
+
+			atmosConfig := schema.AtmosConfiguration{Initialized: true}
+			atmosConfig.Settings.Terminal.Mask.Enabled = false
+
+			assert.Equal(t, !maskerEnabled, resolveMaskingDisabled(&atmosConfig))
+		})
+	}
+}
+
 // Atomicity of the (IsSet, GetBool) pair resolveMaskingDisabled reads is
 // proven once, deterministically, at the mechanism it relies on --
 // TestSafeViperView_IsAtomic and TestSafeViperView_ConsistentSnapshotUnderConcurrentWriters

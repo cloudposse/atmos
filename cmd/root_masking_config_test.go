@@ -42,3 +42,37 @@ func TestReconcileMaskingRegistersResolvedConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestReconcileMaskingHonorsSettingsMaskEnabled(t *testing.T) {
+	NewTestKit(t)
+	t.Cleanup(func() {
+		iolib.Reset()
+		viper.Reset()
+	})
+	tests := []struct {
+		name        string
+		initialized bool
+		maskEnv     string
+		wantEnabled bool
+	}{
+		{name: "settings disable masking", initialized: true, wantEnabled: false},
+		{name: "ATMOS_MASK overrides settings", initialized: true, maskEnv: "true", wantEnabled: true},
+		{name: "config that failed to load keeps masking", initialized: false, wantEnabled: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			iolib.Reset()
+			viper.Reset()
+			if tt.maskEnv != "" {
+				t.Setenv("ATMOS_MASK", tt.maskEnv)
+				require.NoError(t, viper.BindEnv("mask", "ATMOS_MASK"))
+			}
+			require.NoError(t, iolib.Initialize())
+			var config schema.AtmosConfiguration
+			config.Initialized = tt.initialized
+			config.Settings.Terminal.Mask.Enabled = false
+			startup.ReconcileMasking(&cobra.Command{Use: "terraform"}, &config)
+			require.Equal(t, tt.wantEnabled, iolib.MaskingEnabled())
+		})
+	}
+}

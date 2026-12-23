@@ -211,8 +211,15 @@ func ReconcileMasking(cmd *cobra.Command, config *schema.AtmosConfiguration) {
 	// Config discovery uses an invocation-local Viper instance. The global I/O
 	// context may predate it, so register the resolved literals and patterns here
 	// while retaining the already-reconciled flag/environment masking policy.
+	// That policy cannot see settings.terminal.mask.enabled, and the --mask flag
+	// default makes viper report "mask" as set, so apply the setting here unless
+	// ATMOS_MASK is set. A changed --mask flag still wins in the loop below.
 	if config != nil {
-		iolib.ApplyMaskingConfig(&iolib.Config{AtmosConfig: *config, DisableMasking: !iolib.MaskingEnabled()})
+		disabled := !iolib.MaskingEnabled()
+		if env, _ := os.LookupEnv("ATMOS_MASK"); env == "" && config.Initialized && !config.Settings.Terminal.Mask.Enabled {
+			disabled = true
+		}
+		iolib.ApplyMaskingConfig(&iolib.Config{AtmosConfig: *config, DisableMasking: disabled})
 	}
 	if cmd == nil {
 		return
