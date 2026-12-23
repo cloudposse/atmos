@@ -9,6 +9,7 @@ import (
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui/batch"
@@ -111,6 +112,10 @@ type UpdateParams struct {
 	// to DefaultArchivedChecker when nil. The check is best-effort and non-fatal: an error here
 	// never fails the overall update/check for a source, it only leaves Archived false.
 	ArchivedChecker ArchivedChecker
+	// RenderTarget, when set, renders each target path before the --type filter matches it, so a
+	// template that renders to an absolute path is matched where `atmos vendor pull` places it.
+	// A target that fails to render is matched as written.
+	RenderTarget TargetRenderer
 	// ignoreTargetBasePath is set from the active edition (see vendor.TargetBasePathEnabled) when an
 	// update starts, so the --type filter matches targets the same way `atmos vendor pull` places them.
 	ignoreTargetBasePath bool
@@ -428,23 +433,40 @@ func sourceMatchesFilter(src *schema.AtmosVendorSource, params *UpdateParams) bo
 	if !MatchesComponentTags(src, params.Component, params.Tags) {
 		return false
 	}
-	return params.Type == "" || sourceTargetsType(src, params.Type, params.ignoreTargetBasePath)
+	return params.Type == "" || sourceTargetsType(src, params.Type, params.ignoreTargetBasePath, params.RenderTarget)
 }
+
+// TargetRenderer renders a vendor target path template the way `atmos vendor pull` does.
+type TargetRenderer func(src *schema.AtmosVendorSource, target *schema.AtmosVendorTarget) (string, error)
 
 // sourceTargetsType reports whether any target of src lands under components/<componentType>. A
 // relative target is matched as placed under the manifest's `spec.settings.base_path`, unless the
-// active edition ignores that setting.
-func sourceTargetsType(src *schema.AtmosVendorSource, componentType string, ignoreTargetBasePath bool) bool {
+// active edition ignores that setting. Targets are rendered with render first when it is set.
+func sourceTargetsType(src *schema.AtmosVendorSource, componentType string, ignoreTargetBasePath bool, render TargetRenderer) bool {
 	basePath := src.TargetBasePath
 	if ignoreTargetBasePath {
 		basePath = ""
 	}
-	for _, target := range src.Targets {
-		if targetPathMatchesType(vendor.TargetDisplayPath(basePath, target.Path), componentType) {
+	for i := range src.Targets {
+		if targetPathMatchesType(vendor.TargetDisplayPath(basePath, renderedTargetPath(src, &src.Targets[i], render)), componentType) {
 			return true
 		}
 	}
 	return false
+}
+
+// renderedTargetPath returns the target path rendered with render, or as written when render is
+// nil or fails.
+func renderedTargetPath(src *schema.AtmosVendorSource, target *schema.AtmosVendorTarget, render TargetRenderer) string {
+	if render == nil {
+		return target.Path
+	}
+	rendered, err := render(src, target)
+	if err != nil {
+		log.Debug("Cannot render the vendor target for the type filter", "component", src.Component, "target", target.Path, "error", err)
+		return target.Path
+	}
+	return rendered
 }
 
 func targetPathMatchesType(targetPath string, componentType string) bool {

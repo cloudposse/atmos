@@ -392,7 +392,23 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 		Type:         updateType,
 		DryRun:       p.check,
 		OnProgress:   p.onProgress,
+		RenderTarget: vendorTargetRenderer(p.config),
 	})
+}
+
+// vendorTargetRenderer renders a target path with the template data `atmos vendor pull` uses, so
+// the --type filter matches where the target lands. The version is the one written in the
+// manifest (a target's own version first); pull resolves a version range first, so only the
+// version text in a rendered path can differ.
+func vendorTargetRenderer(config *schema.AtmosConfiguration) vendoring.TargetRenderer {
+	return func(src *schema.AtmosVendorSource, target *schema.AtmosVendorTarget) (string, error) {
+		version := src.Version
+		if target.Version != "" {
+			version = target.Version
+		}
+		data := struct{ Component, Version string }{Component: src.Component, Version: version}
+		return e.ProcessTmpl(config, "vendor-target", target.Path, data, false)
+	}
 }
 
 // init registers the vendor update flags with their namespaced selector Viper keys, then attaches the command to vendor.

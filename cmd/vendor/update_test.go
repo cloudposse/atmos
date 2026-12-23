@@ -265,3 +265,21 @@ func TestVendorCommands_ScalarLabelsPreserveSpaces(t *testing.T) {
 		})
 	}
 }
+
+// TestVendorTargetRenderer renders a target with the template data pull uses, preferring the
+// target's own version.
+func TestVendorTargetRenderer(t *testing.T) {
+	render := vendorTargetRenderer(&schema.AtmosConfiguration{})
+	src := &schema.AtmosVendorSource{Component: "vpc", Version: "1.2.0"}
+
+	got, err := render(src, &schema.AtmosVendorTarget{Path: "components/terraform/{{ .Component }}/{{ .Version }}"})
+	require.NoError(t, err)
+	assert.Equal(t, "components/terraform/vpc/1.2.0", got)
+
+	got, err = render(src, &schema.AtmosVendorTarget{Path: "{{ .Component }}-{{ .Version }}", Version: "2.0.0"})
+	require.NoError(t, err)
+	assert.Equal(t, "vpc-2.0.0", got)
+
+	_, err = render(src, &schema.AtmosVendorTarget{Path: "{{ .Missing.Field }}"})
+	require.Error(t, err)
+}

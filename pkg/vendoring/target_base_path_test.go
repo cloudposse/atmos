@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
@@ -84,7 +85,44 @@ func TestSourceTargetsType_TargetBasePath(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, sourceTargetsType(tt.src, tt.componentType, tt.ignore))
+			assert.Equal(t, tt.want, sourceTargetsType(tt.src, tt.componentType, tt.ignore, nil))
+		})
+	}
+}
+
+// TestSourceTargetsType_RendersTargets matches the rendered target, as pull places it: a template
+// that renders to an absolute path ignores the base path.
+func TestSourceTargetsType_RendersTargets(t *testing.T) {
+	absolute := filepath.Join(t.TempDir(), "generated", "vpc")
+	render := func(_ *schema.AtmosVendorSource, target *schema.AtmosVendorTarget) (string, error) {
+		switch target.Path {
+		case "{{ .Absolute }}":
+			return absolute, nil
+		case "{{ .Component }}":
+			return "vpc", nil
+		default:
+			return "", errUtils.ErrInvalidTemplateFunc
+		}
+	}
+	tests := []struct {
+		name   string
+		target string
+		render TargetRenderer
+		want   bool
+	}{
+		{name: "template rendering to an absolute path", target: "{{ .Absolute }}", render: render, want: false},
+		{name: "template rendering to a relative path", target: "{{ .Component }}", render: render, want: true},
+		{name: "template that fails to render is matched as written", target: "{{ .Broken }}", render: render, want: true},
+		{name: "no renderer matches the target as written", target: "{{ .Absolute }}", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &schema.AtmosVendorSource{
+				Component:      "vpc",
+				TargetBasePath: "components/terraform",
+				Targets:        schema.AtmosVendorTargets{{Path: tt.target}},
+			}
+			assert.Equal(t, tt.want, sourceTargetsType(src, "terraform", false, tt.render))
 		})
 	}
 }
