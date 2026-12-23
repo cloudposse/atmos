@@ -67,7 +67,7 @@ func stripSubmoduleConfigCredentials(modulesDir string) error {
 		return nil
 	}
 	if err != nil && !errors.Is(err, errUtils.ErrGitRemoteCredentials) {
-		return fmt.Errorf("%w: %w", errUtils.ErrGitRemoteCredentials, err)
+		return gitRemoteCredentialsError(err)
 	}
 	return err
 }
@@ -80,7 +80,7 @@ func stripConfigFileCredentials(configPath string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %w", errUtils.ErrGitRemoteCredentials, err)
+		return gitRemoteCredentialsError(err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil
@@ -88,7 +88,7 @@ func stripConfigFileCredentials(configPath string) error {
 
 	data, err := os.ReadFile(configPath)
 	if err != nil {
-		return fmt.Errorf("%w: %w", errUtils.ErrGitRemoteCredentials, err)
+		return gitRemoteCredentialsError(err)
 	}
 
 	cfg := gitconfig.New()
@@ -105,7 +105,7 @@ func stripConfigFileCredentials(configPath string) error {
 		return fmt.Errorf("%w: %s: %w", errUtils.ErrGitRemoteCredentials, configPath, err)
 	}
 	if err := os.WriteFile(configPath, out.Bytes(), info.Mode().Perm()); err != nil {
-		return fmt.Errorf("%w: %w", errUtils.ErrGitRemoteCredentials, err)
+		return gitRemoteCredentialsError(err)
 	}
 	return nil
 }
@@ -152,4 +152,9 @@ func isURLKey(opt *gitconfig.Option, keys []string) bool {
 		}
 	}
 	return false
+}
+
+// gitRemoteCredentialsError wraps err with ErrGitRemoteCredentials.
+func gitRemoteCredentialsError(err error) error {
+	return fmt.Errorf("%w: %w", errUtils.ErrGitRemoteCredentials, err)
 }
