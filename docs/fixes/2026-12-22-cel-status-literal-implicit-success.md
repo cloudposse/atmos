@@ -33,7 +33,9 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
   can run after a failure need one. In the second case an auth manager that can't be created is logged as a
   warning instead of stopping a run that never uses it. Identities on nested children of `parallel` and matrix
   steps now count too, as `AuthNeededByNestedStep`: a manager that can't be created is also a warning there,
-  since the child fails inside its group (which may be best-effort). Every top-level condition is checked, and the strongest need wins. Freshness facts are
+  since the child fails inside its group (which may be best-effort). When only nested children or failure
+  handlers select identities, a top-level step's component lookups get the shared manager only if the step
+  selects an identity itself, so an identity-free step never uses an auth context another step authenticated. Every top-level condition is checked, and the strongest need wins. Freshness facts are
   treated as unknown through CEL partial evaluation (`Condition.MayHoldWithUnknownsE` in
   `pkg/condition/partial.go`, `freshness.MayRunBeforeFacts`), so `status == "failure" && checksum.changed` is a
   failure-only condition while `status == "failure" || checksum.changed` can run on the success path. The

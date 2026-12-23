@@ -7,10 +7,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
+	workflowPkg "github.com/cloudposse/atmos/pkg/workflow"
 	tests "github.com/cloudposse/atmos/tests"
 )
 
@@ -467,4 +470,31 @@ func TestWorkflowFatalRenderErrorKeepsEarlierStepFailure(t *testing.T) {
 	require.ErrorAs(t, err, &exitErr, "the deploy failure must stay in the error: %v", err)
 	assert.Equal(t, 3, exitErr.Code)
 	assert.NotErrorIs(t, err, errUtils.ErrFreshnessEnvResolve, "the render error is fatal, not a step failure")
+}
+
+// TestComponentAuthManager keeps an auth context that only nested children or failure handlers
+// authenticate away from identity-free steps' component lookups.
+func TestComponentAuthManager(t *testing.T) {
+	manager := authtypes.NewMockAuthManager(gomock.NewController(t))
+	tests := []struct {
+		name     string
+		need     workflowPkg.AuthNeed
+		identity string
+		want     bool
+	}{
+		{name: "success-path identity shares the manager", need: workflowPkg.AuthNeeded, want: true},
+		{name: "nested-only identity skips an identity-free step", need: workflowPkg.AuthNeededByNestedStep},
+		{name: "failure-only identity skips an identity-free step", need: workflowPkg.AuthNeededAfterFailure},
+		{name: "a step that selects an identity gets the manager", need: workflowPkg.AuthNeededByNestedStep, identity: "prod", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := componentAuthManager(manager, tt.need, tt.identity)
+			if tt.want {
+				assert.Equal(t, manager, got)
+			} else {
+				assert.Nil(t, got)
+			}
+		})
+	}
 }

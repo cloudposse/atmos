@@ -865,13 +865,14 @@ func ExecuteWorkflow(
 		// One option set for every extended-step call below so toolchain PATH and the
 		// auth manager are never dropped on any dispatch path.
 		extendedOpts := extendedStepOptions{
-			Identity:            stepIdentity,
-			DryRun:              dryRun,
-			FinalStack:          finalStack,
-			AtmosConfig:         &atmosConfig,
-			ToolchainPATH:       tenv.PATH(),
-			AuthManager:         authManager,
-			EnvironmentIdentity: environmentIdentity,
+			Identity:             stepIdentity,
+			DryRun:               dryRun,
+			FinalStack:           finalStack,
+			AtmosConfig:          &atmosConfig,
+			ToolchainPATH:        tenv.PATH(),
+			AuthManager:          authManager,
+			ComponentAuthManager: componentAuthManager(authManager, authNeed, stepIdentity),
+			EnvironmentIdentity:  environmentIdentity,
 		}
 		// stepVars returns the variables a templated `timeout:` or `output:` renders against, so
 		// shell, atmos, container, and script steps all resolve them the same way.
@@ -1344,13 +1345,28 @@ func workflowStepFreshnessEnv(ctx context.Context, commandType string, step *sch
 }
 
 type extendedStepOptions struct {
-	Identity            string
-	DryRun              bool
-	FinalStack          string
-	AtmosConfig         *schema.AtmosConfiguration
-	ToolchainPATH       string
-	AuthManager         auth.AuthManager
-	EnvironmentIdentity string
+	Identity      string
+	DryRun        bool
+	FinalStack    string
+	AtmosConfig   *schema.AtmosConfiguration
+	ToolchainPATH string
+	AuthManager   auth.AuthManager
+	// ComponentAuthManager is the auth manager the step's component lookups use (see
+	// componentAuthManager).
+	ComponentAuthManager auth.AuthManager
+	EnvironmentIdentity  string
+}
+
+// componentAuthManager returns the auth manager a top-level step's component lookups use. When a
+// step on the success path or the command line selects an identity, every step shares the
+// manager, as before. When only nested children or failure handlers select identities, a step
+// gets it only if it selects an identity itself, so an identity-free step never resolves
+// components with an auth context another step authenticated.
+func componentAuthManager(manager auth.AuthManager, need workflowPkg.AuthNeed, stepIdentity string) auth.AuthManager {
+	if need == workflowPkg.AuthNeeded || stepIdentity != "" {
+		return manager
+	}
+	return nil
 }
 
 // executeExtendedStep runs an extended step type (input, confirm, choose, etc.).
@@ -1412,7 +1428,7 @@ func prepareExtendedStepExecutor(workflow *schema.WorkflowDefinition, envVars []
 
 	// Set workflow context for output mode inheritance.
 	stepExecutorState.SetWorkflow(workflow)
-	configureStepScannerContext(stepExecutorState.Variables(), opts.AtmosConfig, opts.ToolchainPATH, opts.AuthManager)
+	configureStepScannerContext(stepExecutorState.Variables(), opts.AtmosConfig, opts.ToolchainPATH, opts.ComponentAuthManager)
 
 	// Auth preparation returns a complete environment and can remove
 	// previously inherited credential variables.
