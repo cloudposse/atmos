@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/huh"
@@ -175,6 +176,9 @@ func withFailedStepExplanation(builder *errUtils.ErrorBuilder, failedCmd string,
 // This function merges workflow env, persistent env-step values, and step env on
 // top, then handles auth if needed.
 // Returns the environment variables to use for the step.
+// stepCredentialMu serializes step credential preparation (see prepareStepEnvironment).
+var stepCredentialMu sync.Mutex
+
 func prepareStepEnvironment(
 	ctx context.Context,
 	baseEnv []string,
@@ -230,6 +234,12 @@ func prepareStepEnvironment(
 			WithContext(logKeyStep, stepName).
 			Err()
 	}
+
+	// Steps of a parallel or matrix group prepare credentials concurrently on one shared auth
+	// manager, which keeps the chain it is authenticating as manager state. Preparing one step's
+	// credentials at a time keeps an overlapping login from switching that chain mid-operation.
+	stepCredentialMu.Lock()
+	defer stepCredentialMu.Unlock()
 
 	// Try to use cached credentials first (passive check, no prompts).
 	// Only authenticate if cached credentials are not available or expired.
@@ -1407,11 +1417,10 @@ func prepareExtendedStepExecutor(workflow *schema.WorkflowDefinition, envVars []
 	stepExecutorState.SetWorkflow(workflow)
 	configureStepScannerContext(stepExecutorState.Variables(), opts.AtmosConfig, opts.ToolchainPATH, opts.AuthManager)
 
-	// Auth preparation returns a complete environment and can remove
-	// previously inherited credential variables.
-	if opts.AuthManager != nil && opts.EnvironmentIdentity != "" {
-		stepExecutorState.Variables().Env = envpkg.SliceToMap(envVars)
-	}
+	// Each step's environment is complete (base, workflow, persistent env-step and step values,
+	// plus its identity's credentials), so it replaces the previous step's: a step must never
+	// inherit credential variables an earlier step's identity prepared.
+	stepExecutorState.Variables().Env = envpkg.SliceToMap(envVars)
 
 	// Add environment variables to the executor.
 	for _, env := range envVars {
