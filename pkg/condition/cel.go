@@ -135,8 +135,11 @@ func celMentionsIdentifier(expr, ident string) bool {
 	// (e.g. "status") and an identifier used as the root of a field-selection chain (e.g.
 	// "checksum" in "checksum.changed"), since freshness facts are exposed as small maps
 	// (checksum.changed, timestamp.changed, preconditions.success) rather than flat scalars.
+	// String literals are data, not references: `env['MODE'] == 'status'` compares a value to the
+	// text "status" and must not count as using the `status` identifier, so the scan runs on a copy
+	// of the expression with every literal blanked out.
 	prefix := ident + "."
-	for _, token := range strings.FieldsFunc(expr, isNotCELIdentifierRune) {
+	for _, token := range strings.FieldsFunc(blankCELStringLiterals(expr), isNotCELIdentifierRune) {
 		if token == ident || strings.HasPrefix(token, prefix) {
 			return true
 		}
@@ -211,4 +214,45 @@ func matchesBracketMember(rest, member string) bool {
 	}
 	rest = strings.TrimLeft(rest[closeIdx+1:], " \t")
 	return strings.HasPrefix(rest, "]")
+}
+
+// blankCELStringLiterals returns expr with each CEL string literal replaced by a single space, so an
+// identifier scan only sees code. It handles single, double and triple quotes, backslash escapes,
+// and raw literals (r"..."), where a backslash does not escape. An unterminated literal blanks the
+// rest of the expression; CEL compilation has already rejected such input.
+func blankCELStringLiterals(expr string) string {
+	var b strings.Builder
+	b.Grow(len(expr))
+	for i := 0; i < len(expr); {
+		c := expr[i]
+		if c != '"' && c != '\'' {
+			b.WriteByte(c)
+			i++
+			continue
+		}
+		quote := expr[i : i+1]
+		if strings.HasPrefix(expr[i:], strings.Repeat(quote, 3)) {
+			quote = expr[i : i+3]
+		}
+		raw := i > 0 && (expr[i-1] == 'r' || expr[i-1] == 'R')
+		i = celStringLiteralEnd(expr, i+len(quote), quote, raw)
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+// celStringLiteralEnd returns the index just past the closing quote of a literal whose content
+// starts at start, or len(expr) when the literal is not closed.
+func celStringLiteralEnd(expr string, start int, quote string, raw bool) int {
+	for j := start; j < len(expr); {
+		if !raw && expr[j] == '\\' {
+			j += 2
+			continue
+		}
+		if strings.HasPrefix(expr[j:], quote) {
+			return j + len(quote)
+		}
+		j++
+	}
+	return len(expr)
 }

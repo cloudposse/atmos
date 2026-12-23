@@ -1,0 +1,65 @@
+package condition
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestCELStatusReferenceIgnoresStringLiterals verifies that only a real `status` identifier makes a
+// CEL condition opt out of the implicit success gate. Text inside a string literal, such as the
+// value in `env['MODE'] == 'status'`, is data and must not count as a lifecycle reference.
+func TestCELStatusReferenceIgnoresStringLiterals(t *testing.T) {
+	tests := []struct {
+		name     string
+		expr     string
+		mentions bool
+	}{
+		{name: "bare status identifier", expr: `status == "failure"`, mentions: true},
+		{name: "status identifier next to a literal", expr: `status != "success" || component == "status"`, mentions: true},
+		{name: "double-quoted literal", expr: `env['MODE'] == "status"`, mentions: false},
+		{name: "single-quoted literal", expr: `env["MODE"] == 'status'`, mentions: false},
+		{name: "escaped quote inside literal", expr: `component == "a \"status\" b"`, mentions: false},
+		{name: "triple-quoted literal", expr: `component == """status"""`, mentions: false},
+		{name: "raw literal", expr: `component == r'status\d'`, mentions: false},
+		{name: "no status at all", expr: `component == "vpc" && stack != "dev"`, mentions: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			condition, err := New(tt.expr)
+			require.NoError(t, err)
+			assert.Equal(t, tt.mentions, condition.MentionsLifecycleStatus())
+		})
+	}
+}
+
+// TestCELStatusLiteralKeepsImplicitSuccessGate checks the runtime effect: after an earlier failure,
+// a condition that only compares an environment value to the text "status" is skipped, while a
+// condition that reads the real status still runs.
+func TestCELStatusLiteralKeepsImplicitSuccessGate(t *testing.T) {
+	ctx := Context{Status: PredicateFailure, Env: map[string]string{"MODE": "status"}}
+
+	literal, err := New(`env['MODE'] == 'status'`)
+	require.NoError(t, err)
+	ok, err := literal.EvaluateWithImplicitSuccessE(ctx)
+	require.NoError(t, err)
+	assert.False(t, ok, "a quoted status value must not bypass the success gate")
+
+	real, err := New(`status == "failure"`)
+	require.NoError(t, err)
+	ok, err = real.EvaluateWithImplicitSuccessE(ctx)
+	require.NoError(t, err)
+	assert.True(t, ok, "a real status reference must run after a failure")
+}
+
+// TestCELIdentifierDetectionKeepsBracketAndDottedAccess guards the other users of the identifier
+// scan: dotted freshness facts and bracket map access must still be found, and quoted copies of
+// them must not.
+func TestCELIdentifierDetectionKeepsBracketAndDottedAccess(t *testing.T) {
+	assert.True(t, celMentionsIdentifier(`checksum.changed`, "checksum"))
+	assert.False(t, celMentionsIdentifier(`component == "checksum.changed"`, "checksum"))
+	assert.True(t, celMentionsIdentifier(`answers["derived"] == "yes"`, "answers.derived"))
+	assert.True(t, celMentionsIdentifier(`answers.derived == "yes"`, "answers.derived"))
+	assert.False(t, celMentionsIdentifier(`component == "answers.derived"`, "answers.derived"))
+}
