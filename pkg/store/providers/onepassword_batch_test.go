@@ -82,7 +82,7 @@ func TestSDKClient_PrefetchSkipsCachedReferences(t *testing.T) {
 	assert.Equal(t, []string{refAppKey}, fake.lastResolveAll)
 
 	require.NoError(t, client.Prefetch(ctx, []string{refAPIKey, refAppKey}))
-	assert.Equal(t, 1, fake.resolveAllCalls, "a fully cached batch makes no request")
+	assert.Equal(t, 2, fake.resolveAllCalls, "one single lookup, one batch, and a fully cached batch makes no request")
 }
 
 func TestSDKClient_PrefetchPerReferenceNotFound(t *testing.T) {
@@ -103,11 +103,11 @@ func TestSDKClient_PrefetchPerReferenceNotFound(t *testing.T) {
 func TestSDKClient_PrefetchOtherErrorFallsBackToResolve(t *testing.T) {
 	fake := newBatchFake()
 	fake.resolveAllRefErr = map[string]error{refAppKey: errors.New("tooManyItems")}
-	fake.resolveErr = errors.New("more than one item matched")
 	client := newTestSDKClient(fake)
 	ctx := context.Background()
 
 	require.NoError(t, client.Prefetch(ctx, []string{refAPIKey, refAppKey}))
+	fake.resolveErr = errors.New("more than one item matched")
 
 	_, err := client.Resolve(ctx, refAppKey)
 	require.EqualError(t, err, "more than one item matched", "the single lookup reports today's error")
@@ -148,7 +148,8 @@ func TestSDKClient_ResolveCachesPerReference(t *testing.T) {
 		_, err := client.Resolve(ctx, refAbsent)
 		require.ErrorIs(t, err, store.ErrOnePasswordNotFound)
 	}
-	assert.Equal(t, 2, fake.resolveCalls, "each reference reaches the SDK once")
+	assert.Equal(t, 2, fake.resolveAllCalls, "each reference reaches the SDK once")
+	assert.Equal(t, 0, fake.resolveCalls, "single lookups use the cheaper one-reference ResolveAll")
 }
 
 func TestSDKClient_ResolveDoesNotCacheTransportErrors(t *testing.T) {
@@ -163,7 +164,8 @@ func TestSDKClient_ResolveDoesNotCacheTransportErrors(t *testing.T) {
 	got, err := client.Resolve(ctx, refAPIKey)
 	require.NoError(t, err)
 	assert.Equal(t, "dd-api", got)
-	assert.Equal(t, 2, fake.resolveCalls)
+	assert.Equal(t, 2, fake.resolveAllCalls)
+	assert.Equal(t, 1, fake.resolveCalls, "only the failed batch falls back to Resolve")
 }
 
 func TestSDKClient_SetAndDeleteEvictCache(t *testing.T) {
@@ -184,7 +186,7 @@ func TestSDKClient_SetAndDeleteEvictCache(t *testing.T) {
 	delete(fake.resolveVal, refAPIKey)
 	_, err = client.Resolve(ctx, refAPIKey)
 	require.ErrorIs(t, err, store.ErrOnePasswordNotFound, "Delete drops the cached value")
-	assert.Equal(t, 3, fake.resolveCalls)
+	assert.Equal(t, 3, fake.resolveAllCalls)
 }
 
 func TestOnePasswordStore_PrefetchWithSDKClient(t *testing.T) {

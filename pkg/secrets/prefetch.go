@@ -37,7 +37,7 @@ func Prefetch(atmosConfig *schema.AtmosConfiguration, section map[string]any, st
 		stack:       stack,
 		component:   componentName(stackInfo),
 	}
-	prefetchDeclared(&req, sortedNames(names))
+	prefetchDeclared(&req, sortedNames(names), sendValuePrefetch)
 }
 
 // Prefetch loads the named secrets in one request per store that can batch, so the Get calls
@@ -52,35 +52,75 @@ func (s *Service) Prefetch(names []string) {
 		stack:       s.stack,
 		component:   s.component,
 	}
-	prefetchDeclared(&req, names)
+	prefetchDeclared(&req, names, sendValuePrefetch)
+}
+
+// prefetchStatus prepares the existence checks for decls with one batch per store that
+// supports it, without retrieving any value. Without verify, remote stores are not checked, so
+// it does nothing.
+func (s *Service) prefetchStatus(decls []Declaration, verify bool) {
+	if !verify {
+		return
+	}
+	names := make([]string, len(decls))
+	for i := range decls {
+		names[i] = decls[i].Name
+	}
+	req := providerRequest{
+		atmosConfig: s.atmosConfig,
+		section:     s.componentSection,
+		stack:       s.stack,
+		component:   s.component,
+	}
+	prefetchDeclared(&req, names, sendStatusPrefetch)
 }
 
 // prefetchBatch is the coordinates to prefetch from one backend.
 type prefetchBatch struct {
-	provider   providers.Provider
-	prefetcher providers.Prefetcher
-	coords     []providers.Coordinate
+	provider providers.Provider
+	coords   []providers.Coordinate
 }
 
-// prefetchDeclared groups the named declarations by store and calls Prefetch once per store
-// that supports it. Failures are only logged: the `!secret` lookups that follow report them.
-func prefetchDeclared(req *providerRequest, names []string) {
+// prefetchSender sends one store's batch if its provider supports the capability; otherwise it
+// does nothing.
+type prefetchSender func(provider providers.Provider, coords []providers.Coordinate) error
+
+// sendValuePrefetch loads values for a provider that implements providers.Prefetcher.
+func sendValuePrefetch(provider providers.Provider, coords []providers.Coordinate) error {
+	if p, ok := provider.(providers.Prefetcher); ok {
+		return p.Prefetch(coords)
+	}
+	return nil
+}
+
+// sendStatusPrefetch prepares existence checks for a provider that implements
+// providers.StatusPrefetcher. It never retrieves values.
+func sendStatusPrefetch(provider providers.Provider, coords []providers.Coordinate) error {
+	if p, ok := provider.(providers.StatusPrefetcher); ok {
+		return p.PrefetchStatus(coords)
+	}
+	return nil
+}
+
+// prefetchDeclared groups the named declarations by store and sends one batch per store with
+// send. Failures are only logged: the lookups that follow report them.
+func prefetchDeclared(req *providerRequest, names []string, send prefetchSender) {
 	backends, batches := groupPrefetchBatches(req, names)
 	for _, backend := range backends {
 		batch := batches[backend]
 		if batch == nil || len(batch.coords) == 0 {
 			continue
 		}
-		if err := batch.prefetcher.Prefetch(batch.coords); err != nil {
-			log.Debug("Secret prefetch failed; secrets will resolve one at a time", "store", backend, "error", err)
+		if err := send(batch.provider, batch.coords); err != nil {
+			log.Debug("Secret prefetch failed; secrets will be looked up one at a time", "store", backend, "error", err)
 		}
 	}
 }
 
 // groupPrefetchBatches returns the stores in first-use order and the coordinates to prefetch
 // from each. Declarations that are undeclared, scope-conflicting, SOPS-backed or
-// selector-backed are skipped; their `!secret` reports or resolves them as it does today. A
-// store that cannot batch maps to nil.
+// selector-backed are skipped; their lookup reports or resolves them as it does today. A store
+// whose provider cannot be built maps to nil.
 func groupPrefetchBatches(req *providerRequest, names []string) ([]string, map[string]*prefetchBatch) {
 	batches := map[string]*prefetchBatch{}
 	var backends []string
@@ -111,17 +151,13 @@ func prefetchable(decl *Declaration) bool {
 }
 
 // newPrefetchBatch returns an empty batch for the declaration's store, or nil when the store
-// cannot be built or cannot batch.
+// cannot be built.
 func newPrefetchBatch(req *providerRequest, decl *Declaration) *prefetchBatch {
 	provider, err := req.provider(decl)
 	if err != nil {
 		return nil
 	}
-	prefetcher, ok := provider.(providers.Prefetcher)
-	if !ok {
-		return nil
-	}
-	return &prefetchBatch{provider: provider, prefetcher: prefetcher}
+	return &prefetchBatch{provider: provider}
 }
 
 // collectSecretNames adds the name of every `!secret` expression found in value to names.

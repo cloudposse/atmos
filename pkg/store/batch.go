@@ -18,3 +18,12 @@ type BatchResolver interface {
 	Store
 	Prefetch(refs []KeyRef) error
 }
+
+// BatchStatusStore is an optional capability for stores that can prepare many existence checks
+// (Has) in fewer backend requests. PrefetchStatus never retrieves values: like Has, it reads
+// only what is needed to tell whether each value exists. It is best effort: a ref that fails is
+// left for Has to check on its own.
+type BatchStatusStore interface {
+	StatusStore
+	PrefetchStatus(refs []KeyRef) error
+}

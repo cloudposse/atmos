@@ -68,6 +68,13 @@ type Prefetcher interface {
 	Prefetch(coords []Coordinate) error
 }
 
+// StatusPrefetcher is an optional capability for providers whose backend can prepare many
+// existence checks at once. PrefetchStatus never retrieves values; it lets the following Status
+// calls for the same coordinates make fewer or no requests. It is best effort.
+type StatusPrefetcher interface {
+	PrefetchStatus(coords []Coordinate) error
+}
+
 // Provider-construction errors.
 var (
 	// ErrStoreNotFound indicates the referenced store is not configured.

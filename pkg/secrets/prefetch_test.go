@@ -210,3 +210,83 @@ func TestService_Prefetch(t *testing.T) {
 	}, opA.prefetches[0])
 	assert.Empty(t, ssm.gets)
 }
+
+// statusBatchStore adds store.BatchStatusStore to batchStore and counts Has calls.
+type statusBatchStore struct {
+	batchStore
+	statusPrefetches [][]store.KeyRef
+	has              []string
+}
+
+func (s *statusBatchStore) Has(_, _, key string) (bool, error) {
+	s.has = append(s.has, key)
+	return true, nil
+}
+
+func (s *statusBatchStore) PrefetchStatus(refs []store.KeyRef) error {
+	s.statusPrefetches = append(s.statusPrefetches, append([]store.KeyRef(nil), refs...))
+	return nil
+}
+
+var _ store.BatchStatusStore = (*statusBatchStore)(nil)
+
+func newStatusConfig() (*schema.AtmosConfiguration, *statusBatchStore, map[string]any) {
+	op := &statusBatchStore{batchStore: batchStore{recordingStore: recordingStore{values: map[string]any{}}}}
+	cfg := &schema.AtmosConfiguration{
+		StoresConfig: store.StoresConfig{"op": store.StoreConfig{Kind: store.KindOnePassword, Secret: true}},
+		Stores:       store.StoreRegistry{"op": op},
+	}
+	section := prefetchSection(map[string]any{
+		"API_KEY": storeDecl("op", "reference", "op://S/i/api"),
+		"SHARED":  storeDecl("op", "reference", "op://S/i/shared", "scope", "stack"),
+	})
+	return cfg, op, section
+}
+
+func TestServiceStatus_VerifyBatchesExistenceOncePerStore(t *testing.T) {
+	cfg, op, section := newStatusConfig()
+
+	statuses := NewService(cfg, "dev", "api", section).Status(true)
+
+	require.Len(t, statuses, 2)
+	require.Len(t, op.statusPrefetches, 1, "one existence batch for the store")
+	assert.Equal(t, []store.KeyRef{
+		{Stack: "dev", Component: "api", Key: "op://S/i/api"},
+		{Stack: "dev", Key: "op://S/i/shared"},
+	}, op.statusPrefetches[0])
+	assert.Equal(t, []string{"op://S/i/api", "op://S/i/shared"}, op.has)
+	assert.Empty(t, op.gets, "verification never reads values")
+	assert.Empty(t, op.prefetches, "verification never prefetches values")
+}
+
+func TestServiceStatus_WithoutVerifyMakesNoRequests(t *testing.T) {
+	cfg, op, section := newStatusConfig()
+
+	statuses := NewService(cfg, "dev", "api", section).Status(false)
+
+	require.Len(t, statuses, 2)
+	assert.True(t, statuses[0].Unknown)
+	assert.Empty(t, op.statusPrefetches)
+	assert.Empty(t, op.has)
+}
+
+func TestServiceStatus_SkipOption(t *testing.T) {
+	cfg, op, section := newStatusConfig()
+	skipShared := WithStatusSkip(func(d *Declaration) bool { return d.Scope == ScopeStack })
+
+	statuses := NewService(cfg, "dev", "api", section).Status(true, skipShared)
+
+	require.Len(t, statuses, 1)
+	assert.Equal(t, "API_KEY", statuses[0].Declaration.Name)
+	require.Len(t, op.statusPrefetches, 1)
+	assert.Equal(t, []store.KeyRef{{Stack: "dev", Component: "api", Key: "op://S/i/api"}}, op.statusPrefetches[0],
+		"a skipped secret is neither batched nor checked")
+	assert.Equal(t, []string{"op://S/i/api"}, op.has)
+}
+
+func TestStatusOptions_Filter(t *testing.T) {
+	decls := []Declaration{{Name: "A"}, {Name: "B"}, {Name: "C"}}
+	assert.Equal(t, decls, ApplyStatusOptions().Filter(decls), "no options keeps everything")
+	kept := ApplyStatusOptions(WithStatusSkip(func(d *Declaration) bool { return d.Name == "B" })).Filter(decls)
+	assert.Equal(t, []Declaration{{Name: "A"}, {Name: "C"}}, kept)
+}

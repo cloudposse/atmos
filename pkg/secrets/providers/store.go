@@ -85,11 +85,28 @@ func (p *storeProvider) Prefetch(coords []Coordinate) error {
 	if !ok || len(coords) == 0 {
 		return nil
 	}
+	return batch.Prefetch(keyRefs(coords))
+}
+
+// PrefetchStatus forwards to the store's batch existence capability (store.BatchStatusStore).
+// For a store without it, it does nothing.
+func (p *storeProvider) PrefetchStatus(coords []Coordinate) error {
+	defer perf.Track(nil, "providers.storeProvider.PrefetchStatus")()
+
+	batch, ok := p.store.(store.BatchStatusStore)
+	if !ok || len(coords) == 0 {
+		return nil
+	}
+	return batch.PrefetchStatus(keyRefs(coords))
+}
+
+// keyRefs converts coordinates to the store's addressing.
+func keyRefs(coords []Coordinate) []store.KeyRef {
 	refs := make([]store.KeyRef, len(coords))
 	for i, coord := range coords {
 		refs[i] = store.KeyRef{Stack: coord.Stack, Component: coord.Component, Key: coord.Key}
 	}
-	return batch.Prefetch(refs)
+	return refs
 }
 
 func (p *storeProvider) GetRaw(coord Coordinate) (string, error) {

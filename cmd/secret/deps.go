@@ -18,7 +18,7 @@ type secretService interface {
 	Delete(name string) error
 	DeleteAll() (int, error)
 	ImportFromStore(name string, src secrets.ImportSource, dryRun bool) error
-	Status(verify bool) []secrets.Status
+	Status(verify bool, opts ...secrets.StatusOption) []secrets.Status
 	IsDeclared(name string) bool
 	ScopeOf(name string) (secrets.Scope, bool)
 	Validate() secrets.ValidationResult

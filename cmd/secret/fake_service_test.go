@@ -33,7 +33,8 @@ type fakeSecretService struct {
 	// Configurable return values.
 	declarations  []secrets.Declaration
 	statuses      []secrets.Status
-	statusVerify  bool // records the verify arg passed to the last Status call.
+	statusVerify  bool     // records the verify arg passed to the last Status call.
+	statusSkipped []string // names Status left out because a skip option matched.
 	validation    secrets.ValidationResult
 	declared      map[string]bool
 	getValues     map[string]any
@@ -112,9 +113,21 @@ func (f *fakeSecretService) ImportFromStore(name string, src secrets.ImportSourc
 	return f.importErr
 }
 
-func (f *fakeSecretService) Status(verify bool) []secrets.Status {
+func (f *fakeSecretService) Status(verify bool, opts ...secrets.StatusOption) []secrets.Status {
 	f.statusVerify = verify
-	return f.statuses
+	o := secrets.ApplyStatusOptions(opts...)
+	if o.Skip == nil {
+		return f.statuses
+	}
+	kept := make([]secrets.Status, 0, len(f.statuses))
+	for i := range f.statuses {
+		if o.Skip(&f.statuses[i].Declaration) {
+			f.statusSkipped = append(f.statusSkipped, f.statuses[i].Declaration.Name)
+			continue
+		}
+		kept = append(kept, f.statuses[i])
+	}
+	return kept
 }
 
 func (f *fakeSecretService) IsDeclared(name string) bool { return f.declared[name] }

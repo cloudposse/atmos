@@ -287,10 +287,11 @@ func (s *Service) Reset() (bool, error) {
 // is reported as Unknown so that `atmos secret list` needs no authenticated identity. Callers
 // that require an authoritative answer for remote backends (e.g. `secret validate`, or
 // `secret list --verify`) pass verify=true and must have wired the store auth resolver.
-func (s *Service) Status(verify bool) []Status {
+func (s *Service) Status(verify bool, opts ...StatusOption) []Status {
 	defer perf.Track(s.atmosConfig, "secrets.Service.Status")()
 
-	decls := s.Declarations()
+	decls := ApplyStatusOptions(opts...).Filter(s.Declarations())
+	s.prefetchStatus(decls, verify)
 	out := make([]Status, 0, len(decls))
 	for _, decl := range decls {
 		st := Status{
