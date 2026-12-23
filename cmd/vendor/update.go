@@ -30,6 +30,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/vendoring"
 	"github.com/cloudposse/atmos/pkg/vendoring/concurrency"
 	"github.com/cloudposse/atmos/pkg/vendoring/install"
+	"github.com/cloudposse/atmos/pkg/vendoring/lockfile"
 	"github.com/cloudposse/atmos/pkg/vendoring/updater"
 )
 
@@ -380,6 +381,9 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 	if p.typeChanged {
 		updateType = p.componentType
 	}
+	if err := checkTypeFilterLock(p.config, updateType); err != nil {
+		return nil, err
+	}
 
 	ctx := p.ctx
 	if ctx == nil {
@@ -395,6 +399,17 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 		OnProgress:   p.onProgress,
 		RenderTarget: vendorTargetRenderer(p.config),
 	})
+}
+
+// checkTypeFilterLock reads vendor.lock.yaml once before a --type update: the filter renders
+// targets with locked versions, so an unreadable lock fails the update instead of looking like a
+// version range no pull has resolved yet.
+func checkTypeFilterLock(config *schema.AtmosConfiguration, updateType string) error {
+	if updateType == "" {
+		return nil
+	}
+	_, err := lockfile.Load(config)
+	return err
 }
 
 // vendorTargetRenderer renders a target path with the template data `atmos vendor pull` uses, so

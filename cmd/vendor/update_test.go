@@ -13,6 +13,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/vendoring/lockfile"
 	"github.com/cloudposse/atmos/pkg/vendoring/updater"
 	"github.com/cloudposse/atmos/pkg/vendoring/version"
 )
@@ -301,4 +302,17 @@ func TestVendorTargetRenderer(t *testing.T) {
 	got, err = render(src, 4)
 	require.NoError(t, err)
 	assert.Equal(t, "components/terraform/vpc", got)
+}
+
+// TestCheckTypeFilterLock fails a --type update on an unreadable lock, and allows a missing one.
+func TestCheckTypeFilterLock(t *testing.T) {
+	dir := t.TempDir()
+	config := &schema.AtmosConfiguration{BasePath: dir}
+	config.Vendor.LockFile = filepath.Join(dir, "vendor.lock.yaml")
+
+	require.NoError(t, checkTypeFilterLock(config, "terraform"), "a missing lock is an empty lock")
+
+	require.NoError(t, os.WriteFile(config.Vendor.LockFile, []byte("version: [not, a, number"), 0o600))
+	require.ErrorIs(t, checkTypeFilterLock(config, "terraform"), lockfile.ErrParseVendorLock)
+	require.NoError(t, checkTypeFilterLock(config, ""), "an update without --type does not read the lock")
 }
