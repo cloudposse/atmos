@@ -36,7 +36,7 @@ Only the folder Atmos runs Terraform in changes. These stay as they were without
 - The `component` value shown by `atmos describe component`
 - Varfile and planfile names
 
-Moving a stack from `beta` to `prod` therefore reads the same state. A map under `base_path` is still a component named `base_path`, so existing stacks that use that name keep working.
+Moving a stack from `beta` to `prod` therefore reads the same state in a remote backend such as S3. A local backend with the default or a relative `path` stores state inside the component folder, so move the state file with the stack or set an absolute `path`. A map under `base_path` is still a component named `base_path`, so existing stacks that use that name keep working.
 
 ## Templated `metadata.component`
 

@@ -304,7 +304,7 @@ components:
 </File>
 
 - The path is relative to the project `base_path` and must be inside the `components.terraform.base_path` from `atmos.yaml`.
-- Only the component folder changes. The workspace, `workspace_key_prefix`, `component` value and varfile and planfile names stay the same, so moving a stack to another track does not move its state.
+- Only the component folder changes. The workspace, `workspace_key_prefix`, `component` value and varfile and planfile names stay the same, so moving a stack to another track does not move its state in a remote backend. A local backend with the default or a relative `path` stores state inside the component folder, so move the state file with the stack or set an absolute `path`.
 - A map under `base_path` is still a component named `base_path`.
 
 To keep the track in a setting, template `metadata.component` instead:

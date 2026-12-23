@@ -1291,3 +1291,48 @@ func TestPromptForConfirmation_WithTFDataDir(t *testing.T) {
 	assert.False(t, confirmed)
 	assert.Error(t, err) // Non-TTY environment.
 }
+
+// TestService_getComponentsToClean_BasePathTrack verifies that clean collects artifacts from the
+// track folder selected by the stack-level `components.terraform.base_path`.
+func TestService_getComponentsToClean_BasePathTrack(t *testing.T) {
+	project := t.TempDir()
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePathAbsolute:         project,
+		TerraformDirAbsolutePath: filepath.Join(project, "components", "terraform"),
+	}
+	track := filepath.Join("components", "terraform", "prod")
+
+	t.Run("component from arg", func(t *testing.T) {
+		service := NewService(&mockStackProcessor{})
+		info := &schema.ConfigAndStacksInfo{
+			ComponentFromArg: "vpc",
+			FinalComponent:   "vpc",
+			ComponentSection: map[string]any{"base_path": track},
+		}
+		paths, err := service.getComponentsToClean(info, atmosConfig)
+		require.NoError(t, err)
+		assert.Equal(t, []string{filepath.Join("prod", "vpc")}, paths)
+	})
+
+	t.Run("all components", func(t *testing.T) {
+		stacks := map[string]any{
+			"prod": map[string]any{"components": map[string]any{"terraform": map[string]any{
+				"vpc": map[string]any{"component": "vpc", "base_path": track},
+			}}},
+			"dev": map[string]any{"components": map[string]any{"terraform": map[string]any{
+				"vpc": map[string]any{"component": "vpc"},
+			}}},
+		}
+		service := NewService(&mockStackProcessor{
+			executeDescribeStacksFn: func(*schema.AtmosConfiguration, string, []string) (map[string]any, error) {
+				return stacks, nil
+			},
+		})
+		paths, err := service.getComponentsToClean(&schema.ConfigAndStacksInfo{}, atmosConfig)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{filepath.Join("prod", "vpc"), "vpc"}, paths)
+		// The describe output is not modified.
+		prod := stacks["prod"].(map[string]any)["components"].(map[string]any)["terraform"].(map[string]any)["vpc"].(map[string]any)
+		assert.Equal(t, "vpc", prod["component"])
+	})
+}

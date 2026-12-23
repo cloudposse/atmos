@@ -4,6 +4,7 @@ package clean
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -362,6 +363,11 @@ func (s *Service) getComponentsToClean(info *schema.ConfigAndStacksInfo, atmosCo
 			componentToClean = info.ComponentFromArg
 		}
 		log.Debug("Clean: Using component from arg", "ComponentFromArg", info.ComponentFromArg, "FinalComponent", info.FinalComponent, "BaseComponent", info.Context.BaseComponent, "componentToClean", componentToClean)
+		// A stack-level `components.terraform.base_path` places the component under its track folder.
+		componentToClean, err := basepath.Folder(atmosConfig, info.ComponentSection, componentToClean)
+		if err != nil {
+			return nil, err
+		}
 		return []string{componentToClean}, nil
 	}
 
@@ -370,7 +376,49 @@ func (s *Service) getComponentsToClean(info *schema.ConfigAndStacksInfo, atmosCo
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDescribeStack, err)
 	}
+	stacksMap, err = qualifyComponentTracks(atmosConfig, stacksMap)
+	if err != nil {
+		return nil, err
+	}
 	return s.processor.GetAllStacksComponentsPaths(stacksMap), nil
+}
+
+// qualifyComponentTracks returns a copy of the stacks map where the `component` of every Terraform
+// component is prefixed with the track folder selected by the stack-level `components.terraform.base_path`.
+// The input map is not modified. Entries that do not have the expected shape are kept as they are.
+func qualifyComponentTracks(atmosConfig *schema.AtmosConfiguration, stacksMap map[string]any) (map[string]any, error) {
+	result := make(map[string]any, len(stacksMap))
+	for stackName, stackData := range stacksMap {
+		result[stackName] = stackData
+		stack, _ := stackData.(map[string]any)
+		components, _ := stack["components"].(map[string]any)
+		terraform, _ := components["terraform"].(map[string]any)
+		if terraform == nil {
+			continue
+		}
+		qualified := make(map[string]any, len(terraform))
+		for name, componentData := range terraform {
+			qualified[name] = componentData
+			section, _ := componentData.(map[string]any)
+			physical, ok := section["component"].(string)
+			if !ok {
+				continue
+			}
+			folder, err := basepath.Folder(atmosConfig, section, physical)
+			if err != nil {
+				return nil, err
+			}
+			entry := maps.Clone(section)
+			entry["component"] = folder
+			qualified[name] = entry
+		}
+		componentsCopy := maps.Clone(components)
+		componentsCopy["terraform"] = qualified
+		stackCopy := maps.Clone(stack)
+		stackCopy["components"] = componentsCopy
+		result[stackName] = stackCopy
+	}
+	return result, nil
 }
 
 // countFilesToDelete counts the total number of files to delete.

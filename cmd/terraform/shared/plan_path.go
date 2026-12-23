@@ -13,11 +13,16 @@ import (
 	"github.com/spf13/cobra"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	e "github.com/cloudposse/atmos/internal/exec"
 	"github.com/cloudposse/atmos/pkg/ci"
 	"github.com/cloudposse/atmos/pkg/component/basepath"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
+
+// describeComponentFn is the seam that renders one component's templates for plan path discovery.
+var describeComponentFn = e.ExecuteDescribeComponent
 
 // UnregisteredPlanPath means the configured inventory was read and contained no matching root.
 type UnregisteredPlanPath struct {
@@ -85,6 +90,7 @@ func matchingPlanTargets(config *schema.AtmosConfiguration, stacks map[string]an
 			if !IsComponentDeployable(entry) {
 				continue
 			}
+			entry = resolveTemplatedComponent(config, stack, name, entry)
 			path := planSourcePath(config, name, entry, root.IsDir())
 			dir, err := os.Stat(path)
 			if os.IsNotExist(err) {
@@ -100,6 +106,32 @@ func matchingPlanTargets(config *schema.AtmosConfiguration, stacks map[string]an
 		}
 	}
 	return targets, nil
+}
+
+// resolveTemplatedComponent renders the Go templates of a component whose physical `component` value is
+// a template, so the folder it names can be matched. Discovery reads raw configuration, so only these
+// components are rendered, one at a time, from the stack configuration alone: no template function that
+// reads live data runs, no YAML function is evaluated, and no authentication is used. The raw entry is
+// returned when rendering fails.
+func resolveTemplatedComponent(config *schema.AtmosConfiguration, stack, name string, entry map[string]any) map[string]any {
+	physical, _ := entry["component"].(string)
+	if !strings.Contains(physical, "{{") {
+		return entry
+	}
+	resolved, err := describeComponentFn(&e.ExecuteDescribeComponentParams{
+		AtmosConfig:         config,
+		Component:           name,
+		Stack:               stack,
+		ComponentType:       "terraform",
+		ProcessTemplates:    true,
+		AuthDisabled:        true,
+		StaticTemplatesOnly: true,
+	})
+	if err != nil {
+		log.Debug("Cannot render the templated component for plan path discovery", "component", name, "stack", stack, "error", err)
+		return entry
+	}
+	return resolved
 }
 
 func planSourcePath(config *schema.AtmosConfiguration, name string, entry map[string]any, directory bool) string {
