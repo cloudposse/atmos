@@ -1,13 +1,18 @@
 package vendoring
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/ui"
 )
 
 const targetBasePathManifest = `apiVersion: atmos/v1
@@ -113,6 +118,43 @@ func TestApplyTargetBasePathEditionOnUpdateParams(t *testing.T) {
 			}
 			params.Type = "terraform"
 			assert.Equal(t, !tt.wantIgnore, sourceMatchesFilter(src, params))
+		})
+	}
+}
+
+// TestUpdateWarnsOnceWhenEditionIgnoresBasePath covers both update entry points: a pinned earlier
+// edition warns once, naming the declaring manifest, while the current edition stays silent.
+func TestUpdateWarnsOnceWhenEditionIgnoresBasePath(t *testing.T) {
+	ioCtx, err := iolib.NewContext()
+	require.NoError(t, err)
+	ui.InitFormatter(ioCtx)
+	t.Cleanup(ui.Reset)
+
+	tests := []struct {
+		name     string
+		edition  string
+		wantWarn bool
+	}{
+		{name: "earlier edition warns", edition: "2026-12-01", wantWarn: true},
+		{name: "current edition is silent", edition: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "vendor.yaml")
+			require.NoError(t, os.WriteFile(file, []byte(targetBasePathManifest), 0o644))
+			var out bytes.Buffer
+			t.Cleanup(iolib.PushUIWriter(&out))
+
+			config := &schema.AtmosConfiguration{Edition: tt.edition}
+			_, err := Update(config, &UpdateParams{VendorFiles: []string{file}, DryRun: true, Lister: newFakeLister()})
+			require.NoError(t, err)
+
+			if !tt.wantWarn {
+				assert.NotContains(t, out.String(), "is ignored")
+				return
+			}
+			assert.Equal(t, 1, strings.Count(out.String(), "is ignored"), out.String())
+			assert.Contains(t, out.String(), file)
 		})
 	}
 }

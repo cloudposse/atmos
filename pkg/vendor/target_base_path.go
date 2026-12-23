@@ -62,12 +62,18 @@ func ApplyTargetBasePathEdition(atmosConfig *schema.AtmosConfiguration, sources 
 	if enabled {
 		return nil
 	}
-	for _, manifest := range IgnoreTargetBasePaths(sources) {
+	WarnTargetBasePathIgnored(IgnoreTargetBasePaths(sources))
+	return nil
+}
+
+// WarnTargetBasePathIgnored warns once per manifest that its `spec.settings.base_path` is ignored
+// because the project's edition is earlier than the change that supports it.
+func WarnTargetBasePathIgnored(manifests []string) {
+	for _, manifest := range manifests {
 		ui.Warningf("`spec.settings.base_path` in `%s` is ignored: the project's `edition` is earlier than the change "+
 			"that supports it. Set `edition` to `%s` or later to place relative targets under it.",
 			manifest, targetBasePathEditionDate())
 	}
-	return nil
 }
 
 // IgnoreTargetBasePaths clears `spec.settings.base_path` from every source and returns, sorted and

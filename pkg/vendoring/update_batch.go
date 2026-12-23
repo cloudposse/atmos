@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui/batch"
+	"github.com/cloudposse/atmos/pkg/vendor"
 	"github.com/cloudposse/atmos/pkg/vendoring/concurrency"
 	"github.com/cloudposse/atmos/pkg/vendoring/ordered"
 	"github.com/cloudposse/atmos/pkg/vendoring/version"
@@ -32,6 +34,9 @@ func UpdateSourcesContext(ctx context.Context, config *schema.AtmosConfiguration
 	}
 	if err := params.applyTargetBasePathEdition(config); err != nil {
 		return nil, err
+	}
+	if params.ignoreTargetBasePath {
+		warnIgnoredTargetBasePaths(sources)
 	}
 	selected := selectUpdateSources(sources, params)
 	if config != nil {
@@ -184,6 +189,20 @@ func updateDeclarationMatches(src *ResolvedSource) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// warnIgnoredTargetBasePaths warns once per declaring manifest whose `spec.settings.base_path` the
+// active edition ignores, as `vendor pull` does. The sources keep their base path metadata, which
+// declaration validation compares against the manifest before writing.
+func warnIgnoredTargetBasePaths(sources []*ResolvedSource) {
+	var manifests []string
+	for _, src := range sources {
+		if src.Source.TargetBasePath != "" && !slices.Contains(manifests, src.Source.TargetBasePathManifest) {
+			manifests = append(manifests, src.Source.TargetBasePathManifest)
+		}
+	}
+	slices.Sort(manifests)
+	vendor.WarnTargetBasePathIgnored(manifests)
 }
 
 func selectUpdateSources(sources []*ResolvedSource, params *UpdateParams) []*ResolvedSource {

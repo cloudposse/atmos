@@ -41,7 +41,7 @@ Run [`atmos vendor pull`](/cli/commands/vendor/pull) as usual. The [`atmos list 
 ## How it resolves
 
 - A relative value resolves where [relative targets](/vendor/config/sources) already resolve: the Atmos `base_path` when `vendor.base_path` locates the manifest, otherwise the manifest's directory.
-- An absolute value is used as-is. Absolute targets ignore the setting.
+- An absolute value is used as-is, and the resolved targets must stay beneath the Atmos project root. Absolute targets ignore the setting.
 - Each manifest's setting applies only to the sources it declares. An imported manifest uses its own value, or none.
 
 ## Upgrading
