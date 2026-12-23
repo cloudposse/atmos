@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/cache"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -260,4 +261,42 @@ func TestSourceDirComplete(t *testing.T) {
 	assert.False(t, sourceDirComplete(dir), "no ready marker yet")
 	require.NoError(t, writeSourceMetadata(dir, credTestCleanSourceURI))
 	assert.True(t, sourceDirComplete(dir))
+}
+
+func TestRemoteImporter_GitSubdir_InvalidCloneConfigFailsWithoutCaching(t *testing.T) {
+	isolateGitTokenEnv(t)
+	baseDir := t.TempDir()
+	testCache, err := cache.NewFileCache("test", cache.WithBaseDir(baseDir))
+	require.NoError(t, err)
+	md := downloader.NewMockFileDownloader(gomock.NewController(t))
+	md.EXPECT().
+		Fetch(gomock.Any(), gomock.Any(), downloader.ClientModeDir, gomock.Any()).
+		DoAndReturn(func(_ string, dest string, _ downloader.ClientMode, _ time.Duration) error {
+			gitDir := filepath.Join(dest, ".git")
+			if err := os.MkdirAll(gitDir, testDirPerm); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(gitDir, "config"), []byte("[remote \"origin\"\n"), testFilePerm)
+		})
+	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(md))
+	require.NoError(t, err)
+
+	_, err = importer.Resolve(credTestImportURI)
+
+	require.ErrorIs(t, err, errUtils.ErrGitRemoteCredentials)
+	assert.NoDirExists(t, sourceCacheDir(baseDir, credTestCleanSourceURI), "a clone that could not be cleaned is not cached")
+}
+
+func TestInstallSourceDir_DestinationUnderFileFails(t *testing.T) {
+	base := t.TempDir()
+	tempDir := filepath.Join(base, "fetched")
+	require.NoError(t, os.MkdirAll(tempDir, testDirPerm))
+	require.NoError(t, writeSourceMetadata(tempDir, credTestCleanSourceURI))
+	blocker := filepath.Join(base, "file")
+	require.NoError(t, os.WriteFile(blocker, []byte("x"), testFilePerm))
+
+	err := installSourceDir(tempDir, filepath.Join(blocker, "clone.source"))
+
+	require.Error(t, err)
+	assert.DirExists(t, tempDir, "the fetched clone is left for the caller to remove")
 }

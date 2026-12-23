@@ -3,6 +3,7 @@ package downloader
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/go-git/go-git/v5"
@@ -146,4 +147,51 @@ func TestStripCloneRemoteCredentials_Submodules(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(nested), "url = https://github.com/acme/grandchild.git")
 	assert.Contains(t, string(nested), "bare = false")
+}
+
+func TestStripCloneRemoteCredentials_ConfigThatIsNotAFileIsKept(t *testing.T) {
+	repoDir := t.TempDir()
+	configDir := filepath.Join(repoDir, ".git", "config")
+	require.NoError(t, os.MkdirAll(configDir, 0o755))
+
+	require.NoError(t, StripCloneRemoteCredentials(repoDir))
+	assert.DirExists(t, configDir)
+}
+
+func TestStripConfigFileCredentials_MissingFileIsNoop(t *testing.T) {
+	assert.NoError(t, stripConfigFileCredentials(filepath.Join(t.TempDir(), "config")))
+}
+
+// skipIfPermissionsNotEnforced skips tests that rely on file permission errors, which
+// Windows and the root user do not produce.
+func skipIfPermissionsNotEnforced(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file permissions are not enforced for this user or OS")
+	}
+}
+
+func TestStripCloneRemoteCredentials_ReadOnlyConfigFails(t *testing.T) {
+	skipIfPermissionsNotEnforced(t)
+	repoDir := initRepoWithRemote(t, "https://x-access-token:"+cloneTestToken+"@github.com/acme/repo.git")
+	configPath := filepath.Join(repoDir, ".git", "config")
+	require.NoError(t, os.Chmod(configPath, 0o444))
+	t.Cleanup(func() { _ = os.Chmod(configPath, 0o644) })
+
+	err := StripCloneRemoteCredentials(repoDir)
+
+	assert.ErrorIs(t, err, errUtils.ErrGitRemoteCredentials)
+}
+
+func TestStripCloneRemoteCredentials_UnreadableModulesDirFails(t *testing.T) {
+	skipIfPermissionsNotEnforced(t)
+	repoDir := initRepoWithRemote(t, "https://github.com/acme/repo.git")
+	locked := filepath.Join(repoDir, ".git", "modules", "sub")
+	require.NoError(t, os.MkdirAll(locked, 0o755))
+	require.NoError(t, os.Chmod(locked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	err := StripCloneRemoteCredentials(repoDir)
+
+	assert.ErrorIs(t, err, errUtils.ErrGitRemoteCredentials)
 }
