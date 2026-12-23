@@ -441,3 +441,29 @@ func TestWorkflowWhenErrorAfterEnvFailureKeepsGoing(t *testing.T) {
 	assert.NotContains(t, err.Error(), "MISSING", "full evaluation is never reached")
 	assert.Equal(t, 1, countLines(t, cleanupLog), "the failure handler after notify still runs")
 }
+
+// TestWorkflowFatalRenderErrorKeepsEarlierStepFailure keeps an earlier step failure in the error
+// when a later step's freshness declarations fail to render.
+func TestWorkflowFatalRenderErrorKeepsEarlierStepFailure(t *testing.T) {
+	tmpDir := t.TempDir()
+	workflowDefinition := &schema.WorkflowDefinition{Steps: []schema.WorkflowStep{
+		{Name: "deploy", Command: "exit 3", Type: "shell", WorkingDirectory: tmpDir},
+		{
+			Name:             "notify",
+			Command:          "echo notify",
+			Type:             "shell",
+			WorkingDirectory: tmpDir,
+			Inputs:           &schema.Inputs{Sources: []string{"{{ .missing.key }}"}},
+			When:             schema.MustCondition(`!cel status == "failure" && checksum.changed`),
+		},
+	}}
+	atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+
+	err := ExecuteWorkflow(atmosConfig, "test-fatal-render", "test-workflow.yaml", workflowDefinition, false, "", "", "")
+
+	require.Error(t, err)
+	var exitErr errUtils.ExitCodeError
+	require.ErrorAs(t, err, &exitErr, "the deploy failure must stay in the error: %v", err)
+	assert.Equal(t, 3, exitErr.Code)
+	assert.NotErrorIs(t, err, errUtils.ErrFreshnessEnvResolve, "the render error is fatal, not a step failure")
+}
