@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/plugin/config"
 	"github.com/cloudposse/atmos/pkg/plugin/install"
 	"github.com/cloudposse/atmos/pkg/plugin/manifest"
@@ -43,7 +44,7 @@ func announceLocal(_ *schema.AtmosConfiguration, state *config.Selections) {
 			continue
 		}
 		announcedLocal.seen[key] = true
-		ui.Warningf("Plugin `%s` runs from local path `%s`; lock, signature and version checks are bypassed.", alias, config.DisplayPath(entry.Path))
+		ui.Warningf("Plugin `%s` runs from local path `%s`; lock, signature and version checks are bypassed.", alias, filesystem.DisplayPath(entry.Path))
 	}
 }
 
