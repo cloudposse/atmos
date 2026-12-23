@@ -693,7 +693,7 @@ func ExecuteWorkflow(
 			if mayErr != nil {
 				// The full evaluation below fails the same way once it is reached, so the step
 				// renders first: a step that fails on its environment is recorded as a step failure,
-				// as when no check runs before rendering.
+				// as when no check runs before rendering, and the condition error is reported with it.
 				log.Debug("Deferring a `when` condition error to full evaluation", logKeyStep, step.Name, "error", mayErr)
 				mayRun = true
 			}
@@ -703,9 +703,12 @@ func ExecuteWorkflow(
 			}
 			ok, renderErr := renderDeclared()
 			if renderErr != nil {
-				return errors.Join(workflowErr, renderErr)
+				return errors.Join(workflowErr, mayErr, renderErr)
 			}
 			if !ok {
+				// The step failed on its environment; a condition error found before rendering is
+				// still reported, while later steps (failure handlers) run.
+				workflowErr = errors.Join(workflowErr, mayErr)
 				continue
 			}
 			id := freshness.StepIdentity{BaseDir: stepWorkDir, StateDir: freshnessStateDir, Scope: freshnessScope, StepName: step.Name}

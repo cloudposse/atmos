@@ -403,7 +403,8 @@ func TestWorkflowWhenErrorKeepsEarlierStepFailure(t *testing.T) {
 }
 
 // TestWorkflowWhenErrorAfterEnvFailureKeepsGoing records a step that fails on its environment as a
-// step failure even when its `when` would fail full evaluation, so later failure handlers still run.
+// step failure even when its `when` would fail full evaluation, so later failure handlers still run,
+// and still reports the condition error.
 func TestWorkflowWhenErrorAfterEnvFailureKeepsGoing(t *testing.T) {
 	tmpDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "src"), 0o755))
@@ -438,7 +439,7 @@ func TestWorkflowWhenErrorAfterEnvFailureKeepsGoing(t *testing.T) {
 	var exitErr errUtils.ExitCodeError
 	require.ErrorAs(t, err, &exitErr, "the deploy failure must stay in the error: %v", err)
 	assert.ErrorIs(t, err, errUtils.ErrFreshnessEnvResolve, "notify fails on its environment")
-	assert.NotContains(t, err.Error(), "MISSING", "full evaluation is never reached")
+	assert.Contains(t, err.Error(), "MISSING", "the condition error found before rendering is reported")
 	assert.Equal(t, 1, countLines(t, cleanupLog), "the failure handler after notify still runs")
 }
 

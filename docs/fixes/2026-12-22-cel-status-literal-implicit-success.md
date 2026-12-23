@@ -40,8 +40,8 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
   workflow step loop makes the same check before rendering a step's freshness declarations, so a step that
   can't run is skipped before it prepares its identity's environment (the preflight may not have created the
   auth manager for it). An error from this check does not stop the step: it renders first, so a step that
-  fails on its environment is still a recorded step failure, and the full evaluation then reports the same
-  error with earlier step failures kept. An error that only some fact values reach stays a
+  fails on its environment is still a recorded step failure (with the condition error reported alongside it),
+  and otherwise the full evaluation reports the same error with earlier step failures kept. An error that only some fact values reach stays a
   possible error through enclosing `all`/`any`/`not`, so it never becomes a known false that skips a step
   the full evaluation would fail on. Inside one CEL expression, where CEL itself turns `error && unknown` into
   unknown, the expression is evaluated for every combination of the unknown boolean facts to find such an
