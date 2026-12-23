@@ -24,6 +24,11 @@ func TestCELStatusReferenceIgnoresStringLiterals(t *testing.T) {
 		{name: "triple-quoted literal", expr: `component == """status"""`, mentions: false},
 		{name: "raw literal", expr: `component == r'status\d'`, mentions: false},
 		{name: "no status at all", expr: `component == "vpc" && stack != "dev"`, mentions: false},
+		{name: "comment with apostrophe before status", expr: "// don't skip cleanup\nstatus == \"failure\"", mentions: true},
+		{name: "comment with apostrophe before status, CRLF", expr: "// it's the cleanup\r\nstatus == \"failure\"", mentions: true},
+		{name: "status only inside a comment", expr: "// status is ignored here\ncomponent == \"vpc\"", mentions: false},
+		{name: "slashes inside a literal are not a comment", expr: `component == "a//'b" || status == "failure"`, mentions: true},
+		{name: "slashes inside a literal keep the next literal quoted", expr: `component == "a//b" && stack == 'status'`, mentions: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -51,6 +56,12 @@ func TestCELStatusLiteralKeepsImplicitSuccessGate(t *testing.T) {
 	ok, err = real.EvaluateWithImplicitSuccessE(ctx)
 	require.NoError(t, err)
 	assert.True(t, ok, "a real status reference must run after a failure")
+
+	commented, err := New("// don't skip cleanup\nstatus == \"failure\"")
+	require.NoError(t, err)
+	ok, err = commented.EvaluateWithImplicitSuccessE(ctx)
+	require.NoError(t, err)
+	assert.True(t, ok, "a quote inside a comment must not hide the status reference after it")
 }
 
 // TestCELIdentifierDetectionKeepsBracketAndDottedAccess guards the other users of the identifier

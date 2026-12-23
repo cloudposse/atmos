@@ -216,15 +216,22 @@ func matchesBracketMember(rest, member string) bool {
 	return strings.HasPrefix(rest, "]")
 }
 
-// blankCELStringLiterals returns expr with each CEL string literal replaced by a single space, so an
-// identifier scan only sees code. It handles single, double and triple quotes, backslash escapes,
-// and raw literals (r"..."), where a backslash does not escape. An unterminated literal blanks the
-// rest of the expression; CEL compilation has already rejected such input.
+// blankCELStringLiterals returns expr with each CEL string literal and each // comment replaced by
+// a single space, so an identifier scan only sees code. It handles single, double and triple quotes,
+// backslash escapes, and raw literals (r"..."), where a backslash does not escape. A comment runs to
+// the end of its line, as in the CEL grammar, so a quote inside it does not open a literal, and //
+// inside a literal is not a comment. An unterminated literal blanks the rest of the expression; CEL
+// compilation has already rejected such input.
 func blankCELStringLiterals(expr string) string {
 	var b strings.Builder
 	b.Grow(len(expr))
 	for i := 0; i < len(expr); {
 		c := expr[i]
+		if strings.HasPrefix(expr[i:], "//") {
+			i = celCommentEnd(expr, i)
+			b.WriteByte(' ')
+			continue
+		}
 		if c != '"' && c != '\'' {
 			b.WriteByte(c)
 			i++
@@ -253,6 +260,15 @@ func celStringLiteralEnd(expr string, start int, quote string, raw bool) int {
 			return j + len(quote)
 		}
 		j++
+	}
+	return len(expr)
+}
+
+// celCommentEnd returns the index of the newline that ends the comment starting at start, or
+// len(expr) when the comment runs to the end of the expression.
+func celCommentEnd(expr string, start int) int {
+	if nl := strings.IndexAny(expr[start:], "\r\n"); nl >= 0 {
+		return start + nl
 	}
 	return len(expr)
 }

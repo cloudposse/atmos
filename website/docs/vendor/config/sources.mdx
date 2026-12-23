@@ -140,7 +140,7 @@ spec:
   - A cancelled command is never retried.
 
   :::note
-  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`, and fields set on the source override the matching global fields. With neither, the download runs once, except that each Git command starts new attempts for up to 30 seconds when Atmos has brokered credentials in the current process. When you set any field, also set `max_attempts`: without it, attempts are limited only by `max_elapsed_time` and the fetch timeout. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
+  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`, and fields set on the source override the matching global fields. With neither, the download runs once, except for built-in retries: OCI sources retry a failed registry connection and each layer download up to 3 times, and each Git command starts new attempts for up to 30 seconds when Atmos has brokered credentials in the current process. When you set any field, also set `max_attempts`: without it, attempts are limited only by `max_elapsed_time` and the fetch timeout. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
   :::
 
   ```yaml
@@ -159,16 +159,16 @@ spec:
     <dd>Maximum number of attempts per request, including the first one. `1` turns off policy retries.</dd>
 
     <dt>`initial_delay`</dt>
-    <dd>Initial delay before the first retry (e.g., `1s`, `500ms`).</dd>
+    <dd>Base delay before the first retry (e.g., `1s`, `500ms`). `max_delay` caps each base delay, then `random_jitter` adjusts it.</dd>
 
     <dt>`max_delay`</dt>
     <dd>Maximum delay between retries, before `random_jitter` is applied (e.g., `30s`, `1m`).</dd>
 
     <dt>`backoff_strategy`</dt>
-    <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`. When omitted, every retry waits `initial_delay`.</dd>
+    <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`. When omitted, every retry uses `initial_delay` as its base delay.</dd>
 
     <dt>`multiplier`</dt>
-    <dd>Multiplier for exponential backoff (e.g., `2.0`). Linear backoff waits `initial_delay` multiplied by the attempt number.</dd>
+    <dd>Multiplier for exponential backoff (e.g., `2.0`). Linear backoff uses `initial_delay` multiplied by the attempt number as the base delay.</dd>
 
     <dt>`random_jitter`</dt>
     <dd>Random jitter factor (0.0-1.0) to add randomness to delays.</dd>

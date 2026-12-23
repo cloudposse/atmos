@@ -18,16 +18,19 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
 
 ## Changes
 
-- `pkg/condition/cel.go`: the identifier scan runs on a copy of the expression with string literals blanked
-  (single, double and triple quotes, backslash escapes, raw `r"..."` literals). Bracket map access detection
-  (`answers["derived"]`) still reads the original expression.
-- `pkg/condition/cel_status_test.go`: literal and identifier cases, the runtime gate after a failure, and
-  dotted/bracket detection used by freshness facts.
+- `pkg/condition/cel.go`: the identifier scan runs on a copy of the expression with string literals and `//`
+  comments blanked (single, double and triple quotes, backslash escapes, raw `r"..."` literals). A comment runs
+  to the end of its line, so a quote inside it, as in `// don't skip`, does not hide the code after it. Bracket
+  map access detection (`answers["derived"]`) still reads the original expression.
+- `pkg/condition/cel_status_test.go`: literal, comment and identifier cases, and the runtime gate after a
+  failure. Bare identifiers such as `checksum` are the form freshness checks pass; dotted and bracket
+  `answers.derived` are the forms computed-field validation (pkg/project/config) passes.
 - `website/docs/steps/index.mdx`: the gate exception names CEL expressions with or without the `!cel` tag.
 
 ## Validation
 
-- New tests failed before the change (literal cases and the runtime gate) and pass after it.
+- New tests failed before the change (literal cases and the runtime gate) and pass after it. The comment cases,
+  added after CodeRabbit's second review, also failed before the comment handling and pass after it.
 - `go build ./...` passed.
 - `go test -short` passed for pkg/condition, pkg/config, pkg/datafetcher, pkg/generator/..., pkg/project/config,
   pkg/runner/..., pkg/schema, pkg/stack/create, pkg/stack/imports, pkg/workflow/..., pkg/hooks/...
