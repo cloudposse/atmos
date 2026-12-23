@@ -26,6 +26,17 @@ func TestOPClientPool_SharesOneClientPerToken(t *testing.T) {
 	assert.Equal(t, "token-a", first.token)
 }
 
+func TestOPClientPool_ReplacesClientThatFailedToInitialize(t *testing.T) {
+	var pool opClientPool
+
+	failed := pool.client("token-a")
+	failed.failed.Store(true) // As get does when onepassword.NewClient fails.
+
+	retry := pool.client("token-a")
+	assert.NotSame(t, failed, retry, "a later store gets a fresh initialization attempt")
+	assert.Same(t, retry, pool.client("token-a"), "the replacement is shared while it works")
+}
+
 func TestOPClientPool_KeyIsPerProcessHMAC(t *testing.T) {
 	var a, b opClientPool
 	keyA, ok := a.keyFor("secret-token")

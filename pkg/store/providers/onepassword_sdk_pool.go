@@ -28,8 +28,10 @@ type opClientPool struct {
 
 var sdkClientPool opClientPool
 
-// client returns the shared client for token, creating it on first use. If the process cannot
-// make a random key, it returns an unshared client: correct, just without reuse.
+// client returns the shared client for token, creating it on first use. A client whose
+// initialization failed is replaced, so a later store retries instead of inheriting the error.
+// If the process cannot make a random key, it returns an unshared client: correct, just without
+// reuse.
 func (p *opClientPool) client(token string) *sdkClient {
 	key, ok := p.keyFor(token)
 	if !ok {
@@ -40,7 +42,7 @@ func (p *opClientPool) client(token string) *sdkClient {
 	if p.clients == nil {
 		p.clients = map[string]*sdkClient{}
 	}
-	if c, found := p.clients[key]; found {
+	if c, found := p.clients[key]; found && !c.failed.Load() {
 		return c
 	}
 	c := newSDKClient(token)

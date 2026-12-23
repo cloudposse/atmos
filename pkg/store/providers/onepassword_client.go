@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	connect "github.com/1Password/connect-sdk-go/connect"
 	connectop "github.com/1Password/connect-sdk-go/onepassword"
@@ -167,6 +168,8 @@ type sdkClient struct {
 	once    sync.Once
 	api     opSDKAPI
 	initErr error
+	// failed is set when initialization fails, so opClientPool replaces this client.
+	failed atomic.Bool
 
 	cacheMu sync.Mutex
 	cache   map[string]opResolved
@@ -197,6 +200,7 @@ func (c *sdkClient) get(ctx context.Context) (opSDKAPI, error) {
 		)
 		if err != nil {
 			c.initErr = err
+			c.failed.Store(true)
 			return
 		}
 		c.api = sdkAPIAdapter{client: client}
