@@ -94,12 +94,25 @@ func stepDeclaresIdentity(step *schema.WorkflowStep, commandLineIdentity string)
 	return commandLineIdentity != "" || strings.TrimSpace(step.Identity) != "" || hasNestedIdentity(step.Steps)
 }
 
-// hasNestedIdentity reports whether any step in steps, or below them, declares an identity.
+// hasNestedIdentity reports whether any step in steps, or below them, declares an identity that
+// its executor uses.
 func hasNestedIdentity(steps []schema.WorkflowStep) bool {
 	for i := range steps {
-		if strings.TrimSpace(steps[i].Identity) != "" || hasNestedIdentity(steps[i].Steps) {
+		if (controlChildUsesIdentity(&steps[i]) && strings.TrimSpace(steps[i].Identity) != "") || hasNestedIdentity(steps[i].Steps) {
 			return true
 		}
 	}
 	return false
+}
+
+// controlChildUsesIdentity reports whether a nested child of a parallel or matrix step runs with
+// its identity's credentials. ControlCommandExecutor.Execute prepares credentials for shell, atmos
+// (the default type) and script children; a sleep child never uses them.
+func controlChildUsesIdentity(step *schema.WorkflowStep) bool {
+	switch strings.TrimSpace(step.Type) {
+	case "", schema.TaskTypeShell, schema.TaskTypeAtmos, schema.TaskTypeScript:
+		return true
+	default:
+		return false
+	}
 }

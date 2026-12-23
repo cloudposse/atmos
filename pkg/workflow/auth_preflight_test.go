@@ -81,6 +81,22 @@ func TestStepsNeedAuth(t *testing.T) {
 			want: AuthNeeded,
 		},
 		{
+			name: "identity on a sleep child is unused",
+			steps: []schema.WorkflowStep{plain, {
+				Name: "group", Type: schema.TaskTypeParallel,
+				Steps: []schema.WorkflowStep{{Name: "wait", Type: "sleep", Identity: "prod"}},
+			}},
+			want: AuthNotNeeded,
+		},
+		{
+			name: "identity on a script child",
+			steps: []schema.WorkflowStep{plain, {
+				Name: "group", Type: schema.TaskTypeParallel,
+				Steps: []schema.WorkflowStep{{Name: "run", Type: schema.TaskTypeScript, Identity: "prod"}},
+			}},
+			want: AuthNeeded,
+		},
+		{
 			name: "parallel group without identities",
 			steps: []schema.WorkflowStep{{
 				Name: "group", Type: schema.TaskTypeParallel,
