@@ -8,6 +8,19 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
+// AuthNeed says whether a workflow needs the auth manager, and how sure the preflight is.
+type AuthNeed int
+
+const (
+	// AuthNotNeeded means no step that can run declares an identity.
+	AuthNotNeeded AuthNeed = iota
+	// AuthNeededAfterFailure means only steps that run after an earlier failure (failure
+	// handlers) declare an identity. A successful run never uses the auth manager.
+	AuthNeededAfterFailure
+	// AuthNeeded means a step that runs on the success path declares an identity.
+	AuthNeeded
+)
+
 // AuthPreflight holds the workflow facts StepsNeedAuth uses to decide whether a step may run.
 type AuthPreflight struct {
 	Workflow            string
@@ -17,42 +30,74 @@ type AuthPreflight struct {
 	Env                 map[string]string
 }
 
-// StepsNeedAuth reports whether any step that may run needs an identity, so the caller can
-// create the auth manager once before the first step.
+// StepsNeedAuth reports whether the steps need the auth manager, so the caller can create it once
+// before the first step.
 //
-// The check runs before any step, so the run status is still success. A step whose condition
-// references a freshness fact or the lifecycle status (success, failure, always, or the CEL
-// `status` identifier) can't be decided yet: freshness facts are computed per step, and an
-// earlier failure can make a failure handler run. Such a step counts as possibly runnable.
-// Other steps are evaluated against the startup context.
-func StepsNeedAuth(steps []schema.WorkflowStep, p AuthPreflight) (bool, error) {
+// The check runs before any step, so the run status is still success. Each condition is evaluated
+// against that startup context, so a condition error stops the workflow before any work runs. A
+// step whose condition references a freshness fact can't be decided yet (facts are computed per
+// step) and counts as running. A step that does not run at startup but whose condition references
+// the lifecycle status (success, failure, always, or the CEL `status` identifier) may still run
+// after an earlier failure, so its identity yields AuthNeededAfterFailure. An identity on a nested
+// child of a step counts the same way as one on the step.
+func StepsNeedAuth(steps []schema.WorkflowStep, p AuthPreflight) (AuthNeed, error) {
 	defer perf.Track(nil, "workflow.StepsNeedAuth")()
 
+	need := AuthNotNeeded
 	for i := range steps {
 		step := &steps[i]
 		if err := schema.ValidateStepCondition(step.When); err != nil {
-			return false, err
+			return AuthNotNeeded, err
 		}
-		runs, err := stepMayRun(step, p)
+		stepNeed, err := stepRunNeed(step, p)
 		if err != nil {
-			return false, err
+			return AuthNotNeeded, err
 		}
-		if !runs {
+		if stepNeed == AuthNotNeeded || !stepDeclaresIdentity(step, p.CommandLineIdentity) {
 			continue
 		}
-		if p.CommandLineIdentity != "" || strings.TrimSpace(step.Identity) != "" {
-			return true, nil
+		if stepNeed == AuthNeeded {
+			return AuthNeeded, nil
 		}
+		need = AuthNeededAfterFailure
 	}
-	return false, nil
+	return need, nil
 }
 
-// stepMayRun reports whether step can run in this workflow, as far as the preflight can tell.
-func stepMayRun(step *schema.WorkflowStep, p AuthPreflight) (bool, error) {
+// stepRunNeed reports whether step runs on the success path (AuthNeeded), only after a failure
+// (AuthNeededAfterFailure), or not at all (AuthNotNeeded), as far as the preflight can tell.
+func stepRunNeed(step *schema.WorkflowStep, p AuthPreflight) (AuthNeed, error) {
 	declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
-	effective := freshness.EffectiveWhen(step.When, declared)
-	if freshness.MentionsAnyFreshnessFact(effective) || step.When.MentionsLifecycleStatus() {
-		return true, nil
+	if freshness.MentionsAnyFreshnessFact(freshness.EffectiveWhen(step.When, declared)) {
+		return AuthNeeded, nil
 	}
-	return step.When.EvaluateWithImplicitSuccessE(BuildConditionContext(p.Workflow, p.Definition, step, p.CommandLineStack, p.Env))
+	runs, err := step.When.EvaluateWithImplicitSuccessE(BuildConditionContext(p.Workflow, p.Definition, step, p.CommandLineStack, p.Env))
+	if err != nil {
+		return AuthNotNeeded, err
+	}
+	switch {
+	case runs:
+		return AuthNeeded, nil
+	case step.When.MentionsLifecycleStatus():
+		return AuthNeededAfterFailure, nil
+	default:
+		return AuthNotNeeded, nil
+	}
+}
+
+// stepDeclaresIdentity reports whether step, through the command line, its own identity, or an
+// identity on any nested child (parallel or matrix steps), needs an identity. Child conditions are
+// not evaluated: the runtime decides them in the parent's context, after the parent runs.
+func stepDeclaresIdentity(step *schema.WorkflowStep, commandLineIdentity string) bool {
+	return commandLineIdentity != "" || strings.TrimSpace(step.Identity) != "" || hasNestedIdentity(step.Steps)
+}
+
+// hasNestedIdentity reports whether any step in steps, or below them, declares an identity.
+func hasNestedIdentity(steps []schema.WorkflowStep) bool {
+	for i := range steps {
+		if strings.TrimSpace(steps[i].Identity) != "" || hasNestedIdentity(steps[i].Steps) {
+			return true
+		}
+	}
+	return false
 }

@@ -1,11 +1,13 @@
 package exec
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 	tests "github.com/cloudposse/atmos/tests"
@@ -234,4 +236,70 @@ func TestWorkflowWithIdentity_CommandLineOverride(t *testing.T) {
 
 	// Should succeed with command-line identity applied to steps without their own identity.
 	assert.NoError(t, err)
+}
+
+// brokenAuthConfig returns a configuration whose auth manager can't be created: the identity has
+// no kind, so NewAuthManager rejects it.
+func brokenAuthConfig() schema.AtmosConfiguration {
+	return schema.AtmosConfiguration{Auth: schema.AuthConfig{
+		Identities: map[string]schema.Identity{"broken": {Kind: ""}},
+	}}
+}
+
+// TestWorkflowFailureHandlerIdentity_BrokenAuthDoesNotStopSuccessfulRun checks that an identity
+// used only by a failure handler does not make a successful run depend on the auth configuration.
+func TestWorkflowFailureHandlerIdentity_BrokenAuthDoesNotStopSuccessfulRun(t *testing.T) {
+	workflowDefinition := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{
+			{Name: "build", Command: "echo build", Type: "shell"},
+			{Name: "rollback", Command: "echo rollback", Type: "shell", Identity: "broken", When: schema.MustCondition("failure")},
+		},
+	}
+
+	err := ExecuteWorkflow(brokenAuthConfig(), "test-broken-auth-handler", "test-workflow.yaml", workflowDefinition, false, "", "", "")
+
+	assert.NoError(t, err)
+}
+
+// TestWorkflowSuccessPathIdentity_BrokenAuthStopsRun keeps the startup failure for an identity on
+// a step that runs on the success path.
+func TestWorkflowSuccessPathIdentity_BrokenAuthStopsRun(t *testing.T) {
+	workflowDefinition := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{
+			{Name: "deploy", Command: "echo deploy", Type: "shell", Identity: "broken"},
+		},
+	}
+
+	err := ExecuteWorkflow(brokenAuthConfig(), "test-broken-auth-deploy", "test-workflow.yaml", workflowDefinition, false, "", "", "")
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrFailedToInitializeAuthManager)
+}
+
+// TestWorkflowFailureHandlerIdentity_RunsAfterFailure checks that a failure handler with an
+// identity gets the auth manager and runs after an earlier step fails.
+func TestWorkflowFailureHandlerIdentity_RunsAfterFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skipf("Skipping integration test in short mode: requires auth configuration")
+	}
+
+	testDir := "../../tests/fixtures/scenarios/atmos-auth-mock"
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", testDir)
+	t.Setenv("ATMOS_BASE_PATH", testDir)
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
+	require.NoError(t, err)
+
+	marker := filepath.ToSlash(filepath.Join(t.TempDir(), "rollback.txt"))
+	workflowDefinition := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{
+			{Name: "deploy", Command: "exit 1", Type: "shell"},
+			{Name: "rollback", Command: "echo ran > " + marker, Type: "shell", Identity: "mock-identity", When: schema.MustCondition(`!cel status == "failure"`)},
+		},
+	}
+
+	err = ExecuteWorkflow(atmosConfig, "test-failure-handler-identity", "test-workflow.yaml", workflowDefinition, false, "", "", "")
+
+	require.Error(t, err, "the deploy failure is still reported")
+	assert.NotContains(t, err.Error(), "auth manager is not initialized")
+	assert.FileExists(t, marker, "the failure handler ran with its identity")
 }

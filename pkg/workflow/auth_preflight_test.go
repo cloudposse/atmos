@@ -17,17 +17,17 @@ func TestStepsNeedAuth(t *testing.T) {
 		name     string
 		steps    []schema.WorkflowStep
 		identity string
-		want     bool
+		want     AuthNeed
 	}{
 		{
 			name:  "no identity anywhere",
 			steps: []schema.WorkflowStep{plain},
-			want:  false,
+			want:  AuthNotNeeded,
 		},
 		{
 			name:  "runnable step with identity",
 			steps: []schema.WorkflowStep{plain, {Name: "deploy", Command: "echo deploy", Identity: "prod"}},
-			want:  true,
+			want:  AuthNeeded,
 		},
 		{
 			name: "failure handler with identity",
@@ -35,7 +35,7 @@ func TestStepsNeedAuth(t *testing.T) {
 				Name: "rollback", Command: "echo rollback", Identity: "prod",
 				When: schema.MustCondition(`!cel status == "failure"`),
 			}},
-			want: true,
+			want: AuthNeededAfterFailure,
 		},
 		{
 			name: "failure handler that also compares an env value to a quoted word",
@@ -43,7 +43,7 @@ func TestStepsNeedAuth(t *testing.T) {
 				Name: "rollback", Command: "echo rollback", Identity: "prod",
 				When: schema.MustCondition(`!cel status == "failure" && env['MODE'] != 'checksum'`),
 			}},
-			want: true,
+			want: AuthNeededAfterFailure,
 		},
 		{
 			name: "failure predicate with identity",
@@ -51,7 +51,7 @@ func TestStepsNeedAuth(t *testing.T) {
 				Name: "notify", Command: "echo notify", Identity: "prod",
 				When: schema.MustCondition("failure"),
 			}},
-			want: true,
+			want: AuthNeededAfterFailure,
 		},
 		{
 			name: "step skipped by a startup fact keeps auth off",
@@ -59,13 +59,65 @@ func TestStepsNeedAuth(t *testing.T) {
 				Name: "deploy", Command: "echo deploy", Identity: "prod",
 				When: schema.MustCondition(`!cel stack == "other"`),
 			}},
-			want: false,
+			want: AuthNotNeeded,
+		},
+		{
+			name: "identity on a parallel child",
+			steps: []schema.WorkflowStep{plain, {
+				Name: "group", Type: schema.TaskTypeParallel,
+				Steps: []schema.WorkflowStep{{Name: "deploy", Command: "echo deploy", Identity: "prod"}},
+			}},
+			want: AuthNeeded,
+		},
+		{
+			name: "identity two levels below a group",
+			steps: []schema.WorkflowStep{{
+				Name: "outer", Type: schema.TaskTypeParallel,
+				Steps: []schema.WorkflowStep{{
+					Name: "inner", Type: schema.TaskTypeParallel,
+					Steps: []schema.WorkflowStep{{Name: "deploy", Command: "echo deploy", Identity: "prod"}},
+				}},
+			}},
+			want: AuthNeeded,
+		},
+		{
+			name: "parallel group without identities",
+			steps: []schema.WorkflowStep{{
+				Name: "group", Type: schema.TaskTypeParallel,
+				Steps: []schema.WorkflowStep{plain},
+			}},
+			want: AuthNotNeeded,
+		},
+		{
+			name: "skipped group keeps a child identity off",
+			steps: []schema.WorkflowStep{{
+				Name: "group", Type: schema.TaskTypeParallel,
+				When:  schema.MustCondition(`!cel stack == "other"`),
+				Steps: []schema.WorkflowStep{{Name: "deploy", Command: "echo deploy", Identity: "prod"}},
+			}},
+			want: AuthNotNeeded,
+		},
+		{
+			name: "success-path identity wins over a failure handler",
+			steps: []schema.WorkflowStep{
+				{Name: "rollback", Command: "echo rollback", Identity: "prod", When: schema.MustCondition("failure")},
+				{Name: "deploy", Command: "echo deploy", Identity: "prod"},
+			},
+			want: AuthNeeded,
+		},
+		{
+			name: "failure handler wrapping a child identity",
+			steps: []schema.WorkflowStep{{
+				Name: "cleanup", Type: schema.TaskTypeParallel, When: schema.MustCondition("failure"),
+				Steps: []schema.WorkflowStep{{Name: "drop", Command: "echo drop", Identity: "prod"}},
+			}},
+			want: AuthNeededAfterFailure,
 		},
 		{
 			name:     "command-line identity with a runnable step",
 			steps:    []schema.WorkflowStep{plain},
 			identity: "prod",
-			want:     true,
+			want:     AuthNeeded,
 		},
 		{
 			name: "command-line identity with only a never step",
@@ -74,7 +126,7 @@ func TestStepsNeedAuth(t *testing.T) {
 				When: schema.MustCondition("never"),
 			}},
 			identity: "prod",
-			want:     false,
+			want:     AuthNotNeeded,
 		},
 	}
 	for _, tt := range tests {
@@ -93,12 +145,20 @@ func TestStepsNeedAuth(t *testing.T) {
 }
 
 // TestStepsNeedAuthReturnsEvaluationError keeps the preflight's error path: a condition that
-// fails at startup stops the workflow instead of being read as "skip".
+// fails at startup stops the workflow before any work runs, including a condition that also
+// references the lifecycle status.
 func TestStepsNeedAuthReturnsEvaluationError(t *testing.T) {
-	steps := []schema.WorkflowStep{{
-		Name: "deploy", Command: "echo deploy", Identity: "prod",
-		When: schema.MustCondition("!cel env['MISSING'] == 'yes'"),
-	}}
-	_, err := StepsNeedAuth(steps, AuthPreflight{Workflow: "test", Definition: &schema.WorkflowDefinition{Steps: steps}})
-	require.Error(t, err)
+	for _, when := range []string{
+		"!cel env['MISSING'] == 'yes'",
+		"!cel status == 'failure' || env['MISSING'] == 'yes'",
+	} {
+		t.Run(when, func(t *testing.T) {
+			steps := []schema.WorkflowStep{{
+				Name: "deploy", Command: "echo deploy", Identity: "prod",
+				When: schema.MustCondition(when),
+			}}
+			_, err := StepsNeedAuth(steps, AuthPreflight{Workflow: "test", Definition: &schema.WorkflowDefinition{Steps: steps}})
+			require.Error(t, err)
+		})
+	}
 }

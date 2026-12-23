@@ -21,19 +21,27 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
 - `pkg/condition/cel.go`: the identifier scan runs on a copy of the expression with string literals and `//`
   comments blanked (single, double and triple quotes, backslash escapes, raw `r"..."` literals). A comment runs
   to the end of its line (LF only, as in the CEL grammar), so a quote inside it, as in `// don't skip`, does not
-  hide the code after it. A backtick-escaped field name such as ``env.`a//b` `` stays one identifier segment, so
-  its slashes are not a comment. Bracket map access detection (`answers["derived"]`) still reads the original
-  expression.
+  hide the code after it. A backtick-escaped field name such as ``env.`a//b` `` is not a comment; it reads as a
+  name only when it is a plain identifier (``answers.`derived` ``), and is blanked otherwise so ``answers.`a-b` ``
+  never matches field `a_b`. Bracket map access detection (`answers["derived"]`) ignores matches inside literals
+  and comments, so `env['MODE'] == 'answers["b"]'` is not a reference to `b`.
 - `pkg/workflow/auth_preflight.go` (new `StepsNeedAuth`, called from `internal/exec/workflow_utils.go`): the
   workflow auth preflight evaluated each `when:` at startup, when the status is always success, so a failure
-  handler with an `identity` never got an auth manager and failed when it ran. A step whose condition references
-  the lifecycle status now counts as possibly runnable, like a step that references a freshness fact. This gap
-  predates the change; before it, a quoted freshness word such as `'checksum'` happened to hide it.
+  handler with an `identity` never got an auth manager and failed when it ran. This gap predates the change. The
+  preflight still evaluates every condition at startup (condition errors stop the run before any work), and now
+  returns `AuthNeeded` for an identity on a success-path step, or `AuthNeededAfterFailure` when only steps that
+  can run after a failure need one. In the second case an auth manager that can't be created is logged as a
+  warning instead of stopping a run that never uses it. Identities on nested children of `parallel` and matrix
+  steps now count too.
 - `pkg/condition/cel_status_test.go`: literal, comment and identifier cases, and the runtime gate after a
   failure. Bare identifiers such as `checksum` are the form freshness checks pass; dotted and bracket
   `answers.derived` are the forms computed-field validation (pkg/project/config) passes.
 - `pkg/workflow/auth_preflight_test.go`: failure handlers with an identity (CEL `status`, the `failure`
-  predicate, and a quoted word next to `status`), skipped steps, the command-line identity, and the error path.
+  predicate, and a quoted word next to `status`), nested child identities, skipped steps, the command-line
+  identity, and condition errors at startup.
+- `internal/exec/workflow_identity_test.go`: a failure handler with an identity runs after a failed step (fails
+  on main), a broken auth configuration does not stop a successful run that only has such a handler, and still
+  stops a run whose success-path step needs an identity.
 - `website/docs/steps/index.mdx`: the gate exception names CEL expressions with or without the `!cel` tag.
 
 ## Validation

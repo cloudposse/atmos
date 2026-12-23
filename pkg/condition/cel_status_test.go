@@ -77,5 +77,14 @@ func TestCELIdentifierDetectionKeepsBracketAndDottedAccess(t *testing.T) {
 	assert.True(t, celMentionsIdentifier(`answers["derived"] == "yes"`, "answers.derived"))
 	assert.True(t, celMentionsIdentifier(`answers.derived == "yes"`, "answers.derived"))
 	assert.True(t, celMentionsIdentifier("answers.`derived` == \"yes\"", "answers.derived"))
+	// Escaped names that are not plain identifiers stay distinct from other fields.
+	assert.False(t, celMentionsIdentifier("answers.`a-b` == \"yes\"", "answers.a_b"))
+	assert.False(t, celMentionsIdentifier("answers.`a b` == \"yes\"", "answers.a_b"))
+	assert.True(t, celMentionsIdentifier("answers.`a-b` == \"yes\"", "answers"))
+	// Bracket access inside a literal or a comment is data, not an access.
+	assert.False(t, celMentionsIdentifier(`env['MODE'] == 'answers["b"]'`, "answers.b"))
+	assert.False(t, celMentionsIdentifier("// answers[\"b\"]\ncomponent == \"vpc\"", "answers.b"))
+	assert.True(t, celMentionsIdentifier(`env['MODE'] == 'x' && answers["b"] == "yes"`, "answers.b"))
+	assert.False(t, celMentionsIdentifier(`myanswers["b"] == "yes"`, "answers.b"))
 	assert.False(t, celMentionsIdentifier(`component == "answers.derived"`, "answers.derived"))
 }

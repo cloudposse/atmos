@@ -542,7 +542,7 @@ func ExecuteWorkflow(
 	// We check once upfront to avoid repeated initialization.
 	var authManager auth.AuthManager
 	var authStackInfo *schema.ConfigAndStacksInfo
-	needsAuth, err := workflowPkg.StepsNeedAuth(steps, workflowPkg.AuthPreflight{
+	authNeed, err := workflowPkg.StepsNeedAuth(steps, workflowPkg.AuthPreflight{
 		Workflow:            workflow,
 		Definition:          workflowDefinition,
 		CommandLineStack:    commandLineStack,
@@ -552,7 +552,7 @@ func ExecuteWorkflow(
 	if err != nil {
 		return err
 	}
-	if needsAuth {
+	if authNeed != workflowPkg.AuthNotNeeded {
 		// Create a ConfigAndStacksInfo for the auth manager to populate with AuthContext.
 		// This enables YAML template functions to access authenticated credentials.
 		authStackInfo = &schema.ConfigAndStacksInfo{
@@ -563,8 +563,14 @@ func ExecuteWorkflow(
 		validator := validation.NewValidator()
 		var err error
 		authManager, err = auth.NewAuthManager(&atmosConfig.Auth, credStore, validator, authStackInfo, atmosConfig.CliConfigPath)
-		if err != nil {
+		switch {
+		case err != nil && authNeed == workflowPkg.AuthNeeded:
 			return fmt.Errorf("%w: %w", errUtils.ErrFailedToInitializeAuthManager, err)
+		case err != nil:
+			// Only failure handlers need an identity, so a successful run must not depend on the
+			// auth configuration. A handler with an identity fails if it runs.
+			log.Warn("Could not initialize the auth manager; a step that runs after a failure and uses an identity will fail", "workflow", workflow, "error", err)
+			authManager = nil
 		}
 	}
 
