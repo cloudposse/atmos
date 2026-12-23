@@ -267,7 +267,7 @@ func TestVendorCommands_ScalarLabelsPreserveSpaces(t *testing.T) {
 }
 
 // TestVendorTargetRenderer renders a target with the template data pull uses, preferring the
-// target's own version, and refuses a version range no pull has locked yet.
+// target's own version, and refuses a version-dependent target whose range no pull has locked yet.
 func TestVendorTargetRenderer(t *testing.T) {
 	render := vendorTargetRenderer(&schema.AtmosConfiguration{BasePath: t.TempDir()})
 	src := &schema.AtmosVendorSource{
@@ -278,7 +278,8 @@ func TestVendorTargetRenderer(t *testing.T) {
 			{Path: "components/terraform/{{ .Component }}/{{ .Version }}"},
 			{Path: "{{ .Component }}-{{ .Version }}", Version: "2.0.0"},
 			{Path: "{{ .Missing.Field }}"},
-			{Path: "{{ .Component }}", Version: "^1.0.0"},
+			{Path: "{{ .Component }}/{{ .Version }}", Version: "^1.0.0"},
+			{Path: `components/{{ "terraform" }}/{{ .Component }}`, Version: "^1.0.0"},
 		},
 	}
 
@@ -293,6 +294,11 @@ func TestVendorTargetRenderer(t *testing.T) {
 	_, err = render(src, 2)
 	require.Error(t, err)
 
+	// An unlocked range: a version-dependent target is refused, a version-independent one renders.
 	_, err = render(src, 3)
 	require.ErrorIs(t, err, errUtils.ErrVersionRangeNotLocked)
+
+	got, err = render(src, 4)
+	require.NoError(t, err)
+	assert.Equal(t, "components/terraform/vpc", got)
 }

@@ -199,3 +199,33 @@ func TestUpdateWarnsOnceWhenEditionIgnoresBasePath(t *testing.T) {
 		})
 	}
 }
+
+// TestMemoizeTargetRenderer keeps the first result for each target, so a lock file written by
+// another process during an update cannot change a filter decision already made.
+func TestMemoizeTargetRenderer(t *testing.T) {
+	assert.Nil(t, memoizeTargetRenderer(nil))
+
+	calls := 0
+	locked := false
+	render := memoizeTargetRenderer(func(src *schema.AtmosVendorSource, index int) (string, error) {
+		calls++
+		if locked {
+			return "/outside/vpc", nil
+		}
+		return src.Targets[index].Path, nil
+	})
+	src := &schema.AtmosVendorSource{Component: "vpc", Targets: schema.AtmosVendorTargets{{Path: "vpc"}, {Path: "other"}}}
+
+	first, err := render(src, 0)
+	require.NoError(t, err)
+	locked = true
+	again, err := render(src, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "vpc", first)
+	assert.Equal(t, first, again, "a later render must not change the decision")
+
+	other, err := render(src, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "/outside/vpc", other, "each target is rendered on its own")
+	assert.Equal(t, 2, calls)
+}

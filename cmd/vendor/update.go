@@ -399,8 +399,9 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 
 // vendorTargetRenderer renders a target path with the template data `atmos vendor pull` uses, so
 // the --type filter matches where the target lands. A version range is replaced by the version a
-// pull locked for it, read without network access or lock writes. A range no pull has resolved
-// yet returns an error, so the filter matches the target as written.
+// pull locked for it, read without network access or lock writes. For a range no pull has resolved
+// yet, a target that does not depend on the version is still rendered; one that does returns an
+// error, so the filter matches it as written.
 func vendorTargetRenderer(config *schema.AtmosConfiguration) vendoring.TargetRenderer {
 	return func(src *schema.AtmosVendorSource, index int) (string, error) {
 		target := src.Targets[index]
@@ -414,11 +415,33 @@ func vendorTargetRenderer(config *schema.AtmosConfiguration) vendoring.TargetRen
 			return "", err
 		}
 		if !found {
-			return "", fmt.Errorf("%w: %s", errUtils.ErrVersionRangeNotLocked, in.RawVersion)
+			return renderVersionIndependentTarget(config, src.Component, target.Path, in.RawVersion)
 		}
-		data := struct{ Component, Version string }{Component: src.Component, Version: version}
-		return e.ProcessTmpl(config, "vendor-target", target.Path, data, false)
+		return renderVendorTarget(config, src.Component, version, target.Path)
 	}
+}
+
+// renderVendorTarget renders a target path with the template data `atmos vendor pull` uses.
+func renderVendorTarget(config *schema.AtmosConfiguration, component, version, path string) (string, error) {
+	data := struct{ Component, Version string }{Component: component, Version: version}
+	return e.ProcessTmpl(config, "vendor-target", path, data, false)
+}
+
+// renderVersionIndependentTarget renders a target whose version range is not locked yet. The path
+// is rendered with two different versions: when both agree it does not depend on the version.
+func renderVersionIndependentTarget(config *schema.AtmosConfiguration, component, path, versionRange string) (string, error) {
+	first, err := renderVendorTarget(config, component, "0.0.0-atmos-first", path)
+	if err != nil {
+		return "", err
+	}
+	second, err := renderVendorTarget(config, component, "0.0.0-atmos-second", path)
+	if err != nil {
+		return "", err
+	}
+	if first != second {
+		return "", fmt.Errorf("%w: %s", errUtils.ErrVersionRangeNotLocked, versionRange)
+	}
+	return first, nil
 }
 
 // init registers the vendor update flags with their namespaced selector Viper keys, then attaches the command to vendor.

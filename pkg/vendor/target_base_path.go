@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/cloudposse/atmos/pkg/edition"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -66,10 +67,18 @@ func ApplyTargetBasePathEdition(atmosConfig *schema.AtmosConfiguration, sources 
 	return nil
 }
 
-// WarnTargetBasePathIgnored warns once per manifest that its `spec.settings.base_path` is ignored
-// because the project's edition is earlier than the change that supports it.
+// warnedTargetBasePathManifests records the manifests already warned about in this process, so a
+// command that loads a manifest more than once (an update with a discovery pass, an update and then
+// a pull) warns about it only once.
+var warnedTargetBasePathManifests sync.Map
+
+// WarnTargetBasePathIgnored warns once per manifest and process that its `spec.settings.base_path`
+// is ignored because the project's edition is earlier than the change that supports it.
 func WarnTargetBasePathIgnored(manifests []string) {
 	for _, manifest := range manifests {
+		if _, warned := warnedTargetBasePathManifests.LoadOrStore(manifest, true); warned {
+			continue
+		}
 		ui.Warningf("`spec.settings.base_path` in `%s` is ignored: the project's `edition` is earlier than the change "+
 			"that supports it. Set `edition` to `%s` or later to place relative targets under it.",
 			manifest, targetBasePathEditionDate())

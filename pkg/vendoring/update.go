@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -116,6 +117,9 @@ type UpdateParams struct {
 	// template that renders to an absolute path is matched where `atmos vendor pull` places it.
 	// A target that fails to render is matched as written.
 	RenderTarget TargetRenderer
+	// renderTarget is RenderTarget with each result kept for the rest of the update, so selection,
+	// progress and the worker make the same filter decision. Set when an update starts.
+	renderTarget TargetRenderer
 	// ignoreTargetBasePath is set from the active edition (see vendor.TargetBasePathEnabled) when an
 	// update starts, so the --type filter matches targets the same way `atmos vendor pull` places them.
 	ignoreTargetBasePath bool
@@ -129,7 +133,54 @@ func (params *UpdateParams) applyTargetBasePathEdition(atmosConfig *schema.Atmos
 		return err
 	}
 	params.ignoreTargetBasePath = !enabled
+	if params.renderTarget == nil {
+		params.renderTarget = memoizeTargetRenderer(params.RenderTarget)
+	}
 	return nil
+}
+
+// targetRenderer returns the renderer the --type filter uses: the one kept for this update when
+// it has started, else RenderTarget.
+func (params *UpdateParams) targetRenderer() TargetRenderer {
+	if params.renderTarget != nil {
+		return params.renderTarget
+	}
+	return params.RenderTarget
+}
+
+// targetRenderKey identifies a target by what its rendering depends on.
+type targetRenderKey struct {
+	component, source, version, targetVersion, path string
+	index                                           int
+}
+
+type targetRenderResult struct {
+	path string
+	err  error
+}
+
+// memoizeTargetRenderer returns render with the first result for each target kept, so a lock file
+// written by another process during the update cannot change a decision already made.
+func memoizeTargetRenderer(render TargetRenderer) TargetRenderer {
+	if render == nil {
+		return nil
+	}
+	var results sync.Map
+	return func(src *schema.AtmosVendorSource, index int) (string, error) {
+		target := src.Targets[index]
+		key := targetRenderKey{
+			component: src.Component, source: src.Source, version: src.Version,
+			targetVersion: target.Version, path: target.Path, index: index,
+		}
+		if kept, ok := results.Load(key); ok {
+			result := kept.(targetRenderResult)
+			return result.path, result.err
+		}
+		path, err := render(src, index)
+		kept, _ := results.LoadOrStore(key, targetRenderResult{path: path, err: err})
+		result := kept.(targetRenderResult)
+		return result.path, result.err
+	}
 }
 
 // Update checks each Git-backed source for a newer allowed version and updates
@@ -433,7 +484,7 @@ func sourceMatchesFilter(src *schema.AtmosVendorSource, params *UpdateParams) bo
 	if !MatchesComponentTags(src, params.Component, params.Tags) {
 		return false
 	}
-	return params.Type == "" || sourceTargetsType(src, params.Type, params.ignoreTargetBasePath, params.RenderTarget)
+	return params.Type == "" || sourceTargetsType(src, params.Type, params.ignoreTargetBasePath, params.targetRenderer())
 }
 
 // TargetRenderer renders the path of src.Targets[index] the way `atmos vendor pull` does.
