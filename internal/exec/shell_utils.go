@@ -61,6 +61,13 @@ func WithExecMetadataParser(fn func(string, string, int, string) any) ShellComma
 	return component.WithExecMetadataParser(fn)
 }
 
+// WithDeferredExecMetadata makes the executor hold its execution record for the caller to send.
+func WithDeferredExecMetadata(d *component.DeferredExecMetadata) ShellCommandOption {
+	defer perf.Track(nil, "exec.WithDeferredExecMetadata")()
+
+	return component.WithDeferredExecMetadata(d)
+}
+
 // execMetadataParserFromOpts returns the command-result parser, or nil when none was supplied.
 func execMetadataParserFromOpts(opts ...ShellCommandOption) func(string, string, int, string) any {
 	return component.MetadataParserFromOptions(opts...)

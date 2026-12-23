@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component"
 	"github.com/cloudposse/atmos/pkg/hooks"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/pro/dtos"
@@ -364,7 +365,7 @@ func TestTerraformCaptureShellOpts_AlwaysWiresCaptureAndParser(t *testing.T) {
 
 	require.NotNil(t, stdoutBuf)
 	require.NotNil(t, stderrBuf)
-	require.Len(t, opts, 3, "WithStdoutCapture, WithStderrCapture, WithExecMetadataParser")
+	require.Len(t, opts, 4, "WithStdoutCapture, WithStderrCapture, WithExecMetadataParser, WithDeferredExecMetadata")
 }
 
 // TestTerraformExecMetadataParserFunc_UsesSuppliedOutput verifies the closure
@@ -753,4 +754,69 @@ func TestRecordExecResult_StripsANSI(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 2, resourceCounts["create"], "parsing must succeed once ANSI codes are stripped")
 	assert.Equal(t, 1, resourceCounts["change"], "parsing must succeed once ANSI codes are stripped")
+}
+
+// TestRecordExecResult_UsesExitCodeReportedByExecutor verifies the scheduler's own copy of the node
+// info, which never carries the raw code, still records a neutralized plan's exit 2 once the
+// executor reported it through the hooks, and that the reported code is used only once.
+func TestRecordExecResult_UsesExitCodeReportedByExecutor(t *testing.T) {
+	nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
+	executorInfo := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "app", ComponentType: "terraform"}
+	schedulerInfo := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "app", ComponentType: "terraform"}
+
+	nodeHooks.RecordSubprocessExitCode(executorInfo, 2)
+	nodeHooks.recordExecResult(schedulerInfo, "", nil, nil)
+	nodeHooks.recordExecResult(schedulerInfo, "", nil, nil)
+
+	require.Len(t, nodeHooks.results, 2)
+	first, ok := nodeHooks.results[0].(map[string]any)
+	require.True(t, ok)
+	second, ok := nodeHooks.results[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, 2, first["exit_code"])
+	assert.Equal(t, 0, second["exit_code"])
+}
+
+// TestFlushExecMetadata_MarksRecordFailedOnlyWhenAfterHookFailed verifies the held record is sent
+// once, after the hooks, and that a failed required after-hook turns an in_sync result into failed
+// while keeping the raw exit code.
+func TestFlushExecMetadata_MarksRecordFailedOnlyWhenAfterHookFailed(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		hookErr   error
+		wantState string
+	}{
+		{name: "hooks succeeded keeps the classified state", wantState: "in_sync"},
+		{name: "hook failure marks the record failed", hookErr: assert.AnError, wantState: "failed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			entry := map[string]any{"exit_code": 0, "state": "in_sync"}
+			data := wrapComponentsData(entry)
+			var sent any
+			sends := 0
+
+			pendingExecMetadata = &component.DeferredExecMetadata{}
+			pendingExecMetadata.Defer(func(postErr error, markFailed func(any)) {
+				if postErr != nil {
+					markFailed(data)
+				}
+				sent = data
+				sends++
+			})
+			assert.Equal(t, 0, sends, "nothing is sent before the hooks finish")
+
+			flushExecMetadata(tt.hookErr)
+			flushExecMetadata(tt.hookErr)
+
+			assert.Equal(t, 1, sends, "the record is sent exactly once")
+			assert.NotNil(t, sent)
+			assert.Equal(t, tt.wantState, entry["state"])
+			assert.Equal(t, 0, entry["exit_code"])
+		})
+	}
+}
+
+func TestFlushExecMetadata_NoPendingRecordIsNoOp(t *testing.T) {
+	pendingExecMetadata = nil
+	assert.NotPanics(t, func() { flushExecMetadata(assert.AnError) })
 }

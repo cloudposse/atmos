@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/cloudposse/atmos/pkg/component"
 	"github.com/cloudposse/atmos/pkg/proexec"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -89,4 +90,35 @@ func TestCaptureExecMetadataSync_ComponentAndFlags(t *testing.T) {
 	assert.NotPanics(t, func() {
 		captureExecMetadataSync(atmosConfig, "plan", info, execMetadataSyncParams{})
 	})
+}
+
+// TestCaptureExecMetadataSync_DefersRecordToCaller verifies a caller that owns the after-hooks gets
+// the record held instead of sent, builds it once from the executor's result, and can mark it failed
+// when a required after-hook later fails.
+func TestCaptureExecMetadataSync_DefersRecordToCaller(t *testing.T) {
+	deferred := &component.DeferredExecMetadata{}
+	parsed := 0
+	data := map[string]any{"state": "in_sync"}
+
+	captureExecMetadataSync(&schema.AtmosConfiguration{}, "apply", &schema.ConfigAndStacksInfo{ComponentFromArg: "vpc"}, execMetadataSyncParams{
+		Parser: func(string, string, int, string) any {
+			parsed++
+			return data
+		},
+		Deferred: deferred,
+	})
+	assert.Equal(t, 1, parsed)
+
+	var marked any
+	assert.True(t, deferred.Flush(assert.AnError, func(d any) { marked = d }))
+	assert.Equal(t, data, marked, "a failed after-hook marks the held record's own data")
+	assert.False(t, deferred.Flush(nil, nil), "the record is sent once")
+}
+
+// TestCaptureExecMetadataSync_NothingHeldForNonSyncCommand verifies a command outside the
+// synchronous allowlist leaves the holder empty.
+func TestCaptureExecMetadataSync_NothingHeldForNonSyncCommand(t *testing.T) {
+	deferred := &component.DeferredExecMetadata{}
+	captureExecMetadataSync(&schema.AtmosConfiguration{}, "output", &schema.ConfigAndStacksInfo{}, execMetadataSyncParams{Deferred: deferred})
+	assert.False(t, deferred.Flush(nil, nil))
 }

@@ -208,3 +208,22 @@ func TestCheckRequiredVarFilesMatchesOnlyTheCommand(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "required.tfvars"), nil, 0o600))
 	require.NoError(t, CheckRequiredVarFiles(items, "plan", dir))
 }
+
+func TestRecordedCommandName(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		command string
+		flags   []string
+		want    string
+	}{
+		{"plain deploy is apply", "deploy", nil, "apply"},
+		{"deploy with destroy flag is destroy", "deploy", []string{"-destroy"}, "destroy"},
+		{"deploy with explicit false is apply", "deploy", []string{"-destroy=false"}, "apply"},
+		{"apply with destroy flag is destroy", "apply", []string{"-destroy"}, "destroy"},
+		{"plan with destroy flag stays plan", "plan", []string{"-destroy"}, "plan"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.want, RecordedCommandName(test.command, test.flags))
+		})
+	}
+}

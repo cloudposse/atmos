@@ -32,6 +32,7 @@ This ensures that the changes defined in your Terraform configuration are applie
 		// Reset per-run globals. Both must be initialised before any early return
 		// so that the deferred hook and PostRunE read consistent state.
 		capturedDeployOutput = ""
+		pendingExecMetadata = nil
 		wasMultiComponentExecution = false
 
 		// On failure, run after hooks with error context so CI check runs
@@ -41,6 +42,10 @@ This ensures that the changes defined in your Terraform configuration are applie
 		defer func() {
 			if runErr != nil && !wasMultiComponentExecution {
 				runHooksOnErrorWithOutput(h.AfterTerraformDeploy, cmd, args, runErr, capturedDeployOutput)
+			}
+			// The record waits for the after-hooks so it never precedes them.
+			if runErr != nil {
+				flushExecMetadata(nil)
 			}
 		}()
 
@@ -96,7 +101,10 @@ This ensures that the changes defined in your Terraform configuration are applie
 		if wasMultiComponentExecution {
 			return nil
 		}
-		return runHooksWithOutput(h.AfterTerraformDeploy, cmd, args, capturedDeployOutput)
+		hookErr := runHooksWithOutput(h.AfterTerraformDeploy, cmd, args, capturedDeployOutput)
+		// A required after-hook that fails makes the record a failure, not an in_sync result.
+		flushExecMetadata(hookErr)
+		return hookErr
 	},
 }
 
