@@ -685,6 +685,17 @@ func ExecuteWorkflow(
 			return true, nil
 		}
 		if renderTiming == freshness.RenderBeforeWhen {
+			// A condition that is false whatever the freshness facts turn out to be skips the step
+			// before rendering, so a skipped step never prepares its identity's environment; the auth
+			// preflight (workflowPkg.StepsNeedAuth) makes the same call and may not create the manager.
+			mayRun, mayErr := freshness.MayRunBeforeFacts(effectiveWhen, &conditionContext)
+			if mayErr != nil {
+				return mayErr
+			}
+			if !mayRun {
+				log.Debug("Skipping workflow step, `when` condition can't match", logKeyStep, step.Name)
+				continue
+			}
 			ok, renderErr := renderDeclared()
 			if renderErr != nil {
 				return renderErr

@@ -303,3 +303,29 @@ func TestWorkflowFailureHandlerIdentity_RunsAfterFailure(t *testing.T) {
 	assert.NotContains(t, err.Error(), "auth manager is not initialized")
 	assert.FileExists(t, marker, "the failure handler ran with its identity")
 }
+
+// TestWorkflowKnownFalseFreshnessStepWithIdentitySkips checks that a step whose condition is false
+// whatever its freshness facts are is skipped before its inputs render. The auth preflight creates
+// no auth manager for it, so rendering an `.env` input with its identity would fail the workflow.
+func TestWorkflowKnownFalseFreshnessStepWithIdentitySkips(t *testing.T) {
+	tmpDir := t.TempDir()
+	atmosConfig := schema.AtmosConfiguration{BasePath: tmpDir}
+	marker := filepath.Join(tmpDir, "ran.txt")
+	workflowDefinition := &schema.WorkflowDefinition{
+		Steps: []schema.WorkflowStep{{
+			Name:             "sync",
+			Command:          "echo ran > '" + filepath.ToSlash(marker) + "'",
+			Type:             "shell",
+			Identity:         "prod",
+			WorkingDirectory: tmpDir,
+			Env:              map[string]string{"INPUT_DIR": "src"},
+			Inputs:           &schema.Inputs{Sources: []string{"{{ .env.INPUT_DIR }}/**"}},
+			When:             schema.MustCondition(`!cel stack == "other" && checksum.changed`),
+		}},
+	}
+
+	err := ExecuteWorkflow(atmosConfig, "test-known-false-freshness", "test-workflow.yaml", workflowDefinition, false, "dev", "", "")
+
+	require.NoError(t, err)
+	assert.NoFileExists(t, marker, "the step must be skipped")
+}
