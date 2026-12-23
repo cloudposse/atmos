@@ -464,7 +464,8 @@ func combineDeps(install, present map[string]string) map[string]string {
 	if len(present) == 0 {
 		return install
 	}
-	combined := make(map[string]string, len(install)+len(present))
+	// The capacity hint avoids summing lengths, which can overflow the allocation size.
+	combined := make(map[string]string, len(install))
 	maps.Copy(combined, install)
 	maps.Copy(combined, present)
 	return combined
