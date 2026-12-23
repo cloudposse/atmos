@@ -56,6 +56,40 @@ func TestMayHoldWithUnknownsEReportsErrors(t *testing.T) {
 	assert.True(t, ok)
 }
 
+// TestMayHoldWithUnknownsEErrorAfterUnknownBranch reports no error for a branch that full
+// evaluation may never reach: an earlier unknown branch can decide `all` (false) or `any` (true).
+func TestMayHoldWithUnknownsEErrorAfterUnknownBranch(t *testing.T) {
+	tests := []struct {
+		name        string
+		kind        string
+		checksum    bool
+		wantSkipped bool
+	}{
+		{name: "all stops at a false checksum", kind: "all", checksum: false, wantSkipped: true},
+		{name: "any stops at a true checksum", kind: "any", checksum: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := New(map[string]any{tt.kind: []any{"!cel checksum.changed", "!cel env['MISSING'] == 'yes'"}})
+			require.NoError(t, err)
+			ok, err := c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum")
+			require.NoError(t, err)
+			assert.True(t, ok)
+
+			// Full evaluation with the fact known never reaches the failing branch.
+			runs, err := c.EvaluateWithImplicitSuccessE(Context{Status: PredicateSuccess, ChecksumChanged: tt.checksum})
+			require.NoError(t, err)
+			assert.Equal(t, !tt.wantSkipped, runs)
+		})
+	}
+
+	// A failing branch before the unknown one is reached whatever the facts are.
+	c, err := New(map[string]any{"any": []any{"!cel env['MISSING'] == 'yes'", "!cel checksum.changed"}})
+	require.NoError(t, err)
+	_, err = c.MayHoldWithUnknownsE(Context{Status: PredicateSuccess}, "checksum")
+	require.Error(t, err)
+}
+
 // TestMayHoldWithUnknownsEEmptyCondition matches EvaluateWithImplicitSuccessE for an unset condition.
 func TestMayHoldWithUnknownsEEmptyCondition(t *testing.T) {
 	var c Condition

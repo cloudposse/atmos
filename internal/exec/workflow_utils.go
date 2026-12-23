@@ -690,7 +690,8 @@ func ExecuteWorkflow(
 			// preflight (workflowPkg.StepsNeedAuth) makes the same call and may not create the manager.
 			mayRun, mayErr := freshness.MayRunBeforeFacts(effectiveWhen, &conditionContext)
 			if mayErr != nil {
-				return mayErr
+				// The full evaluation below fails the same way; keep earlier step failures with it.
+				return errors.Join(workflowErr, mayErr)
 			}
 			if !mayRun {
 				log.Debug("Skipping workflow step, `when` condition can't match", logKeyStep, step.Name)
@@ -721,7 +722,8 @@ func ExecuteWorkflow(
 		}
 		runs, err := effectiveWhen.EvaluateWithImplicitSuccessE(conditionContext)
 		if err != nil {
-			return err
+			// A condition that can't be evaluated stops the workflow; earlier step failures stay in the error.
+			return errors.Join(workflowErr, err)
 		}
 		if !runs {
 			log.Debug("Skipping workflow step, `when` condition did not match", logKeyStep, step.Name)
