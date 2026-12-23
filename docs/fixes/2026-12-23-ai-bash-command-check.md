@@ -41,8 +41,9 @@ tool that needs approval.
   command or `-c` script, and `find` is refused. The `xargs -I` string, and the `{}` of a
   `find -exec` command, cannot be part of a command name, a script, or a word the check reads to
   find the command; plain data arguments (`wc -l {}`) may contain it. An alias whose value ends in a
-  blank or separator, or runs a shell, wrapper, `find`, `eval`, `alias`, `trap`, or `time`, is
-  refused, because the words used after the alias are added to it. Also refused: a command name built when the command runs (`$X`, `$(...)`, globs, braces),
+  blank or separator, runs a shell, wrapper, `find`, `eval`, `alias`, `trap`, or `time`, or has a
+  command with no executable (only assignments or redirections), is refused, because the words used
+  after the alias are added to it. Brace lists are found also when nested (`r{m,{m}}`). Also refused: a command name built when the command runs (`$X`, `$(...)`, globs, braces),
   a shell that reads its script from standard input (`... | sh`, `sh -`), the `find -delete` action
   (not `-delete` as a test operand or inside an `-exec` command), a `find` argument outside a test
   operand that is not written out, a parse error in either dialect, and more than 8 levels of
@@ -90,7 +91,8 @@ Behavior change:
     `_EnvSplitStringMustBePlain`, `_GroupedShortOptions`, `_LongOptionAbbreviations`,
     `_ScriptMustPassBothShellGrammars`.
   - In `execute_bash_split_test.go`: `TestValidateShellCommand_FindOperandsMustBeOneArgument`,
-    `_FindExecPlaceholder`, `_FindExecArgumentsMustBeOneArgument`, `_AliasesThatTakeLaterWords`,
+    `_FindExecPlaceholder`, `_FindExecArgumentsMustBeOneArgument`, `_AliasesThatTakeLaterWords`, `_AliasesWithoutExecutable`,
+    `_NestedBraceListsInCommandName`, `TestHasBracePattern`,
     `_EnvAssignmentOperands`, `_XargsPlaceholderInWrapperWords`, `_SkippedValuesMustBeOneArgument`.
   - `TestExecuteBashCommandTool_Interface`: `IsRestricted()` is `true`.
   - `TestInitializeAIComponents_BashToolNeedsAllowedList` (`cmd/mcp/server`).

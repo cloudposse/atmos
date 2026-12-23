@@ -3,6 +3,8 @@ package atmos
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	errUtils "github.com/cloudposse/atmos/errors"
 )
 
@@ -110,4 +112,33 @@ func TestValidateShellCommand_SkippedValuesMustBeOneArgument(t *testing.T) {
 		`timeout -s "$SIG" 5 ls`,
 		"env -u HOME ls",
 	)
+}
+
+func TestValidateShellCommand_AliasesWithoutExecutable(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandAliasUnsupported,
+		"alias x='A=B'\nx rm victim",
+		"alias x='>out'\nx rm victim",
+		"alias x='ls; A=B'",
+	)
+	assertAllowed(t, "alias ll='ls -la'", "alias x='A=B ls'")
+}
+
+func TestValidateShellCommand_NestedBraceListsInCommandName(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandNotLiteral, "r{m,{m}} victim", "{r{m},x} victim")
+	assertAllowed(t, "find . -type f -exec grep -l x {} \\;", "echo {}")
+}
+
+func TestHasBracePattern(t *testing.T) {
+	t.Parallel()
+
+	for raw, want := range map[string]bool{
+		"{a,b}": true, "x{1..3}": true, "r{m,{m}}": true, "{x{a,b}}": true,
+		"{}": false, "{m}": false, "a}b{": false, `\{a,b}`: false, "plain": false,
+	} {
+		assert.Equal(t, want, hasBracePattern(raw), raw)
+	}
 }

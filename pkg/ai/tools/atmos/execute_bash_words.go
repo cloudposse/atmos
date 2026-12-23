@@ -155,17 +155,23 @@ func hasGlobPattern(raw string) bool {
 }
 
 // hasBracePattern reports whether an unquoted literal contains a brace expansion such as
-// {a,b} or {1..3}. A brace pair without a list, such as the {} of find -exec, is plain text.
+// {a,b} or {1..3}, also when braces are nested ({m,{m}}). A brace pair without a list,
+// such as the {} of find -exec, is plain text.
 func hasBracePattern(raw string) bool {
-	open := -1
+	var opens []int
 	for i := 0; i < len(raw); i++ {
 		switch raw[i] {
 		case '\\':
 			i++
 		case '{':
-			open = i
+			opens = append(opens, i)
 		case '}':
-			if open >= 0 && isBraceList(raw[open+1:i]) {
+			if len(opens) == 0 {
+				continue
+			}
+			open := opens[len(opens)-1]
+			opens = opens[:len(opens)-1]
+			if isBraceList(raw[open+1 : i]) {
 				return true
 			}
 		}

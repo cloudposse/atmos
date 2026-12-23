@@ -20,7 +20,8 @@ const aliasContinuationChars = " \t\n;&|({\\!"
 // value, so the value must not end in a way that turns them into new syntax, and none of
 // its commands may be one whose arguments the check reads (a shell, a wrapper, find, eval,
 // alias, trap, or the time keyword), because those arguments are only known where the
-// alias is used.
+// alias is used. Every command in the value must also name its executable: an alias that is
+// only assignments or redirections leaves the executable to the words after the alias.
 func checkAliasValue(value string) error {
 	if value == "" || strings.ContainsRune(aliasContinuationChars, rune(value[len(value)-1])) {
 		return fmt.Errorf("%w: %q", errUtils.ErrAICommandAliasUnsupported, value)
@@ -41,14 +42,17 @@ func checkAliasValue(value string) error {
 }
 
 // aliasNodeReadsArguments reports whether a node of an alias value is a command whose
-// arguments the check reads.
+// arguments the check reads, or a command without an executable (only assignments or
+// redirections), which takes its executable from the words after the alias.
 func aliasNodeReadsArguments(node syntax.Node) bool {
 	switch n := node.(type) {
 	case *syntax.TimeClause:
 		return true
+	case *syntax.Stmt:
+		return n.Cmd == nil
 	case *syntax.CallExpr:
 		if len(n.Args) == 0 {
-			return false
+			return true
 		}
 		name, ok := commandName(n.Args[0])
 		return !ok || readsCommandArguments(commandBase(name))
