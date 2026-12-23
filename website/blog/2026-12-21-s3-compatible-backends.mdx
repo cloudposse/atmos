@@ -41,7 +41,7 @@ components:
           enabled: true
 ```
 
-Running `atmos terraform plan example -s <stack>` or [`atmos terraform backend create`](/cli/commands/terraform/terraform-backend) creates the bucket and prints one warning for each default R2 cannot apply: versioning, the public access block, default encryption and tags. R2 already encrypts objects at rest and keeps buckets private unless you turn on public access in Cloudflare.
+Running `atmos terraform plan example -s <stack>` or [`atmos terraform backend create`](/cli/commands/terraform/terraform-backend) creates the bucket and prints one warning for each default R2 cannot apply: versioning, the public access block and tags. R2 accepts the default-encryption setting, encrypts objects at rest, and keeps buckets private unless you turn on public access in Cloudflare.
 
 ## What still fails
 

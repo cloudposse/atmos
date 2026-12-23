@@ -283,9 +283,15 @@ components:
 ```
 </File>
 
-R2 uses `auto` as its region. Native locking (`use_lockfile`) works because R2 supports conditional writes. The
-`skip_*` settings come from Cloudflare's guide to
-[using R2 with the Terraform AWS provider](https://developers.cloudflare.com/r2/examples/terraform-aws/).
+R2 uses `auto` as its region. Native locking (`use_lockfile`) works because R2 supports conditional writes, and
+it needs Terraform 1.10 or later. The `skip_*` settings come from Cloudflare's guide to
+[storing Terraform state in R2](https://developers.cloudflare.com/terraform/versioning-with-git/store-state-remotely/).
+
+The first provisioning run needs an R2 API token with **Admin Read & Write** permission, because only that
+permission can create buckets. A token limited to **Object Read & Write** fails with `AccessDenied` on
+`CreateBucket`. After the bucket exists, automatic provisioning skips it, so a token limited to the state bucket
+is enough for later runs. A token with only **Object Read** permission cannot take the state lock, so run plans
+with it using `-lock=false`, and keep a Read & Write token for applies.
 
 R2 does not implement these bucket-settings APIs
 ([R2 S3 API compatibility](https://developers.cloudflare.com/r2/api/s3/api/)), so these defaults do not apply on R2.
@@ -293,8 +299,9 @@ Atmos prints a warning for each one it skips:
 
 - **Versioning**: not available through the S3 API, so earlier state versions are not kept.
 - **Public access block**: not needed. R2 buckets are private unless you turn on public access in Cloudflare.
-- **Default encryption**: not needed. R2 encrypts all objects at rest.
 - **Tags**: not available through the S3 API.
+
+R2 accepts the default-encryption call, so Atmos prints no warning for it. R2 encrypts all objects at rest either way.
 
 ### Azure (`azurerm`)
 
