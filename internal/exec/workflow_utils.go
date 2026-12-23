@@ -542,36 +542,17 @@ func ExecuteWorkflow(
 	// We check once upfront to avoid repeated initialization.
 	var authManager auth.AuthManager
 	var authStackInfo *schema.ConfigAndStacksInfo
-	needsAuth := false
-	for i := range steps {
-		step := &steps[i]
-		if err := schema.ValidateStepCondition(step.When); err != nil {
-			return err
-		}
-		// A step whose effective `when:` references a freshness fact can't be decided here: no
-		// freshness.Checker has run yet, so those facts are all zero-value (always "unchanged"),
-		// even on a step's very first-ever run. Treat it as possibly-runnable instead of skipping
-		// it via `continue`, matching cmd.executeCustomCommand's identical fix for the same
-		// empty-Context short-circuit.
-		declared := freshness.StepDeclarations{Inputs: step.Inputs, Artifacts: step.Artifacts, Preconditions: step.Preconditions}
-		effective := freshness.EffectiveWhen(step.When, declared)
-		runs := freshness.MentionsAnyFreshnessFact(effective)
-		if !runs {
-			var err error
-			runs, err = step.When.EvaluateWithImplicitSuccessE(workflowPkg.BuildConditionContext(workflow, workflowDefinition, step, commandLineStack, workflowDefinition.Env))
-			if err != nil {
-				return err
-			}
-		}
-		if !runs {
-			continue
-		}
-		if commandLineIdentity != "" || strings.TrimSpace(step.Identity) != "" {
-			needsAuth = true
-			break
-		}
+	authNeed, err := workflowPkg.StepsNeedAuth(steps, workflowPkg.AuthPreflight{
+		Workflow:            workflow,
+		Definition:          workflowDefinition,
+		CommandLineStack:    commandLineStack,
+		CommandLineIdentity: commandLineIdentity,
+		Env:                 workflowDefinition.Env,
+	})
+	if err != nil {
+		return err
 	}
-	if needsAuth {
+	if authNeed != workflowPkg.AuthNotNeeded {
 		// Create a ConfigAndStacksInfo for the auth manager to populate with AuthContext.
 		// This enables YAML template functions to access authenticated credentials.
 		authStackInfo = &schema.ConfigAndStacksInfo{
@@ -582,8 +563,14 @@ func ExecuteWorkflow(
 		validator := validation.NewValidator()
 		var err error
 		authManager, err = auth.NewAuthManager(&atmosConfig.Auth, credStore, validator, authStackInfo, atmosConfig.CliConfigPath)
-		if err != nil {
+		switch {
+		case err != nil && authNeed == workflowPkg.AuthNeeded:
 			return fmt.Errorf("%w: %w", errUtils.ErrFailedToInitializeAuthManager, err)
+		case err != nil:
+			// Only failure handlers need an identity, so a successful run must not depend on the
+			// auth configuration. A handler with an identity fails if it runs.
+			log.Warn("Could not initialize the auth manager; a step that runs after a failure and uses an identity will fail", "workflow", workflow, "error", err)
+			authManager = nil
 		}
 	}
 

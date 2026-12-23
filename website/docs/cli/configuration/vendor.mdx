@@ -107,20 +107,23 @@ vendor:
 
     Transient failures, such as network errors, timeouts, `429` and most `5xx` responses, are retried; Git decides from its error text. See [vendor source retries](/vendor/config/sources#retry) for the details.
 
-    Without a `retry` block, a download runs once. The exception: when Atmos has brokered credentials in the current process, such as a freshly issued GitHub token, a Git fetch retries for up to 30 seconds so a briefly rejected token does not fail the pull.
+    Without a `retry` block, a download runs once, except for these built-in retries:
+
+    - OCI sources retry a failed registry connection, and a network error while opening a layer, up to 3 times. The built-in retry does not cover an error while extracting a layer.
+    - When Atmos has brokered credentials in the current process, such as a freshly issued GitHub token, each Git command of the fetch retries transient errors and rejected credentials (such as `Authentication failed`) for up to 30 seconds, so a briefly rejected token does not fail the pull. Other errors, such as an HTTP `403`, fail on the first attempt. An attempt that starts within that window can finish after it.
 
     <dl>
       <dt>`retry.max_attempts`</dt>
       <dd>Maximum number of attempts per request, including the first one. `1` turns off policy retries. When unset while other fields are set, attempts are limited only by `max_elapsed_time` and the fetch timeout.</dd>
 
       <dt>`retry.initial_delay`</dt>
-      <dd>Initial delay before the first retry. When unset, retries start without a delay.</dd>
+      <dd>Base delay before the first retry. `max_delay` caps each base delay, then `random_jitter` adjusts it. When unset, retries start without a delay.</dd>
 
       <dt>`retry.max_delay`</dt>
       <dd>Maximum delay between retries, before `random_jitter` is applied. When unset, the delay is not capped.</dd>
 
       <dt>`retry.backoff_strategy`</dt>
-      <dd>Strategy for increasing delay between retries. **Values:** `exponential`, `linear`, `constant`. When unset, every retry waits the same `initial_delay` (`constant`).</dd>
+      <dd>Strategy for increasing delay between retries. **Values:** `exponential`, `linear`, `constant`. When unset, every retry uses `initial_delay` as its base delay (`constant`).</dd>
 
       <dt>`retry.multiplier`</dt>
       <dd>Multiplier for exponential backoff. When unset, `2.0`.</dd>
