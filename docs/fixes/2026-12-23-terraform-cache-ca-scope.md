@@ -56,7 +56,9 @@ Atmos.
   place. The package depends only on `homedir`, `perf` and `xdg`.
 - `pkg/ci/cache`: `ExcludedPaths(atmosConfig, root)` resolves the certificate directory from
   the configured location (or the XDG default) and adds it relative to the actual CI cache
-  root when it lies under that root, both as written and with symlinks resolved. The default
+  root when it lies under that root, both as written and in canonical form (symlinks resolved,
+  each existing component in its on-disk letter case). `ResolveConfig` returns
+  `ErrCacheRootInExcludedDir` when `ci.cache.root` is that directory or lies inside it. The default
   `terraform/registry/tls` entry is always kept. An archive saved while the registry cache was
   at a different custom location is not filtered for that old location on restore; delete
   such archives after moving the location.
@@ -92,7 +94,9 @@ Atmos.
 - Configured location: `TestExcludedPaths_CustomLocationUnderRoot`,
   `TestResolveConfig_ExcludesRelocatedRegistryTLSDir`, `TestCacheResolvedExcludes`,
   `TestExcludedPaths_DefaultLocationUnderOtherCIRoot` and
-  `TestExcludedPaths_SymlinkedLocationAddsResolvedPath` fail without the change; `TestExcludedPaths_DefaultLocation` and
+  `TestExcludedPaths_SymlinkedLocationAddsResolvedPath`, `TestExcludedPaths_UsesOnDiskLetterCase`
+  (case-insensitive volumes only) and `TestResolveConfig_RejectsRootInsideRegistryTLSDir` fail
+  without the change; `TestExcludedPaths_DefaultLocation` and
   `TestExcludedPaths_CustomLocationOutsideRoot` cover the cases with no extra entry.
 - `TestArchiveRoot_DefaultExcludesAuthCaches` and `TestArchiveRoot_ExcludesTerraformRegistryTLSDir`
   read the archive headers before extraction and fail when archiving ignores the exclusions.

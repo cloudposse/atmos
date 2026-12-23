@@ -1,10 +1,13 @@
 package cache
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/cachepaths"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -76,13 +79,9 @@ func ExcludedPaths(atmosConfig *schema.AtmosConfiguration, root string) []string
 	return excludes
 }
 
-// registryTLSDirsUnder returns the registry cache proxy certificate directory
-// relative to root (with forward slashes), as written and with symlinks
-// resolved, for each form that lies under root.
-func registryTLSDirsUnder(atmosConfig *schema.AtmosConfiguration, root string) []string {
-	if root == "" {
-		return nil
-	}
+// registryTLSDir returns the registry cache proxy certificate directory from
+// components.terraform.cache.location, or at the default XDG location.
+func registryTLSDir(atmosConfig *schema.AtmosConfiguration) (string, bool) {
 	location := ""
 	if atmosConfig != nil && atmosConfig.Components.Terraform.Cache != nil {
 		location = atmosConfig.Components.Terraform.Cache.Location
@@ -90,18 +89,107 @@ func registryTLSDirsUnder(atmosConfig *schema.AtmosConfiguration, root string) [
 	registryRoot, err := tfcachepaths.RegistryRoot(location)
 	if err != nil {
 		log.Debug("CI cache: could not resolve the Terraform registry cache location", "location", location, "error", err)
+		return "", false
+	}
+	return tfcachepaths.TLSDir(registryRoot), true
+}
+
+// registryTLSDirsUnder returns the registry cache proxy certificate directory
+// relative to root (with forward slashes), as written and in its canonical
+// form (symlinks resolved, on-disk letter case), for each form that lies
+// under root.
+func registryTLSDirsUnder(atmosConfig *schema.AtmosConfiguration, root string) []string {
+	if root == "" {
 		return nil
 	}
-	tlsDir := tfcachepaths.TLSDir(registryRoot)
+	tlsDir, ok := registryTLSDir(atmosConfig)
+	if !ok {
+		return nil
+	}
 
 	var rels []string
-	if rel, ok := relativeBelow(root, tlsDir); ok {
-		rels = append(rels, rel)
-	}
-	if rel, ok := relativeBelow(resolveExisting(root), resolveExisting(tlsDir)); ok && !slices.Contains(rels, rel) {
-		rels = append(rels, rel)
+	for _, pair := range [][2]string{{root, tlsDir}, {canonicalPath(root), canonicalPath(tlsDir)}} {
+		if rel, ok := relativeBelow(pair[0], pair[1]); ok && !slices.Contains(rels, rel) {
+			rels = append(rels, rel)
+		}
 	}
 	return rels
+}
+
+// checkRootOutsideRegistryTLSDir returns an error when the CI cache root is the
+// registry cache proxy certificate directory or lies inside it. Exclusions are
+// relative to the root, so they cannot remove the root itself.
+func checkRootOutsideRegistryTLSDir(atmosConfig *schema.AtmosConfiguration, root string) error {
+	if root == "" {
+		return nil
+	}
+	tlsDir, ok := registryTLSDir(atmosConfig)
+	if !ok {
+		return nil
+	}
+	if atOrBelow(tlsDir, root) || atOrBelow(canonicalPath(tlsDir), canonicalPath(root)) {
+		return fmt.Errorf("%w: ci.cache.root %s is inside the Terraform registry cache certificate directory %s", errUtils.ErrCacheRootInExcludedDir, root, tlsDir)
+	}
+	return nil
+}
+
+// atOrBelow reports whether path is dir or lies below it.
+func atOrBelow(dir, path string) bool {
+	if _, ok := relativeBelow(dir, path); ok {
+		return true
+	}
+	absDir, dirErr := filepath.Abs(dir)
+	absPath, pathErr := filepath.Abs(path)
+	return dirErr == nil && pathErr == nil && absDir == absPath
+}
+
+// canonicalPath returns p made absolute, with symlinks resolved in its longest
+// existing leading part and each existing component spelled as it is on disk,
+// so a path written in another letter case on a case-insensitive volume
+// matches the names the archive walk records.
+func canonicalPath(p string) string {
+	return onDiskSpelling(resolveExisting(p))
+}
+
+// onDiskSpelling replaces each existing component of the absolute path p with
+// its name as stored in the parent directory. Components after the first one
+// that does not exist are kept as written.
+func onDiskSpelling(p string) string {
+	volume := filepath.VolumeName(p)
+	current := volume + string(filepath.Separator)
+	components := strings.FieldsFunc(p[len(volume):], func(r rune) bool { return r == '/' || r == filepath.Separator })
+	for i, name := range components {
+		actual, ok := entryNameOnDisk(current, name)
+		if !ok {
+			return filepath.Join(append([]string{current}, components[i:]...)...)
+		}
+		current = filepath.Join(current, actual)
+	}
+	return current
+}
+
+// entryNameOnDisk returns the stored name of the entry name in dir, which can
+// differ in letter case on a case-insensitive volume. It reports false when the
+// entry does not exist.
+func entryNameOnDisk(dir, name string) (string, bool) {
+	if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+		return "", false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return name, true
+	}
+	for _, e := range entries {
+		if e.Name() == name {
+			return name, true
+		}
+	}
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), name) {
+			return e.Name(), true
+		}
+	}
+	return name, true
 }
 
 // resolveExisting returns p made absolute with symlinks resolved in its longest

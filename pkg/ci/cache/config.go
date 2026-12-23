@@ -91,6 +91,9 @@ func ResolveConfig(atmosConfig *schema.AtmosConfiguration) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkRootOutsideRegistryTLSDir(atmosConfig, root); err != nil {
+		return nil, err
+	}
 
 	compression := cc.Compression
 	if compression == "" {

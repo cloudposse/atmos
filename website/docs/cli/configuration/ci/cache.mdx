@@ -52,8 +52,8 @@ The Terraform registry cache certificate directory (`terraform/registry/tls`) is
 same way. It holds the private key of the local cache proxy certificate, which is specific to
 each machine. Cached providers and modules under `terraform/registry` are still cached. The
 `tls` directory is excluded wherever it lies under `ci.cache.root`, including a location set by
-`components.terraform.cache.location`. After moving that location, delete cache archives saved
-with the old one.
+`components.terraform.cache.location`. A `ci.cache.root` inside that `tls` directory is an
+error. After moving the location, delete cache archives saved with the old one.
 
 Cache entries are **write-once**. To keep automatic and manual usage from conflicting, Atmos
 records how each key was restored and whether it was saved: a save is skipped when the exact

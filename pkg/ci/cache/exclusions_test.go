@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -162,4 +163,36 @@ func TestConfig_ExcludedPathsFallsBackToDefaults(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, got)
 	got[0] = "mutated"
 	assert.Equal(t, "a", cfg.Excludes[0], "the returned slice must be a copy")
+}
+
+func TestResolveConfig_RejectsRootInsideRegistryTLSDir(t *testing.T) {
+	useTempCacheHome(t)
+	registry := filepath.Join(t.TempDir(), "registry")
+	require.NoError(t, os.MkdirAll(filepath.Join(registry, "tls", "sub"), 0o755))
+
+	for _, root := range []string{filepath.Join(registry, "tls"), filepath.Join(registry, "tls", "sub")} {
+		ac := atmosConfigWithRegistryLocation(registry)
+		ac.CI.Cache.Root = root
+		_, err := ResolveConfig(ac)
+		assert.ErrorIs(t, err, errUtils.ErrCacheRootInExcludedDir, "root %s", root)
+	}
+
+	// The registry root itself is a valid CI root; its tls directory is excluded.
+	ac := atmosConfigWithRegistryLocation(registry)
+	ac.CI.Cache.Root = registry
+	cfg, err := ResolveConfig(ac)
+	require.NoError(t, err)
+	assert.Contains(t, cfg.ExcludedPaths(), "tls")
+}
+
+func TestExcludedPaths_UsesOnDiskLetterCase(t *testing.T) {
+	useTempCacheHome(t)
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "custom", "tls"), 0o755))
+	if _, err := os.Stat(filepath.Join(root, "CUSTOM")); err != nil {
+		t.Skip("the temp volume is case-sensitive")
+	}
+
+	got := ExcludedPaths(atmosConfigWithRegistryLocation(filepath.Join(root, "CUSTOM")), root)
+	assert.Contains(t, got, "custom/tls", "the exclusion must match the name the archive walk records")
 }
