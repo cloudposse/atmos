@@ -151,7 +151,7 @@ func (s *Service) Execute(opts *Options, atmosConfig *schema.AtmosConfiguration)
 		if err != nil {
 			return err
 		}
-		info = resolvedInfo
+		info = s.resolveTemplatedComponentFolder(atmosConfig, info, resolvedInfo)
 
 		// Use resolved terraform component path.
 		terraformComponent := info.Context.BaseComponent
