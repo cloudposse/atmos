@@ -131,3 +131,18 @@ func TestUsesStoreAccountsMixedStores(t *testing.T) {
 	ac.StoresConfig["ssm"] = store.StoreConfig{Identity: "aws"}
 	require.True(t, usesStoreAccounts(ac, config))
 }
+
+func TestNeedsCloudIdentity(t *testing.T) {
+	ac := &schema.AtmosConfiguration{}
+	for _, kind := range []string{"sops/aws-kms", "sops/gcp-kms", "sops/azure-kv"} {
+		ac.Secrets.Providers = map[string]schema.SecretProviderConfig{"vault": {Kind: kind}}
+		require.True(t, needsCloudIdentity(ac, nil))
+		provider := map[string]any{"kind": kind, "identity": "cloud"}
+		section := map[string]any{"secrets": map[string]any{"providers": map[string]any{"vault": provider}}}
+		require.False(t, needsCloudIdentity(ac, section))
+		delete(provider, "identity")
+		require.True(t, needsCloudIdentity(ac, section))
+		provider["kind"] = "sops/age"
+		require.False(t, needsCloudIdentity(ac, section))
+	}
+}

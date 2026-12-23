@@ -297,7 +297,7 @@ func TestDesktopStoreResolvesComponentAccountLazily(t *testing.T) {
 	op, err := providers.NewOnePasswordStore(&providers.OnePasswordStoreOptions{})
 	require.NoError(t, err)
 	factory := authdeferred.NewMockAuthFactory(ctrl)
-	ac := &schema.AtmosConfiguration{Stores: store.StoreRegistry{"op": op}, StoresConfig: store.StoresConfig{"op": {Identity: "work"}}}
+	ac := &schema.AtmosConfiguration{Stores: store.StoreRegistry{"op": op}, StoresConfig: store.StoresConfig{"op": {Identity: "Work"}}}
 	ac.AuthManager = authdeferred.NewManager(authdeferred.AuthOptions{Factory: factory})
 	for _, account := range []string{"one.test", "two.test"} {
 		info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentSection: map[string]any{
@@ -308,7 +308,7 @@ func TestDesktopStoreResolvesComponentAccountLazily(t *testing.T) {
 		manager.EXPECT().GetStackInfo().Return(&schema.ConfigAndStacksInfo{AuthContext: &schema.AuthContext{OnePasswordAccount: account}}).AnyTimes()
 		factory.EXPECT().Create(gomock.Any(), gomock.Cond(func(config *schema.AuthConfig) bool { return config.Identities["work"].Spec["account"] == account }), "dev").Return(manager, nil)
 		resolver := op.(store.BoundIdentityStore).AuthResolver().(store.OnePasswordAuthContextResolver)
-		got, err := resolver.ResolveOnePasswordAccount(t.Context(), "work")
+		got, err := resolver.ResolveOnePasswordAccount(t.Context(), "Work")
 		require.NoError(t, err)
 		require.Equal(t, account, got)
 	}

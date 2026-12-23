@@ -321,7 +321,7 @@ func buildAuthManager(atmosConfig *schema.AtmosConfiguration, scope secretScope)
 		return nil, fmt.Errorf("failed to merge component auth: %w", err)
 	}
 
-	authManager, err := secretAuthManager(atmosConfig, mergedAuthConfig, scope.Identity)
+	authManager, err := secretAuthManager(atmosConfig, mergedAuthConfig, scope.Identity, componentConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -380,8 +380,8 @@ func secretsDefaultIdentity(scope secretScope, authManager auth.AuthManager) str
 
 // A store with a pinned account must work without choosing a component-wide
 // default. Let the desktop backend request its own identity only if selected.
-func secretAuthManager(ac *schema.AtmosConfiguration, config *schema.AuthConfig, requested string) (auth.AuthManager, error) {
-	if requested == "" && usesStoreAccounts(ac, config) {
+func secretAuthManager(ac *schema.AtmosConfiguration, config *schema.AuthConfig, requested string, section map[string]any) (auth.AuthManager, error) {
+	if requested == "" && usesStoreAccounts(ac, config) && !needsCloudIdentity(ac, section) {
 		return auth.NewDefaultManager(config, ac.CliConfigPath)
 	}
 	return auth.CreateAndAuthenticateManager(requested, config, cfg.IdentityFlagSelectValue)
@@ -401,7 +401,8 @@ func usesStoreAccounts(ac *schema.AtmosConfiguration, config *schema.AuthConfig)
 		s := ac.StoresConfig[name]
 		explicit, ok := backend.(store.ExplicitIdentityStore)
 		if ok && explicit.UsesExplicitIdentity() {
-			pinned = pinned || config.Identities[s.Identity].Kind == "onepassword/account"
+			key, found := auth.ResolveIdentityKey(config, s.Identity)
+			pinned = pinned || (found && config.Identities[key].Kind == "onepassword/account")
 			continue
 		}
 		if _, aware := backend.(store.IdentityAwareStore); aware && s.Identity == "" {
@@ -409,4 +410,27 @@ func usesStoreAccounts(ac *schema.AtmosConfiguration, config *schema.AuthConfig)
 		}
 	}
 	return pinned
+}
+
+// Component providers override same-named top-level definitions, as in sops.New.
+func needsCloudIdentity(ac *schema.AtmosConfiguration, section map[string]any) bool {
+	providers := secrets.ExtractProviders(section)
+	for name, provider := range ac.Secrets.Providers {
+		if _, overridden := providers[name].(map[string]any); !overridden && unpinnedCloudProvider(provider.Kind, provider.Identity) {
+			return true
+		}
+	}
+	for _, raw := range providers {
+		provider, _ := raw.(map[string]any)
+		kind, _ := provider["kind"].(string)
+		identity, _ := provider["identity"].(string)
+		if unpinnedCloudProvider(kind, identity) {
+			return true
+		}
+	}
+	return false
+}
+
+func unpinnedCloudProvider(kind, identity string) bool {
+	return identity == "" && (kind == "sops/aws-kms" || kind == "sops/gcp-kms" || kind == "sops/azure-kv")
 }

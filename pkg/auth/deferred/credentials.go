@@ -60,12 +60,13 @@ func identityConfig(ac *schema.AtmosConfiguration, info *schema.ConfigAndStacksI
 	if err != nil {
 		return nil, err
 	}
-	if _, exists := merged.Identities[identity]; !exists {
+	selected, exists := auth.ResolveIdentityKey(merged, identity)
+	if !exists {
 		return nil, fmt.Errorf("%w: %s", errUtils.ErrIdentityNotFound, identity)
 	}
 	for key := range merged.Identities {
 		config := merged.Identities[key]
-		config.Default = key == identity
+		config.Default = key == selected
 		merged.Identities[key] = config
 	}
 	return merged, nil

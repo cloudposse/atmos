@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/stretchr/testify/require"
@@ -71,7 +72,11 @@ func TestDesktopLogoutWaitsForSelection(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	err = forgetDesktopAccount(ctx, root, "work")
+	timed, stop := context.WithTimeout(t.Context(), time.Millisecond)
+	defer stop()
+	timeoutErr := forgetDesktopAccount(timed, root, "work")
 	release()
+	require.ErrorContains(t, timeoutErr, "finish the account prompt")
 	require.Error(t, err)
 	require.NoError(t, forgetDesktopAccount(t.Context(), root, "work"))
 }

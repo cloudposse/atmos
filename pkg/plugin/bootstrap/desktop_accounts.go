@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/huh"
 
@@ -18,6 +19,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/xdg"
 )
+
+const accountLockTimeout = 10 * time.Second
 
 const selectionFileMode = 0o600
 
@@ -67,7 +70,13 @@ func lockDesktopAccount(ctx context.Context, path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), sessionDirectoryMode); err != nil {
 		return nil, err
 	}
-	return filelock.New(path + ".lock").Exclusive(ctx)
+	wait, cancel := context.WithTimeout(ctx, accountLockTimeout)
+	defer cancel()
+	release, err := filelock.New(path + ".lock").Exclusive(wait)
+	if errors.Is(wait.Err(), context.DeadlineExceeded) && err != nil {
+		return nil, fmt.Errorf("waiting for 1Password account selection: finish the account prompt in the other Atmos command and retry: %w", err)
+	}
+	return release, err
 }
 
 func forgetDesktopAccount(ctx context.Context, project, scope string) error {
