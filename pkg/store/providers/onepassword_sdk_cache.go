@@ -73,9 +73,11 @@ func (c *sdkClient) remember(reference string, r opResolved) {
 	c.cache[reference] = r
 }
 
-// forget drops a cached result, so a write or delete is visible to the next Resolve.
-func (c *sdkClient) forget(reference string) {
+// forgetValues drops every cached result, so a write or delete is visible to the next Resolve.
+// One field has several references (by title or ID, with or without its section), so dropping
+// only the written reference could leave another spelling of it stale.
+func (c *sdkClient) forgetValues() {
 	c.cacheMu.Lock()
 	defer c.cacheMu.Unlock()
-	delete(c.cache, reference)
+	c.cache = nil
 }

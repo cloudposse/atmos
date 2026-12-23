@@ -1,13 +1,17 @@
 package secrets
 
 import (
-	fntag "github.com/cloudposse/atmos/pkg/function/tag"
-	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets/providers"
 )
+
+// PrefetchFilter returns the `!secret` expression YAML function evaluation would run for a string
+// value, or false when evaluation would not run it (a literal, a skipped function, or one the
+// policy gate denies). The caller that evaluates the values supplies it, so a prefetch reads only
+// what evaluation would read.
+type PrefetchFilter func(value string) (expression string, ok bool)
 
 // Prefetch loads, in one request per store, every declared secret that `!secret` references
 // in section, for backends that can batch (providers.Prefetcher backed by a
@@ -17,11 +21,11 @@ import (
 // It is best effort and never fails: a secret that cannot be prefetched is resolved on its own
 // later, with today's error. It does nothing on inspection commands (SecretsMaskOnly), so they
 // still make no backend requests. Declarations come from stackInfo.ComponentSection, the same
-// source Resolve uses.
-func Prefetch(atmosConfig *schema.AtmosConfiguration, section map[string]any, stack string, stackInfo *schema.ConfigAndStacksInfo) {
+// source Resolve uses. Only the values filter accepts are prefetched; without a filter, nothing is.
+func Prefetch(atmosConfig *schema.AtmosConfiguration, section map[string]any, stack string, stackInfo *schema.ConfigAndStacksInfo, filter PrefetchFilter) {
 	defer perf.Track(atmosConfig, "secrets.Prefetch")()
 
-	if stackInfo == nil || stackInfo.SecretsMaskOnly {
+	if stackInfo == nil || stackInfo.SecretsMaskOnly || filter == nil {
 		return
 	}
 	// Without declarations there is nothing to batch, so skip walking the section.
@@ -30,7 +34,7 @@ func Prefetch(atmosConfig *schema.AtmosConfiguration, section map[string]any, st
 		return
 	}
 	names := map[string]bool{}
-	collectSecretNames(section, names)
+	collectSecretNames(section, filter, names)
 	req := providerRequest{
 		atmosConfig: atmosConfig,
 		section:     stackInfo.ComponentSection,
@@ -157,28 +161,25 @@ func newPrefetchBatch(req *providerRequest, decl *Declaration) *prefetchBatch {
 	return &prefetchBatch{provider: provider}
 }
 
-// collectSecretNames adds the name of every `!secret` expression found in value to names.
-// Strings that do not parse are ignored; their own `!secret` evaluation reports the error.
-func collectSecretNames(value any, names map[string]bool) {
+// collectSecretNames adds the name of every `!secret` expression in value that filter accepts to
+// names. Strings that do not parse are ignored; their own `!secret` evaluation reports the error.
+func collectSecretNames(value any, filter PrefetchFilter, names map[string]bool) {
 	switch v := value.(type) {
 	case string:
-		// Explicit-tag editions carry the tag as an encoded source; read it as `!secret ...`.
-		if source, tagged := yamlsource.Decode(v); tagged {
-			v = source.Expression()
-		}
-		if !fntag.MatchesTag(v, secretTag) {
+		expression, ok := filter(v)
+		if !ok {
 			return
 		}
-		if name, _, err := parseSecretArgs(v); err == nil {
+		if name, _, err := parseSecretArgs(expression); err == nil {
 			names[name] = true
 		}
 	case map[string]any:
 		for _, item := range v {
-			collectSecretNames(item, names)
+			collectSecretNames(item, filter, names)
 		}
 	case []any:
 		for _, item := range v {
-			collectSecretNames(item, names)
+			collectSecretNames(item, filter, names)
 		}
 	}
 }

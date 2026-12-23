@@ -189,6 +189,26 @@ func TestSDKClient_SetAndDeleteEvictCache(t *testing.T) {
 	assert.Equal(t, 3, fake.resolveAllCalls)
 }
 
+// TestSDKClient_WritesEvictOtherSpellings checks that a write through one reference also drops
+// the cached value of another reference to the same field (by ID instead of title).
+func TestSDKClient_WritesEvictOtherSpellings(t *testing.T) {
+	const byID = "op://Shared/Datadog/fieldid0000000000000000000"
+	fake := newBatchFake()
+	fake.seedVaultItem(concealed("api_key", "dd-api"))
+	fake.resolveVal[byID] = "dd-api"
+	client := newTestSDKClient(fake)
+	ctx := context.Background()
+
+	_, err := client.Resolve(ctx, byID)
+	require.NoError(t, err)
+	require.NoError(t, client.Set(ctx, refAPIKey, "rotated"))
+	fake.resolveVal[byID] = "rotated"
+
+	got, err := client.Resolve(ctx, byID)
+	require.NoError(t, err)
+	assert.Equal(t, "rotated", got, "Set through the title drops the value cached by ID")
+}
+
 func TestOnePasswordStore_PrefetchWithSDKClient(t *testing.T) {
 	fake := newBatchFake()
 	fake.resolveVal["op://Shared/dev-api/token"] = "dev-token"

@@ -236,7 +236,7 @@ func (c *sdkClient) Resolve(ctx context.Context, reference string) (string, erro
 }
 
 func (c *sdkClient) Set(ctx context.Context, reference, value string) error {
-	defer c.forget(reference)
+	defer c.forgetValues()
 	defer c.lookups.reset()
 	api, err := c.get(ctx)
 	if err != nil {
@@ -297,7 +297,7 @@ func (c *sdkClient) updateField(ctx context.Context, api opSDKAPI, loc opItemLoc
 }
 
 func (c *sdkClient) Delete(ctx context.Context, reference string) error {
-	defer c.forget(reference)
+	defer c.forgetValues()
 	defer c.lookups.reset()
 	api, err := c.get(ctx)
 	if err != nil {

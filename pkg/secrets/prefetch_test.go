@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -70,6 +71,15 @@ func newPrefetchConfig() (*schema.AtmosConfiguration, *batchStore, *batchStore, 
 	return cfg, opA, opB, ssm
 }
 
+// acceptSecrets stands in for the YAML walker's filter: it accepts every `!secret` string,
+// tagged or encoded.
+func acceptSecrets(value string) (string, bool) {
+	if source, tagged := yamlsource.Decode(value); tagged {
+		value = source.Expression()
+	}
+	return value, strings.HasPrefix(value, "!secret ")
+}
+
 func prefetchSection(vars map[string]any) map[string]any {
 	return map[string]any{"secrets": map[string]any{"vars": vars}}
 }
@@ -98,7 +108,7 @@ func TestPrefetch_GroupsByStoreOncePerStore(t *testing.T) {
 		},
 	}
 
-	Prefetch(cfg, walked, "dev", info)
+	Prefetch(cfg, walked, "dev", info, acceptSecrets)
 
 	require.Len(t, opA.prefetches, 1, "one request for op-a")
 	assert.Equal(t, []store.KeyRef{
@@ -119,7 +129,7 @@ func TestPrefetch_HonorsScope(t *testing.T) {
 	})
 	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "api", ComponentSection: section}
 
-	Prefetch(cfg, map[string]any{"a": "!secret STACK_KEY", "b": "!secret GLOBAL_KEY"}, "dev", info)
+	Prefetch(cfg, map[string]any{"a": "!secret STACK_KEY", "b": "!secret GLOBAL_KEY"}, "dev", info, acceptSecrets)
 
 	require.Len(t, opA.prefetches, 1)
 	assert.Equal(t, []store.KeyRef{
@@ -134,17 +144,17 @@ func TestPrefetch_DoesNothingWithoutRetrieval(t *testing.T) {
 
 	t.Run("mask-only inspection", func(t *testing.T) {
 		cfg, opA, _, _ := newPrefetchConfig()
-		Prefetch(cfg, walked, "dev", &schema.ConfigAndStacksInfo{ComponentSection: section, SecretsMaskOnly: true})
+		Prefetch(cfg, walked, "dev", &schema.ConfigAndStacksInfo{ComponentSection: section, SecretsMaskOnly: true}, acceptSecrets)
 		assert.Empty(t, opA.prefetches)
 	})
 	t.Run("no stack info", func(t *testing.T) {
 		cfg, opA, _, _ := newPrefetchConfig()
-		Prefetch(cfg, walked, "dev", nil)
+		Prefetch(cfg, walked, "dev", nil, acceptSecrets)
 		assert.Empty(t, opA.prefetches)
 	})
 	t.Run("no secret functions", func(t *testing.T) {
 		cfg, opA, _, _ := newPrefetchConfig()
-		Prefetch(cfg, map[string]any{"v": "plain"}, "dev", &schema.ConfigAndStacksInfo{ComponentSection: section})
+		Prefetch(cfg, map[string]any{"v": "plain"}, "dev", &schema.ConfigAndStacksInfo{ComponentSection: section}, acceptSecrets)
 		assert.Empty(t, opA.prefetches)
 	})
 }
@@ -157,7 +167,7 @@ func TestPrefetch_SkipsSelectorAndSopsDeclarations(t *testing.T) {
 	})
 	info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentSection: section}
 
-	Prefetch(cfg, map[string]any{"a": "!secret SELECTED", "b": "!secret SOPS_KEY"}, "dev", info)
+	Prefetch(cfg, map[string]any{"a": "!secret SELECTED", "b": "!secret SOPS_KEY"}, "dev", info, acceptSecrets)
 
 	assert.Empty(t, opA.prefetches)
 }
@@ -168,7 +178,7 @@ func TestPrefetch_ReadsEncodedTags(t *testing.T) {
 	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "api", ComponentSection: section}
 	encoded := (yamlsource.Source{Tag: "!secret", Argument: "API_KEY", File: "stack.yaml", Line: 3}).Encode()
 
-	Prefetch(cfg, map[string]any{"v": encoded}, "dev", info)
+	Prefetch(cfg, map[string]any{"v": encoded}, "dev", info, acceptSecrets)
 
 	require.Len(t, opA.prefetches, 1)
 	assert.Equal(t, "op://S/i/f", opA.prefetches[0][0].Key)
@@ -182,7 +192,7 @@ func TestPrefetch_FailureLeavesResolveUnchanged(t *testing.T) {
 	section := prefetchSection(map[string]any{"API_KEY": storeDecl("op-a", "reference", "op://S/i/f")})
 	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "api", ComponentSection: section}
 
-	Prefetch(cfg, map[string]any{"v": "!secret API_KEY"}, "dev", info)
+	Prefetch(cfg, map[string]any{"v": "!secret API_KEY"}, "dev", info, acceptSecrets)
 	require.Len(t, opA.prefetches, 1)
 
 	got, err := Resolve(cfg, "!secret API_KEY", "dev", info)
@@ -289,4 +299,27 @@ func TestStatusOptions_Filter(t *testing.T) {
 	assert.Equal(t, decls, ApplyStatusOptions().Filter(decls), "no options keeps everything")
 	kept := ApplyStatusOptions(WithStatusSkip(func(d *Declaration) bool { return d.Name == "B" })).Filter(decls)
 	assert.Equal(t, []Declaration{{Name: "A"}, {Name: "C"}}, kept)
+}
+
+// TestPrefetch_OnlyWhatFilterAccepts checks that the filter decides what is read: values it
+// rejects are not prefetched, and without a filter nothing is.
+func TestPrefetch_OnlyWhatFilterAccepts(t *testing.T) {
+	section := prefetchSection(map[string]any{
+		"KEPT":     storeDecl("op-a", "reference", "op://S/i/kept"),
+		"REJECTED": storeDecl("op-a", "reference", "op://S/i/rejected"),
+	})
+	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "api", ComponentSection: section}
+	values := map[string]any{"a": "!secret KEPT", "b": "!secret REJECTED"}
+
+	cfg, opA, _, _ := newPrefetchConfig()
+	Prefetch(cfg, values, "dev", info, func(value string) (string, bool) {
+		return value, value == "!secret KEPT"
+	})
+	require.Len(t, opA.prefetches, 1)
+	require.Len(t, opA.prefetches[0], 1)
+	assert.Equal(t, "op://S/i/kept", opA.prefetches[0][0].Key)
+
+	cfg, opA, _, _ = newPrefetchConfig()
+	Prefetch(cfg, values, "dev", info, nil)
+	assert.Empty(t, opA.prefetches, "without a filter nothing is prefetched")
 }

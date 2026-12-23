@@ -11,11 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets"
 	"github.com/cloudposse/atmos/pkg/store"
 	tfoutput "github.com/cloudposse/atmos/pkg/terraform/output"
+	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
 // batchingSecretStore behaves like the 1Password service-account client: Prefetch loads many
@@ -219,3 +221,68 @@ func TestSecretPrefetch_SkippedSecretFunction(t *testing.T) {
 
 // Compile-time guard: the collector this test exercises is the public secrets entry point.
 var _ = secrets.Prefetch
+
+// TestSecretPrefetchFilter checks that the prefetch accepts exactly the `!secret` values the walker
+// evaluates: untagged strings only in legacy editions, encoded `!secret` tags in every edition,
+// nothing for other functions or a skipped `!secret`.
+func TestSecretPrefetchFilter(t *testing.T) {
+	encoded := (yamlsource.Source{Tag: u.AtmosYamlFuncSecret, Argument: "API_KEY"}).Encode()
+	encodedEnv := (yamlsource.Source{Tag: u.AtmosYamlFuncEnv, Argument: "HOME"}).Encode()
+	tests := []struct {
+		name   string
+		value  string
+		strict bool
+		skip   []string
+		want   string
+	}{
+		{name: "legacy untagged", value: "!secret API_KEY", want: "!secret API_KEY"},
+		{name: "explicit untagged literal", value: "!secret API_KEY", strict: true},
+		{name: "explicit encoded tag", value: encoded, strict: true, want: "!secret API_KEY"},
+		{name: "legacy encoded tag", value: encoded, want: "!secret API_KEY"},
+		{name: "other function", value: encodedEnv, strict: true},
+		{name: "plain string", value: "hello"},
+		{name: "skipped", value: "!secret API_KEY", skip: []string{u.AtmosYamlFuncSecret}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := secretPrefetchFilter(tc.strict, tc.skip)(tc.value)
+			assert.Equal(t, tc.want != "", ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestSecretPrefetchFilter_HonorsFunctionPolicy checks that a `!secret` the policy gate denies is
+// rejected, and that a rule for another function leaves it accepted.
+func TestSecretPrefetchFilter_HonorsFunctionPolicy(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rule string
+		ok   bool
+	}{
+		"secret denied":         {rule: "input.engine == 'yaml' && input.name == 'secret'", ok: false},
+		"other function denied": {rule: "input.engine == 'yaml' && input.name == 'env'", ok: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			templatePolicy(t, "function", tc.rule, nil)
+
+			_, ok := secretPrefetchFilter(false, nil)("!secret API_KEY")
+
+			assert.Equal(t, tc.ok, ok)
+		})
+	}
+}
+
+// TestSecretPrefetch_PolicyDeniedSecretsAreNotRead checks that when policy denies `!secret`, the
+// prefetch reads nothing before the walker's gate rejects the values.
+func TestSecretPrefetch_PolicyDeniedSecretsAreNotRead(t *testing.T) {
+	config, backend := setupSecretPrefetch(t)
+	templatePolicy(t, "function", "input.engine == 'yaml' && input.name == 'secret'", nil)
+
+	_, err := (&componentDescriberAdapter{}).DescribeComponent(&tfoutput.DescribeComponentParams{
+		AtmosConfig: config, Component: "app", Stack: "dev", ProcessTemplates: true, ProcessYamlFunctions: true,
+	})
+
+	require.Error(t, err, "the walker's gate rejects the denied `!secret`")
+	assert.Empty(t, backend.batches, "nothing is prefetched")
+	assert.Zero(t, backend.requests, "nothing is read")
+}

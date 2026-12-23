@@ -156,7 +156,7 @@ func processNodesWithContext(
 	// service accounts), so the per-value lookups below are served from the store's cache.
 	// It does nothing on inspection commands, which mask secrets without retrieving them.
 	if !skipFunc(skip, u.AtmosYamlFuncSecret) {
-		secrets.Prefetch(atmosConfig, data, currentStack, stackInfo)
+		secrets.Prefetch(atmosConfig, data, currentStack, stackInfo, secretPrefetchFilter(strict, skip))
 	}
 	if containsStarlark(data) {
 		resolver := newConfigurationResolver(atmosConfig, data, withConfigurationContext(currentStack, stackInfo), withConfigurationFunctions(skip, resolutionCtx))
