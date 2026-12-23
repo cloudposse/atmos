@@ -265,33 +265,38 @@ type celSpan struct {
 func celNonCodeSpans(expr string) []celSpan {
 	var spans []celSpan
 	for i := 0; i < len(expr); {
-		c := expr[i]
-		switch {
-		case c == '`':
-			end := len(expr)
-			if closeIdx := strings.IndexByte(expr[i+1:], '`'); closeIdx >= 0 {
-				end = i + closeIdx + 2
-			}
-			spans = append(spans, celSpan{start: i, end: end, kind: celSpanEscapedField})
-			i = end
-		case strings.HasPrefix(expr[i:], "//"):
-			end := celCommentEnd(expr, i)
-			spans = append(spans, celSpan{start: i, end: end, kind: celSpanComment})
-			i = end
-		case c == '"' || c == '\'':
-			quote := expr[i : i+1]
-			if strings.HasPrefix(expr[i:], strings.Repeat(quote, 3)) {
-				quote = expr[i : i+3]
-			}
-			raw := i > 0 && (expr[i-1] == 'r' || expr[i-1] == 'R')
-			end := celStringLiteralEnd(expr, i+len(quote), quote, raw)
-			spans = append(spans, celSpan{start: i, end: end, kind: celSpanLiteral})
-			i = end
-		default:
+		span, ok := celSpanAt(expr, i)
+		if !ok {
 			i++
+			continue
 		}
+		spans = append(spans, span)
+		i = span.end
 	}
 	return spans
+}
+
+// celSpanAt returns the literal, comment or escaped field name that starts at i, if any.
+func celSpanAt(expr string, i int) (celSpan, bool) {
+	switch c := expr[i]; {
+	case c == '`':
+		end := len(expr)
+		if closeIdx := strings.IndexByte(expr[i+1:], '`'); closeIdx >= 0 {
+			end = i + closeIdx + 2
+		}
+		return celSpan{start: i, end: end, kind: celSpanEscapedField}, true
+	case strings.HasPrefix(expr[i:], "//"):
+		return celSpan{start: i, end: celCommentEnd(expr, i), kind: celSpanComment}, true
+	case c == '"' || c == '\'':
+		quote := expr[i : i+1]
+		if strings.HasPrefix(expr[i:], strings.Repeat(quote, 3)) {
+			quote = expr[i : i+3]
+		}
+		raw := i > 0 && (expr[i-1] == 'r' || expr[i-1] == 'R')
+		return celSpan{start: i, end: celStringLiteralEnd(expr, i+len(quote), quote, raw), kind: celSpanLiteral}, true
+	default:
+		return celSpan{}, false
+	}
 }
 
 // celInSpan reports whether pos falls inside one of spans.
