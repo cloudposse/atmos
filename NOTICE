@@ -956,7 +956,7 @@ BSD LICENSED DEPENDENCIES
 
   - github.com/beevik/etree
     License: BSD-2-Clause
-    URL: https://github.com/beevik/etree/blob/v1.6.0/LICENSE
+    URL: https://github.com/beevik/etree/blob/v1.7.1/LICENSE
 
   - github.com/chai2010/gettext-go
     License: BSD-3-Clause
