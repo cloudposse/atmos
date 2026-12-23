@@ -4,19 +4,20 @@
 
 ## Summary
 
+Remote stack imports from a Git subdirectory now keep only the URL without credentials in the Atmos cache. The clone
+is still fetched with the token. Because the cache directory name no longer depends on the token, a token that
+changes on every run (such as the `GITHUB_TOKEN` of a GitHub Actions job) now reuses a cached clone within the
+import `ttl`. Before, each new token created a new cache directory.
+
+## Context
+
 Remote stack imports from a Git subdirectory (`git::https://github.com/org/repo.git//stacks/...`) clone the
 repository into the Atmos cache (`~/.cache/atmos/stack-imports/`). When Atmos added a GitHub, GitLab or Bitbucket
 token to the clone URL, that URL, with the token, was stored in the cache:
 
-- in the clone's `.git/config` as `remote.origin.url`;
+- in the clone's `.git/config` as `remote.origin.url` (and in submodule URLs);
 - in the `.atmos-source-ready` marker as `source_uri`;
 - in the name of the cache directory, which was a hash of the URL with the token.
-
-Now the cache stores only the URL without credentials. The clone is still fetched with the token.
-
-Because the directory name no longer depends on the token, a token that changes on every run (such as the
-`GITHUB_TOKEN` of a GitHub Actions job) now reuses a cached clone within the import `ttl`. Before, each new token
-created a new cache directory.
 
 ## Changes
 
@@ -53,3 +54,8 @@ pull` fetches through their `origin`.
   `TestRemoteImporter_GitSubdir_KeepsCacheDirWithoutCredentials` checks that other cache directories are kept.
 - `TestStripURLCredentials`, `TestSplitForcedGetter` and `TestStripCloneRemoteCredentials_*` in `pkg/downloader`.
 - `go test ./pkg/stack/imports/... ./pkg/downloader/... ./errors/...` passed. `go build ./...` and `go vet` passed.
+
+## Follow-ups
+
+- A process reading a cached clone is not coordinated with another Atmos process that refreshes the same source at
+  the same time. This was already the case for processes using the same token.
