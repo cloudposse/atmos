@@ -44,17 +44,25 @@ Before this fix:
   clients are unchanged.
 - The proxy store uses `0700` directories and `0600` files. `ensureLayout` creates the layout directories with `0700`
   and narrows existing ones on each run (best effort).
-- Module tarballs leave out symlinks whose target is absolute or resolves outside the module; in-tree symlinks are kept.
+- Module tarballs leave out symlinks whose target is absolute or resolves outside the module, following any symlinks
+  on the way; in-tree symlinks are kept.
 
-## Tests
+## Validation
+
+New tests fail without the change and pass with it; `go test ./pkg/terraform/... ./pkg/http/...` passes.
+
 
 - `pkg/terraform/registry`: `TestModuleMirror_SourceServedOnlyWhenIssuedByThisRun`,
   `TestModuleMirror_SourceCacheSharedAcrossRuns`, `TestModuleMirror_LocalSourcesNotRewritten`,
   `TestModuleMirror_SignedLocalSourceRejected`, `TestModuleSourceAllowed`,
   `TestProviderMirror_CredentialsStayOnRegistryHost`, `TestDiscovery_RequiresHTTPSServiceURLs`,
-  `TestTarGzDir_SkipsSymlinksOutsideRoot`, `TestSymlinkInTree`.
+  `TestTarGzDir_SkipsSymlinksOutsideRoot`, `TestSymlinkInTree`, `TestSymlinkInTree_FollowsSymlinksOnTheWay`.
 - `pkg/http/proxy`: `TestBuildUpstreamRequest_CredentialsOnlyForRegistryHost`,
   `TestBuildUpstreamRequest_TFTokenNotSentOverHTTP`, `TestServer_RouteCredentialHostAppliedToFetches`,
   `TestServer_RejectedRouteIsForbidden`, `TestFileStore_OwnerOnlyPermissions`.
 - `pkg/http`: `TestWithStrictRedirects_*`, `TestStrictRedirectPolicy_HopLimit`, `TestRedirectOrigin`.
 - `pkg/terraform/cache`: `TestEnsureLayout_OwnerOnlyPermissions`, `TestNewUpstreamClient_StrictRedirects`.
+
+## Follow-ups
+
+None.
