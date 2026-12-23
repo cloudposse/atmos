@@ -135,21 +135,9 @@ func (n Node) evaluateAnyPartial(ctx Context, unknown []string) (partialResult, 
 //
 //nolint:gocritic // Node methods keep value receivers for existing tests and aliases.
 func (n Node) evaluateCELPartial(ctx Context, unknown []string) (partialResult, error) {
-	ast := n.celAst
-	if ast == nil {
-		var err error
-		ast, err = compileCEL(n.Expr)
-		if err != nil {
-			return partialFalse, err
-		}
-	}
-	env, err := conditionCELEnv()
+	program, err := n.partialProgram()
 	if err != nil {
 		return partialFalse, err
-	}
-	program, err := env.Program(ast, cel.EvalOptions(cel.OptPartialEval))
-	if err != nil {
-		return partialFalse, fmt.Errorf("%w: failed to create CEL program for %q: %w", ErrInvalidWhenCondition, n.Expr, err)
 	}
 	patterns := make([]*cel.AttributePatternType, 0, len(unknown))
 	for _, name := range unknown {
@@ -163,17 +151,58 @@ func (n Node) evaluateCELPartial(ctx Context, unknown []string) (partialResult, 
 	if err != nil {
 		return partialFalse, fmt.Errorf("%w: failed to evaluate CEL expression %q: %w", ErrInvalidWhenCondition, n.Expr, err)
 	}
-	if types.IsUnknown(out) {
-		if n.celMayErrorWithFacts(ctx, unknown) {
-			return partialMayError, nil
-		}
-		return partialUnknown, nil
+	if residual, ok := out.(*types.Unknown); ok {
+		return n.unknownCELResult(ctx, unknown, residual), nil
 	}
 	result, ok := out.Value().(bool)
 	if !ok {
 		return partialFalse, fmt.Errorf("%w: CEL expression %q returned %T, expected bool", ErrInvalidWhenCondition, n.Expr, out.Value())
 	}
 	return partialOf(result), nil
+}
+
+// partialProgram builds the CEL program for partial evaluation.
+//
+//nolint:gocritic // Node methods keep value receivers for existing tests and aliases.
+func (n Node) partialProgram() (cel.Program, error) {
+	ast := n.celAst
+	if ast == nil {
+		var err error
+		ast, err = compileCEL(n.Expr)
+		if err != nil {
+			return nil, err
+		}
+	}
+	env, err := conditionCELEnv()
+	if err != nil {
+		return nil, err
+	}
+	program, err := env.Program(ast, cel.EvalOptions(cel.OptPartialEval))
+	if err != nil {
+		return nil, fmt.Errorf("%w: failed to create CEL program for %q: %w", ErrInvalidWhenCondition, n.Expr, err)
+	}
+	return program, nil
+}
+
+// unknownCELResult classifies a CEL result that depends on unknown facts. Within one expression
+// CEL turns `error && unknown` into unknown, so the result may hide an error. Boolean facts are
+// probed with every value; a residual that depends on another fact (sources, artifacts) cannot be
+// probed exhaustively, so it may error.
+//
+//nolint:gocritic // Node methods keep value receivers for existing tests and aliases.
+func (n Node) unknownCELResult(ctx Context, unknown []string, residual *types.Unknown) partialResult {
+	for _, id := range residual.IDs() {
+		trails, _ := residual.GetAttributeTrails(id)
+		for _, trail := range trails {
+			if _, ok := booleanFacts[trail.Variable()]; !ok {
+				return partialMayError
+			}
+		}
+	}
+	if n.celMayErrorWithFacts(ctx, unknown) {
+		return partialMayError
+	}
+	return partialUnknown
 }
 
 // booleanFacts sets the boolean freshness facts a CEL expression can read, by identifier.
@@ -185,8 +214,7 @@ var booleanFacts = map[string]func(*Context, bool){
 
 // celMayErrorWithFacts reports whether the CEL expression fails for some values of the unknown
 // boolean facts. Within one expression CEL turns `error && unknown` into unknown, so an error that
-// only some fact values reach is found by evaluating every combination of those facts. List facts
-// (sources, artifacts) are evaluated as empty.
+// only some fact values reach is found by evaluating every combination of those facts.
 //
 //nolint:gocritic // Node methods keep value receivers for existing tests and aliases.
 func (n Node) celMayErrorWithFacts(ctx Context, unknown []string) bool {
