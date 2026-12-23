@@ -105,6 +105,9 @@ In addition to the resolved stack name, `-s`/`--stack` also accepts the stack ma
 without the extension (e.g., `atmos describe component vpc -s orgs/acme/prod`). This works even when `name`, `name_template`,
 or `name_pattern` gives the stack a different name, but only when the path contains a slash. A value without a slash, such as
 `-s prod` for `stacks/prod.yaml` with `name: custom`, is treated as a logical stack name and is not found; use `-s custom` instead.
+Atmos matches the value against the end of each manifest path, in `stacks.included_paths` order, and uses the first match. If two
+included paths both contain `orgs/acme/prod.yaml` (for example, under `aaa/` and at the top level), `-s orgs/acme/prod` selects the
+first one, so give such stacks distinct logical names and select them by name.
 :::
 
 ## Configuration
