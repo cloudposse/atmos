@@ -72,11 +72,15 @@ func checkFindArgs(args []*syntax.Word, ctx checkContext) error {
 
 // checkFindWord checks the find argument at index i and returns the index of the last word
 // it used. A word that is not an operand of a test must be written out, so that it is known
-// not to be an action.
+// not to be an action. Operands may be quoted expansions (-name "$X"), but each must expand
+// to one argument (see argWord).
 func checkFindWord(args []*syntax.Word, i int, ctx checkContext) (int, error) {
 	word, ok := literalWord(args[i])
 	if !ok || findPatternCanBeOption(args[i]) {
 		return i, notLiteralError(args[i])
+	}
+	if containsPlaceholder(args[i], ctx) {
+		return i, fmt.Errorf("%w: %s", errUtils.ErrAICommandFromInput, word)
 	}
 	switch {
 	case word == "-delete":
@@ -84,19 +88,41 @@ func checkFindWord(args []*syntax.Word, i int, ctx checkContext) (int, error) {
 	case findExecActions[word]:
 		return checkFindExec(args, i, ctx)
 	default:
-		return i + findOperandCount(word), nil
+		return checkFindOperands(args, i, findOperandCount(word), ctx)
 	}
 }
 
-// checkFindExec checks the command of the -exec action at index i and returns the index of
-// the word that ends it. A word inside the command that is only known at run time could be
-// the ";" that ends it, so the words after such a word are also checked as find arguments.
-func checkFindExec(args []*syntax.Word, i int, ctx checkContext) (int, error) {
-	end, dynamic := findExecEnd(args, i+1)
-	if end > i+1 {
-		if err := checkCall(args[i+1:end], ctx); err != nil {
+// checkFindOperands checks the count operands after index i and returns the index of the
+// last one.
+func checkFindOperands(args []*syntax.Word, i, count int, ctx checkContext) (int, error) {
+	last := min(i+count, len(args)-1)
+	for j := i + 1; j <= last; j++ {
+		if _, _, err := argWord(args[j], ctx); err != nil {
 			return i, err
 		}
+	}
+	return i + count, nil
+}
+
+// checkFindExec checks the command of the -exec action at index i and returns the index of
+// the word that ends it. Each word of the command must expand to one argument. A quoted
+// word that is only known at run time could still be the ";" that ends the command, so the
+// words after such a word are also checked as find arguments. The command is checked with
+// {} as the placeholder that find fills in, so {} cannot be part of a command name, a
+// script, or a wrapper option.
+func checkFindExec(args []*syntax.Word, i int, ctx checkContext) (int, error) {
+	end, dynamic := findExecEnd(args, i+1)
+	if end == i+1 {
+		return end, nil
+	}
+	for _, word := range args[i+1 : end] {
+		if _, _, err := argWord(word, ctx); err != nil {
+			return i, err
+		}
+	}
+	execCtx := checkContext{depth: ctx.depth, placeholder: findExecArgument}
+	if err := checkCall(args[i+1:end], execCtx); err != nil {
+		return i, err
 	}
 	if dynamic >= 0 {
 		if err := checkFindArgs(args[dynamic+1:end], ctx); err != nil {

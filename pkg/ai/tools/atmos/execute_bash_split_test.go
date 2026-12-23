@@ -1,0 +1,113 @@
+package atmos
+
+import (
+	"testing"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+)
+
+// These tests only parse and check commands; nothing is executed. The assertRefused and
+// assertAllowed helpers are in execute_bash_forms_test.go.
+
+func TestValidateShellCommand_FindOperandsMustBeOneArgument(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandNotLiteral,
+		"X='a -o -delete'; find tree -name $X",
+		"find . -fprintf $F '%p'",
+		"find . -fprintf out.txt $FMT",
+		"find . -name {x,-delete}",
+		"find . -name *.tf",
+	)
+	assertAllowed(t, `find . -name "$X"`, "find . -name '*.tf'", `find . -fprintf out.txt "$FMT"`)
+}
+
+func TestValidateShellCommand_FindExecPlaceholder(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandFromInput,
+		`find tree -type f -exec sh -c 'echo {}' \;`,
+		`find . -exec {} \;`,
+		`find . -exec env -u {} ls \;`,
+		`find . -execdir bash -c 'cat {}' \;`,
+	)
+	assertAllowed(t,
+		`find tree -type f -exec sh -c 'echo hello' \;`,
+		`find . -exec grep x {} \;`,
+		`find . -exec sh -c 'echo "$1"' sh {} \;`,
+		"find . -exec wc -l {} +",
+	)
+}
+
+func TestValidateShellCommand_FindExecArgumentsMustBeOneArgument(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandNotLiteral,
+		"X='; -delete'; find tree -type f -exec echo {} $X",
+		`find . -exec grep $P {} \;`,
+		`find . -exec echo "$@" \;`,
+	)
+	assertAllowed(t, `find . -exec grep "$P" {} \;`)
+}
+
+func TestValidateShellCommand_AliasesThatTakeLaterWords(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandAliasUnsupported,
+		"alias x=env\nx rm victim",
+		"alias x='sh -c'",
+		"alias x='nice '",
+		"alias x='ls;'",
+		"alias x='ls &'",
+		"alias x=time",
+		"alias x='true && sudo'",
+		"alias x=find",
+		"alias x=xargs",
+	)
+	assertRefused(t, errUtils.ErrAICommandNotLiteral, "alias {x=rm,y}")
+	assertAllowed(t, "alias ll='ls -la'", "alias gs='git status'")
+}
+
+func TestValidateShellCommand_EnvAssignmentOperands(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandBlacklisted,
+		"env =x rm victim",
+		"env -- -a=1 rm victim",
+		"env -- FOO=1 rm victim",
+		"sudo =x rm victim",
+	)
+	assertAllowed(t, "env --unset=HOME ls", "env --split-string='FOO=1 ls'", "env -- FOO=1 ls")
+}
+
+func TestValidateShellCommand_XargsPlaceholderInWrapperWords(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandFromInput,
+		"printf S | xargs -I u env -u 'rm victim' echo",
+		"ls | xargs -I{} env -u {} ls",
+		"ls | xargs -I@ nice -n @ ls",
+		"ls | xargs -I{} timeout {} ls",
+		"ls | xargs -I{} bash -o {} -c 'echo ok'",
+	)
+	assertAllowed(t, "ls | xargs -I{} grep -l x {}", "find . -print0 | xargs -0 -I{} wc -l {}")
+}
+
+func TestValidateShellCommand_SkippedValuesMustBeOneArgument(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandNotLiteral,
+		"X='HOME rm'; env -u $X victim",
+		"X='errexit -c'; bash -o $X 'rm victim'",
+		"bash --rcfile $RC -c ls",
+		"timeout -s $SIG 5 ls",
+		"env -u HOME* ls",
+		"eval echo *",
+	)
+	assertAllowed(t,
+		`env -u "$X" ls`,
+		`bash -o "$OPT" -c 'echo ok'`,
+		`timeout -s "$SIG" 5 ls`,
+		"env -u HOME ls",
+	)
+}

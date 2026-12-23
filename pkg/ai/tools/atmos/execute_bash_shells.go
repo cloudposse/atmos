@@ -38,41 +38,56 @@ type shellInvocation struct {
 }
 
 // parseShellOptions reads the options of a shell command line up to its first operand.
-func parseShellOptions(args []*syntax.Word) (shellInvocation, error) {
+// Every word it reads, option values included, must expand to one argument (see argWord).
+func parseShellOptions(args []*syntax.Word, ctx checkContext) (shellInvocation, error) {
 	var inv shellInvocation
 	for inv.operand = 0; inv.operand < len(args); inv.operand++ {
-		word, ok := literalWord(args[inv.operand])
-		if !ok {
-			return inv, notLiteralError(args[inv.operand])
+		word, err := literalArg(args[inv.operand], ctx)
+		if err != nil {
+			return inv, err
 		}
-		if inv.readOption(word) {
+		done, takesValue := inv.readOption(word)
+		if done {
 			return inv, nil
+		}
+		if takesValue {
+			if err := inv.skipValue(args, ctx); err != nil {
+				return inv, err
+			}
 		}
 	}
 	return inv, nil
 }
 
-// readOption applies one word of a shell command line and reports whether the options end
-// there (at "--", an operand, or an option that only prints information).
-func (inv *shellInvocation) readOption(word string) bool {
+// skipValue skips the value of an option (-o pipefail), which must expand to one argument.
+func (inv *shellInvocation) skipValue(args []*syntax.Word, ctx checkContext) error {
+	inv.operand++
+	if inv.operand >= len(args) {
+		return nil
+	}
+	_, _, err := argWord(args[inv.operand], ctx)
+	return err
+}
+
+// readOption applies one word of a shell command line. It reports whether the options end
+// there (at "--", an operand, or an option that only prints information), and whether the
+// option takes the next word as its value.
+func (inv *shellInvocation) readOption(word string) (done, takesValue bool) {
 	switch {
 	case word == endOfOptions || word == "-":
 		// A lone "-" ends the options like "--" does.
 		inv.operand++
-		return true
+		return true, false
 	case word == "--version" || word == "--help":
 		inv.infoOnly = true
-		return true
+		return true, false
 	case !isShellOptionWord(word):
-		return true
+		return true, false
 	case strings.HasPrefix(word, endOfOptions):
-		if shellLongOptionsWithValue[word] {
-			inv.operand++
-		}
+		return false, shellLongOptionsWithValue[word]
 	default:
-		inv.readShortOptions(word)
+		return false, inv.readShortOptions(word)
 	}
-	return false
 }
 
 // isShellOptionWord reports whether a word sets (-x) or unsets (+x) shell options.
@@ -80,24 +95,22 @@ func isShellOptionWord(word string) bool {
 	return len(word) >= 2 && (word[0] == '-' || word[0] == '+')
 }
 
-// readShortOptions records -c and -s from a group of short options such as -ec, and skips
-// the value of -o and -O (or +o and +O), which is the next word.
-func (inv *shellInvocation) readShortOptions(word string) {
+// readShortOptions records -c and -s from a group of short options such as -ec. It reports
+// whether the group has -o or -O (or +o or +O), whose value is the next word.
+func (inv *shellInvocation) readShortOptions(word string) bool {
 	if word[0] == '-' {
 		flags := word[1:]
 		inv.commandMode = inv.commandMode || strings.Contains(flags, "c")
 		inv.stdinMode = inv.stdinMode || strings.Contains(flags, "s")
 	}
-	if strings.ContainsAny(word[1:], "oO") {
-		inv.operand++
-	}
+	return strings.ContainsAny(word[1:], "oO")
 }
 
 // checkShellCall checks a shell invocation: the -c script is parsed and checked, a script
 // file is run as is, and reading the script from standard input is refused. Under xargs,
 // the script or script file must be written out, because xargs would otherwise supply it.
 func checkShellCall(args []*syntax.Word, ctx checkContext) error {
-	inv, err := parseShellOptions(args)
+	inv, err := parseShellOptions(args, ctx)
 	if err != nil {
 		return err
 	}
@@ -155,9 +168,9 @@ func shellWithoutScript(inv shellInvocation, ctx checkContext) error {
 func checkEvalCall(args []*syntax.Word, ctx checkContext) error {
 	parts := make([]string, 0, len(args))
 	for _, arg := range args {
-		word, ok := literalWord(arg)
-		if !ok {
-			return notLiteralError(arg)
+		word, err := literalArg(arg, ctx)
+		if err != nil {
+			return err
 		}
 		parts = append(parts, word)
 	}
@@ -167,15 +180,19 @@ func checkEvalCall(args []*syntax.Word, ctx checkContext) error {
 	return checkScript(strings.Join(parts, " "), ctx.nested())
 }
 
-// checkAliasCall checks the commands that alias definitions (name=value) would run.
+// checkAliasCall checks the commands that alias definitions (name=value) would run, and
+// refuses an alias that cannot be checked together with the words used after it.
 func checkAliasCall(args []*syntax.Word, ctx checkContext) error {
 	for _, arg := range args {
-		word, ok := literalWord(arg)
-		if !ok {
-			return notLiteralError(arg)
+		word, err := literalArg(arg, ctx)
+		if err != nil {
+			return err
 		}
 		if _, value, found := strings.Cut(word, "="); found {
 			if err := checkScript(value, ctx.nested()); err != nil {
+				return err
+			}
+			if err := checkAliasValue(value); err != nil {
 				return err
 			}
 		}
@@ -186,9 +203,9 @@ func checkAliasCall(args []*syntax.Word, ctx checkContext) error {
 // checkTrapCall checks the command that trap runs when the signal arrives.
 func checkTrapCall(args []*syntax.Word, ctx checkContext) error {
 	for _, arg := range args {
-		word, ok := literalWord(arg)
-		if !ok {
-			return notLiteralError(arg)
+		word, err := literalArg(arg, ctx)
+		if err != nil {
+			return err
 		}
 		switch word {
 		case endOfOptions, "-p", "-l", "-P":

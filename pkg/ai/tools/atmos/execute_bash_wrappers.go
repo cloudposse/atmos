@@ -2,7 +2,6 @@ package atmos
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -117,95 +116,6 @@ var commandWrappers = map[string]wrapperSpec{
 	},
 }
 
-// The assignmentPattern regexp matches the start of a NAME=value word. The env and sudo
-// commands take any word with "=" after its first character as an assignment, whether NAME
-// is a valid variable name or not. A word that starts with "-" is an option, such as
-// --split-string=value.
-var assignmentPattern = regexp.MustCompile(`^[^=-][^=]*=`)
-
-// assignmentWord reports whether a word is NAME=value after quote removal, whatever the
-// value is. Quoted forms ('FOO=bar', 'FOO'=bar) count because the wrapper sees the word
-// without its quotes. A value the shell could turn into several words (FOO=$X unquoted,
-// "$@", a pattern) is refused, because the extra words would reach the wrapper.
-func assignmentWord(word *syntax.Word) (bool, error) {
-	if !assignmentPattern.MatchString(literalPrefix(word)) {
-		return false, nil
-	}
-	if !expandsToOneWord(word) {
-		return true, notLiteralError(word)
-	}
-	return true, nil
-}
-
-// literalPrefix returns the quote-removed value of the leading parts of a word that are
-// literal, up to the first expansion or substitution (also inside double quotes).
-func literalPrefix(word *syntax.Word) string {
-	var sb strings.Builder
-	for _, part := range word.Parts {
-		if dbl, ok := part.(*syntax.DblQuoted); ok {
-			if !writeLiteralParts(&sb, dbl.Parts) {
-				break
-			}
-			continue
-		}
-		if !writeLiteralParts(&sb, []syntax.WordPart{part}) {
-			break
-		}
-	}
-	return sb.String()
-}
-
-// writeLiteralParts writes the quote-removed value of the leading literal parts and reports
-// whether all of them were literal.
-func writeLiteralParts(sb *strings.Builder, parts []syntax.WordPart) bool {
-	for _, part := range parts {
-		value, ok := literalWord(&syntax.Word{Parts: []syntax.WordPart{part}})
-		if !ok {
-			return false
-		}
-		sb.WriteString(value)
-	}
-	return true
-}
-
-// expandsToOneWord reports whether a word always expands to exactly one word: it has no
-// unquoted expansion, substitution or pattern, and nothing inside double quotes that
-// expands to several words.
-func expandsToOneWord(word *syntax.Word) bool {
-	for _, part := range word.Parts {
-		switch p := part.(type) {
-		case *syntax.Lit:
-			if hasPatternChars(p.Value) {
-				return false
-			}
-		case *syntax.SglQuoted:
-		case *syntax.DblQuoted:
-			if !quotedPartsAreOneWord(p.Parts) {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// quotedPartsAreOneWord reports whether the parts inside double quotes expand to one word.
-// "$@", "${a[@]}", "${!prefix@}", and expansions with operators are refused.
-func quotedPartsAreOneWord(parts []syntax.WordPart) bool {
-	for _, part := range parts {
-		param, ok := part.(*syntax.ParamExp)
-		if !ok {
-			continue
-		}
-		if param.Param == nil || param.Param.Value == "@" || param.Index != nil ||
-			param.Names != 0 || param.Exp != nil {
-			return false
-		}
-	}
-	return true
-}
-
 // wrapperScan walks the arguments of a wrapper to find the command it runs.
 type wrapperScan struct {
 	spec        *wrapperSpec
@@ -240,13 +150,17 @@ func noCommand(ctx checkContext) error {
 
 // step reads the word at index i. It returns the index of the last word it used, and done
 // when the call is decided: the wrapped command was found and checked, a word cannot be
-// known before it runs, or the wrapper runs nothing.
+// known before it runs, or the wrapper runs nothing. Every word the scan reads must expand
+// to one argument (see argWord), because it decides where the wrapped command starts.
 func (s *wrapperScan) step(i int) (last int, done bool, err error) {
-	if isAssignment, assignErr := s.assignment(i); isAssignment || assignErr != nil {
-		return i, assignErr != nil, assignErr
+	word, literal, err := argWord(s.args[i], s.ctx)
+	if err != nil {
+		return i, true, err
 	}
-	word, ok := literalWord(s.args[i])
-	if !ok {
+	if s.isAssignment(i) {
+		return i, false, nil
+	}
+	if !literal {
 		return i, true, notLiteralError(s.args[i])
 	}
 	if s.optionsDone || !s.isOptionWord(word) {
@@ -262,13 +176,19 @@ func (s *wrapperScan) step(i int) (last int, done bool, err error) {
 	return s.option(word, i)
 }
 
-// assignment reports whether the word at index i is a NAME=value word the wrapper takes
-// before its operands, and refuses one whose value can split into several words.
-func (s *wrapperScan) assignment(i int) (bool, error) {
+// isAssignment reports whether the word at index i is a NAME=value word that env or sudo
+// takes before the command, after quote removal ('FOO=bar' counts). Any word with "=" is
+// one, whether NAME is a valid variable name or not (=x). Before "--", a word that starts
+// with "-" is an option instead (--split-string=value); after it, -a=1 is an assignment.
+func (s *wrapperScan) isAssignment(i int) bool {
 	if !s.spec.assignments || s.operands > 0 {
-		return false, nil
+		return false
 	}
-	return assignmentWord(s.args[i])
+	prefix := literalPrefix(s.args[i])
+	if !strings.Contains(prefix, "=") {
+		return false
+	}
+	return s.optionsDone || !strings.HasPrefix(prefix, "-")
 }
 
 // isOptionWord reports whether a word is an option (or "--") of the wrapper. A lone "-" is
@@ -315,7 +235,7 @@ func (s *wrapperScan) option(word string, i int) (last int, done bool, err error
 	case optScript:
 		return i, true, checkSplitString(opt, s.args, i, s.ctx)
 	case optValue:
-		return s.skipValue(opt, i), false, nil
+		return s.skipValue(opt, i)
 	case optPlaceholder:
 		return s.readPlaceholder(opt, i)
 	case optOptionalPlaceholder:
@@ -327,12 +247,16 @@ func (s *wrapperScan) option(word string, i int) (last int, done bool, err error
 	return i, false, nil
 }
 
-// skipValue returns the index of the last word an option with a value uses.
-func (s *wrapperScan) skipValue(opt parsedOption, i int) int {
-	if opt.attached {
-		return i
+// skipValue skips the value of an option, with step's results. A value in the next word
+// must expand to one argument, or the words after it would be read differently.
+func (s *wrapperScan) skipValue(opt parsedOption, i int) (last int, done bool, err error) {
+	if opt.attached || i+1 >= len(s.args) {
+		return i, false, nil
 	}
-	return i + 1
+	if _, _, valueErr := argWord(s.args[i+1], s.ctx); valueErr != nil {
+		return i, true, valueErr
+	}
+	return i + 1, false, nil
 }
 
 // readPlaceholder reads the value of xargs -I, which must be written out.
@@ -344,9 +268,9 @@ func (s *wrapperScan) readPlaceholder(opt parsedOption, i int) (last int, done b
 	if i+1 >= len(s.args) {
 		return i, false, nil
 	}
-	value, ok := literalWord(s.args[i+1])
-	if !ok {
-		return i, true, notLiteralError(s.args[i+1])
+	value, err := literalArg(s.args[i+1], s.ctx)
+	if err != nil {
+		return i, true, err
 	}
 	s.placeholder = value
 	return i + 1, false, nil
@@ -362,9 +286,9 @@ func checkSplitString(opt parsedOption, args []*syntax.Word, i int, ctx checkCon
 		if next >= len(args) {
 			return noCommand(ctx)
 		}
-		word, ok := literalWord(args[next])
-		if !ok {
-			return notLiteralError(args[next])
+		word, err := literalArg(args[next], ctx)
+		if err != nil {
+			return err
 		}
 		value, next = word, next+1
 	}

@@ -18,8 +18,9 @@ tool that needs approval.
 
 ## Changes
 
-- `pkg/ai/tools/atmos/execute_bash_validate.go`, `execute_bash_shells.go`, `execute_bash_find.go`,
-  `execute_bash_wrappers.go`, `execute_bash_options.go`: the command is parsed with
+- `pkg/ai/tools/atmos/execute_bash_validate.go`, `execute_bash_words.go`, `execute_bash_shells.go`,
+  `execute_bash_alias.go`, `execute_bash_find.go`, `execute_bash_wrappers.go`,
+  `execute_bash_options.go`: the command is parsed with
   `mvdan.cc/sh/v3/syntax` twice, as bash and as POSIX `sh`, because it runs with `sh -c` and `sh` is
   either, and both results are checked. Every simple command is checked: lists,
   pipelines, subshells, groups, command and process substitutions, function bodies, and
@@ -29,12 +30,19 @@ tool that needs approval.
   `nohup`, `timeout`, `nice`, `ionice`, `stdbuf`, `setsid`, `command`, `builtin`, `exec`,
   `xargs`, `time` (also as the bash keyword), `busybox`, `chroot`) are checked too. Each wrapper
   reads its own options from a table: grouped short options, values attached or in the next word,
-  and unambiguous long-option prefixes; an unknown option is refused. `env`/`sudo` skip
-  `NAME=value` words after quote removal, unless the value can split into several words. `env -`
-  is an option, and an `env -S` value must be plain words. `command -v`/`-V` (also grouped, as in
+  and unambiguous long-option prefixes; an unknown option is refused. Every word the check reads
+  to find a command (wrapper options, their values and skipped operands, shell options and their
+  values, `find` operands, `-exec` arguments, `eval`/`alias`/`trap` arguments) must expand to one
+  argument: an unquoted expansion, substitution, glob or brace list, and `"$@"` or `"${a[@]}"`,
+  are refused, while a quoted one such as `-name "$X"` is allowed. `env`/`sudo` skip any word with
+  `=` before the command (`=x`, and `-a=1` after `--`). `env -` is an option, and an `env -S`
+  value must be plain words. `command -v`/`-V` (also grouped, as in
   `-pv`) only looks the command up and is allowed. Under `xargs`, a wrapper or shell must name its
-  command or `-c` script, `find` is refused, and the `-I` string cannot be part of a command name or
-  script. Also refused: a command name built when the command runs (`$X`, `$(...)`, globs, braces),
+  command or `-c` script, and `find` is refused. The `xargs -I` string, and the `{}` of a
+  `find -exec` command, cannot be part of a command name, a script, or a word the check reads to
+  find the command; plain data arguments (`wc -l {}`) may contain it. An alias whose value ends in a
+  blank or separator, or runs a shell, wrapper, `find`, `eval`, `alias`, `trap`, or `time`, is
+  refused, because the words used after the alias are added to it. Also refused: a command name built when the command runs (`$X`, `$(...)`, globs, braces),
   a shell that reads its script from standard input (`... | sh`, `sh -`), the `find -delete` action
   (not `-delete` as a test operand or inside an `-exec` command), a `find` argument outside a test
   operand that is not written out, a parse error in either dialect, and more than 8 levels of
@@ -48,7 +56,8 @@ tool that needs approval.
   command that did not start reports `exit_code` `-1` instead of `0`.
 - `errors/errors_integrations.go`: `ErrAICommandNotLiteral`, `ErrAICommandParseFailed`,
   `ErrAICommandShellStdin`, `ErrAICommandNestedTooDeep`, `ErrAICommandUnknownOption`,
-  `ErrAICommandFromInput`, `ErrAICommandSplitStringNotPlain`, `ErrAIWorkingDirOutsideBasePath`.
+  `ErrAICommandFromInput`, `ErrAICommandSplitStringNotPlain`, `ErrAICommandAliasUnsupported`,
+  `ErrAIWorkingDirOutsideBasePath`.
 - Docs: `website/docs/cli/configuration/ai/tools.mdx`, `website/docs/ai/mcp-server.mdx`.
 
 Behavior change:
@@ -80,6 +89,9 @@ Behavior change:
     `_AssignmentWordsThatSplit`, `_EnvDashIsOption`, `_XargsInputCannotSupplyCommand`,
     `_EnvSplitStringMustBePlain`, `_GroupedShortOptions`, `_LongOptionAbbreviations`,
     `_ScriptMustPassBothShellGrammars`.
+  - In `execute_bash_split_test.go`: `TestValidateShellCommand_FindOperandsMustBeOneArgument`,
+    `_FindExecPlaceholder`, `_FindExecArgumentsMustBeOneArgument`, `_AliasesThatTakeLaterWords`,
+    `_EnvAssignmentOperands`, `_XargsPlaceholderInWrapperWords`, `_SkippedValuesMustBeOneArgument`.
   - `TestExecuteBashCommandTool_Interface`: `IsRestricted()` is `true`.
   - `TestInitializeAIComponents_BashToolNeedsAllowedList` (`cmd/mcp/server`).
 - Validation-only table tests (nothing runs): `TestValidateShellCommand_*` (denied forms, names

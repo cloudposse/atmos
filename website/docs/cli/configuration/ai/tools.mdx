@@ -323,9 +323,10 @@ command in it is checked:
 - when started through `sh -c`, `eval`, `env`, `sudo`, `xargs`, `find -exec`, and similar wrappers.
 
 Also refused: a command name built when the command runs (such as `$CMD`), a command line that does
-not parse as both bash and POSIX `sh` (it runs with `sh -c`), a wrapper option Atmos does not know, a
-command or script that `xargs` would take from its input, and a shell that reads its script from
-standard input. The denylist is not configurable and applies in every mode,
+not parse as both bash and POSIX `sh` (it runs with `sh -c`), a wrapper option Atmos does not know, an
+option, option value, or `find` argument that can split into several words (quote it: `-name "$X"`), a
+command or script that `xargs` or `find -exec` would fill in from input, an alias that runs a wrapper or
+shell, and a shell that reads its script from standard input. The denylist is not configurable and applies in every mode,
 including `mode: yolo`; a refused command returns an error to the AI instead of running. It is a guard
 rail: a script file or another program can still change files.
 
