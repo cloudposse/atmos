@@ -92,7 +92,7 @@ func (m *ProviderMirror) Route(r *http.Request) (proxy.Route, error) {
 		return proxy.Route{}, err
 	}
 
-	fetch := httpFetcher(m.client, r)
+	fetch := httpFetcher(m.client, r, coord.host)
 
 	switch {
 	case leaf == "index.json":
@@ -111,9 +111,10 @@ func (m *ProviderMirror) Route(r *http.Request) (proxy.Route, error) {
 // network-mirror index.json shape.
 func (m *ProviderMirror) routeIndex(c providerCoord) proxy.Route {
 	return proxy.Route{
-		Key:         providerIndexKey(c.host, c.namespace, c.typ),
-		Kind:        proxy.KindMetadata,
-		ContentType: contentTypeJSON,
+		Key:            providerIndexKey(c.host, c.namespace, c.typ),
+		Kind:           proxy.KindMetadata,
+		ContentType:    contentTypeJSON,
+		CredentialHost: c.host,
 		Produce: func(ctx context.Context, fetch proxy.Fetcher, _ string) ([]byte, string, error) {
 			svc := m.disc.resolve(ctx, fetch, c.host)
 			versions, err := fetchJSON[registryVersions](ctx, fetch, svc.providersV1+c.namespace+"/"+c.typ+"/versions")
@@ -134,9 +135,10 @@ func (m *ProviderMirror) routeIndex(c providerCoord) proxy.Route {
 // platform's download metadata (filename + zh: hash).
 func (m *ProviderMirror) routeVersion(c providerCoord, version string) proxy.Route {
 	return proxy.Route{
-		Key:         providerVersionKey(c.host, c.namespace, c.typ, version),
-		Kind:        proxy.KindMetadata,
-		ContentType: contentTypeJSON,
+		Key:            providerVersionKey(c.host, c.namespace, c.typ, version),
+		Kind:           proxy.KindMetadata,
+		ContentType:    contentTypeJSON,
+		CredentialHost: c.host,
 		Produce: func(ctx context.Context, fetch proxy.Fetcher, _ string) ([]byte, string, error) {
 			svc := m.disc.resolve(ctx, fetch, c.host)
 			versions, err := fetchJSON[registryVersions](ctx, fetch, svc.providersV1+c.namespace+"/"+c.typ+"/versions")
@@ -285,12 +287,15 @@ func (m *ProviderMirror) routeArchive(ctx context.Context, fetch proxy.Fetcher, 
 		return proxy.Route{}, fmt.Errorf("%w: no download_url for %s/%s %s %s_%s", ErrInvalidProviderPath, c.namespace, c.typ, ref.version, ref.os, ref.arch)
 	}
 
+	// The download URL is often on another host (release storage or a CDN); inbound
+	// credentials reach it only when it is on the registry host itself.
 	return proxy.Route{
-		Key:         providerArchiveKey(c.host, c.namespace, c.typ, filename),
-		Kind:        proxy.KindArtifact,
-		Upstream:    proxy.UpstreamRequest{URL: dl.DownloadURL},
-		ContentType: contentTypeZip,
-		Verify:      zhVerify(dl.Shasum),
+		Key:            providerArchiveKey(c.host, c.namespace, c.typ, filename),
+		Kind:           proxy.KindArtifact,
+		Upstream:       proxy.UpstreamRequest{URL: dl.DownloadURL},
+		ContentType:    contentTypeZip,
+		Verify:         zhVerify(dl.Shasum),
+		CredentialHost: c.host,
 	}, nil
 }
 

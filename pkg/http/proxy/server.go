@@ -246,6 +246,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	route, err := mirror.Route(r)
 	if err != nil {
 		log.Debug("Registry cache routing failed", "path", r.URL.Path, "error", err)
+		if errors.Is(err, errUtils.ErrRegistryCacheRequestRejected) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		http.Error(w, "routing failed", http.StatusBadGateway)
 		return
 	}

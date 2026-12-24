@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -36,6 +38,17 @@ var nonForwardedHeaders = map[string]bool{
 	"Content-Length":      true,
 }
 
+// credentialHeaders are inbound headers that carry credentials. They are forwarded only
+// to the route's own registry host over https (see sameCredentialOrigin).
+// Proxy-Authorization is never forwarded (see nonForwardedHeaders).
+var credentialHeaders = map[string]bool{
+	"Authorization": true,
+	"Cookie":        true,
+}
+
+// httpsDefaultPort is the implicit port of an https URL without an explicit port.
+const httpsDefaultPort = "443"
+
 // BuildUpstreamRequest builds a propagated upstream *http.Request from an inbound
 // request. It is exported so Mirror adapters can make their own propagated
 // pre-flight calls (e.g. resolving a provider download URL) using the same
@@ -51,10 +64,13 @@ func BuildUpstreamRequest(ctx context.Context, inbound *http.Request, up Upstrea
 //
 //   - Mirror-supplied headers (up.Header) are applied first.
 //   - All inbound headers are forwarded except hop-by-hop/connection-specific ones
-//     (see nonForwardedHeaders), so private registries that rely on Authorization
-//     or any custom header keep working.
+//     (see nonForwardedHeaders), so private registries that rely on any custom
+//     header keep working. Credential headers (Authorization, Cookie) are forwarded
+//     only when the upstream URL is https on the route's own registry host
+//     (up.CredentialHost), never to another host such as a provider download URL.
 //   - When no Authorization is forwarded, a Terraform-style TF_TOKEN_<host> bearer
-//     token is resolved for the upstream host (Terraform's native credential env).
+//     token is resolved for the upstream host (Terraform's native credential env),
+//     over https only.
 //   - The inbound (Terraform/OpenTofu) User-Agent is forwarded verbatim, so the
 //     agent identity Terraform presents — including any TF_APPEND_USER_AGENT Atmos
 //     injected — reaches upstream unchanged.
@@ -76,12 +92,13 @@ func buildUpstreamRequest(ctx context.Context, inbound *http.Request, up Upstrea
 		}
 	}
 
-	// 2) Forward all sensible inbound headers (credentials + custom headers for
-	// private registries). Mirror-supplied headers take precedence.
-	forwardInboundHeaders(req, inbound)
+	// 2) Forward all sensible inbound headers (custom headers for private registries,
+	// plus credentials for the route's own host). Mirror-supplied headers take precedence.
+	forwardInboundHeaders(req, inbound, sameCredentialOrigin(req.URL, up.CredentialHost))
 
 	// 3) Fall back to a Terraform-style host token when no Authorization is present.
-	if req.Header.Get("Authorization") == "" {
+	// The token is keyed on the upstream host itself, and is only sent over https.
+	if req.Header.Get("Authorization") == "" && strings.EqualFold(req.URL.Scheme, "https") {
 		if token := terraformHostToken(req.URL.Hostname()); token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -94,19 +111,55 @@ func buildUpstreamRequest(ctx context.Context, inbound *http.Request, up Upstrea
 }
 
 // forwardInboundHeaders copies all non-hop-by-hop inbound headers onto req that
-// are not already set (mirror-supplied headers take precedence).
-func forwardInboundHeaders(req, inbound *http.Request) {
+// are not already set (mirror-supplied headers take precedence). Credential headers
+// are copied only when withCredentials is true.
+func forwardInboundHeaders(req, inbound *http.Request, withCredentials bool) {
 	if inbound == nil {
 		return
 	}
 	for h, vals := range inbound.Header {
-		if nonForwardedHeaders[http.CanonicalHeaderKey(h)] || req.Header.Get(h) != "" {
+		canonical := http.CanonicalHeaderKey(h)
+		if nonForwardedHeaders[canonical] || req.Header.Get(h) != "" {
+			continue
+		}
+		if credentialHeaders[canonical] && !withCredentials {
 			continue
 		}
 		for _, v := range vals {
 			req.Header.Add(h, v)
 		}
 	}
+}
+
+// sameCredentialOrigin reports whether inbound credentials may be sent to u: u must be
+// https and its host and port must equal credentialHost (port 443 when omitted).
+func sameCredentialOrigin(u *url.URL, credentialHost string) bool {
+	if u == nil || credentialHost == "" || !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	return hostPortKey(u.Host) == hostPortKey(credentialHost)
+}
+
+// hostPortKey canonicalizes "host" or "host:port" for comparison: lower-case, no
+// trailing dot, and an explicit https port.
+func hostPortKey(hostport string) string {
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host, port = hostport, ""
+	}
+	if port == "" {
+		port = httpsDefaultPort
+	}
+	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+	return net.JoinHostPort(host, port)
+}
+
+// withCredentialHost returns up with CredentialHost defaulted to host when unset.
+func withCredentialHost(up UpstreamRequest, host string) UpstreamRequest {
+	if up.CredentialHost == "" {
+		up.CredentialHost = host
+	}
+	return up
 }
 
 // inboundUserAgent returns the inbound request's User-Agent verbatim, or a

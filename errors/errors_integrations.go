@@ -247,6 +247,11 @@ var (
 	ErrCacheExtractFailed   = errors.New("failed to extract cache archive")
 	ErrCacheBackendRequest  = errors.New("cache backend request failed")
 
+	// Terraform registry cache errors.
+	ErrRegistryCacheRequestRejected = errors.New("registry cache rejected the request")
+	ErrModuleSourceNotIssued        = errors.New("module source URL was not issued by the current registry cache run")
+	ErrModuleSourceNotSupported     = errors.New("module source type is not supported by the registry cache")
+
 	// AI-related errors.
 	ErrAINotEnabled                 = errors.New("AI features are not enabled")
 	ErrAIDisabledInConfiguration    = errors.New("AI features are disabled in configuration")
