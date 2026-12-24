@@ -26,6 +26,17 @@ const (
 	AuthNeeded
 )
 
+// SharesAuthWithComponentLookups reports whether component lookups (script and component-info
+// resolvers) use the workflow's auth manager. When a step on the success path or the command line
+// selects an identity, every step shares the manager, as before. When only nested children or
+// failure handlers select identities, the manager exists only to prepare their credentials:
+// component lookups get none, as when no manager was created for such workflows, so a lookup never
+// uses an auth context another step authenticated and each component's own auth configuration
+// applies.
+func (n AuthNeed) SharesAuthWithComponentLookups() bool {
+	return n == AuthNeeded
+}
+
 // AuthPreflight holds the workflow facts StepsNeedAuth uses to decide whether a step may run.
 type AuthPreflight struct {
 	Workflow            string

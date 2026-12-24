@@ -18,7 +18,7 @@ Atmos provides a Language Server Protocol (LSP) server for seamless IDE integrat
 
 The **Atmos LSP Server** enables IDE and editor integration for Atmos stack files. Your IDE connects to Atmos to get:
 
-- **Real-time validation** - YAML syntax errors at their line and column, JSON Schema errors for `atmos.yaml`, and
+- **Real-time validation** - YAML syntax errors at their line (and column, when the parser reports one), JSON Schema errors for `atmos.yaml`, and
   basic structural checks for stack files (for example, `import` must be a list and `components` a map). Structural
   stack errors are reported on the first line of the file, not on the offending key.
 - **Keyword autocomplete** - Top-level stack sections (`import`, `components`, `vars`, ...), component types, and

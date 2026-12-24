@@ -18,6 +18,10 @@ func TestCELStatusReferenceIgnoresStringLiterals(t *testing.T) {
 	}{
 		{name: "bare status identifier", expr: `status == "failure"`, mentions: true},
 		{name: "status identifier next to a literal", expr: `status != "success" || component == "status"`, mentions: true},
+		{name: "absolute status reference", expr: `.status == env['status']`, mentions: true},
+		{name: "absolute status reference after an operator", expr: `env['MODE'] == 'x' || .status == "failure"`, mentions: true},
+		{name: "status field of a map value", expr: `answers['MODE'].status == "x"`, mentions: false},
+		{name: "absolute status only inside a literal", expr: `env['MODE'] == '.status'`, mentions: false},
 		{name: "double-quoted literal", expr: `env['MODE'] == "status"`, mentions: false},
 		{name: "single-quoted literal", expr: `env["MODE"] == 'status'`, mentions: false},
 		{name: "escaped quote inside literal", expr: `component == "a \"status\" b"`, mentions: false},
@@ -66,6 +70,12 @@ func TestCELStatusLiteralKeepsImplicitSuccessGate(t *testing.T) {
 	ok, err = commented.EvaluateWithImplicitSuccessE(ctx)
 	require.NoError(t, err)
 	assert.True(t, ok, "a quote inside a comment must not hide the status reference after it")
+
+	absolute, err := New(`.status == env['status']`)
+	require.NoError(t, err)
+	ok, err = absolute.EvaluateWithImplicitSuccessE(Context{Status: PredicateFailure, Env: map[string]string{"status": "failure"}})
+	require.NoError(t, err)
+	assert.True(t, ok, "an absolute .status reference must run after a failure")
 }
 
 // TestCELIdentifierDetectionKeepsBracketAndDottedAccess guards the other users of the identifier

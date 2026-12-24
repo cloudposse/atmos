@@ -1359,13 +1359,10 @@ type extendedStepOptions struct {
 }
 
 // componentAuthManager returns the auth manager component lookups (script and component-info
-// resolvers) use. When a step on the success path or the command line selects an identity, every
-// step shares the manager, as before. When only nested children or failure handlers select
-// identities, the manager exists only to prepare their credentials: component lookups get none,
-// as when no manager was created for such workflows, so a lookup never uses an auth context
-// another step authenticated and each component's own auth configuration applies.
+// resolvers) use, or nil when the workflow's auth need keeps the manager away from them (see
+// workflowPkg.AuthNeed.SharesAuthWithComponentLookups).
 func componentAuthManager(manager auth.AuthManager, need workflowPkg.AuthNeed) auth.AuthManager {
-	if need == workflowPkg.AuthNeeded {
+	if need.SharesAuthWithComponentLookups() {
 		return manager
 	}
 	return nil

@@ -25,6 +25,8 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
   name only when it is a plain identifier (``answers.`derived` ``), and is blanked otherwise so ``answers.`a-b` ``
   never matches field `a_b`. Bracket map access detection (`answers["derived"]`) ignores matches inside literals
   and comments, so `env['MODE'] == 'answers["b"]'` is not a reference to `b`.
+  An absolute reference such as `.status` reads as `status`; blanking the literal in
+  `.status == env['status']` no longer hides it. A dot after `)`, `]` or `}` is a field selection, not a root.
 - `pkg/workflow/auth_preflight.go` (new `StepsNeedAuth`, called from `internal/exec/workflow_utils.go`): the
   workflow auth preflight evaluated each `when:` at startup, when the status is always success, so a failure
   handler with an `identity` never got an auth manager and failed when it ran. This gap predates the change. The
@@ -66,7 +68,7 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
 
 - New tests failed before the change (literal cases and the runtime gate) and pass after it. The comment cases,
   added after CodeRabbit's second review, also failed before the comment handling and pass after it, as do the
-  LF-only and escaped field name cases from the third review. The preflight failure-handler cases fail without
+  LF-only and escaped field name cases from the third review, and the absolute `.status` cases. The preflight failure-handler cases fail without
   the lifecycle status check and pass with it.
 - `go build ./...` passed.
 - `go test -short` passed for pkg/condition, pkg/config, pkg/datafetcher, pkg/generator/..., pkg/project/config,

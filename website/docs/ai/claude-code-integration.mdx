@@ -128,7 +128,7 @@ Or create `.mcp.json` in your project root by hand:
 If `atmos` is not on the `PATH` Claude Code sees, use the full path, for example `/opt/homebrew/bin/atmos`.
 :::
 
-Restart Claude Code (or run `/mcp` in a session) after changing the config.
+After you edit an existing server entry, run `/mcp`, select the server, and choose Reconnect. After you add a new server, restart Claude Code.
 
 ### Step 2: Create the Subagent
 
@@ -255,7 +255,7 @@ which atmos
 ```
 </Terminal>
 
-Update the `command` in `.mcp.json` (or re-run `claude mcp add`) to use the correct path.
+Update the `command` in `.mcp.json` to use the correct path. To use `claude mcp add` instead, first remove the existing entry at the same scope (`claude mcp remove atmos --scope <scope>`), then add it again.
 
 ## Comparison with Built-in Atmos AI
 

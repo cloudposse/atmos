@@ -16,7 +16,8 @@ var installCmd = &cobra.Command{
 
 This is a convenience wrapper around: atmos toolchain install atmos@<version>
 
-The installed version will be stored in ~/.atmos/bin/cloudposse/atmos/<version>/
+The installed version will be stored in <install_path>/bin/cloudposse/atmos/<version>/,
+where install_path is the toolchain.install_path setting.
 `,
 	Example: `  # Install a specific version
   atmos version install 1.160.0

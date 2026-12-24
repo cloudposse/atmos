@@ -473,12 +473,11 @@ func TestWorkflowFatalRenderErrorKeepsEarlierStepFailure(t *testing.T) {
 	assert.ErrorContains(t, err, "missing", "the render error stays in the error")
 }
 
-// TestComponentAuthManager keeps an auth context that only nested children or failure handlers
-// authenticate away from component lookups.
+// TestComponentAuthManager checks the adapter: component lookups get the manager only when the
+// workflow's auth need shares it with them.
 func TestComponentAuthManager(t *testing.T) {
 	manager := authtypes.NewMockAuthManager(gomock.NewController(t))
 	assert.Equal(t, manager, componentAuthManager(manager, workflowPkg.AuthNeeded), "a success-path identity shares the manager")
-	assert.Nil(t, componentAuthManager(manager, workflowPkg.AuthNeededByNestedStep), "nested-only identities")
 	assert.Nil(t, componentAuthManager(manager, workflowPkg.AuthNeededAfterFailure), "failure-only identities")
 	assert.Nil(t, componentAuthManager(nil, workflowPkg.AuthNeeded), "no manager")
 }
