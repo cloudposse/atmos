@@ -532,7 +532,7 @@ func (e *KeenableEngine) fetchKeenableResults(ctx context.Context, baseURL, quer
 	if resp.StatusCode != http.StatusOK {
 		body, err := readLimitedSearchBody(resp.Body, searchMaxErrorBodyBytes)
 		if err != nil {
-			return nil, wrapSearchError(errUtils.ErrWebSearchFailed, err)
+			return nil, fmt.Errorf("%w: HTTP %d: %w", errUtils.ErrWebSearchFailed, resp.StatusCode, err)
 		}
 		return nil, fmt.Errorf("%w: HTTP %d: %s", errUtils.ErrWebSearchFailed, resp.StatusCode, string(body))
 	}

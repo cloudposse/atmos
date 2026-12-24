@@ -60,7 +60,8 @@ func TestWebSearchTool_Description_KeenableProvider(t *testing.T) {
 
 	tool := NewWebSearchTool(atmosConfig)
 	assert.Contains(t, tool.Description(), "Keenable Web Search")
-	assert.NotContains(t, tool.Description(), "DuckDuckGo or Google")
+	assert.NotContains(t, tool.Description(), "DuckDuckGo")
+	assert.NotContains(t, tool.Description(), "Google")
 }
 
 func TestWebSearchTool_Parameters(t *testing.T) {

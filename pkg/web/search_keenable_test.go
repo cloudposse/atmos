@@ -188,6 +188,20 @@ func TestKeenableEngine_Search_RejectsOversizeSuccessBody(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrWebSearchParseFailed)
 }
 
+func TestKeenableEngine_Search_OversizeErrorBodyKeepsStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(strings.Repeat("x", searchMaxErrorBodyBytes+1)))
+	}))
+	defer server.Close()
+
+	engine := NewKeenableEngine("kn_test_key", server.URL)
+	resp, err := engine.Search(context.Background(), "query", 3)
+	assert.Nil(t, resp)
+	require.ErrorIs(t, err, errUtils.ErrWebSearchFailed)
+	assert.Contains(t, err.Error(), "HTTP 401")
+}
+
 func TestSearchProviderDescription(t *testing.T) {
 	assert.Equal(t, "DuckDuckGo", SearchProviderDescription(nil))
 	assert.Equal(t, "DuckDuckGo", SearchProviderDescription(&schema.AtmosConfiguration{}))
