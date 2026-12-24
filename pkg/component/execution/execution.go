@@ -33,6 +33,7 @@ const (
 
 const (
 	commandApply   = "apply"
+	commandDeploy  = "deploy"
 	commandDestroy = "destroy"
 	destroyFlag    = "-destroy"
 )
@@ -61,6 +62,19 @@ func CommandName(command string, flags []string) string {
 		return commandDestroy
 	}
 	return command
+}
+
+// RecordedCommandName returns the command an execution record is classified under. It is
+// CommandName with `deploy` first read as `apply`, because `deploy` runs `apply`: a plain
+// `deploy` and `deploy -destroy=false` stay `apply`, and `deploy -destroy` is a `destroy`.
+// The record envelope keeps the command the user invoked; only the classification uses this.
+func RecordedCommandName(command string, flags []string) string {
+	defer perf.Track(nil, "execution.RecordedCommandName")()
+
+	if fields := strings.Fields(command); len(fields) > 0 && fields[0] == commandDeploy {
+		command = commandApply
+	}
+	return CommandName(command, flags)
 }
 
 // hasDestroyFlag reads the flag as Terraform does: one or two dashes, an optional boolean

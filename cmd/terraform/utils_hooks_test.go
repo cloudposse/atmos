@@ -50,6 +50,8 @@ var _ = schema.ConfigAndStacksInfo{
 	ComponentType:                "",
 	TerraformPlanCIResultHandler: nil,
 	NodeHooks:                    nil,
+	ExecMetadataRawExitCode:      0,
+	AdditionalArgsAndFlags:       nil,
 }
 
 // newHookTestCmd constructs a cobra.Command with all the flags

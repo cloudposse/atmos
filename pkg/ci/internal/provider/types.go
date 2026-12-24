@@ -78,6 +78,19 @@ type Provider interface {
 	ResolveBase() (*BaseResolution, error)
 }
 
+// EventMetadata is the read-only identity of the CI event that triggered the run.
+type EventMetadata struct {
+	// HeadSHA is the PR head (or merge-group head) commit SHA for upload correlation with Atmos Pro.
+	// Empty when the event has none.
+	HeadSHA string
+}
+
+// EventMetadataReader is an optional capability for reading event metadata straight from the CI
+// event, without resolving a comparison base (no git operations, no fetches).
+type EventMetadataReader interface {
+	EventMetadata() (*EventMetadata, error)
+}
+
 // LabelReader is an optional capability for reading live labels on a CI review (PR/MR).
 // Context identifies the review; implementations must not discover unrelated branch reviews.
 type LabelReader interface {

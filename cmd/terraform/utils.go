@@ -29,6 +29,7 @@ import (
 	citerraform "github.com/cloudposse/atmos/pkg/ci/plugins/terraform"
 	"github.com/cloudposse/atmos/pkg/ci/plugins/terraform/planfile"
 	"github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/execution"
 	"github.com/cloudposse/atmos/pkg/component/provideroptions"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
@@ -37,6 +38,7 @@ import (
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/pro/dtos"
 	"github.com/cloudposse/atmos/pkg/proexec"
 	"github.com/cloudposse/atmos/pkg/provisioner"
 	provWorkdir "github.com/cloudposse/atmos/pkg/provisioner/workdir"
@@ -356,8 +358,7 @@ func terraformHookOutcome(event h.HookEvent, commandErr error) h.Outcome {
 	if !errUtils.IsDetailedPlanChanges(commandErr) {
 		return outcome
 	}
-	var prerequisiteErr *errUtils.PrerequisiteError
-	if errors.As(commandErr, &prerequisiteErr) {
+	if isPrerequisiteError(commandErr) {
 		return outcome
 	}
 	for _, policyErr := range []error{errUtils.ErrPolicyInvalid, errUtils.ErrPolicyPlan, errUtils.ErrPolicyDenied, errUtils.ErrPolicyEvaluation, errUtils.ErrPolicyRequirements} {
@@ -366,6 +367,12 @@ func terraformHookOutcome(event h.HookEvent, commandErr error) h.Outcome {
 		}
 	}
 	return h.Outcome{Status: h.RunSuccess, ExitCode: outcome.ExitCode}
+}
+
+// isPrerequisiteError reports whether err carries a before-command prerequisite failure.
+func isPrerequisiteError(err error) bool {
+	var prerequisiteErr *errUtils.PrerequisiteError
+	return errors.As(err, &prerequisiteErr)
 }
 
 // terraformCIExitCode reserves plan exit 2 for changes, not prerequisite or policy failures.
@@ -695,6 +702,9 @@ type terraformNodeHooks struct {
 	// prepared keeps the executor's resolved workdir and credentials until the
 	// scheduler reports completion. Guarded by mu, like admissionDenied.
 	prepared map[string]*schema.ConfigAndStacksInfo
+	// rawExitCodes holds each node's own subprocess exit code, reported by the executor before
+	// it normalizes a genuine result to success. Guarded by mu.
+	rawExitCodes map[string]int
 }
 
 // execNodeResult is one {action, address} resource-change entry within a
@@ -713,11 +723,13 @@ type execNodeResult struct {
 // single-component-shaped TerraformExecData entry (FR-006a's restructured
 // {"components": [TerraformExecData, ...]} shape) for the aggregate
 // exec-metadata record built after the whole graph run completes. Safe for
-// concurrent use by multiple in-flight scheduler nodes. Skips nodes whose
+// concurrent use by multiple in-flight scheduler nodes. The postErr argument is the fatal
+// failure of the after-hooks and CI hooks, which fails the operation without changing the
+// raw subprocess exit code. Skips nodes whose
 // subCommand isn't covered by TerraformExecData at all (buildTerraformExecData
 // returns nil) — terraformNodeHooks fires for every graph node regardless of
 // subcommand, but only plan/apply/deploy runs reach this shape's coverage.
-func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, output string, execErr error) {
+func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, output string, execErr, postErr error) {
 	exitCode := 0
 	if execErr != nil {
 		exitCode = errUtils.GetExitCode(execErr)
@@ -726,11 +738,42 @@ func (n *terraformNodeHooks) recordExecResult(info *schema.ConfigAndStacksInfo, 
 		}
 	}
 
-	data := buildTerraformExecData(n.subCommand, ansi.Strip(output), info.ComponentFromArg, info.Stack, exitCode)
+	// The executor neutralizes plan's "changes present" exit 2 into a nil error,
+	// so the entry's exit code and state classification must come from the
+	// subprocess's own exit code (as the single-component path does), falling
+	// back to the normalized status when it was never populated.
+	rawExitCode := info.ExecMetadataRawExitCode
+	if recorded, ok := n.consumeRawExitCode(info); ok && recorded != 0 {
+		rawExitCode = recorded
+	}
+	if rawExitCode != 0 {
+		exitCode = rawExitCode
+	}
+
+	// Exit 2 is "changes present" only when the executor marked it as the detailed plan's own
+	// result. A non-nil error without that marker, or one that is a prerequisite failure,
+	// is a failure that merely carries code 2. A nil error is the neutralized genuine result.
+	notChanges := execErr != nil && (!errUtils.IsDetailedPlanChanges(execErr) || isPrerequisiteError(execErr))
+
+	// `apply -destroy` is a destroy, which this shape does not cover, so it is not recorded as an apply.
+	command := execution.RecordedCommandName(n.subCommand, info.AdditionalArgsAndFlags)
+	data := buildTerraformExecDataWithProvenance(&terraformExecInput{
+		subCommand: command,
+		output:     ansi.Strip(output),
+		component:  info.ComponentFromArg,
+		stack:      info.Stack,
+		exitCode:   exitCode,
+		notChanges: notChanges,
+		failure:    postErr != nil,
+	})
 	if data == nil {
 		return
 	}
 	data = stripComponentVersion(data)
+	// A saved plan can describe a teardown, so a successful apply from it asserts no sync state.
+	if proexec.AppliesSavedPlan(command, info) {
+		proexec.WithholdStateOnSuccess(data)
+	}
 
 	n.mu.Lock()
 	n.results = append(n.results, data)
@@ -1019,6 +1062,37 @@ func nonNilChanges(v []execNodeResult) []execNodeResult {
 // than Data being omitted (research.md Decision 29) — exit_code must remain
 // available precisely in the case it's needed most.
 func buildTerraformExecData(subCommand, output, component, stack string, exitCode int) any {
+	return buildTerraformExecDataWithProvenance(&terraformExecInput{
+		subCommand: subCommand,
+		output:     output,
+		component:  component,
+		stack:      stack,
+		exitCode:   exitCode,
+	})
+}
+
+// terraformExecInput groups the inputs for building Terraform execution data.
+// The notChanges field marks an exit code 2 that is known not to be a genuine
+// detailed-plan changes result.
+type terraformExecInput struct {
+	subCommand string
+	output     string
+	component  string
+	stack      string
+	exitCode   int
+	notChanges bool
+	// failure marks an operation that failed after its subprocess finished, such as a
+	// required after-hook. It classifies as failed and leaves the raw exit code unchanged.
+	failure bool
+}
+
+// buildTerraformExecDataWithProvenance is buildTerraformExecData plus whether an exit code 2
+// is known not to be a genuine detailed-plan changes result (for example a before-plan
+// prerequisite failure), so it classifies as failed instead of out_of_sync.
+func buildTerraformExecDataWithProvenance(in *terraformExecInput) any {
+	subCommand, output, component, stack := in.subCommand, in.output, in.component, in.stack
+	exitCode, notChanges := in.exitCode, in.notChanges
+
 	if !terraformCoveredSubcommand(subCommand) {
 		return nil
 	}
@@ -1060,6 +1134,8 @@ func buildTerraformExecData(subCommand, output, component, stack string, exitCod
 		execData["errors"] = nonNilStrings(result.Errors)
 	}
 
+	applyTerraformEntry(execData, subCommand, exitCode, notChanges, in.failure)
+
 	if component != "" {
 		execData["component"] = component
 	}
@@ -1086,12 +1162,43 @@ func buildTerraformExecData(subCommand, output, component, stack string, exitCod
 func terraformCaptureShellOpts(stack string) (opts []e.ShellCommandOption, stdoutBuf, stderrBuf *bytes.Buffer) {
 	stdoutBuf = &bytes.Buffer{}
 	stderrBuf = &bytes.Buffer{}
+	deferral := &component.DeferredExecMetadata{}
+	pendingExecMetadata = deferral
 	opts = []e.ShellCommandOption{
 		e.WithStdoutCapture(stdoutBuf),
 		e.WithStderrCapture(stderrBuf),
 		e.WithExecMetadataParser(terraformExecMetadataParserFunc(stack)),
+		e.WithDeferredExecMetadata(deferral),
+		e.WithExecMetadataFailureMarker(markExecDataFailed),
 	}
 	return opts, stdoutBuf, stderrBuf
+}
+
+// pendingExecMetadata holds the current single-component invocation's execution record until
+// its required after-hooks have run. Written in RunE, flushed by flushExecMetadata.
+var pendingExecMetadata *component.DeferredExecMetadata
+
+// flushExecMetadata sends the held execution record once the invocation's after-hooks are done.
+// A failed required after-hook (hookErr) classifies the record as failed, so Atmos Pro never
+// sees an in_sync result for a command that did not complete. It is a no-op when nothing is held,
+// including for multi-component runs, which report one aggregate record instead.
+func flushExecMetadata(hookErr error) {
+	pendingExecMetadata.Flush(hookErr)
+}
+
+// markExecDataFailed classifies every component entry of a wrapped record as failed,
+// keeping its raw exit code.
+func markExecDataFailed(data any) {
+	m, ok := data.(map[string]any)
+	if !ok {
+		return
+	}
+	entries, _ := m["components"].([]any)
+	for _, entry := range entries {
+		if fields, ok := entry.(map[string]any); ok {
+			fields["state"] = string(dtos.StateFailed)
+		}
+	}
 }
 
 // terraformExecMetadataParserFunc builds the closure passed to
@@ -1245,7 +1352,7 @@ func (n *terraformNodeHooks) AfterWithWriters(_ context.Context, info *schema.Co
 	// Admission rejected this node before anything started, so there is no
 	// operation outcome to report to after.* or CI hooks.
 	if n.consumeAdmissionDenied(info) {
-		n.recordExecResult(info, output, execErr)
+		n.recordExecResult(info, output, execErr, nil)
 		return nil
 	}
 
@@ -1271,9 +1378,10 @@ func (n *terraformNodeHooks) AfterWithWriters(_ context.Context, info *schema.Co
 		ciErr = n.runCIHooksForNode(&atmosConfig, info, output, execErr)
 	}
 
-	n.recordExecResult(info, output, execErr)
+	postErr := errors.Join(hookErr, ciErr)
+	n.recordExecResult(info, output, execErr, postErr)
 
-	return errors.Join(hookErr, ciErr)
+	return postErr
 }
 
 // admitNodeComponent runs component admission (policy `component.command`) for
@@ -1289,6 +1397,25 @@ func admitNodeComponent(atmosConfig *schema.AtmosConfiguration, info *schema.Con
 // nodeKey identifies a graph node across its Before and After hook calls.
 func nodeKey(info *schema.ConfigAndStacksInfo) string {
 	return info.Stack + "\x00" + info.ComponentFromArg
+}
+
+// RecordSubprocessExitCode implements schema.ComponentNodeHooksWithSubprocessResult.
+func (n *terraformNodeHooks) RecordSubprocessExitCode(info *schema.ConfigAndStacksInfo, exitCode int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.rawExitCodes == nil {
+		n.rawExitCodes = make(map[string]int)
+	}
+	n.rawExitCodes[nodeKey(info)] = exitCode
+}
+
+func (n *terraformNodeHooks) consumeRawExitCode(info *schema.ConfigAndStacksInfo) (int, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	key := nodeKey(info)
+	code, ok := n.rawExitCodes[key]
+	delete(n.rawExitCodes, key)
+	return code, ok
 }
 
 func (n *terraformNodeHooks) consumePreparedInfo(info *schema.ConfigAndStacksInfo) *schema.ConfigAndStacksInfo {

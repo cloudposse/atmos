@@ -10,6 +10,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component"
 	"github.com/cloudposse/atmos/pkg/hooks"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/pro/dtos"
@@ -362,7 +365,7 @@ func TestTerraformCaptureShellOpts_AlwaysWiresCaptureAndParser(t *testing.T) {
 
 	require.NotNil(t, stdoutBuf)
 	require.NotNil(t, stderrBuf)
-	require.Len(t, opts, 3, "WithStdoutCapture, WithStderrCapture, WithExecMetadataParser")
+	require.Len(t, opts, 5, "WithStdoutCapture, WithStderrCapture, WithExecMetadataParser, WithDeferredExecMetadata, WithExecMetadataFailureMarker")
 }
 
 // TestTerraformExecMetadataParserFunc_UsesSuppliedOutput verifies the closure
@@ -496,12 +499,151 @@ func TestTerraformNodeHooks_RecordExecResultAccumulates(t *testing.T) {
 func TestRecordExecResult_ReportsFullComponentNameForNestedComponent(t *testing.T) {
 	nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
 	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "baz", ComponentFromArg: "foo/bar/baz", ComponentType: "terraform"}
-	nodeHooks.recordExecResult(info, "", nil)
+	nodeHooks.recordExecResult(info, "", nil, nil)
 
 	require.Len(t, nodeHooks.results, 1)
 	data, ok := nodeHooks.results[0].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "foo/bar/baz", data["component"])
+}
+
+// TestRecordExecResult_UsesRawExitCodeWhenErrorNeutralized verifies a plan whose
+// exit 2 (changes present) was neutralized to a nil error still reports the
+// subprocess's own exit code, while a nil error with no raw code stays 0.
+func TestRecordExecResult_UsesRawExitCodeWhenErrorNeutralized(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  int
+		want int
+	}{
+		{name: "neutralized plan exit 2", raw: 2, want: 2},
+		{name: "no raw exit code", raw: 0, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", ExecMetadataRawExitCode: tt.raw}
+			nodeHooks.recordExecResult(info, "", nil, nil)
+
+			require.Len(t, nodeHooks.results, 1)
+			data, ok := nodeHooks.results[0].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, tt.want, data["exit_code"])
+		})
+	}
+}
+
+// TestRecordExecResult_ClassifiesExitTwoByProvenance verifies exit 2 is out_of_sync only for a
+// genuine detailed-plan changes result and failed for a prerequisite or unmarked failure.
+func TestRecordExecResult_ClassifiesExitTwoByProvenance(t *testing.T) {
+	tests := []struct {
+		name  string
+		err   error
+		state string
+	}{
+		{name: "neutralized changes", err: nil, state: "out_of_sync"},
+		{name: "marked changes", err: &errUtils.DetailedPlanChangesError{}, state: "out_of_sync"},
+		{name: "unmarked failure", err: errUtils.WithExitCode(errors.New("before-plan failed"), 2), state: "failed"},
+		{name: "prerequisite failure", err: errors.Join(&errUtils.DetailedPlanChangesError{}, &errUtils.PrerequisiteError{}), state: "failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", ExecMetadataRawExitCode: 2}
+			nodeHooks.recordExecResult(info, "", tt.err, nil)
+
+			require.Len(t, nodeHooks.results, 1)
+			data, ok := nodeHooks.results[0].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, 2, data["exit_code"])
+			assert.Equal(t, tt.state, fmt.Sprint(data["state"]))
+		})
+	}
+}
+
+// TestRecordExecResult_AfterHookFailureFailsOperation verifies a fatal after-hook failure marks the
+// recorded state as failed while the raw subprocess exit code stays 0, and that no failure keeps
+// the successful state.
+func TestRecordExecResult_AfterHookFailureFailsOperation(t *testing.T) {
+	tests := []struct {
+		name    string
+		postErr error
+		state   string
+	}{
+		{name: "after-hook failure", postErr: errors.New("after-hook failed"), state: "failed"},
+		{name: "no after-hook failure", postErr: nil, state: "in_sync"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "apply"}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc"}
+			nodeHooks.recordExecResult(info, "", nil, tt.postErr)
+
+			require.Len(t, nodeHooks.results, 1)
+			data, ok := nodeHooks.results[0].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, 0, data["exit_code"])
+			assert.Equal(t, tt.state, fmt.Sprint(data["state"]))
+		})
+	}
+}
+
+// TestRecordExecResult_SavedPlanApplyAssertsNoSyncState verifies a successful apply from a saved
+// plan records no sync state, because the plan can describe a teardown, while a failure stays failed.
+func TestRecordExecResult_SavedPlanApplyAssertsNoSyncState(t *testing.T) {
+	tests := []struct {
+		name      string
+		savedPlan bool
+		execErr   error
+		postErr   error
+		wantState string
+		hasState  bool
+	}{
+		{name: "saved plan succeeds", savedPlan: true, hasState: false},
+		{name: "plain apply succeeds", savedPlan: false, wantState: "in_sync", hasState: true},
+		{name: "saved plan fails", savedPlan: true, execErr: errUtils.ExitCodeError{Code: 1}, wantState: "failed", hasState: true},
+		{name: "saved plan after-hook fails", savedPlan: true, postErr: errors.New("after-hook failed"), wantState: "failed", hasState: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "apply"}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", UseTerraformPlan: tt.savedPlan}
+			nodeHooks.recordExecResult(info, "", tt.execErr, tt.postErr)
+
+			require.Len(t, nodeHooks.results, 1)
+			data, ok := nodeHooks.results[0].(map[string]any)
+			require.True(t, ok)
+			if tt.hasState {
+				assert.Equal(t, tt.wantState, fmt.Sprint(data["state"]))
+			} else {
+				assert.NotContains(t, data, "state")
+			}
+			assert.Contains(t, data, "exit_code")
+		})
+	}
+}
+
+// TestRecordExecResult_ApplyDestroyIsNotRecordedAsApply verifies `apply -destroy` is treated as a
+// destroy, which the exec data shape does not cover, while a plain apply is still recorded.
+func TestRecordExecResult_ApplyDestroyIsNotRecordedAsApply(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "plain apply", args: nil, want: 1},
+		{name: "apply -destroy", args: []string{"-destroy"}, want: 0},
+		{name: "apply --destroy=false", args: []string{"--destroy=false"}, want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "apply"}
+			info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "vpc", AdditionalArgsAndFlags: tt.args}
+			nodeHooks.recordExecResult(info, "", nil, nil)
+
+			assert.Len(t, nodeHooks.results, tt.want)
+		})
+	}
 }
 
 // TestCaptureMultiComponentExecMetadata_NoOpWithoutNodeHooks verifies the
@@ -554,8 +696,8 @@ func TestCaptureMultiComponentExecMetadata_ExactlyOneRequestForWholeRun(t *testi
 	nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
 	info1 := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "myapp", ComponentFromArg: "myapp", ComponentType: "terraform"}
 	info2 := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "other", ComponentFromArg: "other", ComponentType: "terraform"}
-	nodeHooks.recordExecResult(info1, "", nil)
-	nodeHooks.recordExecResult(info2, "", nil)
+	nodeHooks.recordExecResult(info1, "", nil, nil)
+	nodeHooks.recordExecResult(info2, "", nil, nil)
 
 	info := &schema.ConfigAndStacksInfo{NodeHooks: nodeHooks}
 	captureMultiComponentExecMetadata(info, "plan", nil)
@@ -595,7 +737,7 @@ func TestRecordExecResult_StripsANSI(t *testing.T) {
 
 	nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "apply"}
 	info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "myapp", ComponentFromArg: "myapp", ComponentType: "terraform"}
-	nodeHooks.recordExecResult(info, ansiOutput, nil)
+	nodeHooks.recordExecResult(info, ansiOutput, nil, nil)
 
 	require.Len(t, nodeHooks.results, 1)
 	data, ok := nodeHooks.results[0].(map[string]any)
@@ -612,4 +754,69 @@ func TestRecordExecResult_StripsANSI(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 2, resourceCounts["create"], "parsing must succeed once ANSI codes are stripped")
 	assert.Equal(t, 1, resourceCounts["change"], "parsing must succeed once ANSI codes are stripped")
+}
+
+// TestRecordExecResult_UsesExitCodeReportedByExecutor verifies the scheduler's own copy of the node
+// info, which never carries the raw code, still records a neutralized plan's exit 2 once the
+// executor reported it through the hooks, and that the reported code is used only once.
+func TestRecordExecResult_UsesExitCodeReportedByExecutor(t *testing.T) {
+	nodeHooks := &terraformNodeHooks{cmd: newHookTestCmd(), subCommand: "plan"}
+	executorInfo := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "app", ComponentType: "terraform"}
+	schedulerInfo := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentFromArg: "app", ComponentType: "terraform"}
+
+	nodeHooks.RecordSubprocessExitCode(executorInfo, 2)
+	nodeHooks.recordExecResult(schedulerInfo, "", nil, nil)
+	nodeHooks.recordExecResult(schedulerInfo, "", nil, nil)
+
+	require.Len(t, nodeHooks.results, 2)
+	first, ok := nodeHooks.results[0].(map[string]any)
+	require.True(t, ok)
+	second, ok := nodeHooks.results[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, 2, first["exit_code"])
+	assert.Equal(t, 0, second["exit_code"])
+}
+
+// TestFlushExecMetadata_MarksRecordFailedOnlyWhenAfterHookFailed verifies the held record is sent
+// once, after the hooks, and that a failed required after-hook turns an in_sync result into failed
+// while keeping the raw exit code.
+func TestFlushExecMetadata_MarksRecordFailedOnlyWhenAfterHookFailed(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		hookErr   error
+		wantState string
+	}{
+		{name: "hooks succeeded keeps the classified state", wantState: "in_sync"},
+		{name: "hook failure marks the record failed", hookErr: assert.AnError, wantState: "failed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			entry := map[string]any{"exit_code": 0, "state": "in_sync"}
+			data := wrapComponentsData(entry)
+			var sent any
+			sends := 0
+
+			pendingExecMetadata = &component.DeferredExecMetadata{}
+			pendingExecMetadata.Defer(func(postErr error) {
+				if postErr != nil {
+					markExecDataFailed(data)
+				}
+				sent = data
+				sends++
+			})
+			assert.Equal(t, 0, sends, "nothing is sent before the hooks finish")
+
+			flushExecMetadata(tt.hookErr)
+			flushExecMetadata(tt.hookErr)
+
+			assert.Equal(t, 1, sends, "the record is sent exactly once")
+			assert.NotNil(t, sent)
+			assert.Equal(t, tt.wantState, entry["state"])
+			assert.Equal(t, 0, entry["exit_code"])
+		})
+	}
+}
+
+func TestFlushExecMetadata_NoPendingRecordIsNoOp(t *testing.T) {
+	pendingExecMetadata = nil
+	assert.NotPanics(t, func() { flushExecMetadata(assert.AnError) })
 }
