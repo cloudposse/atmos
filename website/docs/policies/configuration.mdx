@@ -28,7 +28,7 @@ export ATMOS_POLICY_DIR=/trusted/policy.d
 
 The default `policy.d/` is found next to the configuration that Atmos selects for `atmos.yaml`, so
 running Atmos from a repository subdirectory loads the same project root's policies. Atmos checks
-these directories in order and uses the first one that contains a `policy.d/`:
+these directories in order and uses the first `policy.d/` containing supported policies:
 
 1. The directories of `--config` files and `--config-path` directories. Without those flags, the
    `ATMOS_CONFIG` and `ATMOS_CONFIG_PATH` environment variables. A flag takes precedence over the
@@ -43,7 +43,17 @@ these directories in order and uses the first one that contains a `policy.d/`:
 A working directory with its own Atmos configuration is its own project root, so a `policy.d/` in a
 parent directory or at the Git root does not apply to it.
 
-`ATMOS_POLICY_DIR` has no flag equivalent and always overrides this discovery.
+For each file, automatic discovery first reads `apiVersion` and `kind`. Only
+`atmos/v1` with kind `Policy` selects the policy schema. Atmos warns and skips
+other pairs, including `atmos/v2` policies and unknown kinds under `atmos/v1`,
+without validating their metadata or spec. A directory containing only unrelated
+documents leaves the next candidate eligible. If none match, normal commands run
+without directory policies and offline policy inspection reports a missing bundle.
+
+`ATMOS_POLICY_DIR` has no flag equivalent and always overrides discovery. It
+requires a supported bundle and rejects every unsupported document, including
+one alongside valid policies. Use this override to verify a particular directory
+or require policy enforcement in CI.
 
 | Loading rule | Behavior |
 |---|---|
@@ -52,8 +62,8 @@ parent directory or at the Git root does not apply to it.
 | Documents | Exactly one document per file; maximum 1 MiB per file |
 | Subdirectories | Not searched |
 | Templates and imports | Not expanded; documents contain literal values |
-| Invalid directory | An explicit missing directory, an unreadable directory, or an existing directory containing no rules blocks the command |
-| Invalid document | Unknown fields, duplicate rule identities, invalid expressions, and unsupported field values block the command |
+| Invalid directory | An explicit missing directory, an unreadable directory, or a directory with no document files blocks the command |
+| Invalid document | Malformed YAML, missing or invalid type fields, and multiple documents block loading. Supported policies also reject unknown fields, duplicate rule identities, invalid expressions and unsupported field values |
 
 ## Document schema
 
@@ -233,9 +243,12 @@ spec:
 
 Use static string values and lowercase output names such as `environment` or `deployment_tier`. Atmos reserves native Terraform plan output names, including `has_changes`, `resources_to_destroy`, and `summary`. Using one in a policy fails bundle validation. A rule that does not match leaves its outputs unset. Matching rules can assign the same value to a key. Conflicting values fail the plan. Atmos publishes through the CI output reporter after the saved plan passes policy checks. Enable CI outputs in the plan job.
 
-In the same workflow run, give the Atmos plan step the ID `plan_component` and expose its step output as a job output. This excerpt uses `prod` as the normal environment. Configure required reviewers on the existing `prod-destroy` environment.
+In the same workflow run, give the Atmos plan step the ID `plan_component` and expose its step output as a job output. The `prod` fallback assumes that the protected bundle contains the routing rule and CI outputs are enabled. Pin that bundle in both jobs so a missing or unsupported bundle stops the workflow before the fallback can be used. Configure required reviewers on the existing `prod-destroy` environment.
 
 ```yaml
+env:
+  # Check out the protected routing bundle here in both jobs before running Atmos.
+  ATMOS_POLICY_DIR: /trusted/policy.d
 jobs:
   plan:
     # Existing plan job and steps

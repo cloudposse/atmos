@@ -16,6 +16,16 @@ that violate your rules. Policies use CEL, Starlark, [OPA or JSON Schema](/polic
 
 <Experimental />
 
+## Sharing a policy directory
+
+During [automatic discovery](/policies/configuration#default-discovery), Atmos
+selects documents with `apiVersion: atmos/v1` and `kind: Policy`. It warns and
+skips other types before decoding their specs. This includes newer API versions,
+so a policy written for a newer release may have no effect on an older runtime.
+
+For mandatory enforcement, set `ATMOS_POLICY_DIR` to a protected directory
+containing only supported policies. An unsupported document then blocks the command.
+
 ## Choose an input
 
 | Input kind | Components | Evaluated when | Actions |

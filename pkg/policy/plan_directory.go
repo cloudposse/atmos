@@ -19,6 +19,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/config/projectroot"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -65,13 +66,48 @@ func DirectoryFromEnvironment() (string, error) {
 	if err != nil || directory != "" {
 		return directory, err
 	}
+	return findDefaultDirectory(nil)
+}
+
+// LoadFromEnvironment loads the first governing bundle, or nil when none is
+// discovered. An explicit override always requires a strict Core bundle.
+func LoadFromEnvironment() (*Bundle, error) {
+	defer perf.Track(nil, "policy.LoadFromEnvironment")()
+	directory, err := explicitDirectory()
+	if err != nil {
+		return nil, err
+	}
+	if directory != "" {
+		return LoadDirectory(directory)
+	}
+	var bundle *Bundle
+	_, err = findDefaultDirectory(func(path string) (bool, error) {
+		loaded, loadErr := loadDirectory(path, true)
+		bundle = loaded
+		return loaded != nil, loadErr
+	})
+	return bundle, err
+}
+
+// A directory containing only unrelated documents must not shadow a governing bundle farther up the search path.
+func findDefaultDirectory(accept func(string) (bool, error)) (string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return "", fmt.Errorf("%w: resolve working directory: %w", errUtils.ErrPolicyInvalid, err)
 	}
 	for _, root := range searchRoots(cwd) {
 		directory, err := defaultDirectory(filepath.Join(root, defaultDirectoryName))
-		if err != nil || directory != "" {
+		if err != nil {
+			return "", err
+		}
+		if directory == "" {
+			continue
+		}
+		if accept == nil {
+			return directory, nil
+		}
+		ok, err := accept(directory)
+		if err != nil || ok {
 			return directory, err
 		}
 	}
@@ -335,31 +371,46 @@ func LoadPlanDirectory(directory string) ([]Rule, error) {
 func LoadDirectory(directory string) (*Bundle, error) {
 	defer perf.Track(nil, "policy.LoadDirectory")()
 
+	return loadDirectory(directory, false)
+}
+
+func loadDirectory(directory string, discovery bool) (*Bundle, error) {
+	skipped := false
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return nil, fmt.Errorf("%w: read policy directory: %w", errUtils.ErrPolicyInvalid, err)
 	}
 	bundle := &Bundle{Hooks: map[string]json.RawMessage{}, Tools: map[string]string{}}
 	for _, entry := range entries {
-		ext := strings.ToLower(filepath.Ext(entry.Name()))
-		if ext != ".yaml" && ext != ".yml" && ext != ".json" {
+		if !isDocument(entry.Name()) {
 			continue
 		}
-		if !entry.Type().IsRegular() {
-			return nil, fmt.Errorf("%w: policy documents must be regular files", errUtils.ErrPolicyInvalid)
-		}
-		document, err := readPolicyDocument(filepath.Join(directory, entry.Name()))
+		document, err := readPolicyEntry(directory, entry, discovery)
 		if err != nil {
 			return nil, fmt.Errorf("%w: document %q: %w", errUtils.ErrPolicyInvalid, entry.Name(), err)
+		}
+		if document == nil {
+			skipped = true
+			continue
 		}
 		if err := bundle.addDocument(document); err != nil {
 			return nil, err
 		}
 	}
+	if skipped && len(bundle.Rules) == 0 {
+		return nil, nil
+	}
 	if err := bundle.validate(); err != nil {
 		return nil, err
 	}
 	return bundle, nil
+}
+
+func readPolicyEntry(directory string, entry os.DirEntry, discovery bool) (*planPolicyDocument, error) {
+	if !entry.Type().IsRegular() {
+		return nil, fmt.Errorf("%w: policy documents must be regular files", errUtils.ErrPolicyInvalid)
+	}
+	return readPolicyDocument(filepath.Join(directory, entry.Name()), discovery)
 }
 
 func (b *Bundle) validate() error {
@@ -409,14 +460,14 @@ func (b *Bundle) addDocument(document *planPolicyDocument) error {
 }
 
 func readPlanPolicyDocument(path string) ([]Rule, error) {
-	document, err := readPolicyDocument(path)
+	document, err := readPolicyDocument(path, false)
 	if err != nil {
 		return nil, err
 	}
 	return document.rules()
 }
 
-func readPolicyDocument(path string) (*planPolicyDocument, error) {
+func readPolicyDocument(path string, discovery bool) (*planPolicyDocument, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -425,6 +476,16 @@ func readPolicyDocument(path string) (*planPolicyDocument, error) {
 	data, err := io.ReadAll(io.LimitReader(file, maxPolicyDocumentBytes+1))
 	if err != nil || len(data) > maxPolicyDocumentBytes {
 		return nil, fmt.Errorf("%w: policy document unreadable or too large", errUtils.ErrPolicyInvalid)
+	}
+	if discovery {
+		supported, err := discoverPolicyType(data)
+		if err != nil {
+			return nil, err
+		}
+		if !supported {
+			log.Warn("Skipping unsupported document during policy discovery. Use atmos/v1 Policy for Core enforcement", "file", path)
+			return nil, nil
+		}
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
@@ -441,7 +502,7 @@ func readPolicyDocument(path string) (*planPolicyDocument, error) {
 }
 
 func (d *planPolicyDocument) rules() ([]Rule, error) {
-	if d.APIVersion != "atmos/v1" || d.Kind != "Policy" || strings.TrimSpace(d.Metadata.Name) == "" || len(d.Spec.Policies) == 0 {
+	if !supportsPolicyType(d.APIVersion, d.Kind) || strings.TrimSpace(d.Metadata.Name) == "" || len(d.Spec.Policies) == 0 {
 		return nil, fmt.Errorf("%w: expected atmos/v1 Policy with metadata.name and spec.policies", errUtils.ErrPolicyInvalid)
 	}
 	names := make([]string, 0, len(d.Spec.Policies))
