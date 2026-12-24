@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "timeout": {
-      "type": ["string", "number"],
+      "$ref": "#/definitions/aws_cloudformation_timeout",
       "description": "Default CloudFormation operation timeout using Atmos duration syntax; bare numbers mean seconds."
     },
     "timeout_in_minutes": {
@@ -639,7 +639,7 @@
               "$ref": "#/definitions/component"
             },
             "vars": {
-              "$ref": "#/definitions/vars"
+              "$ref": "#/definitions/component_variable_inputs"
             },
             "test": {
               "type": "object",
@@ -740,10 +740,51 @@
               "$ref": "#/definitions/plugins"
             },
             "overrides": {
-              "$ref": "#/definitions/overrides"
+              "$ref": "#/definitions/helmfile_overrides"
             },
             "hooks": {
               "$ref": "#/definitions/hooks"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "helmfile_overrides": {
+      "title": "helmfile_overrides",
+      "description": "Helmfile overrides section. Terraform-only sections such as providers are not accepted.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "secrets": {
+              "type": "object"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
             },
             "retry": {
               "$ref": "#/definitions/retry"
@@ -854,6 +895,25 @@
             },
             "generate": {
               "$ref": "#/definitions/generate"
+            },
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "dependencies": {
+              "$ref": "#/definitions/dependencies"
+            },
+            "source": {
+              "$ref": "#/definitions/source"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
+            },
+            "validate": {
+              "type": "boolean",
+              "description": "Default for each Kubernetes component's validate setting. Set to false to opt out of structural manifest validation for every Kubernetes component in the stack."
             }
           },
           "required": []
@@ -939,6 +999,9 @@
             "dependencies": {
               "$ref": "#/definitions/dependencies"
             },
+            "overrides": {
+              "$ref": "#/definitions/kubernetes_overrides"
+            },
             "validate": {
               "type": "boolean",
               "description": "Enables structural validation of this component's manifests (default true). Set to false to opt out of both the implicit apply/deploy auto-gate and the explicit 'atmos kubernetes validate' command for this component; does not affect '--server' dry-run validation against a live cluster."
@@ -961,7 +1024,13 @@
           "additionalProperties": false,
           "properties": {
             "values": {
-              "type": "object"
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "create_namespace": {
+              "type": "boolean"
             },
             "vars": {
               "$ref": "#/definitions/vars"
@@ -1092,7 +1161,10 @@
               "type": "string"
             },
             "values": {
-              "type": "object"
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "values_files": {
               "type": "array",
@@ -1179,7 +1251,7 @@
               "x-atmos-replacement": "timeout (use a duration such as 30m)"
             },
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "region": {
@@ -1237,6 +1309,27 @@
         }
       ]
     },
+    "aws_cloudformation_timeout": {
+      "title": "aws_cloudformation_timeout",
+      "description": "Positive CloudFormation operation deadline using Atmos duration syntax: a Go duration such as 30m or 1h30m, days such as 2d, a keyword (minute, hourly, daily, weekly, monthly, yearly), or an ISO-8601 duration such as PT15M. Bare numbers mean seconds. Zero and negative values are rejected. Go templates and YAML functions are checked after they are evaluated.",
+      "anyOf": [
+        {
+          "type": "string",
+          "allOf": [
+            {
+              "pattern": "^\\s*(?:(?i:minute|hourly|daily|weekly|monthly|yearly)|\\+?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)d)?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))*)|(?i:p(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[ymwd])*(?:t(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)[hms])+)?))\\s*$|\\{\\{|^\\s*!"
+            },
+            {
+              "pattern": "[1-9]|^\\s*(?i:minute|hourly|daily|weekly|monthly|yearly)\\s*$|\\{\\{|^\\s*!"
+            }
+          ]
+        },
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      ]
+    },
     "aws_cloudformation_component_manifest": {
       "title": "aws_cloudformation_component_manifest",
       "description": "aws/cloudformation component manifest",
@@ -1250,7 +1343,7 @@
           "additionalProperties": false,
           "properties": {
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "overrides": {
@@ -1298,10 +1391,19 @@
               }
             },
             "tags": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
+              "description": "Stack tags: a map of tag names to scalar values (numbers and booleans are sent as strings), or a YAML function such as !labels or !include that produces one.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*!"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": ["string", "number", "boolean"]
+                  }
+                }
+              ]
             },
             "stack_policy": {
               "type": "object",
@@ -1452,7 +1554,7 @@
               "$ref": "#/definitions/component"
             },
             "vars": {
-              "$ref": "#/definitions/vars"
+              "$ref": "#/definitions/component_variable_inputs"
             },
             "env": {
               "$ref": "#/definitions/env"
@@ -1760,7 +1862,6 @@
                     "description": "Name of the declared aws/s3 target used to package a CloudFormation deployment template"
                   }
                 },
-                "required": ["kind"],
                 "additionalProperties": true
               }
             }
@@ -2089,6 +2190,21 @@
         }
       ]
     },
+    "component_variable_inputs": {
+      "description": "Variables as a mapping or a sequence of mapping-valued inputs. Later inputs replace earlier assignments to the same variable.",
+      "oneOf": [
+        { "$ref": "#/definitions/vars" },
+        {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "type": "object" },
+              { "type": "string", "pattern": "^!include" }
+            ]
+          }
+        }
+      ]
+    },
     "vars": {
       "title": "vars",
       "description": "Vars section",
@@ -2388,7 +2504,7 @@
               "x-atmos-replacement": "timeout (use a duration such as 30m)"
             },
             "timeout": {
-              "type": ["string", "number"],
+              "$ref": "#/definitions/aws_cloudformation_timeout",
               "description": "Positive CloudFormation operation deadline using Atmos duration syntax; bare numbers mean seconds."
             },
             "region": {
@@ -2624,7 +2740,57 @@
               "$ref": "#/definitions/retry"
             },
             "values": {
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": []
+        }
+      ]
+    },
+    "kubernetes_overrides": {
+      "title": "kubernetes_overrides",
+      "description": "Native Kubernetes overrides section",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^!include"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/definitions/command"
+            },
+            "vars": {
+              "$ref": "#/definitions/vars"
+            },
+            "env": {
+              "$ref": "#/definitions/env"
+            },
+            "settings": {
+              "$ref": "#/definitions/settings"
+            },
+            "auth": {
+              "$ref": "#/definitions/component_auth"
+            },
+            "secrets": {
               "type": "object"
+            },
+            "retry": {
+              "$ref": "#/definitions/retry"
+            },
+            "hooks": {
+              "$ref": "#/definitions/hooks"
+            },
+            "generate": {
+              "$ref": "#/definitions/generate"
+            },
+            "provision": {
+              "$ref": "#/definitions/provision"
             }
           },
           "required": []
@@ -3149,7 +3315,7 @@
     },
     "plugins": {
       "title": "plugins",
-      "description": "Helm CLI plugins (e.g. helm-diff, helm-secrets) to install into the managed HELM_PLUGINS directory. Each entry is a compact spec: a short alias (e.g. \"diff@3.9.x\"), an \"owner/repo@version\", or a full plugin URL.",
+      "description": "Helm CLI plugins (e.g. helm-diff, helm-secrets) to install into the managed HELM_PLUGINS directory. Each entry is a compact spec: a short alias (e.g. \"diff@v3.9.4\"), an \"owner/repo@version\", or a full plugin URL.",
       "oneOf": [
         {
           "type": "string",

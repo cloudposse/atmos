@@ -46,7 +46,7 @@ func init() {
 	// Only `exec` accepts arbitrary flags after "--" to pass through to the
 	// container. Whitelisting unknown flags on the other verbs would mask typos,
 	// so scope it to execCmd alone (not all verbs).
-	execCmd.FParseErrWhitelist = struct{ UnknownFlags bool }{UnknownFlags: true}
+	execCmd.FParseErrWhitelist = cobra.FParseErrWhitelist{UnknownFlags: true}
 
 	containerCmd.AddCommand(
 		listCmd,
@@ -166,18 +166,10 @@ func runVerb(cmd *cobra.Command, subCommand string, args []string) error {
 	if err := containerParser.BindFlagsToViper(cmd, viper.GetViper()); err != nil {
 		return err
 	}
-	if parser, ok := componentPromptParsers[cmd]; ok {
-		parsed, err := parser.Parse(cmd.Context(), args)
-		if err != nil {
-			return err
-		}
-		positional, _ := flags.SplitArgsAtDash(cmd, args)
-		if len(positional) == 0 && len(parsed.GetPositionalArgs()) > 0 {
-			args = append([]string{parsed.Component}, args...)
-		}
+	info, err := resolveVerbInfo(cmd, subCommand, args)
+	if err != nil {
+		return err
 	}
-
-	info := initConfigAndStacksInfo(cmd, subCommand, args)
 	provider := component.MustGetProvider(cfg.ContainerComponentType)
 	return provider.Execute(&component.ExecutionContext{
 		Context:             cmd.Context(),
@@ -187,11 +179,25 @@ func runVerb(cmd *cobra.Command, subCommand string, args []string) error {
 		Command:             "container",
 		SubCommand:          subCommand,
 		ConfigAndStacksInfo: info,
-		// Args carries the pass-through command (after "--"), used by `exec`.
-		Args: info.AdditionalArgsAndFlags,
-		// Flags carries verb-specific flags (e.g. logs --follow/--tail) when present.
-		Flags: verbFlags(cmd),
+		Args:                info.AdditionalArgsAndFlags,
+		Flags:               verbFlags(cmd),
 	})
+}
+
+// resolveVerbInfo keeps the command after -- out of the component prompt parser.
+func resolveVerbInfo(cmd *cobra.Command, subCommand string, args []string) (schema.ConfigAndStacksInfo, error) {
+	info := initConfigAndStacksInfo(cmd, subCommand, args)
+	if parser, ok := componentPromptParsers[cmd]; ok {
+		positional, _ := flags.SplitArgsAtDash(cmd, args)
+		parsed, err := parser.Parse(cmd.Context(), positional)
+		if err != nil {
+			return info, err
+		}
+		if len(positional) == 0 && len(parsed.GetPositionalArgs()) > 0 {
+			info.ComponentFromArg = parsed.Component
+		}
+	}
+	return info, nil
 }
 
 // verbFlags collects verb-specific flag values (nil-safe — only the flags

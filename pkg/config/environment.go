@@ -235,6 +235,13 @@ func processTerraformModeEnvVars(atmosConfig *schema.AtmosConfiguration) error {
 	if err := normalizeConfiguredToolchainInstall(atmosConfig); err != nil {
 		return err
 	}
+	for _, manager := range atmosConfig.Toolchain.Prefer {
+		switch manager {
+		case "host", "brew", "apt", "apk", "nix", "atmos":
+		default:
+			return fmt.Errorf("%w: unknown toolchain.prefer manager %q (expected host, brew, apt, apk, nix, or atmos)", errUtils.ErrInvalidConfig, manager)
+		}
+	}
 
 	if err := setInitEnumEnvVar("ATMOS_COMPONENTS_TERRAFORM_INIT_RECONFIGURE", foundEnvVarMessage,
 		schema.TerraformInitReconfigure.IsValid, errUtils.ErrInvalidInitReconfigure, &atmosConfig.Components.Terraform.Init.Reconfigure); err != nil {
@@ -362,6 +369,18 @@ func processHelmfileEnvVars(atmosConfig *schema.AtmosConfiguration) error {
 	if len(componentsHelmfileClusterNamePattern) > 0 {
 		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_PATTERN", componentsHelmfileClusterNamePattern)
 		atmosConfig.Components.Helmfile.ClusterNamePattern = componentsHelmfileClusterNamePattern
+	}
+
+	componentsHelmfileClusterName := configEnvValue("ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME")
+	if len(componentsHelmfileClusterName) > 0 {
+		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME", componentsHelmfileClusterName)
+		atmosConfig.Components.Helmfile.ClusterName = componentsHelmfileClusterName
+	}
+
+	componentsHelmfileClusterNameTemplate := configEnvValue("ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_TEMPLATE")
+	if len(componentsHelmfileClusterNameTemplate) > 0 {
+		log.Debug(foundEnvVarMessage, "ATMOS_COMPONENTS_HELMFILE_CLUSTER_NAME_TEMPLATE", componentsHelmfileClusterNameTemplate)
+		atmosConfig.Components.Helmfile.ClusterNameTemplate = componentsHelmfileClusterNameTemplate
 	}
 
 	return nil

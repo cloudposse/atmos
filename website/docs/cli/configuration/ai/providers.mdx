@@ -13,7 +13,7 @@ import TabItem from '@theme/TabItem'
 
 <Intro>
 The `ai.providers` section configures connections to AI model providers. Atmos supports **API providers**
-(Anthropic, OpenAI, Gemini, GitHub Models, Grok, OpenRouter, DeepSeek, Z.AI, Ollama, Bedrock, Azure OpenAI) and **CLI providers** (Claude Code, OpenAI Codex, GitHub Copilot, opencode, Gemini CLI) that reuse your existing subscription.
+(Anthropic, OpenAI, Gemini, Grok, OpenRouter, DeepSeek, Z.AI, Ollama, Bedrock, Azure OpenAI) and **CLI providers** (Claude Code, OpenAI Codex, GitHub Copilot, opencode, Gemini CLI) that reuse your existing subscription.
 </Intro>
 
 <Experimental />
@@ -30,7 +30,7 @@ ai:
       api_key: !env "ANTHROPIC_API_KEY"
       max_tokens: 4096
     openai:
-      model: "gpt-4o"
+      model: "gpt-6-luna"
       api_key: !env "OPENAI_API_KEY"
       max_tokens: 4096
 ```
@@ -48,14 +48,16 @@ Each provider in the `providers` map supports the following settings:
   <dd>API key for the provider. Use the `!env` YAML function to read from an environment variable (e.g., `api_key: !env "ANTHROPIC_API_KEY"`). Not required for Ollama (local) or Bedrock (uses AWS credentials).</dd>
 
   <dt>`max_tokens`</dt>
-  <dd>Maximum tokens per response (default: `4096`). OpenAI reasoning models (o3, o4-mini) use `max_completion_tokens` internally -- Atmos handles this automatically.</dd>
+  <dd>Maximum tokens per response (default: `4096`; `8192` for `gemini`). OpenAI reasoning models (o3, o4-mini, gpt-5, gpt-6) use `max_completion_tokens` internally -- Atmos handles this automatically. For these models the limit also covers the reasoning tokens, so raise it if answers are cut off or Atmos reports that the limit was reached.</dd>
 
   <dt>`base_url`</dt>
   <dd>Custom API endpoint. Required for Grok (`https://api.x.ai/v1`) and Azure OpenAI (`https://<resource>.openai.azure.com`). For Bedrock, set to the AWS region (e.g., `us-east-1`). Ollama defaults to `http://localhost:11434/v1`.</dd>
 
   <dt>`api_version`</dt>
-  <dd>API version string. **Required** for Azure OpenAI (e.g., `2025-04-01-preview`).</dd>
+  <dd>Azure OpenAI REST API version (e.g., `2025-04-01-preview`), sent as the `api-version` query parameter. Used only by `azureopenai`. When omitted, Atmos uses `2024-02-15-preview`; set it to the version your deployment supports.</dd>
 </dl>
+
+Providers have no timeout setting of their own. The request timeout is the global `ai.timeout_seconds`.
 
 ## Supported Providers
 
@@ -63,14 +65,14 @@ Each provider in the `providers` map supports the following settings:
   <dt>**Anthropic (Claude)** — `claude-sonnet-5`</dt>
   <dd>API Key authentication. Advanced reasoning, default choice.</dd>
 
-  <dt>**OpenAI (GPT)** — `gpt-4o`</dt>
-  <dd>API Key authentication. Widely available, strong general capabilities.</dd>
+  <dt>**OpenAI (GPT)** — `gpt-6-luna`</dt>
+  <dd>API Key authentication. Widely available, strong general capabilities. Requests with tools use this model without reasoning, because OpenAI's Chat Completions API requires it. OpenAI removes `gpt-4o`, `gpt-4o-mini`, `gpt-4.1` and `gpt-4.1-mini` from its API on [January 14, 2027](https://developers.openai.com/api/docs/deprecations). If `model` is set to one of them, change it before that date.</dd>
 
   <dt>**Google (Gemini)** — `gemini-3.8-flash`</dt>
   <dd>API Key authentication. Fast responses, larger context window.</dd>
 
   <dt>**GitHub Models** — `openai/gpt-4o-mini`</dt>
-  <dd>GitHub token authentication. OpenAI-compatible. Zero-secret option for CI — in GitHub Actions the built-in `GITHUB_TOKEN` works with `permissions: models: read`.</dd>
+  <dd>**Retired by GitHub on July 30, 2026.** This provider does not work with its default endpoint anymore. Use another provider.</dd>
 
   <dt>**xAI (Grok)** — `grok-4-latest`</dt>
   <dd>API Key authentication. OpenAI-compatible, real-time knowledge.</dd>
@@ -169,7 +171,7 @@ In addition to `model`, CLI providers support:
   <dd>Budget cap per invocation in USD (Claude Code only).</dd>
 
   <dt>`full_auto`</dt>
-  <dd>Enable automatic tool approval (Codex CLI, Copilot CLI, and opencode). For Codex, this passes `--full-auto` (or `--dangerously-bypass-approvals-and-sandbox` when MCP servers are configured). For Copilot, this passes `--allow-all-tools` (implied automatically when MCP servers are configured). For opencode, this passes `--auto`, which blanket-approves every permission not explicitly denied; because opencode already allows tool calls by default, this is **only** enabled when you set `full_auto: true` (never implicitly from MCP config), so your opencode `permission` rules are respected.</dd>
+  <dd>Enable automatic tool approval (Codex CLI, Copilot CLI, and opencode). For Codex, this passes `--full-auto`, or `--dangerously-bypass-approvals-and-sandbox` when MCP servers are configured, because `--full-auto` does not approve MCP tool calls. Without `full_auto`, Atmos passes neither flag, even when MCP servers are configured, so Codex keeps its own approval policy and sandbox. For Copilot, this passes `--allow-all-tools` (implied automatically when MCP servers are configured). For opencode, this passes `--auto`, which blanket-approves every permission not explicitly denied; because opencode already allows tool calls by default, this is **only** enabled when you set `full_auto: true` (never implicitly from MCP config), so your opencode `permission` rules are respected.</dd>
 
   <dt>`allowed_tools`</dt>
   <dd>List of tools Claude Code is allowed to use without asking (Claude Code only). Tools on this list never trigger an approval prompt, which makes it the way to pre-approve tools for non-interactive runs such as CI, for example `["Read", "Glob", "Grep", "Bash(atmos list stacks)"]`.</dd>
@@ -177,7 +179,9 @@ In addition to `model`, CLI providers support:
 
 ### Claude Code Tool Approval
 
-Claude Code approves some native tools itself and honors `allowed_tools` before asking Atmos. Those requests do not reach Atmos’s permission checker, so `ai.tools.blocked` does not override native or provider-side preapprovals. Use Claude Code’s own permission configuration to restrict those tools. `ai.tools.enabled`, `ai.tools.allowed`, and `--no-tools` control Atmos’s registered tool set; they do not disable Claude’s native tools.
+Claude Code approves some native tools itself and honors `allowed_tools` before asking Atmos. Those requests do not reach Atmos’s permission checker, so `ai.tools.blocked` does not override native or provider-side preapprovals. An `allowed_tools` entry for an Atmos MCP tool (`mcp__atmos__*`) skips only Claude Code’s prompt: the call still reaches the `atmos mcp start` server, which applies its own `ai.tools` policy and can deny it. Use Claude Code’s own permission configuration to restrict native tools.
+
+`ai.tools.enabled` and `--no-tools` control the tools Atmos offers directly to the AI provider. They do not disable Claude’s native tools or the tools served by `atmos mcp start`. When `mcp.enabled: true`, the MCP server registers its tools even if `ai.tools.enabled: false` and checks the `ai.tools` policy, including `allowed`, on each call.
 
 With the `claude-code` provider, `atmos ai ask` is interactive. When Claude needs to run a tool that is not already allowed, for example `atmos list stacks` through its `Bash` tool, Atmos shows its own approval prompt in the terminal while Claude waits. After you answer, Claude continues in the same run. No extra flags are needed and nothing has to be re-run.
 
@@ -195,6 +199,10 @@ Requests Claude delegates to Atmos are checked against the Atmos [permission sys
   <dd>The spinner on stderr shows the tool in progress, for example "Running atmos list stacks…", and pauses while a prompt is on screen.</dd>
 </dl>
 
+:::warning Behavior change for Codex CLI with MCP servers
+Previously, when `mcp.servers` were configured, Atmos started Codex CLI with `--dangerously-bypass-approvals-and-sandbox` even without `full_auto`, which turned off Codex's approval prompts and its sandbox for every command it ran. Atmos now adds that flag only when you set `ai.providers.codex-cli.full_auto: true`. Without it, Codex keeps its approval policy and sandbox, which can refuse MCP tool calls in non-interactive runs. With `full_auto: true`, Codex skips its approval prompts and disables its sandbox. The Atmos MCP server still checks each call against its own `ai.tools` policy and can deny a blocked tool.
+:::
+
 :::warning Behavior change with MCP servers
 Previously, when `mcp.servers` were configured, Atmos started Claude Code with `--dangerously-skip-permissions`, so every tool call was auto-approved, including Claude's built-in `Bash` and `Edit` tools. For `atmos ai chat`, `atmos ai ask`, and `atmos ai exec`, Atmos no longer passes that flag. MCP tool calls and built-in tool calls that Claude asks permission for now go through the Atmos permission system and prompt unless they are allowed. Existing unattended runs with no explicit permission policy can now fail when a tool needs approval. Set `ai.tools.mode: allow` to run without prompting while still honoring blocked tools, or pre-approve specific tools with `ai.providers.claude-code.allowed_tools`. Use `yolo` only when you intend to bypass every check. See the [automation migration example](/cli/commands/ai/exec#claude-code-tool-permissions).
 :::
@@ -208,6 +216,7 @@ ai:
   providers:
     claude-code:
       max_turns: 10
+      # model: "sonnet"  # passed as --model; omit to use Claude Code's default
       # max_budget_usd: 1.00
       # allowed_tools: ["Read", "Glob", "Grep"]
 
@@ -336,7 +345,7 @@ ai:
       max_tokens: 4096
 
     openai:
-      model: "gpt-4o"
+      model: "gpt-6-luna"
       api_key: !env "OPENAI_API_KEY"
       max_tokens: 4096
 
@@ -344,11 +353,6 @@ ai:
       model: "gemini-3.8-flash"
       api_key: !env "GEMINI_API_KEY"
       max_tokens: 8192
-
-    github:
-      model: "openai/gpt-4o-mini"
-      api_key: !env "GITHUB_TOKEN"
-      max_tokens: 4096
 
     grok:
       model: "grok-4-latest"
@@ -535,28 +539,25 @@ Global inference profiles are not available in the AWS GovCloud regions (`us-gov
 #### Azure OpenAI
 
 :::warning Azure-Specific Configuration
-The `model` field must be your **deployment name** from Azure Portal, not the OpenAI model name. Both `base_url` (your resource endpoint) and `api_version` are required. See [Azure OpenAI Documentation](https://learn.microsoft.com/en-us/azure/ai-services/openai/) for available API versions.
+The `model` field must be your **deployment name** from Azure Portal, not the OpenAI model name. `base_url` (your resource endpoint) is required. Set `api_version` to the API version your deployment supports (default `2024-02-15-preview`). See [Azure OpenAI Documentation](https://learn.microsoft.com/en-us/azure/ai-services/openai/) for available API versions.
 :::
 
 </TabItem>
 </Tabs>
 
-## GitHub Models in GitHub Actions (Zero Secrets)
+## AI in GitHub Actions
 
-The `github` provider talks to [GitHub Models](https://docs.github.com/en/github-models), an OpenAI-compatible
-inference API at `https://models.github.ai/inference`. Its headline use case is CI: in GitHub Actions the
-workflow's built-in `GITHUB_TOKEN` authenticates when you grant the `models: read` permission — no API keys or
-secrets to provision. Model names use the `publisher/model-name` format (e.g., `openai/gpt-4o-mini`).
+Store the API key of your provider as a GitHub Actions secret, and pass it to Atmos as an environment variable.
 
 <File title="atmos.yaml">
 ```yaml
 ai:
   enabled: true
-  default_provider: "github"
+  default_provider: "openai"
   providers:
-    github:
-      model: "openai/gpt-4o-mini"
-      api_key: !env "GITHUB_TOKEN"
+    openai:
+      model: "gpt-6-luna"
+      api_key: !env "OPENAI_API_KEY"
 ```
 </File>
 
@@ -564,7 +565,6 @@ ai:
 ```yaml
 permissions:
   contents: read
-  models: read
 
 jobs:
   summarize:
@@ -576,14 +576,18 @@ jobs:
 
       - run: atmos ai ask "summarize the stacks in this repo"
         env:
-          # provider config: api_key: !env GITHUB_TOKEN
-          GITHUB_TOKEN: ${{ github.token }}
+          # provider config: api_key: !env OPENAI_API_KEY
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 </File>
 
-Locally, any GitHub token works (e.g., `export GITHUB_TOKEN=$(gh auth token)`). For GitHub Enterprise, override
-`base_url` to your instance's inference endpoint. Non-interactive commands like `atmos ai ask` require no TTY,
-so they run cleanly in CI logs.
+Non-interactive commands like `atmos ai ask` require no TTY, so they run cleanly in CI logs.
+
+:::warning GitHub Models is retired
+GitHub [retired GitHub Models](https://docs.github.com/en/github-models) on July 30, 2026, including its inference
+API. The `github` provider no longer works with its default endpoint, and the built-in `GITHUB_TOKEN` cannot be used
+for AI requests anymore. If your configuration uses this provider, switch to another one.
+:::
 
 ## Token Caching
 
@@ -636,7 +640,7 @@ ai:
   <dd>Cache the skill system prompt across messages (default: `true`).</dd>
 
   <dt>`cache.cache_project_instructions`</dt>
-  <dd>Cache the ATMOS.md project instructions content (default: `true`).</dd>
+  <dd>Cache the ATMOS.md project instructions content (default: `true`). The two settings are independent: setting one leaves the other at its default.</dd>
 </dl>
 
 For Anthropic and Bedrock (Claude), these settings control where cache markers go. A marker caches everything up to and including the block it is on, so a marker on ATMOS.md also caches the system prompt before it, even when `cache_system_prompt` is `false`.

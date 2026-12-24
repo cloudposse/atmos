@@ -23,7 +23,7 @@ var secretCmd = &cobra.Command{
 		"AWS Secrets Manager, HashiCorp Vault, Azure Key Vault, GCP Secret Manager, 1Password) or " +
 		"SOPS-encrypted files. Secrets must be declared under a component's secrets.vars before they " +
 		"can be set, read, or resolved via the !secret YAML function.",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 }
 
 func init() {

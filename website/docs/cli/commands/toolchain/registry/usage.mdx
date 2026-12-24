@@ -46,6 +46,14 @@ The official [Aqua registry](https://github.com/aquaproj/aqua-registry) provides
 - GitHub releases and HTTP sources
 - Automatic version detection
 
+### Mise registry
+
+The bundled `mise-public` catalog (priority 50) publishes mise shorthands.
+Inspect one with `atmos toolchain info mise:mise-public/jq --output json`. Atmos selects a
+compatible Aqua backend and applies its usual artifact verification policy.
+When using the default catalogs, existing unqualified Aqua names keep their
+meaning. Use `mise:jq` to select the first matching mise catalog by priority, or copy the registry-qualified locator from a search result.
+
 ### Custom Registries
 
 Configure additional registries in `atmos.yaml`:

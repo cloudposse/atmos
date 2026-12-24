@@ -1,6 +1,6 @@
 ---
 name: atmos-policy
-description: "Use when selecting, authoring, or testing Atmos library policies, CEL saved-plan guardrails, policy-selected hooks, or provider-native policy inputs. For existing settings.validation, JSON Schema, and OPA validation commands, use atmos-validation."
+description: "Use when selecting, authoring, or testing Atmos library policies, CEL saved-plan guardrails, policy-selected hooks, plan-based CI outputs, or provider-native policy inputs. For existing settings.validation, JSON Schema, and OPA validation commands, use atmos-validation."
 ---
 
 # Atmos Policy
@@ -11,18 +11,17 @@ or ordinary lifecycle-hook configuration. Use `atmos-hooks` for non-policy hook 
 
 ## Establish capabilities before authoring
 
-Check the installed Atmos version/help and the matching source/docs. Do not infer a command exists
-from the PRD: `atmos policy check/test/explain` is proposed, not implemented in this branch.
+Check the installed version with `atmos policy --help`. Use `atmos policy check --syntax-only`
+to validate the governing bundle and `atmos policy test <cases.json>` to exercise offline fixtures.
 
 The current opt-in is `policy.d/` at the project root that `atmos.yaml` discovery selects (the working directory, then the Git root, then the nearest ancestor with `atmos.yaml`), overridden by `ATMOS_POLICY_DIR`, containing strict `atmos/v1`
 `kind: Policy` documents. Inline CEL and restricted Starlark run. A Starlark predicate is a
 function body over detached, read-only JSON data that must return a strict boolean; it has no
-automation host, module loader, filesystem, network, or logging API. Rego is not available
-through this loader. Existing Rego validation is separate and remains supported. Do not migrate legacy configuration to proposed `policy:`
+automation host, module loader, filesystem, network, or logging API. Use `engine: opa` for Rego modules or `engine: jsonschema` for schema checks. Do not migrate legacy configuration to proposed `policy:`
 attachments yet.
 
 Use central `match` selectors for instance attachments: literal labels (all), tags (any by default,
-`tag_mode: all` supported), exact component names, stacks, and component types. These use resolved
+use `tags: !all [pci, sensitive]` to require both), exact component names, stacks, and component types. These use resolved
 metadata from existing inheritance, not inline policy inheritance. Protect the governing directory.
 
 Distinguish input kind, component type, and CI provider:
@@ -48,9 +47,8 @@ Distinguish input kind, component type, and CI provider:
   configuration on both revisions. This is not independent historical discovery or a transitive
   execution graph. Missing imports and unsupported inventory types block. Inspect before/after
   explicitly; affected rules do not accept single-instance `match` or dispatch lifecycle hooks.
-- `git.change`, function/source, and approval input types have core contracts or design examples,
-  not complete CLI collectors/enforcement. Affected is explicit; ordinary lifecycle and saved-plan
-  rules do not depend on `--affected`.
+- `function` and `source` rules run before configuration functions execute or guarded sources are accessed.
+  Use `action: require_approval` to require a designated GitHub reviewer on the current PR head.
 
 ## Author and test
 
@@ -84,6 +82,38 @@ go test ./pkg/ci/... -run TestPolicySnapshot
 Tests prove only the layers they execute. A supplied-data predicate test does not prove CI
 collection, approvals, an artifact binding, or component command admission.
 
+## Route an apply job from a saved plan
+
+Use `action: set_outputs` on `terraform.plan` when the apply job's environment depends on a
+planned resource change. This rule matches managed deletes and both replacement orders.
+
+```yaml
+apiVersion: atmos/v1
+kind: Policy
+metadata:
+  name: deployment-routing
+spec:
+  policies:
+    destructive:
+      on: terraform.plan
+      rule: >-
+        has(input.resource_changes) && input.resource_changes.exists(r,
+          r.mode == 'managed' && 'delete' in r.change.actions)
+      action: set_outputs
+      outputs:
+        environment: prod-destroy
+```
+
+Enable CI outputs in the plan job. Use a nonempty map of static string values with names matching
+`^[a-z_][a-z0-9_]*$`. After the plan passes policy checks, Atmos writes matched outputs through
+the active CI provider. An unmatched rule emits nothing. Conflicting assignments fail the plan.
+
+In GitHub Actions, expose the plan step's output under `jobs.plan.outputs.environment`, with the
+ordinary environment as the fallback. Set the apply job's `needs: plan` and
+`environment: ${{ needs.plan.outputs.environment }}`. Configure required reviewers on the
+`prod-destroy` environment. If plan and apply run in separate workflows, carry the selected
+environment with that component's saved plan across runs.
+
 ## Policy-selected hooks
 
 Place hook definitions in governing `spec.hooks`, not workspace `hooks:`. Reference them from
@@ -106,8 +136,7 @@ idempotency strategy; there is no durable replay ledger or exactly-once guarante
 
 Reading supplied Actions events requires no API permission. Repository checkout needs
 `contents: read`. Native CI status reporting separately needs `statuses: write`. Do not recommend
-`write-all`, a PAT, or a GitHub App just to enable OSS policy input. PR reads, current reviews,
-check/run facts, review requests, and approval verification are not implemented by this collector.
+`write-all`, a PAT, or a GitHub App just to enable OSS policy input. For `require_approval`, grant `pull-requests: read` so Native CI can verify current PR reviews.
 Live organization-team membership is not a `GITHUB_TOKEN` workflow permission.
 
 Protect the workflow, governing revision/directory, environment, CODEOWNERS, and executables.

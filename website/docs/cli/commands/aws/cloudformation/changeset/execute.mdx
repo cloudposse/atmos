@@ -38,13 +38,13 @@ atmos aws cloudformation changeset execute <component> --stack <stack> --changes
 ## Examples
 
 ```shell
-atmos aws cloudformation changeset execute vpc -s plat-ue2-dev --changeset-name vpc-2026-08-25
+atmos aws cloudformation changeset execute vpc -s plat-ue2-dev --changeset-name atmos-vpc-dev-1787654321000000000
 ```
 
 Skip the interactive confirmation prompt:
 
 ```shell
-atmos aws cloudformation changeset execute vpc -s plat-ue2-dev --changeset-name vpc-2026-08-25 --auto-approve
+atmos aws cloudformation changeset execute vpc -s plat-ue2-dev --changeset-name atmos-vpc-dev-1787654321000000000 --auto-approve
 ```
 
 ## Arguments
@@ -61,7 +61,7 @@ atmos aws cloudformation changeset execute vpc -s plat-ue2-dev --changeset-name 
   <dd>Atmos stack. With bulk selection flags, limits the selected components to this stack.</dd>
 
   <dt>`--changeset-name` <em>(required)</em></dt>
-  <dd>Name of the changeset to execute.</dd>
+  <dd>Name of the changeset to execute. [`changeset create`](/cli/commands/aws/cloudformation/changeset/create) always generates the name as `atmos-<cloudformation-stack-name>-<timestamp>` and prints it; [`changeset list`](/cli/commands/aws/cloudformation/changeset/list) shows existing names.</dd>
 
   <dt>`--auto-approve` <em>(optional)</em></dt>
   <dd>Skip the interactive confirmation prompt. Without it, `changeset execute` prompts for confirmation on a TTY before executing the changeset.</dd>

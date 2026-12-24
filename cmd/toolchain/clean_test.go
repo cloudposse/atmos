@@ -1,15 +1,19 @@
 package toolchain
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cloudposse/atmos/pkg/config/homedir"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/toolchain"
+	"github.com/cloudposse/atmos/pkg/xdg"
 )
 
 // Provider and structure tests are in command_provider_test.go.
@@ -56,30 +60,100 @@ func TestCleanCommand_FlagDescriptions(t *testing.T) {
 	}
 }
 
-// TestCleanCommand_RunE_DryRun exercises the real cleanCmd.RunE with --dry-run so it reaches
-// toolchain.RunClean via the actual flag-binding path (not a re-implementation of it). --dry-run
-// never prompts, so this is safe to run without a TTY. InstallPath and ATMOS_XDG_CACHE_HOME are
-// pinned to a temp dir so the (read-only) preview never touches this machine's real toolchain
-// install or cache directories.
-func TestCleanCommand_RunE_DryRun(t *testing.T) {
-	tempDir := t.TempDir()
-	t.Setenv("ATMOS_XDG_CACHE_HOME", filepath.Join(tempDir, "xdg-cache"))
-	toolchain.SetAtmosConfig(&schema.AtmosConfiguration{
-		Toolchain: schema.Toolchain{InstallPath: filepath.Join(tempDir, ".tools")},
-	})
+func TestCleanCommand_RunE(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		defaultLayout bool
+		cacheOnly     bool
+		legacy        bool
+	}{
+		{name: "default cache-only", defaultLayout: true, cacheOnly: true},
+		{name: "default full", defaultLayout: true},
+		{name: "separate cache-only", cacheOnly: true},
+		{name: "separate full"},
+		{name: "legacy cache-only", cacheOnly: true, legacy: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base := t.TempDir()
+			t.Setenv("HOME", base)
+			homedir.Reset()
+			t.Cleanup(homedir.Reset)
+			cacheBase := base
+			if tt.legacy {
+				cacheBase = filepath.Join(base, "unusable-xdg")
+				require.NoError(t, os.WriteFile(cacheBase, nil, 0o600))
+			}
+			t.Setenv("ATMOS_XDG_CACHE_HOME", cacheBase)
+			// All supported platforms must resolve the legacy temp cache under
+			// the fixture before the real destructive command can run.
+			for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+				t.Setenv(name, base)
+			}
+			require.Equal(t, filepath.Clean(base), filepath.Clean(os.TempDir()))
 
-	t.Cleanup(func() {
-		toolchain.SetAtmosConfig(nil)
-		require.NoError(t, cleanCmd.Flags().Set("dry-run", "false"))
-		require.NoError(t, cleanCmd.Flags().Set("cache-only", "false"))
-		require.NoError(t, cleanCmd.Flags().Set("force", "false"))
-		viper.Reset()
-	})
+			cfg := &schema.AtmosConfiguration{BasePathAbsolute: base}
+			if !tt.defaultLayout {
+				cfg.Toolchain.InstallPath = filepath.Join(base, ".tools")
+			}
+			oldConfig := toolchain.GetAtmosConfig()
+			toolchain.SetAtmosConfig(cfg)
+			t.Cleanup(func() {
+				toolchain.SetAtmosConfig(oldConfig)
+				for _, name := range []string{"dry-run", "cache-only", "force"} {
+					require.NoError(t, cleanCmd.Flags().Set(name, "false"))
+					cleanCmd.Flags().Lookup(name).Changed = false
+				}
+				viper.Reset()
+			})
 
-	require.NoError(t, cleanCmd.Flags().Set("dry-run", "true"))
+			cache := xdg.LookupXDGCacheDir("toolchain")
+			if tt.legacy {
+				cache = filepath.Join(base, ".cache", "tools-cache")
+			}
+			tools := toolchain.GetInstallPath()
+			require.True(t, strings.HasPrefix(tools, base+string(os.PathSeparator)))
+			mise := xdg.LookupXDGCacheDir("mise-registries")
+			archive := filepath.Join(mise, strings.Repeat("b", 64)+".tar.gz")
+			temp := filepath.Join(base, "atmos-toolchain-cache", "legacy")
+			other := filepath.Join(base, "atmos", "unrelated", "keep.txt")
+			asset := filepath.Join(cache, "demo.zip")
+			binary := filepath.Join(tools, "bin", "acme", "demo")
+			profile := filepath.Join(tools, "profiles", "active")
+			lock := filepath.Join(tools, "toolchain.lock.yaml")
+			cacheFiles := []string{temp, asset, asset + ".url"}
+			if !tt.legacy {
+				cacheFiles = append(cacheFiles, archive)
+			}
+			for _, name := range append([]string{other, binary, profile, lock}, cacheFiles...) {
+				require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
+				require.NoError(t, os.WriteFile(name, []byte("fixture"), 0o600))
+			}
+			require.NoError(t, os.WriteFile(asset+".url", []byte("https://example.test/demo.zip\n"), 0o600))
+			if tt.cacheOnly {
+				require.NoError(t, cleanCmd.Flags().Set("cache-only", "true"))
+			}
+			require.NoError(t, cleanCmd.Flags().Set("dry-run", "true"))
+			require.NoError(t, cleanCmd.RunE(cleanCmd, nil))
+			for _, name := range append([]string{binary, profile, lock}, cacheFiles...) {
+				require.FileExists(t, name)
+			}
 
-	err := cleanCmd.RunE(cleanCmd, []string{})
-	require.NoError(t, err)
+			require.NoError(t, cleanCmd.Flags().Set("dry-run", "false"))
+			require.NoError(t, cleanCmd.Flags().Set("force", "true"))
+			require.NoError(t, cleanCmd.RunE(cleanCmd, nil))
+			for _, name := range cacheFiles {
+				require.NoFileExists(t, name)
+			}
+			require.FileExists(t, other)
+			for _, name := range []string{binary, profile, lock} {
+				if tt.cacheOnly {
+					require.FileExists(t, name)
+				} else {
+					require.NoFileExists(t, name)
+				}
+			}
+		})
+	}
 }
 
 func TestCleanCommand_Args(t *testing.T) {

@@ -1,8 +1,11 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -151,23 +154,67 @@ func ExecuteValidateComponent(
 	configAndStacksInfo.ComponentFromArg = componentName
 	configAndStacksInfo.Stack = stack
 
-	configAndStacksInfo.ComponentType = cfg.TerraformComponentType
-	configAndStacksInfo, err := ProcessStacks(atmosConfig, configAndStacksInfo, true, true, true, nil, nil)
+	configAndStacksInfo, err := processValidateComponentStacks(atmosConfig, &configAndStacksInfo, func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error) {
+		return ProcessStacks(atmosConfig, info, true, true, true, nil, nil)
+	})
 	if err != nil {
-		configAndStacksInfo.ComponentType = cfg.HelmfileComponentType
-		configAndStacksInfo, err = ProcessStacks(atmosConfig, configAndStacksInfo, true, true, true, nil, nil)
-		if err != nil {
-			configAndStacksInfo.ComponentType = cfg.PackerComponentType
-			configAndStacksInfo, err = ProcessStacks(atmosConfig, configAndStacksInfo, true, true, true, nil, nil)
-			if err != nil {
-				return false, err
-			}
-		}
+		return false, err
 	}
 
 	componentSection := configAndStacksInfo.ComponentSection
 
 	return ValidateComponent(atmosConfig, componentName, componentSection, schemaPath, schemaType, modulePaths, timeoutSeconds)
+}
+
+// validateComponentTypes are the native component types `validate component`
+// looks the component up in, in order.
+var validateComponentTypes = []string{
+	cfg.TerraformComponentType,
+	cfg.HelmfileComponentType,
+	cfg.PackerComponentType,
+	cfg.HelmComponentType,
+	cfg.KubernetesComponentType,
+	cfg.CloudFormationComponentType,
+}
+
+// processValidateComponentStacks processes the component under each type in
+// validateComponentTypes until one defines it. "Component not found for this type"
+// (ErrInvalidComponent) moves on to the next type. So does a stack identity error
+// (ErrStarlarkStackIdentity): it can come from a manifest that only defines the component under
+// another type, so it is returned only when no type finds the component. Any other error, such
+// as a policy denial or an invalid stack manifest, is returned at once so it is not hidden
+// behind a misleading "component not found" error from a later type.
+// The caller's info is not modified; the lookup works on a copy.
+func processValidateComponentStacks(
+	atmosConfig *schema.AtmosConfiguration,
+	info *schema.ConfigAndStacksInfo,
+	process func(info schema.ConfigAndStacksInfo) (schema.ConfigAndStacksInfo, error),
+) (schema.ConfigAndStacksInfo, error) {
+	defer perf.Track(atmosConfig, "exec.processValidateComponentStacks")()
+
+	var result schema.ConfigAndStacksInfo
+	var err, identityErr error
+	for _, componentType := range validateComponentTypes {
+		// Each attempt starts from the original input, so a component name rewritten by a
+		// failed attempt (for example a path reduced to its name) never leaks into the next type.
+		current := *info
+		current.ComponentType = componentType
+		result, err = process(current)
+		switch {
+		case err == nil:
+			return result, nil
+		case errors.Is(err, errUtils.ErrStarlarkStackIdentity):
+			if identityErr == nil {
+				identityErr = err
+			}
+		case !errors.Is(err, errUtils.ErrInvalidComponent):
+			return result, err
+		}
+	}
+	if identityErr != nil {
+		return result, identityErr
+	}
+	return result, err
 }
 
 // ValidateComponent validates the component config using JsonSchema or OPA schema documents.
@@ -198,7 +245,10 @@ func ValidateComponent(
 			return false, err
 		}
 
-		for _, v := range validations {
+		// Run the validations in name order so the result, and the first reported
+		// failure, are the same on every run (map iteration order is random).
+		for _, name := range slices.Sorted(maps.Keys(validations)) {
+			v := validations[name]
 			if v.Disabled {
 				continue
 			}

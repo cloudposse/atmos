@@ -1,0 +1,79 @@
+---
+slug: custom-command-help-and-lifecycle
+title: "Custom Commands Get Examples, Experimental Status, and Deprecation"
+authors: [osterman]
+tags: [feature, dx]
+---
+
+As you move more of your team’s workflows into [custom Atmos commands](/cli/configuration/commands/command), you’re building a CLI of your own. We wanted people to learn those commands the same way they learn the ones we ship. You can now add [help text and examples](/cli/configuration/commands/command#help-text-and-examples), [mark a command experimental](/cli/configuration/commands/command#experimental-commands), or [display a deprecation notice](/cli/configuration/commands/command#deprecated-commands).
+
+<!--truncate-->
+
+## What shows up in help
+
+Add this command to `atmos.yaml`.
+
+```yaml
+commands:
+  - name: hello
+    description: Print a greeting
+    long_description: |
+      Print "Hello!" to standard output.
+    examples:
+      - atmos hello
+    steps:
+      - echo "Hello!"
+```
+
+The `description` appears next to the command in `atmos --help`.
+
+```text
+hello                  Print a greeting
+```
+
+Run `atmos hello --help` to see the `long_description` and `examples`.
+
+```text
+Print "Hello!" to standard output.
+
+USAGE
+
+    $ atmos hello [flags]
+
+EXAMPLES
+
+    atmos hello
+```
+
+An AI coding agent can run `--help` on your custom commands, too. It can read the examples you wrote for your repository instead of guessing how to call a command.
+
+## Experimental and deprecated commands
+
+To show an experimental badge, add this line alongside `description` in the command definition.
+
+```yaml
+experimental: true
+```
+
+Here’s how `atmos --help` lists the command.
+
+```text
+hello [EXPERIMENTAL]   Print a greeting
+```
+
+You can [configure how Atmos handles experimental commands](/cli/configuration/settings/experimental).
+
+To show a deprecation notice, add this line to the original `hello` definition. It works independently of `experimental`.
+
+```yaml
+deprecated: this command will be removed.
+```
+
+Atmos hides `hello` from listings and completion. Running `atmos hello` still executes the steps in the definition.
+
+```text
+⚠ Command "hello" is deprecated, this command will be removed.
+Hello!
+```
+
+The notice doesn’t redirect the command. If you remove the definition, Atmos can no longer run it.

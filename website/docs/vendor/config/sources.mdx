@@ -130,10 +130,17 @@ spec:
   <a id="retry"></a>
   <dt>`retry`</dt>
   <dd>
-  Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
+  Optional retry configuration for transient failures during download, such as network errors or rate limits. It applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI). Local paths are copied, not downloaded, so they are never retried.
+
+  What counts as a transient failure:
+
+  - **HTTP, S3, Mercurial and OCI:** network errors, timeouts, interrupted transfers, and `408`, `429` and `5xx` responses (except `501`). Other `4xx` responses, rejected credentials and certificate errors are not retried by the policy. Each new attempt starts from a clean staging directory.
+  - **Git:** the failed Git command is run again when its error output matches a known transient pattern, such as `timeout` or `tls`. A rejected credential is also retried when Atmos issued a fresh token for it, such as a GitHub App installation token.
+  - **OCI:** apart from the policy, the pull makes up to 3 attempts at each manifest and layer read after a network error, a certificate error included, whatever `max_attempts` says. When credentials are rejected, it tries once without them, which works for a public image.
+  - A cancelled command is never retried.
 
   :::note
-  When no retry configuration is provided, no retries are performed. All retry fields are optional—unspecified fields use zero values (e.g., `0` for attempts, `0s` for durations).
+  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`, and fields set on the source override the matching global fields. With neither, the download runs once. When you set any field, also set `max_attempts`: without it, attempts are limited only by `max_elapsed_time` and the fetch timeout. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
   :::
 
   ```yaml
@@ -149,13 +156,13 @@ spec:
 
   <dl>
     <dt>`max_attempts`</dt>
-    <dd>Maximum number of retry attempts. Set to `1` or higher to enable retries.</dd>
+    <dd>Maximum number of attempts per request, including the first one. `1` turns off policy retries.</dd>
 
     <dt>`initial_delay`</dt>
     <dd>Initial delay before the first retry (e.g., `1s`, `500ms`).</dd>
 
     <dt>`max_delay`</dt>
-    <dd>Maximum delay between retries (e.g., `30s`, `1m`).</dd>
+    <dd>Maximum delay between retries, before `random_jitter` is applied (e.g., `30s`, `1m`).</dd>
 
     <dt>`backoff_strategy`</dt>
     <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`.</dd>
@@ -167,7 +174,7 @@ spec:
     <dd>Random jitter factor (0.0-1.0) to add randomness to delays.</dd>
 
     <dt>`max_elapsed_time`</dt>
-    <dd>Maximum total time for all retry attempts (e.g., `5m`, `1h`).</dd>
+    <dd>Stop retrying once this much time has passed since the first attempt (e.g., `5m`, `1h`). An attempt already running is not interrupted.</dd>
   </dl>
   </dd>
 </dl>

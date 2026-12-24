@@ -47,7 +47,7 @@ atmos aws security analyze [flags]
   <dd>Filter findings to a specific Atmos component (e.g., `vpc`, `eks`).</dd>
 
   <dt>`--severity`</dt>
-  <dd>Comma-separated list of severity levels (case-insensitive): `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`. Default: `critical,high`.</dd>
+  <dd>Comma-separated list of severity levels (case-insensitive): `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFORMATIONAL`. Default: the `aws.security.default_severity` list from `atmos.yaml`, or `critical,high` when that is not set.</dd>
 
   <dt>`--source`</dt>
   <dd>Filter findings by source service: `security-hub`, `config`, `inspector`, `guardduty`, `macie`, `access-analyzer`, `all` (default: `all`).</dd>
@@ -188,10 +188,6 @@ aws:
     default_severity:
       - CRITICAL
       - HIGH
-    sources:
-      security_hub: true
-      inspector: true
-      guardduty: true
     max_findings: 50
     tag_mapping:
       stack_tag: "atmos:stack"
@@ -212,6 +208,34 @@ ai:
       model: global.anthropic.claude-sonnet-5
       base_url: us-east-1
 ```
+
+With `ai.tools.enabled: true`, API providers can also call Atmos tools during the analysis to read
+component and stack configuration. Finding text comes from AWS, so the analysis offers only
+read-only tools (describe, list, read); tools that validate with remote schemas or evaluate YAML functions (`atmos_validate_stacks`, `atmos_validate_component`, `atmos_validate_file`, `atmos_validate_schema`), tools that write files, change configuration,
+run commands, or authenticate are never offered. The stack readers that remain load the
+local stack files and the import cache without evaluating templates or YAML functions in stack values.
+Loading still renders Go templates in import paths when `templates.settings.enabled` is true, as every
+stack load does.
+
+The tools offered reach the network only to fetch sources that your configuration names. The stack readers
+can fetch the remote stack imports that your stack configuration declares when the cached copy is missing or
+expired; a nested remote import with no TTL is refreshed once per run even when it is cached.
+`atmos_toolchain_list` can download the metadata of the remote toolchain registries you configure (for
+example, the archive of a `type: mise` registry) when its cache is missing or expired, and the Aqua registry
+index when a configured tool name is not found in the built-in catalog or your registries. The index comes
+from the upstream Aqua registry unless `ATMOS_TOOLCHAIN_AQUA_REGISTRY_URL` points it elsewhere. Finding text
+cannot choose what any of them fetches.
+
+Nobody is asked during the analysis: `ai.tools.blocked` is enforced,
+and a tool in `ai.tools.restricted` is refused unless it is also in `ai.tools.allowed`. With
+`ai.tools.mode: yolo` neither check applies, so avoid that mode for analysis. See
+[AI Tools Configuration](/cli/configuration/ai/tools).
+
+These limits apply to the tools Atmos runs itself, which is how API providers call tools.
+[CLI providers](/cli/configuration/ai/providers#cli-providers) such as Claude Code and Codex CLI run their
+own tool loop and do not use this tool list. MCP tools configured in them are governed by the provider's
+approval settings and, for the Atmos MCP server, by its `ai.tools` policy, not by the analysis. For a
+read-only analysis, use an API provider, or a CLI provider with no write-capable tools configured.
 
 ## Related Commands
 

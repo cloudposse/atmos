@@ -327,11 +327,8 @@ func metadataEnabled(metadata map[string]any) bool {
 // Only an explicit boolean false disables; a missing or non-boolean value
 // (e.g. the string "true") defaults to true, matching the Atmos Pro server-side
 // default. The caller is responsible for confirming a pro block exists.
-func proSettingEnabled(pro map[string]any) bool {
-	if enabled, ok := pro[enabledKey].(bool); ok {
-		return enabled
-	}
-	return true
+func proSettingEnabled(proBlock map[string]any) bool {
+	return pro.BlockEnabled(proBlock)
 }
 
 // driftSettingEnabled reads settings.pro.drift_detection.enabled, defaulting to
@@ -666,8 +663,7 @@ func processInstancesWithDeps(
 
 func instancesFromDescription(atmosConfig *schema.AtmosConfiguration, stacksMap map[string]any, stackPattern string, err error) ([]schema.Instance, map[string]any, error) {
 	if err != nil {
-		log.Error(errUtils.ErrExecuteDescribeStacks.Error(), "error", err)
-		return nil, nil, errors.Join(errUtils.ErrExecuteDescribeStacks, err)
+		return nil, nil, instanceError(errUtils.ErrExecuteDescribeStacks, err)
 	}
 
 	// Collect instances, applying the --stack glob filter when present.
@@ -988,8 +984,7 @@ func ExecuteListInstancesCmd(opts *InstancesCommandOptions) error {
 			opts.AuthManager,
 		)
 		if err != nil {
-			log.Error(errUtils.ErrExecuteDescribeStacks.Error(), "error", err)
-			return errors.Join(errUtils.ErrExecuteDescribeStacks, err)
+			return instanceError(errUtils.ErrExecuteDescribeStacks, err)
 		}
 
 		// Apply --stack glob filter before provenance resolution so the tree
@@ -1061,8 +1056,7 @@ func ExecuteListInstancesCmd(opts *InstancesCommandOptions) error {
 		)
 	}
 	if err != nil {
-		log.Error(errUtils.ErrProcessInstances.Error(), "error", err)
-		return errors.Join(errUtils.ErrProcessInstances, err)
+		return instanceError(errUtils.ErrProcessInstances, err)
 	}
 
 	// Extract instances into renderer-compatible format with metadata fields.
@@ -1222,8 +1216,7 @@ func executeMatrixFormat(atmosConfig *schema.AtmosConfiguration, opts *Instances
 		opts.AuthManager,
 	)
 	if err != nil {
-		log.Error(errUtils.ErrExecuteDescribeStacks.Error(), "error", err)
-		return errors.Join(errUtils.ErrExecuteDescribeStacks, err)
+		return instanceError(errUtils.ErrExecuteDescribeStacks, err)
 	}
 
 	// Apply --stack glob filter before flattening so matrix entries only

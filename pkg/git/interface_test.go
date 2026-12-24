@@ -57,13 +57,13 @@ func TestDefaultRepositoryOperations_GetRepoInfo(t *testing.T) {
 	// Should succeed even without remotes.
 	assert.NoError(t, err)
 
-	// Without remotes, GetRepoInfo returns an empty RepoInfo struct.
-	// This verifies the function handles the edge case without panicking.
+	// Without remotes, the remote metadata is empty but the local repository paths are still set,
+	// so callers that diff the working tree (for example `describe affected`) can use them.
 	assert.Empty(t, info.RepoUrl)
 	assert.Empty(t, info.RepoOwner)
 	assert.Empty(t, info.RepoName)
 	assert.Empty(t, info.RepoHost)
-	assert.Empty(t, info.LocalRepoPath)
-	assert.Empty(t, info.LocalWorktreePath)
-	assert.Nil(t, info.LocalWorktree)
+	requireSamePath(t, tempDir, info.LocalRepoPath)
+	requireSamePath(t, tempDir, info.LocalWorktreePath)
+	assert.NotNil(t, info.LocalWorktree)
 }

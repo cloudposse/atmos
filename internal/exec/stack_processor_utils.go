@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"context"
 	stderrors "errors"
 	"fmt"
 	"hash/fnv"
@@ -22,7 +23,7 @@ import (
 	configurationadapter "github.com/cloudposse/atmos/pkg/component/configuration"
 	"github.com/cloudposse/atmos/pkg/condition"
 	cfg "github.com/cloudposse/atmos/pkg/config"
-	"github.com/cloudposse/atmos/pkg/function/yamlsource"
+	"github.com/cloudposse/atmos/pkg/function/literalsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -282,7 +283,7 @@ func computeStackFileName(atmosConfig *schema.AtmosConfiguration, filePath strin
 	}
 
 	// Remove known stack/template suffixes (longest first to handle .yaml.tmpl correctly).
-	return trimStackSuffix(rel, u.YamlTemplateExtension, u.YmlTemplateExtension, u.YamlFileExtension, u.YmlFileExtension, manifest.HCLExtension)
+	return trimStackSuffix(rel, u.YamlTemplateExtension, u.YmlTemplateExtension, u.YamlFileExtension, u.YmlFileExtension, manifest.HCLExtension, manifest.StarExtension)
 }
 
 // buildLocalsResult builds an extractLocalsResult from raw config and resolved locals context.
@@ -638,6 +639,10 @@ func processYAMLConfigFilesWithOptions(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	inputs, err = addScriptStackInputs(inputs, stacksBasePath, atmosConfig, loadOptions)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 	if loadOptions != nil && loadOptions.selectedStack != "" {
 		inputs = slices.DeleteFunc(inputs, func(input stackManifestInput) bool {
 			if input.document == nil || input.document.Name == "" {
@@ -645,8 +650,8 @@ func processYAMLConfigFilesWithOptions(
 			}
 			name, err := cfg.StaticStackManifestName(atmosConfig, input.path, input.document.Name)
 			relative := u.TrimBasePathFromPath(stacksBasePath+"/", input.path)
-			physical := trimStackSuffix(relative, manifest.HCLExtension)
-			return err == nil && name != loadOptions.selectedStack && relative != loadOptions.selectedStack && physical != loadOptions.selectedStack
+			physical := trimStackSuffix(relative, manifest.HCLExtension, manifest.StarExtension)
+			return err == nil && input.key(stacksBasePath) != loadOptions.selectedStack && name != loadOptions.selectedStack && relative != loadOptions.selectedStack && physical != loadOptions.selectedStack
 		})
 	}
 	keys, err := manifestKeys(inputs, stacksBasePath)
@@ -754,7 +759,9 @@ func processYAMLConfigFilesWithOptions(
 				return
 			}
 
+			var namingInputs []staticTemplateVars
 			if loadOptions != nil && loadOptions.StaticOnly {
+				namingInputs = finishStaticVariableLayers(atmosConfig, finalConfig, true)
 				// Retain merged globals so an empty stack can still resolve its logical name.
 				for _, section := range []string{cfg.VarsSectionName, cfg.SettingsSectionName, cfg.EnvSectionName} {
 					finalConfig[section] = processingResult.DeepMergedConfig[section]
@@ -766,6 +773,12 @@ func processYAMLConfigFilesWithOptions(
 			if err != nil {
 				results <- stackProcessResult{index: i, err: err}
 				return
+			}
+
+			// Only the in-memory static name resolver needs to know a vars map
+			// is incomplete. The serialized document above contains public vars.
+			for _, input := range namingInputs {
+				input.component[cfg.VarsSectionName] = input.vars
 			}
 
 			// Send result via channel (lock-free).
@@ -796,6 +809,14 @@ func processYAMLConfigFilesWithOptions(
 			return nil, nil, nil, nil, result.err
 		}
 
+		if atmosConfig != nil && len(atmosConfig.ScriptStacks) > 0 && !inputs[result.index].computed {
+			name, _ := result.finalConfig[cfg.NameSectionName].(string)
+			name, _ = literalsource.Decode(name)
+			if _, shadowed := atmosConfig.ScriptStacks[name]; shadowed {
+				continue
+			}
+		}
+
 		// Store merge context for this stack file if provenance tracking is enabled.
 		if atmosConfig != nil && atmosConfig.TrackProvenance && result.mergeContext != nil && result.mergeContext.IsProvenanceEnabled() {
 			SetMergeContextForStack(result.stackFileName, result.mergeContext)
@@ -813,6 +834,9 @@ func processYAMLConfigFilesWithOptions(
 		deferredContextsResult[result.stackFileName] = result.deferredContexts
 	}
 
+	if atmosConfig != nil && len(atmosConfig.ScriptStacks) != 0 {
+		listResult = slices.DeleteFunc(listResult, func(doc StackDocument) bool { return doc.YAML == "" })
+	}
 	return listResult, mapResult, rawStackConfigs, deferredContextsResult, nil
 }
 
@@ -879,6 +903,8 @@ type StackSourceReader interface {
 // StackLoadOptions tunes how ProcessYAMLConfigFileWithOptions loads a manifest and its imports.
 // The zero value matches ProcessYAMLConfigFile with empty parent context.
 type StackLoadOptions struct {
+	// Context cancels declaration evaluation, including loaded libraries.
+	Context       context.Context
 	selectedStack string
 	input         stackManifestInput
 	// Reader supplies the content of the manifest and of every manifest it imports, in place of the
@@ -930,6 +956,10 @@ func processManifestWithOptions(atmosConfig *schema.AtmosConfiguration, basePath
 		nil,
 		options,
 	)
+	if err == nil && options.StaticOnly && atmosConfig.DeferStackIncludes {
+		finishStaticVariableLayers(atmosConfig, result.DeepMergedConfig, false)
+		finishStaticVariableLayers(atmosConfig, result.YAMLConfig, false)
+	}
 	return result, err
 }
 
@@ -1081,6 +1111,9 @@ type manifestSchemaErrorItem struct {
 	position u.Position
 	message  string
 	types    *manifestSchemaTypeAlternatives
+	// includeRef marks a failed `^!include` pattern branch: the value is not a file reference.
+	// It is merged into a type mismatch at the same path (see renderManifestSchemaErrorItems).
+	includeRef bool
 }
 
 // collectManifestSchemaErrorItems walks a jsonschema.ValidationError's
@@ -1122,7 +1155,10 @@ func collectManifestSchemaErrorItems(e *jsonschema.ValidationError, positions u.
 			}
 			continue
 		}
-		items = append(items, manifestSchemaErrorItem{path: path, position: pos, message: manifestSchemaErrorMessage(basicErr.Error)})
+		items = append(items, manifestSchemaErrorItem{
+			path: path, position: pos, message: manifestSchemaErrorMessage(basicErr.Error),
+			includeRef: isManifestSchemaIncludePattern(basicErr.Error),
+		})
 	}
 	return items
 }
@@ -1152,7 +1188,7 @@ func manifestSchemaItemHasDescendant(items []manifestSchemaErrorItem, current in
 // path's own type-mismatch finding a redundant cascade.
 func manifestSchemaItemHasSpecificFinding(items []manifestSchemaErrorItem, current int, path string) bool {
 	for index, candidate := range items {
-		if index != current && candidate.types == nil && candidate.path == path {
+		if index != current && candidate.types == nil && !candidate.includeRef && candidate.path == path {
 			return true
 		}
 	}
@@ -1181,8 +1217,16 @@ func renderManifestSchemaErrorItems(relativeFilePath string, items []manifestSch
 				continue
 			}
 			message := fmt.Sprintf("expected %s, but got %s", strings.Join(item.types.expected, " or "), item.types.got)
+			// The value also failed the file-reference (`!include`) branch: name the expected
+			// type first, since a misspelled value is far more common than a missing tag.
+			if note := manifestSchemaIncludeNote(items, item.types.path); note != "" {
+				message += "; " + note
+			}
 			line = fmt.Sprintf("- %s:%d:%d: error: %s: %s", relativeFilePath, item.types.position.Line, item.types.position.Column, item.types.path, message)
 		} else {
+			if item.includeRef && manifestSchemaTypeRenderedAt(items, item.path) {
+				continue
+			}
 			line = fmt.Sprintf("- %s:%d:%d: error: %s: %s", relativeFilePath, item.position.Line, item.position.Column, item.path, item.message)
 		}
 		if _, ok := seen[line]; ok {
@@ -1288,13 +1332,6 @@ func processYAMLConfigFileWithContextInternal(
 
 	// Use uncached file reads when provenance tracking is enabled to ensure YAML position tracking works correctly.
 	stackYamlConfig, hclPositions, err := manifestSource(filePath, atmosConfig.TrackProvenance, loadOptions)
-	// A selected document belongs only to this root load. Imports, including an
-	// indirect import of this same path, must resolve the whole physical file.
-	if loadOptions != nil && loadOptions.input.document != nil {
-		childOptions := *loadOptions
-		childOptions.input = stackManifestInput{}
-		loadOptions = &childOptions
-	}
 	// If the file does not exist (`err != nil`), and `ignoreMissingFiles = true`, don't return the error.
 	//
 	// `ignoreMissingFiles = true` is used when executing `atmos describe affected` command.
@@ -1419,8 +1456,25 @@ func processYAMLConfigFileWithContextInternal(
 		}
 	}
 
+	// Evaluated callers consume the declared name after manifest rendering.
+	// Static callers retain its literal marker until static name resolution.
+	if loadOptions != nil && !loadOptions.StaticOnly && loadOptions.input.computed && loadOptions.input.path == filePath {
+		stackConfigMap[cfg.NameSectionName], _ = literalsource.Decode(loadOptions.input.document.Name)
+	}
+	// A selected document belongs only to this root load. Imports, including an
+	// indirect import of this same path, must resolve the whole physical file.
+	if loadOptions != nil && loadOptions.input.document != nil {
+		childOptions := *loadOptions
+		childOptions.input = stackManifestInput{}
+		loadOptions = &childOptions
+	}
 	if hclPositions != nil {
 		positions = hclPositions
+	}
+
+	deferredLayers, err := normalizeVariableLayers(stackConfigMap, relativeFilePath, atmosConfig)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// A null mapping key (`null:` or `~:`) would panic JSON Schema validation and merging below.
@@ -1454,14 +1508,7 @@ func processYAMLConfigFileWithContextInternal(
 
 	// If the path to the Atmos manifest JSON Schema is provided, validate the stack manifest against it
 	if atmosManifestJsonSchemaFilePath != "" {
-		// Convert the data to JSON and back to Go map to prevent the error:
-		// jsonschema: invalid jsonType: map[interface {}]interface {}
-		dataJson, err := u.ConvertToJSONFast(yamlsource.Display(stackConfigMap))
-		if err != nil {
-			return nil, nil, err
-		}
-
-		dataFromJson, err := u.ConvertFromJSON(dataJson)
+		dataFromJson, err := jsonSchemaInstance(stackConfigMap)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -2077,6 +2124,10 @@ func processYAMLConfigFileWithContextInternal(
 	if err != nil {
 		return nil, nil, err
 	}
+	rawStackConfig, err := rawVariableLayerManifest(stackConfigMap, deferredLayers)
+	if err != nil {
+		return nil, nil, err
+	}
 	return &schema.StackManifestProcessingResult{
 		DeepMergedConfig:          stackConfigsDeepMerged,
 		YAMLConfig:                yamlConfig,
@@ -2084,7 +2135,7 @@ func processYAMLConfigFileWithContextInternal(
 		ImportedUnitSources:       importedUnitSources,
 		ImportMetadata:            finalMetadata,
 		ImportsConfig:             importsConfig,
-		StackConfig:               stackConfigMap,
+		StackConfig:               rawStackConfig,
 		TerraformOverridesInline:  parentTerraformOverridesInline,
 		TerraformOverridesImports: parentTerraformOverridesImports,
 		HelmfileOverridesInline:   parentHelmfileOverridesInline,

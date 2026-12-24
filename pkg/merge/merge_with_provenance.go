@@ -1,6 +1,7 @@
 package merge
 
 import (
+	"path/filepath"
 	"sort"
 
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -191,17 +192,25 @@ func recordProvenanceEntry(params *provenanceEntryParams) {
 		pType = ProvenanceTypeImport
 	}
 
-	// Record the provenance entry.
-	entry := ProvenanceEntry{
-		File:      params.currentFile,
-		Line:      pos.Line,
-		Column:    pos.Column,
-		Type:      pType,
-		ValueHash: hashValue(params.value),
-		Depth:     params.depth,
+	if source := pos.Declaration; source != nil {
+		declaration := NewProvenanceEntry(ProvenanceEntryParams{
+			File: filepath.Join(filepath.Dir(params.currentFile), source.File),
+			Line: source.Line, Column: source.Column, Type: ProvenanceTypeComputed, Value: params.value, Depth: params.depth + 1,
+		})
+		params.ctx.RecordProvenance(params.path, *declaration)
 	}
 
-	params.ctx.RecordProvenance(params.path, entry)
+	// Record the provenance entry.
+	entry := NewProvenanceEntry(ProvenanceEntryParams{
+		File:   params.currentFile,
+		Line:   pos.Line,
+		Column: pos.Column,
+		Type:   pType,
+		Value:  params.value,
+		Depth:  params.depth,
+	})
+
+	params.ctx.RecordProvenance(params.path, *entry)
 }
 
 // GetImportDepth returns the current import depth from the merge context.

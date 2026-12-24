@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -18,58 +17,15 @@ import (
 	"github.com/cloudposse/atmos/pkg/ui/theme"
 )
 
-const statusTimeout = 120 * time.Second
-
 //go:embed markdown/atmos_mcp_status.md
 var statusLongMarkdown string
 
 var statusCmd = &cobra.Command{
-	Use:   "status",
-	Short: "Show status of all MCP servers",
+	Use:   "status [name...]",
+	Short: "Show status of configured MCP servers",
 	Long:  statusLongMarkdown,
-	RunE: func(cmd *cobra.Command, _ []string) error {
-		defer perf.Track(nil, "cmd.mcpStatus")()
-
-		atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
-		if err != nil {
-			return err
-		}
-
-		if nudge := atmosProNudge(&atmosConfig); nudge != "" {
-			ui.Info(nudge)
-		}
-
-		if len(atmosConfig.MCP.Servers) == 0 {
-			ui.Info(noServersConfiguredMessage(atmosConfig.MCP.IsEnabled()))
-			return nil
-		}
-
-		mgr, err := mcpclient.NewManager(atmosConfig.MCP.Servers)
-		if err != nil {
-			return err
-		}
-		defer mgr.StopAll() //nolint:errcheck // Best-effort cleanup.
-
-		ctx := cmd.Context()
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		// Add timeout to prevent hanging on slow/unresponsive servers.
-		ctx, cancel := context.WithTimeout(ctx, statusTimeout)
-		defer cancel()
-
-		startOpts := buildStartOptions(&atmosConfig)
-		headers := []string{"NAME", "STATUS", "TOOLS", "DESCRIPTION"}
-		var rows [][]string
-
-		for _, session := range mgr.List() {
-			result := mgr.Test(ctx, session.Name(), startOpts...)
-			rows = append(rows, formatStatusRow(session.Name(), session.Config().Description, result))
-		}
-
-		ui.Writeln(theme.CreateMinimalTable(headers, rows))
-		return nil
-	},
+	Args:  cobra.ArbitraryArgs,
+	RunE:  executeMCPStatus,
 }
 
 func init() {
@@ -78,6 +34,78 @@ func init() {
 		internal.WithDocumentationURL("https://atmos.tools/cli/commands/mcp/status"),
 	)
 	mcpcmd.McpCmd.AddCommand(statusCmd)
+}
+
+// executeMCPStatus starts each selected server, checks it, and prints a summary table. Each
+// server's start and ping are limited by its own `timeout` setting.
+func executeMCPStatus(cmd *cobra.Command, args []string) error {
+	defer perf.Track(nil, "cmd.mcpStatus")()
+
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+	if err != nil {
+		return err
+	}
+
+	if nudge := atmosProNudge(&atmosConfig); nudge != "" {
+		ui.Info(nudge)
+	}
+
+	// Without names, an empty configuration only needs the hint. Named servers go through the
+	// normal lookup, so an unknown name is still an error.
+	if len(atmosConfig.MCP.Servers) == 0 && len(args) == 0 {
+		ui.Info(noServersConfiguredMessage(atmosConfig.MCP.IsEnabled()))
+		return nil
+	}
+
+	mgr, err := mcpclient.NewManager(atmosConfig.MCP.Servers)
+	if err != nil {
+		return err
+	}
+	defer mgr.StopAll() //nolint:errcheck // Best-effort cleanup.
+
+	sessions, err := selectStatusSessions(mgr, args)
+	if err != nil {
+		return err
+	}
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	startOpts := buildStartOptions(&atmosConfig)
+	headers := []string{"NAME", "STATUS", "TOOLS", "DESCRIPTION"}
+	rows := make([][]string, 0, len(sessions))
+	for _, session := range sessions {
+		result := mgr.Test(ctx, session.Name(), startOpts...)
+		rows = append(rows, formatStatusRow(session.Name(), session.Config().Description, result))
+	}
+
+	ui.Writeln(theme.CreateMinimalTable(headers, rows))
+	return nil
+}
+
+// selectStatusSessions returns every session when names is empty, otherwise the named
+// sessions in the given order. An unknown name is an error, so a typo is not silently
+// reported as an empty table.
+func selectStatusSessions(mgr *mcpclient.Manager, names []string) ([]*mcpclient.Session, error) {
+	if len(names) == 0 {
+		return mgr.List(), nil
+	}
+	sessions := make([]*mcpclient.Session, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		session, err := mgr.Get(name)
+		if err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, session)
+	}
+	return sessions, nil
 }
 
 // formatStatusRow builds a table row from a test result.

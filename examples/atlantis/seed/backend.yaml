@@ -1,0 +1,17 @@
+# Installed only in the disposable repository. Keep the generator walkthrough offline.
+backend_type: s3
+provision:
+  backend:
+    enabled: true
+backend:
+  s3:
+    bucket: atlantis-STAGE-state
+    key: STAGE/hello.tfstate
+    region: us-east-1
+    use_path_style: true
+    skip_credentials_validation: true
+    skip_metadata_api_check: true
+    skip_requesting_account_id: true
+    endpoints:
+      s3: http://aws:4566
+      sts: http://aws:4566

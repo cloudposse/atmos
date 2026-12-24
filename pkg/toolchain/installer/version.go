@@ -2,6 +2,7 @@ package installer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	log "github.com/charmbracelet/log"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
@@ -17,20 +19,28 @@ import (
 func (i *Installer) CreateLatestFile(owner, repo, version string) error {
 	defer perf.Track(nil, "toolchain.WriteSymlink")()
 
-	latestDir := filepath.Join(i.binDir, owner, repo)
+	return i.CreateLatestFileContext(context.Background(), owner, repo, version)
+}
+
+// CreateLatestFileContext stores the latest pointer while honoring cancellation during lock acquisition.
+func (i *Installer) CreateLatestFileContext(ctx context.Context, owner, repo, version string) error {
+	defer perf.Track(nil, "installer.Installer.CreateLatestFileContext")()
+	latestDir := i.GetToolDir(owner, repo)
 	latestFilePath := filepath.Join(latestDir, "latest")
 	if err := os.MkdirAll(latestDir, defaultMkdirPermissions); err != nil {
 		return fmt.Errorf("%w: failed to create latest directory: %w", ErrFileOperation, err)
 	}
 	lock := filelock.New(latestFilePath + ".lock")
-	if err := lock.WithExclusive(context.Background(), func() error {
+	if err := lock.WithExclusive(ctx, func() error {
 		if err := os.MkdirAll(latestDir, defaultMkdirPermissions); err != nil {
 			return fmt.Errorf("%w: failed to create latest directory: %w", ErrFileOperation, err)
 		}
-		if err := os.WriteFile(latestFilePath, []byte(version), defaultFileWritePermissions); err != nil {
-			return fmt.Errorf("%w: failed to write latest file: %w", ErrFileOperation, err)
+		dir, err := os.OpenRoot(latestDir)
+		if err != nil {
+			return fmt.Errorf("%w: failed to open latest directory: %w", ErrFileOperation, err)
 		}
-		return nil
+		defer dir.Close()
+		return i.writeLatestPointers(ctx, dir, InstalledToolVersion{owner, repo, version})
 	}); err != nil {
 		return err
 	}
@@ -39,24 +49,64 @@ func (i *Installer) CreateLatestFile(owner, repo, version string) error {
 	return nil
 }
 
+// writeLatestPointers runs under the repository lock. Restore the prior repository
+// pointer before releasing that lock if the selector cannot be published.
+func (i *Installer) writeLatestPointers(ctx context.Context, dir *os.Root, actual InstalledToolVersion) error {
+	if i.selectedCatalog == nil || i.selectedCatalog.Type != miseRegistryType {
+		return writeLatestFile(dir, []byte(actual.Version))
+	}
+
+	previous, readErr := dir.ReadFile(latestSelector)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return fmt.Errorf("%w: failed to read previous latest file: %w", ErrFileOperation, readErr)
+	}
+	if err := writeLatestFile(dir, []byte(actual.Version)); err != nil {
+		return err
+	}
+	if err := i.storeSelectorLatest(ctx, i.selectedSpec, actual, false); err != nil {
+		var restoreErr error
+		if readErr == nil {
+			restoreErr = writeLatestFile(dir, previous)
+		} else {
+			restoreErr = dir.Remove(latestSelector)
+		}
+		if restoreErr != nil {
+			return errors.Join(err, fmt.Errorf("%w: failed to restore latest file: %w", ErrFileOperation, restoreErr))
+		}
+		return err
+	}
+	return nil
+}
+
+func writeLatestFile(dir *os.Root, data []byte) error {
+	if err := dir.WriteFile(latestSelector, data, defaultFileWritePermissions); err != nil {
+		return fmt.Errorf("%w: failed to write latest file: %w", ErrFileOperation, err)
+	}
+	return nil
+}
+
 // ReadLatestFile reads the version from a "latest" file.
 func (i *Installer) ReadLatestFile(owner, repo string) (string, error) {
 	defer perf.Track(nil, "toolchain.Installer.ReadLatestFile")()
 
-	latestFilePath := filepath.Join(i.binDir, owner, repo, "latest")
+	return i.readLatestFile(context.Background(), owner, repo)
+}
+
+func (i *Installer) readLatestFile(ctx context.Context, owner, repo string) (string, error) {
+	latestFilePath := filepath.Join(i.GetToolDir(owner, repo), "latest")
 	if err := os.MkdirAll(filepath.Dir(latestFilePath), defaultMkdirPermissions); err != nil {
 		return "", fmt.Errorf("%w: failed to create latest directory: %w", ErrFileOperation, err)
 	}
 
 	var version string
-	err := filelock.New(latestFilePath+".lock").WithShared(context.Background(), func() error {
+	err := filelock.New(latestFilePath+".lock").WithShared(ctx, func() error {
 		data, err := os.ReadFile(latestFilePath)
 		if err != nil {
 			return fmt.Errorf("%w: failed to read latest file: %w", ErrFileOperation, err)
 		}
 		version = strings.TrimSpace(string(data))
 		if version == "" {
-			return fmt.Errorf("%w: latest file is empty", ErrFileOperation)
+			return fmt.Errorf(errUtils.ErrWrapFormat, ErrFileOperation, errUtils.ErrLatestFileEmpty)
 		}
 		return nil
 	})
@@ -77,7 +127,7 @@ func (i *Installer) GetResolver() ToolResolver {
 func (i *Installer) ListInstalledVersions(owner, repo string) ([]string, error) {
 	defer perf.Track(nil, "toolchain.ListInstalledVersions")()
 
-	toolDir := filepath.Join(i.binDir, owner, repo)
+	toolDir := i.GetToolDir(owner, repo)
 
 	// Check if the tool directory exists.
 	if _, err := os.Stat(toolDir); os.IsNotExist(err) {
@@ -137,7 +187,7 @@ func (i *Installer) ListAllInstalledTools() ([]InstalledTool, error) {
 			if !repoEntry.IsDir() {
 				continue
 			}
-			repo := repoEntry.Name()
+			repo := strings.ReplaceAll(repoEntry.Name(), "%2F", "/")
 
 			versions, err := i.ListInstalledVersions(owner, repo)
 			if err != nil || len(versions) == 0 {

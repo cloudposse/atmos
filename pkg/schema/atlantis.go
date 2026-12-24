@@ -19,6 +19,8 @@ type AtlantisRepoConfig struct {
 }
 
 type AtlantisProjectConfig struct {
+	DependsOn                 []string                      `yaml:"depends_on,omitempty" json:"depends_on,omitempty" mapstructure:"depends_on"`
+	ExecutionOrderGroup       int                           `yaml:"execution_order_group,omitempty" json:"execution_order_group,omitempty" mapstructure:"execution_order_group"`
 	Name                      string                        `yaml:"name,omitempty" json:"name,omitempty" mapstructure:"name"`
 	Workspace                 string                        `yaml:"workspace" json:"workspace" mapstructure:"workspace"`
 	Workflow                  string                        `yaml:"workflow,omitempty" json:"workflow,omitempty" mapstructure:"workflow"`

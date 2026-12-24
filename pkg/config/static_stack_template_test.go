@@ -63,13 +63,14 @@ func TestStaticStackTemplatePreservesKnownReads(t *testing.T) {
 
 func TestStaticStackTemplateExpressionEditions(t *testing.T) {
 	for _, tc := range []struct {
-		name, value, edition string
-		delims               []string
-		wantError            bool
+		name, value, edition, source string
+		delims                       []string
+		wantError                    bool
 	}{
 		{name: "default expression", value: "{{ .vars.stage }}", wantError: true},
-		{name: "custom expression", value: "[[ .vars.stage ]]", delims: []string{"[[", "]]"}, wantError: true},
-		{name: "inactive expression", value: "{{ .vars.stage }}", delims: []string{"[[", "]]"}},
+		{name: "custom expression", value: "[[ .vars.stage ]]", source: "[[ .vars.stage ]]", delims: []string{"[[", "]]"}, wantError: true},
+		{name: "inactive expression", value: "{{ .vars.stage }}", source: "[[ .vars.stage ]]", delims: []string{"[[", "]]"}},
+		{name: "old name template with custom manifest expression", value: "[[ .vars.stage ]]", edition: "2026-12-12", delims: []string{"[[", "]]"}, wantError: true},
 		{name: "legacy function", value: "!env STAGE", edition: "2026-01-01", wantError: true},
 		{name: "explicit edition string", value: "!env STAGE"},
 		{name: "literal expression", value: literalsource.Encode("{{ external.stage }}")},
@@ -77,7 +78,11 @@ func TestStaticStackTemplateExpressionEditions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			config := &schema.AtmosConfiguration{Edition: tc.edition}
 			config.Templates.Settings.Delimiters = tc.delims
-			got, err := RenderStaticStackName(config, "{{ .vars.stage }}", "manifest.yaml", map[string]any{"vars": map[string]any{"stage": tc.value}})
+			source := tc.source
+			if source == "" {
+				source = "{{ .vars.stage }}"
+			}
+			got, err := RenderStaticStackName(config, source, "manifest.yaml", map[string]any{"vars": map[string]any{"stage": tc.value}})
 			if tc.wantError {
 				require.ErrorIs(t, err, errUtils.ErrTemplateEvaluation)
 			} else {

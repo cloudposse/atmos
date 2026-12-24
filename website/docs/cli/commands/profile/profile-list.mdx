@@ -33,10 +33,14 @@ Profiles are discovered from multiple locations in precedence order:
 3. **XDG user directory**: `~/.config/atmos/profiles/` (or `$XDG_CONFIG_HOME/atmos/profiles/`)
 4. **Project directory**: `profiles/`
 
-The output includes:
-- Profile name
-- Source location
-- Description (if available)
+The table output includes:
+- An active marker (a green dot) for profiles that are currently active
+- `NAME` - the profile name (directory name)
+- `LOCATION` - the location type: `configurable`, `project-hidden`, `xdg`, or `project`
+- `PATH` - the profile directory, shown relative to the current directory (or to `~`)
+- `FILES` - the number of configuration files in the profile
+
+When the same profile name exists in more than one location, only the highest-precedence one is listed.
 
 ## Flags
 
@@ -61,14 +65,12 @@ atmos profile list
 **Example output:**
 
 ```
-┌────────────┬────────────────────────────────┬─────────────────────────────────┐
-│ NAME       │ SOURCE                         │ DESCRIPTION                     │
-├────────────┼────────────────────────────────┼─────────────────────────────────┤
-│ developer  │ profiles/developer             │ Development environment         │
-│ ci         │ profiles/ci                    │ CI/CD pipeline settings         │
-│ production │ profiles/production            │ Production configuration        │
-│ debug      │ ~/.config/atmos/profiles/debug │ Debug logging enabled           │
-└────────────┴────────────────────────────────┴─────────────────────────────────┘
+PROFILES
+     NAME          LOCATION   PATH                             FILES
+     ci            project    profiles/ci                      1
+     debug         xdg        ~/.config/atmos/profiles/debug   1
+     developer     project    profiles/developer               2
+     production    project    profiles/production              1
 ```
 
 ### Output as JSON
@@ -83,17 +85,32 @@ atmos profile list --format json
 ```json
 [
   {
-    "name": "developer",
-    "source": "profiles/developer",
-    "description": "Development environment"
+    "Name": "developer",
+    "Path": "/home/user/infra/profiles/developer",
+    "LocationType": "project",
+    "Files": [
+      "atmos.yaml",
+      "auth.yaml"
+    ],
+    "Metadata": {
+      "name": "developer",
+      "description": "Development environment"
+    }
   },
   {
-    "name": "ci",
-    "source": "profiles/ci",
-    "description": "CI/CD pipeline settings"
+    "Name": "ci",
+    "Path": "/home/user/infra/profiles/ci",
+    "LocationType": "project",
+    "Files": [
+      "atmos.yaml"
+    ],
+    "Metadata": null
   }
 ]
 ```
+
+The `Path` field is the absolute profile directory. `Metadata` comes from the `metadata` section of the profile's
+`atmos.yaml` and is `null` when that file is missing or has no `metadata` section.
 
 ### Output as YAML
 
@@ -106,11 +123,20 @@ atmos profile list --format yaml
 
 ```yaml
 - name: developer
-  source: profiles/developer
-  description: Development environment
+  path: /home/user/infra/profiles/developer
+  locationtype: project
+  files:
+    - atmos.yaml
+    - auth.yaml
+  metadata:
+    name: developer
+    description: Development environment
 - name: ci
-  source: profiles/ci
-  description: CI/CD pipeline settings
+  path: /home/user/infra/profiles/ci
+  locationtype: project
+  files:
+    - atmos.yaml
+  metadata: null
 ```
 
 ### Using the Alias
@@ -131,7 +157,7 @@ atmos list profiles --format json
 
 ```bash
 # Check if 'developer' profile exists
-if atmos profile list --format json | jq -e '.[] | select(.name == "developer")' > /dev/null; then
+if atmos profile list --format json | jq -e '.[] | select(.Name == "developer")' > /dev/null; then
     echo "Developer profile found"
     atmos --profile developer terraform plan vpc -s dev
 fi
@@ -141,7 +167,7 @@ fi
 
 ```bash
 # Get just the profile names
-atmos profile list --format json | jq -r '.[].name'
+atmos profile list --format json | jq -r '.[].Name'
 ```
 
 ### Count Available Profiles

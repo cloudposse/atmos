@@ -69,7 +69,7 @@ The payoff: the tools your infrastructure needs are declared **next to the infra
 Atmos installs tools in its toolchain cache and puts them on the `PATH` only for the commands **it** runs (Terraform, hooks, [custom commands](/quick-start/advanced/add-custom-commands)). It deliberately does **not** install them globally, so different projects can pin different versions of the same tool without colliding. When you want the pinned tools in **your own** shell:
 
 - Run `eval "$(atmos toolchain env)"` to add the toolchain to the current shell's `PATH`.
-- Run `atmos toolchain exec opentofu version` to invoke a single pinned tool without touching `PATH`.
+- Run `atmos toolchain exec opentofu@1.10.10 -- version` to invoke a single pinned tool without touching `PATH`.
 - Run `atmos toolchain which opentofu` (or `atmos toolchain path`) to print where a tool — or the toolchain's bin directory — resolves.
 :::
 

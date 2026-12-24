@@ -100,16 +100,12 @@ func NewClient(atmosConfig *schema.AtmosConfiguration) (*Client, error) {
 	// Capture MCP servers for pass-through (only if configured).
 	// Copilot CLI reads MCP servers from mcp-config.json in its config
 	// directory (~/.copilot by default, overridable via COPILOT_HOME).
-	// We merge our servers into that file and restore it after the session.
+	// We merge our servers into that file and restore it after each call (see installMCPConfig).
 	if len(atmosConfig.MCP.Servers) > 0 {
 		client.mcpServers = atmosConfig.MCP.Servers
 		client.toolchainPATH = base.ResolveToolchainPATH(atmosConfig)
-		if err := client.writeMCPConfig(); err != nil {
-			ui.Warning(fmt.Sprintf("Failed to write MCP config: %s", err))
-		} else {
-			client.hasMCPServers = true
-			ui.Info(fmt.Sprintf("MCP servers configured: %d (in %s)", len(client.mcpServers), copilotMCPConfigPath()))
-		}
+		client.hasMCPServers = true
+		ui.Info(fmt.Sprintf("MCP servers configured: %d (in %s)", len(client.mcpServers), copilotMCPConfigPath()))
 	}
 
 	return client, nil
@@ -137,11 +133,8 @@ func (c *Client) buildArgs(message string) []string {
 func (c *Client) SendMessage(ctx context.Context, message string) (string, error) {
 	defer perf.Track(nil, "copilotcli.Client.SendMessage")()
 
-	// The config is restored after every call, so a later turn must write it again.
-	if c.hasMCPServers && c.configRestored {
-		if err := c.writeMCPConfig(); err != nil {
-			return "", err
-		}
+	if err := c.installMCPConfig(); err != nil {
+		return "", err
 	}
 
 	args := c.buildArgs(message)
@@ -253,6 +246,24 @@ func copilotConfigDir() string {
 // copilotMCPConfigPath returns the path to Copilot CLI's mcp-config.json.
 func copilotMCPConfigPath() string {
 	return filepath.Join(copilotConfigDir(), "mcp-config.json")
+}
+
+// installMCPConfig writes the MCP servers to Copilot CLI's config for one call. The config is
+// restored after every call, and it is not written before the first one, because a client that
+// never sends a prompt, such as one that the chat replaces, would leave the servers in the user's
+// config. When the first write fails, Copilot runs without the MCP servers.
+func (c *Client) installMCPConfig() error {
+	if !c.hasMCPServers {
+		return nil
+	}
+	firstCall := !c.configRestored
+	err := c.writeMCPConfig()
+	if err != nil && firstCall {
+		ui.Warning(fmt.Sprintf("Failed to write MCP config: %s", err))
+		c.hasMCPServers = false
+		return nil
+	}
+	return err
 }
 
 // writeMCPConfig merges the Atmos MCP servers into Copilot CLI's mcp-config.json.

@@ -137,3 +137,20 @@ func TestEvaluateYqExpressionWithSourcesKeepsAnchors(t *testing.T) {
 		assert.Equal(t, "TAGCHECK_VAR", source.Argument, key)
 	}
 }
+
+// TestEvaluateYqExpressionWithSourcesMultipleResults verifies that a describe --query producing
+// several results returns them as a list instead of folding them into one string.
+func TestEvaluateYqExpressionWithSourcesMultipleResults(t *testing.T) {
+	data := []any{
+		map[string]any{"component": "network", "stack": "dev"},
+		map[string]any{"component": "queue", "stack": "prod"},
+	}
+
+	got, err := EvaluateYqExpressionWithSources(&schema.AtmosConfiguration{}, data, ".[].component")
+	require.NoError(t, err)
+	assert.Equal(t, []any{"network", "queue"}, got)
+
+	single, err := EvaluateYqExpressionWithSources(&schema.AtmosConfiguration{}, data, ".[0].component")
+	require.NoError(t, err)
+	assert.Equal(t, "network", single)
+}

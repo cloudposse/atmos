@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,7 +13,25 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/script"
 	"github.com/cloudposse/atmos/pkg/script/starlark/internal/convert"
+	"github.com/cloudposse/atmos/pkg/script/starlark/internal/threadcontext"
 )
+
+type runCallbackKey struct{}
+
+// InRun reports whether execution is inside the standalone run handler or one of its tasks.
+func InRun(t *starlark.Thread) bool {
+	defer perf.Track(nil, "cli.InRun")()
+	return threadcontext.Get(t).Value(runCallbackKey{}) == true
+}
+
+// SetRunScope applies the callback's run scope and returns a function that restores the thread.
+func SetRunScope(t *starlark.Thread, inRun bool) func() {
+	defer perf.Track(nil, "cli.SetRunScope")()
+
+	parent := threadcontext.Get(t)
+	threadcontext.Set(context.WithValue(parent, runCallbackKey{}, inRun), t)
+	return func() { threadcontext.Set(parent, t) }
+}
 
 // Parser supplies the host's command handling for the calling interpreter thread.
 type Parser func(*starlark.Thread, script.CommandSpec) (script.CommandInput, error)
@@ -39,14 +58,20 @@ func (m *commandModule) command(t *starlark.Thread, b *starlark.Builtin, args st
 	var spec script.CommandSpec
 	var run starlark.Callable
 	var validate starlark.Value = starlark.None
-	var arguments, flagValues starlark.Value = starlark.Tuple{}, starlark.Tuple{}
+	var arguments, flagValues, examples starlark.Value = starlark.Tuple{}, starlark.Tuple{}, starlark.Tuple{}
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs,
 		"run", &run, "name?", &spec.Name, "description?", &spec.Description,
-		"args?", &arguments, "flags?", &flagValues, "validate?", &validate); err != nil {
+		"args?", &arguments, "flags?", &flagValues, "validate?", &validate,
+		"long_description?", &spec.LongDescription, "examples?", &examples,
+		"experimental?", &spec.Experimental, "deprecated?", &spec.Deprecated); err != nil {
 		return nil, err
 	}
 	if err := validateCommand(spec.Name, validate); err != nil {
 		return nil, err
+	}
+	var err error
+	if spec.Examples, err = stringSequence(examples); err != nil {
+		return nil, convert.ArgumentCause(err, "cli.command: examples must be a list of strings")
 	}
 	if err := argumentDeclarations(&spec, arguments); err != nil {
 		return nil, err
@@ -97,6 +122,7 @@ func call(t *starlark.Thread, input script.CommandInput, validate starlark.Value
 			return nil, convert.InvalidArgument("cli.command: validate must return None or a bool")
 		}
 	}
+	defer SetRunScope(t, true)()
 	return starlark.Call(t, run, callbackArgs, nil)
 }
 
@@ -155,6 +181,12 @@ func flagDeclarations(spec *script.CommandSpec, flagValues starlark.Value) error
 		}
 		names[key], shorthands[short] = true, true
 		spec.Flags = append(spec.Flags, d.flag)
+		if d.status != (script.FlagStatus{}) {
+			if spec.FlagStatus == nil {
+				spec.FlagStatus = map[string]script.FlagStatus{}
+			}
+			spec.FlagStatus[name] = d.status
+		}
 	}
 	return nil
 }

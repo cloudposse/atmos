@@ -82,9 +82,8 @@ func AutoProvisionSource(
 	componentConfig map[string]any,
 	authContext *schema.AuthContext,
 	writers provisioner.OutputWriters,
-) (retErr error) {
+) error {
 	defer perf.Track(atmosConfig, "source.AutoProvisionSource")()
-	out := ui.New(writers.Stderr)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -103,32 +102,46 @@ func AutoProvisionSource(
 	stack, _ := componentConfig["atmos_stack"].(string)
 
 	// ResolveTarget is the single destination resolver shared with `source pull` / `source delete`.
-	target, err := ResolveTarget(atmosConfig, componentType, component, componentConfig)
+	target, err := ResolveProvisionPath(atmosConfig, componentType, component, componentConfig)
 	if err != nil {
 		return wrapProvisionError(err, "Failed to determine target directory", component)
 	}
-	if err := validateTargetOwner(target, stack); err != nil {
+	params := &ProvisionParams{
+		AtmosConfig: atmosConfig, ComponentType: componentType, Component: component,
+		Stack: stack, ComponentConfig: componentConfig, AuthContext: authContext,
+	}
+	return withTargetLock(ctx, target, sourceSpec, false, func(locked context.Context) error {
+		return autoProvisionTarget(locked, params, target, sourceSpec, writers)
+	})
+}
+
+func autoProvisionTarget(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) (retErr error) {
+	componentType, componentConfig, stack := params.ComponentType, params.ComponentConfig, params.Stack
+	// The checkout lock covers the entire wait, publication and receipt check.
+	if err := validateProvisionTarget(target, stack, sourceSpec); err != nil {
 		return err
 	}
 	afterTargetOwnerCheck(target.Dir)
 	targetDir, isWorkdir := target.Dir, target.IsWorkdir
 
-	key := provisioningKey(target, componentType, componentConfig, sourceSpec, authContext)
+	key := provisioningKey(target, componentType, componentConfig, sourceSpec, params.AuthContext)
 	marker := provisionedMarker{key: key, invocation: currentInvocation.Load()}
-	if done, ok := componentConfig[invocationDoneKey].(provisionedMarker); ok && marker.invocation == nil && done == marker && isNonEmptyDir(targetDir) && markerTargetMatches(target, stack, sourceSpec) {
-		if isWorkdir {
-			setProvisionedWorkdir(componentConfig, targetDir)
-		}
+	if reuseProvisionMarker(componentConfig, marker, target, stack, sourceSpec) {
 		return nil
 	}
 	reused, finish, err := beginProvision(ctx, key, targetDir)
 	if err != nil {
 		return err
 	}
+	// An explicit pull can replace a cached selection within the same invocation.
+	// The checkout lock still spans this check and the subsequent refresh.
+	if staleCheckout(reused, target, stack, sourceSpec) {
+		return publishProvisionedSource(ctx, params, target, sourceSpec, writers)
+	}
 	if reused {
 		// beginProvision may have waited for an in-process peer; another process can claim an
 		// explicit target in that window, so confirm ownership before reusing the directory.
-		if err := validateTargetOwner(target, stack); err != nil {
+		if err := validateProvisionTarget(target, stack, sourceSpec); err != nil {
 			return err
 		}
 		if isWorkdir {
@@ -144,28 +157,63 @@ func AutoProvisionSource(
 		}
 	}()
 
-	// Check if provisioning is needed (version change, URI change, or fresh workdir).
-	needs, reason := needsProvisioning(targetDir, sourceSpec, isWorkdir)
+	needs, reason := needsTargetProvisioning(target, sourceSpec)
 	if !needs {
-		// Another instance may have claimed an explicit target after the first owner check, so
-		// confirm ownership again before reporting the target as ready.
-		if err := validateTargetOwner(target, stack); err != nil {
+		return reuseProvisionedSource(ctx, params, target, sourceSpec, writers)
+	}
+	logProvisionMessage(ctx, writers, ui.New(writers.Stderr), reason)
+	return publishProvisionedSource(ctx, params, target, sourceSpec, writers)
+}
+
+func staleCheckout(reused bool, target *Target, stack string, spec *schema.VendorComponentSource) bool {
+	return reused && target.policy == verifiedCheckout && target.IsWorkdir && !markerTargetMatches(target, stack, spec)
+}
+
+func needsTargetProvisioning(target *Target, spec *schema.VendorComponentSource) (bool, string) {
+	if target.IsWorkdir && target.policy == verifiedCheckout {
+		previous, _ := workdir.ReadMetadata(target.Dir)
+		if previous != nil && previous.SourceSelection == "" {
+			return true, "Refreshing source workdir created without a file selection"
+		}
+	}
+	return needsProvisioning(target.Dir, spec, target.IsWorkdir)
+}
+
+func reuseProvisionedSource(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) error {
+	if target.IsWorkdir {
+		if err := refreshAccessedWorkdir(ctx, params, target, sourceSpec, writers); err != nil {
 			return err
 		}
-		// No provisioning needed - touch LastAccessed and return.
-		logProvisionMessage(ctx, writers, out, floatingRefNotice(sourceSpec, componentType, component, stack))
-		if isWorkdir {
-			if err := workdir.UpdateLastAccessed(targetDir); err != nil {
-				// Non-critical error - log and continue.
-				out.Warningf("Failed to update workdir last accessed time: %s", err)
-			}
-			setProvisionedWorkdir(componentConfig, targetDir)
+		setProvisionedWorkdir(params.ComponentConfig, target.Dir)
+	} else if err := validateProvisionTarget(target, params.Stack, sourceSpec); err != nil {
+		return err
+	}
+	out := ui.New(writers.Stderr)
+	logProvisionMessage(ctx, writers, out, floatingRefNotice(sourceSpec, params.ComponentType, params.Component, params.Stack))
+	return nil
+}
+
+func refreshAccessedWorkdir(ctx context.Context, params *ProvisionParams, target *Target, spec *schema.VendorComponentSource, writers provisioner.OutputWriters) error {
+	lock, err := sourceRefreshLock(target.Dir)
+	if err != nil {
+		return err
+	}
+	return lock.WithExclusive(ctx, func() error {
+		if err := validateExistingPull(target, params.Stack, spec); err != nil {
+			return err
+		}
+		if err := workdir.UpdateLastAccessed(target.Dir); err != nil {
+			ui.New(writers.Stderr).Warningf("Failed to update workdir last accessed time: %s", err)
 		}
 		return nil
-	}
+	})
+}
 
-	// Log reason for re-provisioning.
-	logProvisionMessage(ctx, writers, out, reason)
+func publishProvisionedSource(ctx context.Context, params *ProvisionParams, target *Target, sourceSpec *schema.VendorComponentSource, writers provisioner.OutputWriters) error {
+	out := ui.New(writers.Stderr)
+	authContext, componentConfig := params.AuthContext, params.ComponentConfig
+	atmosConfig, component, stack := params.AtmosConfig, params.Component, params.Stack
+	targetDir, isWorkdir := target.Dir, target.IsWorkdir
 
 	if authContext != nil {
 		ctx = downloader.WithAWSAuthContext(ctx, authContext.AWS)
@@ -174,17 +222,14 @@ func AutoProvisionSource(
 	hadSource := isNonEmptyDir(targetDir)
 	// Take the stamp before copying so an edit made during the copy is seen on the next run.
 	stamp := ""
-	if isWorkdir {
+	if isWorkdir && target.policy == directCopy {
 		stamp = localSourceStamp(sourceSpec)
 	}
 	// Vendor the source to target directory.
 	var receipt downloader.ResolvedArtifact
-	options := []VendorSourceOption{WithArtifactReceipt(&receipt)}
-	if componentType == cfg.TerraformComponentType {
-		options = append(options, WithRuntimePreservation(componentConfig), withProvenance(target, stack, sourceSpec, &receipt))
-	}
+	options, staged := publicationOptions(params, target, sourceSpec, &receipt)
 	vendor := func(ctx context.Context) error {
-		return vendorToTarget(ctx, atmosConfig, sourceSpec, &vendorTarget{path: targetDir, component: component, writers: writers, options: options, preserveRuntime: componentType == cfg.TerraformComponentType})
+		return vendorToTarget(ctx, atmosConfig, sourceSpec, &vendorTarget{path: targetDir, component: component, writers: writers, options: options, staged: staged})
 	}
 	if err := provisionWithWrapper(ctx, target, vendor); err != nil {
 		return err
@@ -192,7 +237,7 @@ func AutoProvisionSource(
 
 	// Record provenance: workdir metadata for workdir targets, the `.atmos/source.json` marker for
 	// shared component directories. Non-critical: a failure only limits `source delete`.
-	if componentType != cfg.TerraformComponentType {
+	if !staged {
 		if err := recordProvenance(target, stack, sourceSpec, &receipt); err != nil {
 			out.Warningf("Failed to record source provenance: %s", err)
 		}
@@ -207,6 +252,17 @@ func AutoProvisionSource(
 		}
 	}
 	return nil
+}
+
+func reuseProvisionMarker(section map[string]any, marker provisionedMarker, target *Target, stack string, spec *schema.VendorComponentSource) bool {
+	done, ok := section[invocationDoneKey].(provisionedMarker)
+	if !ok || marker.invocation != nil || done != marker || !isNonEmptyDir(target.Dir) || !markerTargetMatches(target, stack, spec) {
+		return false
+	}
+	if target.IsWorkdir {
+		setProvisionedWorkdir(section, target.Dir)
+	}
+	return true
 }
 
 // markerTargetMatches reports whether a workdir target still holds what this selector provisioned.
@@ -282,11 +338,11 @@ func extractSourceAndComponent(componentConfig map[string]any) (*schema.VendorCo
 
 // vendorTarget identifies the provisioning destination and progress output streams.
 type vendorTarget struct {
-	path            string
-	component       string
-	writers         provisioner.OutputWriters
-	options         []VendorSourceOption
-	preserveRuntime bool
+	path      string
+	component string
+	writers   provisioner.OutputWriters
+	options   []VendorSourceOption
+	staged    bool
 }
 
 // vendorToTarget provisions with progress reporting and removes a newly created target when downloading fails.
@@ -296,9 +352,9 @@ func vendorToTarget(ctx context.Context, atmosConfig *schema.AtmosConfiguration,
 	out := ui.New(target.writers.Stderr)
 
 	operation := func() error {
-		// Transactional Terraform refresh owns creation/publication under its target lock.
+		// Staged refresh owns creation/publication under its target lock.
 		// An outer "created target" cleanup can otherwise delete a concurrent winner.
-		createdTarget, err := prepareAutoVendorTarget(target.path, target.preserveRuntime)
+		createdTarget, err := prepareAutoVendorTarget(target.path, target.staged)
 		if err != nil {
 			return err
 		}
@@ -311,7 +367,7 @@ func vendorToTarget(ctx context.Context, atmosConfig *schema.AtmosConfiguration,
 			}
 			return provisionFailure(err, "Failed to auto-provision component source", map[string]string{
 				"component": target.component,
-				"source":    sourceSpec.Uri,
+				"source":    downloader.RedactSource(sourceSpec.Uri),
 				"target":    target.path,
 			}, "Verify source URI is accessible and credentials are valid")
 		}
@@ -466,6 +522,9 @@ func isNonEmptyDir(path string) bool {
 // checkMetadataChanges compares metadata with source spec for version/URI changes.
 // Returns (true, reason) if changes detected, (false, "") if up-to-date.
 func checkMetadataChanges(metadata *workdir.WorkdirMetadata, sourceSpec *schema.VendorComponentSource) (bool, string) {
+	if metadata.RefreshPending {
+		return true, "Source publication was interrupted"
+	}
 	// Check for version changes (including version removal).
 	if sourceSpec.Version != metadata.SourceVersion {
 		oldVer := metadata.SourceVersion
@@ -479,6 +538,18 @@ func checkMetadataChanges(metadata *workdir.WorkdirMetadata, sourceSpec *schema.
 		return true, fmt.Sprintf("Source version changed (%s → %s)", oldVer, newVer)
 	}
 
+	if metadata.SourceSelection != "" {
+		selection := sourceSelection(sourceSpec)
+		if selection == "" || selection != metadata.SourceSelection || downloader.RedactSource(sourceSpec.Uri) != metadata.Source {
+			return true, "Source selection changed or cannot be verified"
+		}
+		return false, ""
+	}
+
+	return checkLegacySourceURI(metadata, sourceSpec)
+}
+
+func checkLegacySourceURI(metadata *workdir.WorkdirMetadata, sourceSpec *schema.VendorComponentSource) (bool, string) {
 	// SourceURI is a redacted provenance label; query strings may select a
 	// different artifact. Compare the original cache source when it is available.
 	previous := metadata.Source
@@ -600,6 +671,22 @@ func isLocalSource(uri string) bool {
 
 // writeWorkdirMetadata writes workdir metadata based on source type (local or remote).
 func writeWorkdirMetadata(workdirPath, component, stack string, sourceSpec *schema.VendorComponentSource, receipts ...*downloader.ResolvedArtifact) error {
+	metadata := buildWorkdirMetadata(workdirPath, component, stack, sourceSpec, receipts...)
+	return workdir.WriteMetadata(workdirPath, metadata)
+}
+
+func buildWorkdirMetadata(workdirPath, component, stack string, sourceSpec *schema.VendorComponentSource, receipts ...*downloader.ResolvedArtifact) *workdir.WorkdirMetadata {
+	return buildStampedWorkdirMetadata(workdirPath, component, stack, sourceSnapshot{spec: sourceSpec, stamp: localSourceStamp(sourceSpec)}, receipts...)
+}
+
+// A source and its stamp must describe the same copy attempt.
+type sourceSnapshot struct {
+	spec  *schema.VendorComponentSource
+	stamp string
+}
+
+func buildStampedWorkdirMetadata(workdirPath, component, stack string, snapshot sourceSnapshot, receipts ...*downloader.ResolvedArtifact) *workdir.WorkdirMetadata {
+	sourceSpec := snapshot.spec
 	now := time.Now()
 
 	// Read existing metadata to preserve CreatedAt if it exists.
@@ -622,9 +709,7 @@ func writeWorkdirMetadata(workdirPath, component, stack string, sourceSpec *sche
 		UpdatedAt:     now,
 		LastAccessed:  now,
 		ContentHash:   "", // Content hash is computed separately for local sources.
-		// An explicit pull records the stamp too, so later edits to a local source still refresh
-		// the workdir. Automatic provisioning replaces it with the stamp taken before copying.
-		SourceStamp: localSourceStamp(sourceSpec),
+		SourceStamp:   snapshot.stamp,
 	}
 	// Use the fetch receipt captured before Git metadata is stripped. Compatibility
 	// callers without one get an honest content digest, never the enclosing repo HEAD.
@@ -645,7 +730,7 @@ func writeWorkdirMetadata(workdirPath, component, stack string, sourceSpec *sche
 		}
 	}
 
-	return workdir.WriteMetadata(workdirPath, metadata)
+	return metadata
 }
 
 // extractComponentName extracts the component name from config.
@@ -684,8 +769,8 @@ func setProvisionedWorkdir(config map[string]any, target string) {
 	config[workdir.WorkdirPathKey] = target
 }
 
-func prepareAutoVendorTarget(path string, preserveRuntime bool) (bool, error) {
-	if preserveRuntime {
+func prepareAutoVendorTarget(path string, staged bool) (bool, error) {
+	if staged {
 		return false, nil
 	}
 	_, statErr := os.Stat(path)

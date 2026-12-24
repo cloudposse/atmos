@@ -63,6 +63,12 @@ func New(config schema.RetryConfig, opts ...Option) *Executor {
 	return e
 }
 
+// IsEmpty reports whether a policy sets no field at all, such as an empty `retry: {}` block. An
+// empty policy means the same as no policy: a single attempt.
+func IsEmpty(config *schema.RetryConfig) bool {
+	return config == nil || emptyConfig(config)
+}
+
 func emptyConfig(config *schema.RetryConfig) bool {
 	return config.MaxAttempts == nil && config.BackoffStrategy == "" &&
 		config.InitialDelay == nil && config.MaxDelay == nil && config.RandomJitter == nil &&
@@ -214,16 +220,24 @@ func (e *Executor) ExecuteWithPredicate(ctx context.Context, fn Func, shouldRetr
 
 // nextDelay applies a server cooldown after the configured cap and jitter.
 // Refuse to retry early when that minimum cannot fit the remaining budget.
+// An ordinary backoff delay is checked too: a wait that would end past
+// max_elapsed_time could only be followed by the budget error, so the executor
+// returns that error now instead of holding the caller for the wait. Such a
+// delay may end exactly at the budget, because ExecuteWithPredicate still
+// starts an attempt at that moment; a server cooldown must end before it.
 func (e *Executor) nextDelay(attempt int, startTime time.Time, err error) (time.Duration, error) {
 	delay := e.calculateDelay(attempt)
 	var retryAfter interface{ RetryAfter() time.Duration }
-	if errors.As(err, &retryAfter) {
+	cooldown := errors.As(err, &retryAfter)
+	if cooldown {
 		delay = max(delay, retryAfter.RetryAfter())
 	}
-	// A wait that meets or outlasts the elapsed-time budget can only end in a
-	// timeout, so stop now instead of sleeping (possibly for a saturated,
-	// effectively unbounded delay) first.
-	if e.config.MaxElapsedTime != nil && delay >= *e.config.MaxElapsedTime-e.clock.Now().Sub(startTime) {
+	if e.config.MaxElapsedTime == nil {
+		return delay, nil
+	}
+	remaining := *e.config.MaxElapsedTime - e.clock.Now().Sub(startTime)
+	// A saturated delay is effectively unbounded, so it never fits the budget.
+	if delay > remaining || (cooldown && delay == remaining) {
 		return 0, errors.Join(MaxElapsedTimeError{MaxElapsedTime: *e.config.MaxElapsedTime}, err)
 	}
 	return delay, nil
@@ -237,6 +251,11 @@ const jitterFlipChance = 0.5
 // negative value), so long exponential backoffs must not overflow into a
 // negative delay that would retry immediately.
 func durationFromFloat(ns float64) time.Duration {
+	// A zero initial delay multiplied by an overflowed power is NaN, which
+	// also converts to a negative Duration; a zero delay means no backoff.
+	if math.IsNaN(ns) {
+		return 0
+	}
 	if ns >= math.MaxInt64 {
 		return time.Duration(math.MaxInt64)
 	}

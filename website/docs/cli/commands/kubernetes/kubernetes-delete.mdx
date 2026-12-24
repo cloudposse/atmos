@@ -83,7 +83,7 @@ atmos kubernetes delete --affected --labels cost-center=platform,compliance=sox
 <dt>
   `--all` <em>(optional)</em>
 </dt>
-<dd>Delete all Kubernetes components in dependency order.</dd>
+<dd>Delete all Kubernetes components in reverse dependency order, deleting dependents before their dependencies.</dd>
 
 <dt>
   `--affected` <em>(optional)</em>

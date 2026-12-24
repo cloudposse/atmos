@@ -45,6 +45,7 @@ components:
   aws/cloudformation:
     vpc:
       source:
+        type: ""
         uri: github.com/cloudposse/cloudformation-aws-components//modules/vpc
         version: 1.0.0
         included_paths:
@@ -69,8 +70,16 @@ components:
   aws/cloudformation:
     vpc:
       source:
+        type: ""
         uri: github.com/cloudposse/cloudformation-aws-components//modules/vpc?ref=1.0.0
+        version: ""
+        included_paths: []
+        excluded_paths: []
 ```
+
+The output always includes `type`, `uri`, `version`, `included_paths`, and `excluded_paths`.
+Fields that are not configured print as empty values (`""` or `[]`). Optional fields such as
+`retry` and `ttl` appear only when they are set.
 
 ## Arguments
 
@@ -98,6 +107,9 @@ The command outputs YAML matching the stack manifest schema:
 <dl>
   <dt>`components."aws/cloudformation".<component>.source`</dt>
   <dd>The parsed source specification for the component.</dd>
+
+  <dt>`source.type`</dt>
+  <dd>The source type, if configured (empty otherwise).</dd>
 
   <dt>`source.uri`</dt>
   <dd>The go-getter-compatible source URI.</dd>

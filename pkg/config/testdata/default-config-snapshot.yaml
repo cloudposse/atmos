@@ -4,7 +4,10 @@
 # Changing an existing value here requires a journal entry in pkg/edition/journal.yaml.
 cast.recording.height: 36
 cast.recording.width: 120
+components.helm.base_path: components/helm
+components.helmfile.base_path: components/helmfile
 components.helmfile.use_eks: false
+components.kubernetes.base_path: components/kubernetes
 components.terraform.auto_provision_workdir_for_outputs: true
 components.terraform.init.mode: auto
 components.terraform.init.upgrade: auto
@@ -36,6 +39,7 @@ settings.pro.base_url: https://atmos-pro.com
 settings.pro.endpoint: api/v1
 settings.terminal.color: true
 settings.terminal.help.filter: true
+settings.terminal.mask.enabled: true
 settings.terminal.no_color: false
 settings.terminal.pager: "false"
 settings.terminal.speed: 0

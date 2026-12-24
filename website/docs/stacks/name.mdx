@@ -11,16 +11,14 @@ import EmbedExample from '@site/src/components/EmbedExample'
 import Experimental from '@site/src/components/Experimental'
 
 <Intro>
-Every stack in Atmos has a logical name used for identification, the `-s` flag, dependencies, and Terraform workspaces.
-You can either set this name explicitly using the `name` field in your stack manifest, or compute it programmatically
-using `name_template` in `atmos.yaml`.
+Atmos discovers files that match `stacks.included_paths`. With the default `orgs/**/*` pattern and no naming override, select `stacks/orgs/acme/dev.yaml` with `-s orgs/acme/dev`. The stack name is the path relative to `stacks.base_path`, without the extension. To select `stacks/dev.yaml` with `-s dev`, include `"*.yaml"` in `stacks.included_paths`. Set `name` in the manifest to choose a different name, or configure `name_template` when you need a project-wide naming convention.
 </Intro>
 
 <Experimental />
 
 ## Choosing Your Approach
 
-Atmos offers two approaches for stack naming. Choose based on your infrastructure's consistency:
+When you need to override the filename default, choose how to supply the name:
 
 | Approach | Where | When to Use |
 |----------|-------|-------------|
@@ -43,6 +41,20 @@ stacks:
 </File>
 
 With this configuration, a stack with `vars.tenant: acme`, `vars.environment: ue1`, and `vars.stage: prod` will automatically be named `acme-ue1-prod`.
+
+Starting with edition `2026-12-13`, stack names use `templates.settings.delimiters` in both runtime commands and static inspection. An unpinned project uses this behavior. If you omit the setting, the delimiters are `{{` and `}}`.
+
+<File title="atmos.yaml">
+```yaml
+templates:
+  settings:
+    delimiters: ["[[", "]]"]
+stacks:
+  name_template: "[[ .vars.stage ]]"
+```
+</File>
+
+Earlier edition pins continue to parse stack names with braces, even when stack manifests use custom delimiters. When upgrading a project that uses custom delimiters, update its `name_template` to use that pair so its logical stack names stay the same. Text in the inactive syntax stays literal.
 
 ### Use `name` When
 

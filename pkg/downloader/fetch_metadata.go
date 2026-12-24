@@ -23,6 +23,12 @@ type metadataCapturingTransport struct {
 	captured FetchMetadata
 }
 
+// reset forgets the headers recorded so far, so a retried download reports only the headers of
+// its own responses.
+func (t *metadataCapturingTransport) reset() {
+	t.captured = FetchMetadata{}
+}
+
 // RoundTrip implements http.RoundTripper interface.
 func (t *metadataCapturingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	defer perf.Track(nil, "downloader.metadataCapturingTransport.RoundTrip")()

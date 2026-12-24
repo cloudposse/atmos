@@ -450,3 +450,10 @@ func rename(from, to string) error {
 	}
 	return nil
 }
+
+// RenameExclusive atomically moves from to to if the destination is absent.
+// Platforms or filesystems without exclusive rename return an error.
+func RenameExclusive(from, to string) error {
+	defer perf.Track(nil, "materialize.RenameExclusive")()
+	return renameExclusive(from, to)
+}

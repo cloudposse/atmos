@@ -54,6 +54,17 @@ components:
 See [Delivery Targets](/stacks/components/aws-cloudformation#delivery-targets)
 for the full field reference.
 
+`stackset create` and `stackset update` send the component's template,
+`parameters`, `capabilities`, and `tags` to the StackSet. These component fields
+apply only to regular stacks and are ignored for StackSets:
+
+- `stack_policy` (a configured `stack_policy.file` must still be readable, but
+  the policy is not applied)
+- `termination_protection`
+- `role_arn`
+- `notification_arns`
+- `disable_rollback`
+
 ## Target Resolution
 
 `stackset create` and `stackset update` are the only verbs that resolve a

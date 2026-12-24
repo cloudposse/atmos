@@ -25,7 +25,7 @@ var storeCmd = &cobra.Command{
 		"store values need no declaration: any key can be read, written, or deleted directly by " +
 		"name against a named store. Values written here are readable via the !store/!store.get " +
 		"YAML functions.",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 }
 
 func init() {

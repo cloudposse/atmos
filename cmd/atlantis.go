@@ -11,7 +11,7 @@ var atlantisCmd = &cobra.Command{
 	Use:                "atlantis",
 	Short:              "Generate and manage Atlantis configurations",
 	Long:               `Generate and manage Atlantis configurations that use Atmos under the hood to run Terraform workflows, bringing the power of Atmos to Atlantis for streamlined infrastructure automation.`,
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	Args:               cobra.NoArgs,
 }
 
@@ -21,6 +21,6 @@ func init() {
 	internal.RegisterCommandMetadata(
 		atlantisCmd,
 		internal.WithDocumentationURL("https://atmos.tools/cli/commands/atlantis/usage"),
-		internal.WithExample("examples/demo-atlantis", "Atlantis"),
+		internal.WithExample("examples/atlantis", "Atlantis"),
 	)
 }

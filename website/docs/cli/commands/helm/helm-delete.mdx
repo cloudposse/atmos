@@ -41,6 +41,9 @@ The `destroy` alias runs the same command, so `atmos helm destroy monitoring -s 
   <dt>`--stack`, `-s` <em>(required)</em></dt>
   <dd>Atmos stack.</dd>
 
+  <dt>`--namespace`, `-n` <em>(optional)</em></dt>
+  <dd>Override the component's target Kubernetes namespace for this run without changing stack configuration.</dd>
+
   <dt>`--all` / `--affected` / `--include-dependents` <em>(optional)</em></dt>
   <dd>Process multiple Helm components in reverse dependency order, deleting dependents before their dependencies.</dd>
 

@@ -246,6 +246,28 @@ func (m *masker) ContainsSecret(value string) bool {
 	return false
 }
 
+// MatchesSecret reports whether value contains a registered secret literal or matches a
+// registered secret pattern. Unlike Mask, it ignores the enabled flag, so --mask=false does
+// not hide a secret from callers that must warn before writing it to disk.
+func (m *masker) MatchesSecret(value string) bool {
+	defer perf.Track(nil, "io.masker.MatchesSecret")()
+
+	if value == "" {
+		return false
+	}
+	if m.ContainsSecret(value) {
+		return true
+	}
+
+	snap, _, _ := m.view()
+	for _, pattern := range snap.patterns {
+		if pattern.MatchString(value) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *masker) Clear() {
 	defer perf.Track(nil, "io.masker.Clear")()
 

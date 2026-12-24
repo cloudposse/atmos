@@ -890,3 +890,19 @@ func TestStackDiscoverySelectsOnlyAtmosHCL(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{filepath.Join(root, "production.atmos.hcl")}, got)
 }
+
+func TestExtensionlessNativeStackDiscovery(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	var expected []string
+	for _, name := range []string{"prod.atmos.star", "dev.yaml", "test.atmos.hcl", "catalog.star", "main.hcl"} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		if name != "catalog.star" && name != "main.hcl" {
+			expected = append(expected, path)
+		}
+	}
+	got, err := resolveStackGlobMatches(&schema.AtmosConfiguration{}, filepath.Join(root, "**", "*"))
+	require.NoError(t, err)
+	require.ElementsMatch(t, expected, got)
+}

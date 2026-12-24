@@ -137,6 +137,11 @@ func resolveMaskingDisabled(atmosConfig *schema.AtmosConfiguration) bool {
 			disableMasking = !atmosConfig.Settings.Terminal.Mask.Enabled
 		}
 	})
+	// The --mask default makes "mask" always set, so the branch above never sees
+	// settings.terminal.mask.enabled. Keep the policy startup resolved from it.
+	if !disableMasking && atmosConfig.Initialized && !atmosConfig.Settings.Terminal.Mask.Enabled {
+		return !ioLayer.MaskingEnabled()
+	}
 	return disableMasking
 }
 
@@ -345,7 +350,7 @@ func ExecuteShellCommand(
 		ctx = context.Background()
 	}
 
-	result := shellProcessRunner.Run(ctx, process.TaskSpec{
+	spec := process.TaskSpec{
 		Command: command,
 		Args:    args,
 		Dir:     dir,
@@ -356,7 +361,8 @@ func ExecuteShellCommand(
 			Stderr: stderr,
 		},
 		Interrupt: cfg.Interrupt,
-	})
+	}
+	result := runShellProcess(ctx, cfg.Launch, &spec)
 	flushStreamMaskers(streamMaskers)
 	emitProcessEndDiagnostics(diagConfig, diagID, diagStartedAt, &result)
 	if cfg.MetricsCallback != nil && result.Metrics != nil {
@@ -378,6 +384,22 @@ func ExecuteShellCommand(
 		return errUtils.ExitCodeError{Code: result.ExitCode}
 	}
 	return result.Err
+}
+
+func runShellProcess(ctx context.Context, launch func(context.Context, []string, func([]string) error) error, spec *process.TaskSpec) process.Result {
+	defer perf.Track(nil, "exec.runShellProcess")()
+
+	if launch == nil {
+		return shellProcessRunner.Run(ctx, *spec)
+	}
+	result := process.Result{ExitCode: -1}
+	resultErr := launch(ctx, spec.Env, func(checked []string) error {
+		spec.Env = checked
+		result = shellProcessRunner.Run(ctx, *spec)
+		return result.Err
+	})
+	result.Err = resultErr
+	return result
 }
 
 // flushStreamMaskers releases the tail held by each streaming masker. Maskers are flushed in
@@ -511,6 +533,7 @@ type ExecuteShellSpec struct {
 	DryRun  bool
 	Stdout  io.Writer
 	Stderr  io.Writer
+	Launch  func(context.Context, []string, func([]string) error) error
 }
 
 // ExecuteShell runs a shell script.
@@ -578,15 +601,21 @@ func ExecuteShellWithWriters(spec *ExecuteShellSpec) error {
 		return nil
 	}
 
-	return u.ShellRunnerWithWriters(&u.ShellRunnerSpec{
-		Context: spec.Context,
-		Command: spec.Command,
-		Name:    spec.Name,
-		Dir:     spec.Dir,
-		Env:     mergedEnv,
-		Stdout:  spec.Stdout,
-		Stderr:  spec.Stderr,
-	})
+	run := func(checked []string) error {
+		return u.ShellRunnerWithWriters(&u.ShellRunnerSpec{
+			Context: spec.Context,
+			Command: spec.Command,
+			Name:    spec.Name,
+			Dir:     spec.Dir,
+			Env:     checked,
+			Stdout:  spec.Stdout,
+			Stderr:  spec.Stderr,
+		})
+	}
+	if spec.Launch != nil {
+		return spec.Launch(spec.Context, mergedEnv, run)
+	}
+	return run(mergedEnv)
 }
 
 // parseEnvVarKey extracts the key from an environment variable string (KEY=value).

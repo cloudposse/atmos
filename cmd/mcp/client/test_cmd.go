@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudposse/atmos/cmd/internal"
 	"github.com/cloudposse/atmos/cmd/mcp/mcpcmd"
+	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	mcpclient "github.com/cloudposse/atmos/pkg/mcp/client"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -58,19 +59,18 @@ func executeMCPTest(cmd *cobra.Command, args []string) error {
 	result := mgr.Test(ctx, name, startOpts...)
 	printTestResult(result)
 
-	// IMPORTANT: We deliberately do NOT return result.Error here, even when
-	// the test failed. printTestResult already shows the user the failure
-	// (✗ markers, warning lines, the error context). Returning result.Error
-	// would cause main.go's errUtils.Format pipeline to print a SECOND,
-	// styled copy of the same message — issue #9 in
-	// docs/fixes/2026-05-15-mcp-review-fixes.md.
-	//
-	// `mcp test` is a diagnostic command, not a CI gate: its output is
-	// designed to be read by humans, and the pass/fail is unambiguous
-	// from the ✓/✗ markers. Callers needing exit-code-driven CI behavior
-	// should parse the structured output (e.g., `atmos mcp tools` or
-	// `atmos mcp status --format=json`) instead.
-	return nil
+	return testResultError(result)
+}
+
+// testResultError returns nil when every check passed, and otherwise a silent exit-code
+// error so the command exits non-zero (usable as a CI gate). It is silent because
+// printTestResult already showed the failed step and its cause; rendering the error again
+// would print a second copy of the same message.
+func testResultError(result *mcpclient.TestResult) error {
+	if result != nil && result.Error == nil && result.PingOK {
+		return nil
+	}
+	return errUtils.ExitCodeError{Code: 1, Silent: true}
 }
 
 // printTestResult displays the test results with success/failure indicators.
@@ -104,8 +104,8 @@ func printTestResult(result *mcpclient.TestResult) {
 	//
 	// We print this here (rather than in executeMCPTest) so the single
 	// "✗ ... + context" pair stays together in the output, and so that
-	// the executeMCPTest contract — "always return nil; printTestResult
-	// is the single source of stderr output" — is preserved.
+	// printTestResult stays the single source of stderr output (the
+	// command's error is silent, see testResultError).
 	if result.Error != nil {
 		ui.Errorf("Error: %v", result.Error)
 	}

@@ -21,7 +21,13 @@ func devcontainerCaseMap(path string) bool {
 	path = strings.ToLower(path)
 	return (strings.HasPrefix(path, "devcontainer.") &&
 		(strings.HasSuffix(path, ".containerenv") || strings.HasSuffix(path, ".build.args"))) ||
-		(strings.HasPrefix(path, "mcp.servers.") && strings.HasSuffix(path, ".env"))
+		isMCPServerField(path, "env")
+}
+
+// isMCPServerField reports whether path is the given field of an MCP server (mcp.servers.<name>.<field>).
+func isMCPServerField(path, field string) bool {
+	server, ok := strings.CutPrefix(strings.ToLower(path), "mcp.servers.")
+	return ok && strings.HasSuffix(server, "."+field)
 }
 
 func encodeDevcontainerKeys(node *yaml.Node, path string) {
@@ -143,7 +149,67 @@ func restoreDevcontainerCaseValues(value any, path string) {
 	}
 }
 
-// restoreMCPEnvironmentKeys restores the typed map after configuration decoding.
+// mcpResolvedMarker marks a value that a YAML function produced, so it can be told from the same text
+// written in the configuration. The marker is part of the value: it survives merges with imports, and
+// a later source that overrides the value also removes the marker.
+const mcpResolvedMarker = "\x00atmos-mcp-resolved:"
+
+// markResolvedMCPValue marks an env or header value of an MCP server that a YAML function just set.
+// The function restoreMCPEnvironmentKeys removes the marker.
+func markResolvedMCPValue(v *viper.Viper, path string) {
+	parent := path[:max(strings.LastIndex(path, "."), 0)]
+	if value, ok := v.Get(path).(string); ok && needsMCPResolvedMarker(parent, value) {
+		v.Set(path, mcpResolvedMarker+value)
+	}
+}
+
+// needsMCPResolvedMarker reports whether a resolved value in the map at path must be marked.
+// Only a value with a `$` can be taken for a variable reference, so no other value is marked.
+func needsMCPResolvedMarker(path, value string) bool {
+	return strings.Contains(value, "$") && (isMCPServerField(path, "env") || isMCPServerField(path, "headers"))
+}
+
+// prepareResolvedMap prepares a map that a YAML function produced for path. The map is not part of
+// the source document, so the names that must keep their case are encoded here, and the env and
+// header values of MCP servers are marked as resolved. Any other value is returned unchanged.
+func prepareResolvedMap(value any, path string) any {
+	data, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	result := make(map[string]any, len(data))
+	for key, child := range data {
+		child = prepareResolvedMap(child, path+"."+key)
+		if text, isText := child.(string); isText && needsMCPResolvedMarker(path, text) {
+			child = mcpResolvedMarker + text
+		}
+		if devcontainerCaseMap(path) {
+			key = devcontainerKeyPrefix + hex.EncodeToString([]byte(key))
+		}
+		result[key] = child
+	}
+	return result
+}
+
+// takeResolvedMCPValues removes the marker from values and returns the names that had it.
+func takeResolvedMCPValues(values map[string]string) map[string]bool {
+	var resolved map[string]bool
+	for name, value := range values {
+		unmarked, marked := strings.CutPrefix(value, mcpResolvedMarker)
+		if !marked {
+			continue
+		}
+		if resolved == nil {
+			resolved = make(map[string]bool)
+		}
+		values[name] = unmarked
+		resolved[name] = true
+	}
+	return resolved
+}
+
+// restoreMCPEnvironmentKeys restores the typed map after configuration decoding, and records which
+// env and header values YAML functions produced.
 func restoreMCPEnvironmentKeys(servers map[string]schema.MCPServerConfig) {
 	for name := range servers {
 		server := servers[name]
@@ -159,7 +225,9 @@ func restoreMCPEnvironmentKeys(servers map[string]schema.MCPServerConfig) {
 		}
 		if len(restored) > 0 {
 			server.Env = restored
-			servers[name] = server
 		}
+		server.ResolvedEnv = takeResolvedMCPValues(server.Env)
+		server.ResolvedHeaders = takeResolvedMCPValues(server.Headers)
+		servers[name] = server
 	}
 }

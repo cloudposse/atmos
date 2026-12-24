@@ -54,6 +54,13 @@ func runAsciicastExecHelper(mode string) {
 		os.Exit(3)
 	case "sleep":
 		time.Sleep(2 * time.Second)
+	case "credential-profile", "credential-session":
+		if os.WriteFile(os.Getenv("ATMOS_CAST_CREDENTIAL_TEST_MARKER"), []byte(os.Getenv("AWS_PROFILE")), 0o600) != nil {
+			os.Exit(2)
+		}
+		if mode == "credential-session" {
+			runAsciicastSessionHelper()
+		}
 	}
 }
 

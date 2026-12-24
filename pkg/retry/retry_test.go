@@ -3,6 +3,7 @@ package retry
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -1007,5 +1008,24 @@ func TestExecutor_CalculateDelay_ExponentialDoesNotOverflow(t *testing.T) {
 	})
 	if delay := uncapped.calculateDelay(100); delay <= 0 {
 		t.Errorf("attempt 100 without max_delay: expected a positive delay, got %v", delay)
+	}
+}
+
+func TestDurationFromFloat_NaNIsZero(t *testing.T) {
+	// With no initial_delay (zero) and a multiplier whose power overflows,
+	// calculateDelay computes 0 * +Inf, which is NaN.
+	e := New(schema.RetryConfig{
+		BackoffStrategy: schema.BackoffExponential,
+		Multiplier:      float64Ptr(1e20),
+		RandomJitter:    float64Ptr(0.0),
+	})
+	// The power only overflows to +Inf from attempt 17 on (1e20^16 > MaxFloat64).
+	for _, attempt := range []int{2, 5, 10, 17, 20, 50} {
+		if delay := e.calculateDelay(attempt); delay != 0 {
+			t.Errorf("attempt %d with no initial_delay: expected 0, got %v", attempt, delay)
+		}
+	}
+	if got := durationFromFloat(math.NaN()); got != 0 {
+		t.Errorf("durationFromFloat(NaN) = %v, want 0", got)
 	}
 }

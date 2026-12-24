@@ -105,7 +105,7 @@ func TestChatModel_HandleToolExecutionFlowWithAccumulator(t *testing.T) {
 	accumulatedContent := ""
 
 	// Execute the function
-	msg := model.handleToolExecutionFlowWithAccumulator(ctx, response, messages, availableTools, accumulatedContent)
+	msg := model.handleToolExecutionFlowWithAccumulator(ctx, response, messages, toolTurn{offered: availableTools}, accumulatedContent)
 
 	// Verify the result
 	// The function returns tea.Msg, which should be the final response (likely from getAIResponseWithContext, which is a tea.Cmd)

@@ -176,8 +176,8 @@ func TestMetricsEnabled_Gating(t *testing.T) {
 		atmosConfig *schema.AtmosConfiguration
 		want        bool
 	}{
-		{name: "nil atmosConfig means enabled", atmosConfig: nil, want: true},
-		{name: "nil Enabled pointer means enabled", atmosConfig: &schema.AtmosConfiguration{}, want: true},
+		{name: "nil atmosConfig means disabled", atmosConfig: nil, want: false},
+		{name: "nil Enabled pointer means disabled", atmosConfig: &schema.AtmosConfiguration{}, want: false},
 		{
 			name: "explicit true",
 			atmosConfig: &schema.AtmosConfiguration{

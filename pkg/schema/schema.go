@@ -119,7 +119,9 @@ type CLIConfigSources struct {
 
 // AtmosConfiguration structure represents schema for `atmos.yaml` CLI config.
 type AtmosConfiguration struct {
-	CLIConfigSources CLIConfigSources `yaml:"-" json:"-" mapstructure:"-"`
+	// ScriptStacks contains invocation-scoped standalone declarations.
+	ScriptStacks     map[string]map[string]any `yaml:"-" json:"-" mapstructure:"-"`
+	CLIConfigSources CLIConfigSources          `yaml:"-" json:"-" mapstructure:"-"`
 	// ComponentConfigurations belongs to this invocation and is never serialized.
 	ComponentConfigurations ComponentConfigurationRuntime `yaml:"-" json:"-" mapstructure:"-"`
 	// ComponentProviderOptions are the provider options the user set for this invocation, by provider section.
@@ -132,6 +134,8 @@ type AtmosConfiguration struct {
 	Plugins              PluginsConfig `yaml:"plugins,omitempty" json:"plugins,omitempty" mapstructure:"plugins"`
 	// PreserveStackLiterals is set only on a stack loader copy, including its nested includes.
 	PreserveStackLiterals bool `yaml:"-" json:"-" mapstructure:"-"`
+	// CompareComponentOutputs compares adapter-generated output bindings by reference during revision inspection.
+	CompareComponentOutputs bool `yaml:"-" json:"-" mapstructure:"-"`
 	// DeferStackIncludes preserves include expressions during static inspection without reading their sources.
 	DeferStackIncludes bool `yaml:"-" json:"-" mapstructure:"-"`
 	// AuthManager carries the same invocation-local manager passed by the caller.
@@ -468,6 +472,8 @@ const DefaultToolchainDownloadIdleTimeout = 30 * time.Second
 
 // Toolchain configures the built-in CLI toolchain management system for installing and managing external tools.
 type Toolchain struct {
+	// Prefer orders eligible installers for system requirements. The default is host, then atmos.
+	Prefer          []string                  `yaml:"prefer,omitempty" json:"prefer,omitempty" mapstructure:"prefer" jsonschema:"enum=host,enum=brew,enum=apt,enum=apk,enum=nix,enum=atmos"`
 	InstallPath     string                    `yaml:"install_path" json:"install_path" mapstructure:"install_path"`
 	MaxConcurrency  int                       `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty" mapstructure:"max_concurrency"`
 	FilePath        string                    `yaml:"file_path" json:"file_path" mapstructure:"file_path"`
@@ -511,7 +517,7 @@ type ToolchainVerification struct {
 // ToolchainRegistry defines a registry source for tool metadata.
 type ToolchainRegistry struct {
 	Name     string         `yaml:"name,omitempty" json:"name,omitempty" mapstructure:"name"`
-	Type     string         `yaml:"type" json:"type" mapstructure:"type"` // aqua, atmos, url
+	Type     string         `yaml:"type" json:"type" mapstructure:"type"` // aqua, atmos, mise
 	Source   string         `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`
 	Ref      string         `yaml:"ref,omitempty" json:"ref,omitempty" mapstructure:"ref"` // Git ref (tag, branch, or commit) to pin registry version.
 	Priority int            `yaml:"priority,omitempty" json:"priority,omitempty" mapstructure:"priority"`
@@ -1631,7 +1637,7 @@ type CIChecksStatusesConfig struct {
 // see `ci.CommentsEnabled`.
 type CICommentsConfig struct {
 	Enabled  *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty" mapstructure:"enabled"`
-	Behavior string `yaml:"behavior,omitempty" json:"behavior,omitempty" mapstructure:"behavior"` // create, update, upsert
+	Behavior string `yaml:"behavior,omitempty" json:"behavior,omitempty" mapstructure:"behavior" jsonschema:"enum=,enum=create,enum=update,enum=upsert"` // create, update, upsert
 }
 
 // CITemplatesConfig configures CI summary templates per component type.
@@ -1663,7 +1669,7 @@ type CITemplatesConfig struct {
 }
 
 type Helmfile struct {
-	BasePath              string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
+	BasePath              string `yaml:"base_path" json:"base_path,omitempty" mapstructure:"base_path"`
 	UseEKS                bool   `yaml:"use_eks" json:"use_eks" mapstructure:"use_eks"`
 	KubeconfigPath        string `yaml:"kubeconfig_path" json:"kubeconfig_path" mapstructure:"kubeconfig_path"`
 	HelmAwsProfilePattern string `yaml:"helm_aws_profile_pattern" json:"helm_aws_profile_pattern" mapstructure:"helm_aws_profile_pattern" jsonschema_extras:"deprecated=true,x-atmos-replacement=--identity"`                    // Deprecated: use --identity flag instead.
@@ -1677,13 +1683,6 @@ type Helmfile struct {
 	AutoGenerateFiles bool `yaml:"auto_generate_files" json:"auto_generate_files" mapstructure:"auto_generate_files"`
 	// Source holds global source configuration defaults for JIT-vendored components.
 	Source *SourceSettings `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`
-	// Plugins lists Helm CLI plugins (e.g. helm-diff, helm-secrets) required by
-	// helmfile components. Each entry is a compact spec: a short alias
-	// (e.g. "diff@3.9.x"), an "owner/repo@version", or a full plugin URL.
-	// Atmos installs them into a managed HELM_PLUGINS directory before invoking
-	// the helmfile binary. Type-level defaults declared here inherit down to
-	// component instances via normal stack deep-merge.
-	Plugins []string `yaml:"plugins,omitempty" json:"plugins,omitempty" mapstructure:"plugins"`
 }
 
 type Packer struct {
@@ -1709,9 +1708,9 @@ type Ansible struct {
 
 // Kubernetes defines configuration for Kubernetes components.
 type Kubernetes struct {
-	BasePath string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
+	BasePath string `yaml:"base_path" json:"base_path,omitempty" mapstructure:"base_path"`
 	// Provider selects the SDK-backed renderer/loader. Supported values are kubectl and kustomize.
-	Provider string `yaml:"provider" json:"provider" mapstructure:"provider"`
+	Provider string `yaml:"provider" json:"provider" mapstructure:"provider" jsonschema:"enum=,enum=kubectl,enum=kustomize"`
 	// AutoGenerateFiles enables automatic generation of auxiliary configuration files
 	// during Kubernetes operations when set to true.
 	// Generated files are defined in the component's generate section.
@@ -1737,20 +1736,13 @@ type HelmRepository struct {
 // Helm components render and deploy Helm charts (local, remote-repo, or OCI)
 // using the Helm Go SDK, and can deliver rendered manifests to provision targets.
 type Helm struct {
-	BasePath string `yaml:"base_path" json:"base_path" mapstructure:"base_path"`
+	BasePath string `yaml:"base_path" json:"base_path,omitempty" mapstructure:"base_path"`
 	// AutoGenerateFiles enables automatic generation of auxiliary configuration files
 	// during Helm operations when set to true.
 	// Generated files are defined in the component's generate section.
 	AutoGenerateFiles bool `yaml:"auto_generate_files" json:"auto_generate_files" mapstructure:"auto_generate_files"`
 	// Source holds global source configuration defaults for JIT-vendored components.
 	Source *SourceSettings `yaml:"source,omitempty" json:"source,omitempty" mapstructure:"source"`
-	// Plugins lists Helm CLI plugins (e.g. helm-diff, helm-secrets) to install
-	// into the managed HELM_PLUGINS directory. Each entry is a compact spec: a
-	// short alias (e.g. "diff@3.9.x"), an "owner/repo@version", or a full plugin
-	// URL. Native Helm SDK operations do not use plugins; these apply only to
-	// helm-binary passthrough. Type-level defaults inherit down to instances via
-	// normal stack deep-merge.
-	Plugins []string `yaml:"plugins,omitempty" json:"plugins,omitempty" mapstructure:"plugins"`
 	// Repositories lists reusable Helm chart repositories available to native
 	// Helm components. Component-level repositories override entries by name.
 	Repositories []HelmRepository `yaml:"repositories,omitempty" json:"repositories,omitempty" mapstructure:"repositories"`
@@ -2354,6 +2346,10 @@ type ConfigAndStacksInfo struct {
 	// UseMocks resolves Terraform state/output YAML functions from the referenced
 	// component's literal `mocks` map instead of remote Terraform state.
 	UseMocks bool
+	// StaticTemplatesOnly renders Go templates from the stack configuration alone: template
+	// functions that read live data (atmos.Component, atmos.Store, atmos.GomplateDatasource,
+	// atmos.Resolve) fail instead of calling out, so a dry run makes no network calls.
+	StaticTemplatesOnly bool
 	// MocksMode overrides components.terraform.mocks.mode from atmos.yaml (fallback, always)
 	// for this run; set by `--use-mocks=fallback|always`.
 	MocksMode  string

@@ -1,25 +1,30 @@
 ---
 slug: terraform-stacks-hcl
-title: "Use Terraform Stacks HCL with Atmos"
-authors: [atmos]
+title: "Bring your Terraform Stacks HCL configuration to Atmos"
+authors: [osterman]
 tags: [feature, experimental]
 ---
 
-The experimental Stack Adapter exposes local Terraform Stacks deployments in Atmos inventory. If your payments stack already defines `network` and `app` components and a `prod` deployment, Atmos can discover both components under `prod`. You can also give that deployment a different name in your Atmos project.
+We built the [experimental Stack Adapter](/components/terraform/hcl-stacks) so you can reuse supported Terraform Stacks HCL syntax when migrating to Atmos. It maps local deployment declarations to Atmos stacks and component blocks to component instances. It can’t automatically import HCP Terraform deployment state. To manage existing infrastructure with fresh per-component state, you must [import existing resources](https://developer.hashicorp.com/terraform/cli/import) into the appropriate component’s state.
 
 <!--truncate-->
 
-For example, this manifest imports the deployment from the `payments` directory under the Atmos stack name `production`.
+## What Atmos can discover
 
-```yaml title="stacks/production.yaml"
-name: production
-import:
-  - path: tfdeploy://payments
-    deployment: prod
-```
+The adapter reads `deployment` blocks in `*.tfdeploy.hcl` files and `component` blocks in `*.tfcomponent.hcl` files. For example, if two deployments each use the same two components, Atmos can discover four component instances. This mapping shows what the files declare. The adapter can’t tell what HCP deployed, synchronize HCP state, or run the HCP orchestrator.
 
-Run `atmos describe component app -s production` to inspect the imported configuration. To reuse the same components with inputs from another Atmos stack, import `tfcomponent://payments` there.
+With [discovery enabled](/components/terraform/hcl-stacks#discover-deployments-or-import-them-by-name), run [`atmos list instances`](/cli/commands/list/list-instances#usage) to see the mapping. Use [`atmos describe component <component> -s <stack>`](/cli/commands/describe/component#usage) to inspect the inputs available locally. An [HCP-only input](/components/terraform/hcl-stacks#limits-and-provider-actions), such as an identity token, can remain unknown and prevent execution even when Atmos lists the component.
 
-Discovery leaves HCP Terraform in control of deployments it already manages. If you want Atmos to execute a deployment, explicitly configure its final stack name under `managed_stacks` and give each component a state destination. Atmos runs the underlying modules with Terraform or OpenTofu. Importing declarations leaves existing HCP state in place.
+## How state differs
 
-The [Stack Adapter guide](/components/terraform/hcl-stacks) walks through the payments example, state configuration, supported dependency references, and execution limits.
+[HCP Terraform Stacks keeps one state file per deployment](https://developer.hashicorp.com/terraform/cloud-docs/stacks/state). That file covers every component in the deployment. In Atmos, [each component instance has its own state](/components/terraform/workspaces).
+
+By default, the adapter only discovers configuration. Execution requires an explicit [`managed_stacks` entry](/components/terraform/hcl-stacks#state-ownership-and-dependencies) for the stack and a state destination for each component. Neither importing the configuration nor setting `managed_stacks` binds existing resources to Terraform addresses.
+
+To rebuild state, coordinate the transition so only one system manages each resource at a time. Check which resources your provider supports importing. For each supported resource, match the existing object to its Terraform resource address and import it into the correct component’s state and workspace. Review plans for unintended creates or replacements before applying any changes.
+
+If you need help migrating your Terraform state, [reach out to Cloud Posse for a free consultation](https://cloudposse.com/meet/free-consultation).
+
+## Get Involved
+
+Which Terraform Stacks feature would you need for your migration? [Share your use case](https://github.com/cloudposse/atmos/discussions).

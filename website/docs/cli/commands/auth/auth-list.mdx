@@ -28,7 +28,7 @@ atmos auth list [--format <format>] [--providers [names]] [--identities [names]]
 ## Examples
 
 ```shell
-# List all providers and identities in table format (default)
+# List all providers and identities as a hierarchical tree (default)
 atmos auth list
 
 # Show only providers
@@ -49,8 +49,8 @@ atmos auth list --tags production
 # Filter by multiple tags
 atmos auth list --tags production,tier-1
 
-# Display as hierarchical tree
-atmos auth list --format tree
+# Display as tables
+atmos auth list --format table
 
 # Export as JSON for programmatic access
 atmos auth list --format json
@@ -73,12 +73,12 @@ atmos auth list --format markdown > auth.md
 ## Output Formats
 
 <dl>
-  <dt>`table` (default)</dt>
+  <dt>`table`</dt>
   <dd>
     Displays providers and identities in formatted tables with columns for key attributes. Shows authentication chains inline for identities.
   </dd>
 
-  <dt>`tree`</dt>
+  <dt>`tree` (default)</dt>
   <dd>
     Hierarchical tree view showing providers and identities with nested attributes. Visualizes authentication chains clearly with parent-child relationships.
   </dd>
@@ -125,7 +125,7 @@ Booleans and numbers are never secrets, so a field like `webflow_enabled: false`
 <dl>
   <dt>`--format` / `-f`</dt>
   <dd>
-    Output format: `table`, `tree`, `json`, `yaml`, `graphviz`, `mermaid`, or `markdown`. Default: `table`.
+    Output format: `table`, `tree`, `json`, `yaml`, `graphviz`, `mermaid`, or `markdown`. Default: `tree`.
   </dd>
 
   <dt>`--providers [names]`</dt>

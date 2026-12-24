@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"time"
 )
 
 // Tool represents an executable operation that AI can perform.
@@ -32,6 +33,18 @@ type Parameter struct {
 	Type        ParamType   `json:"type"`
 	Required    bool        `json:"required"`
 	Default     interface{} `json:"default,omitempty"`
+	// Items is the JSON Schema of the elements of an array parameter. Nil means
+	// string elements; an empty schema leaves the elements unconstrained.
+	Items map[string]interface{} `json:"items,omitempty"`
+}
+
+// ItemSchema returns the element schema of an array parameter.
+// LLM providers such as Gemini and OpenAI reject array schemas without one.
+func (p *Parameter) ItemSchema() map[string]interface{} {
+	if p.Items == nil {
+		return map[string]interface{}{"type": string(ParamTypeString)}
+	}
+	return p.Items
 }
 
 // ParamType represents the type of a parameter.
@@ -43,6 +56,8 @@ const (
 	// ParamTypeInt is an integer parameter.
 	// Note: JSON Schema uses "integer", not "int".
 	ParamTypeInt ParamType = "integer"
+	// ParamTypeNumber is a floating point parameter.
+	ParamTypeNumber ParamType = "number"
 	// ParamTypeBool is a boolean parameter.
 	// Note: JSON Schema uses "boolean", not "bool".
 	ParamTypeBool ParamType = "boolean"
@@ -67,6 +82,13 @@ type BridgedToolInfo interface {
 	ServerName() string
 	// OriginalName returns the tool's original name (before sanitization).
 	OriginalName() string
+}
+
+// TimeoutProvider is an optional interface for tools that set their own execution time limit,
+// for example an external MCP server with a configured `timeout`. A positive Timeout replaces
+// the executor's default limit for that tool.
+type TimeoutProvider interface {
+	Timeout() time.Duration
 }
 
 // Category represents a tool category.

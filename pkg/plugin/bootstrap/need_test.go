@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -63,6 +64,7 @@ func TestOrdinaryCommandWithoutPluginKindsNeverTouchesTheRegistry(t *testing.T) 
 }
 
 func TestReferencedKindInstallsUnlockedPackageAndAnnouncesIt(t *testing.T) {
+	t.Setenv("TERM", "dumb")
 	atmos, requests := automaticFixture(t)
 	atmos.Auth.Providers = map[string]schema.Provider{"corp": {Kind: "test/unsatisfied-kind"}}
 	output := captureNotices(t)
@@ -208,4 +210,43 @@ func TestOrdinaryCommandReportsCorruptLockWithoutRestoringPackages(t *testing.T)
 	after, err := os.ReadFile(pluginlock.Path(ProjectDirectory(atmos)))
 	require.NoError(t, err)
 	require.Equal(t, invalid, after, "bootstrap must not replace an unreadable lock")
+}
+
+func TestCompactAutomaticNotice(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "1")
+	previous := viper.Get("force-tty")
+	viper.Set("force-tty", true)
+	t.Cleanup(func() { viper.Set("force-tty", previous) })
+	atmos, _ := automaticFixture(t)
+	atmos.Auth.Providers = map[string]schema.Provider{"corp": {Kind: "test/unsatisfied-kind"}}
+	output := captureNotices(t)
+	cleanup, err := Prepare(t.Context(), atmos)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	locked, err := pluginlock.Load(ProjectDirectory(atmos))
+	require.NoError(t, err)
+	entry := locked.Spec.Packages["fixture"]
+	plain := ansi.Strip(output.String())
+	assert.Contains(t, plain, "Installed fixture 1.0.0 automatically")
+	assert.NotContains(t, plain, "✓ fixture (1.0.0)")
+	assert.Contains(t, plain, "@"+entry.IndexDigest[:19]+"…")
+	assert.NotContains(t, plain, entry.IndexDigest)
+	assert.Contains(t, plain, "is unverified")
+	assert.NotContains(t, plain, "signature verified")
+}
+
+func TestCompactVerifiedNotice(t *testing.T) {
+	output := captureNotices(t)
+	entry := pluginlock.Entry{
+		Source:       "oci://ghcr.io/cloudposse/atmos/plugins/terragrunt",
+		Version:      "0.1.5",
+		IndexDigest:  "sha256:1a5ca13737c8" + strings.Repeat("0", 52),
+		Verification: pluginlock.Verification{Signature: "verified", Identity: "https://github.com/cloudposse/atmos/.github/workflows/plugin-packages.yaml@refs/heads/main"},
+	}
+	announceCompact("terragrunt", &entry)
+	lines := strings.Split(strings.TrimSpace(ansi.Strip(output.String())), "\n")
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], "Installed terragrunt 0.1.5 · signature verified")
+	assert.NotContains(t, output.String(), entry.Verification.Identity)
 }

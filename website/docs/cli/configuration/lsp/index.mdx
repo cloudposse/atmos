@@ -17,6 +17,12 @@ connections used by the Atmos AI assistant for validation.
 
 <Experimental />
 
+:::warning Not connected yet
+The LSP client is not yet connected to Atmos AI. `atmos ai chat`, `ask`, `exec` and `atmos mcp start` do not
+start the servers configured in `lsp.servers`, so the `validate_file_lsp` tool is not available. The `lsp`
+section is accepted in `atmos.yaml` but currently has no effect, including on `atmos lsp start`.
+:::
+
 ## Quick Start
 
 <File title="atmos.yaml">
@@ -85,7 +91,7 @@ Each server in the `servers` map configures an external LSP server connection:
 ## Guides
 
 - **[LSP Server](/lsp/lsp-server)** — Set up IDE integration with the Atmos LSP server
-- **[LSP Client](/lsp/lsp-client)** — Connect external LSP servers for AI-powered validation
+- **[LSP Client](/lsp/lsp-client)** - Connect external LSP servers for AI-powered validation (not connected to Atmos AI yet)
 
 ## Related Commands
 

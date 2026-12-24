@@ -2,6 +2,7 @@ package list
 
 import (
 	"errors"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -247,6 +248,14 @@ func TestFilterSourcesByComponent(t *testing.T) {
 	// Empty filter returns all.
 	filtered = filterSourcesByComponent(sources, "")
 	assert.Len(t, filtered, 4, "empty filter should return all sources")
+}
+
+func TestSourceFolderPrefersResolvedComponentAlias(t *testing.T) {
+	config := map[string]any{
+		"component": "shared",
+		"metadata":  map[string]any{"component": "metadata-fallback"},
+	}
+	assert.Equal(t, "shared", extractSourceComponentFolder(config, "app"))
 }
 
 // TestExtractSourceComponentFolder tests folder extraction helper.
@@ -832,6 +841,38 @@ func TestExtractSourceEntry(t *testing.T) {
 	assert.Nil(t, entry)
 }
 
+// TestExtractSourcesFromStackData_SkipsAbstractComponents checks that abstract components are not
+// listed, matching `atmos <type> source list`, while real and explicitly real components are.
+func TestExtractSourcesFromStackData_SkipsAbstractComponents(t *testing.T) {
+	withSource := func(metadata map[string]any) map[string]any {
+		component := map[string]any{"source": map[string]any{"uri": "s3://templates/app.yaml", "version": "1.0"}}
+		if metadata != nil {
+			component["metadata"] = metadata
+		}
+		return component
+	}
+	stackData := map[string]any{
+		"components": map[string]any{
+			"aws/cloudformation": map[string]any{
+				"base-app":  withSource(map[string]any{"type": "abstract"}),
+				"app":       withSource(map[string]any{"component": "app"}),
+				"real-app":  withSource(map[string]any{"type": "real"}),
+				"plain-app": withSource(nil),
+			},
+			"terraform": map[string]any{
+				"base-vpc": withSource(map[string]any{"type": "abstract"}),
+			},
+		},
+	}
+
+	sources := extractSourcesFromStackData("dev", stackData)
+	sortSourcesByTypeComponent(sources)
+	assert.Equal(t, []string{"app", "plain-app", "real-app"}, sourceNamesOf(sources))
+	for _, row := range sources {
+		assert.Equal(t, "aws/cloudformation", row["type"])
+	}
+}
+
 // TestExtractSourceEntry_TagsLabels tests that metadata tags/labels flow onto
 // the source entry.
 func TestExtractSourceEntry_TagsLabels(t *testing.T) {
@@ -948,11 +989,23 @@ func TestExtractSourcesFromStackData(t *testing.T) {
 					"source": map[string]any{"uri": "github.com/example/ami", "version": "3.0.0"},
 				},
 			},
+			"aws/cloudformation": map[string]any{
+				"queue": map[string]any{
+					"source": map[string]any{"uri": "s3://templates/queue.yaml", "version": "4.0.0"},
+				},
+			},
 		},
 	}
 
 	sources := extractSourcesFromStackData("dev", stackData)
-	require.Len(t, sources, 3)
+	require.Len(t, sources, 4)
+	types := map[string]string{}
+	for _, source := range sources {
+		types[source[keyComponent].(string)] = source[keyType].(string)
+	}
+	assert.Equal(t, map[string]string{
+		"vpc": "terraform", "nginx": "helmfile", "ami": "packer", "queue": "aws/cloudformation",
+	}, types, "every component type that can declare a source is listed")
 
 	// Stack data is not a map.
 	sources = extractSourcesFromStackData("dev", "invalid")
@@ -1053,4 +1106,46 @@ func TestSourcesProcessTemplatesAndFunctionsFlags(t *testing.T) {
 	if processFunctionsFlag != nil {
 		assert.Equal(t, "true", processFunctionsFlag.DefValue)
 	}
+}
+
+func TestSourceInventoryResolvedKinds(t *testing.T) {
+	types := []string{"ansible", "aws/cloudformation", "example", "helm", "helmfile", "kubernetes", "packer", "terraform"}
+	components := map[string]any{}
+	for _, kind := range types {
+		components[kind] = map[string]any{"demo": map[string]any{"source": map[string]any{"uri": "./library", "version": "pinned"}}, "local": map[string]any{}}
+	}
+	rows := extractSourcesFromStackData("dev", map[string]any{"components": components})
+	require.Len(t, rows, len(types))
+	sortSourcesByStackTypeComponent(rows)
+	for i, row := range rows {
+		assert.Equal(t, types[i], row[keyType])
+		assert.Equal(t, "pinned", row[keyVersion])
+	}
+}
+
+func TestInventoryRevisionEncodedPlus(t *testing.T) {
+	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=v1.0%2Bbuild")
+	assert.Equal(t, "https://example.invalid/repo.git?ref=v1.0%2Bbuild", got, "encoded plus revision was lost")
+}
+
+func TestInventoryRevisionEncodedEquals(t *testing.T) {
+	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=release%3Dprod")
+	assert.Equal(t, "https://example.invalid/repo.git?ref=release%3Dprod", got, "encoded equals revision was lost")
+}
+
+func TestInventoryRevisionEncodedExclamation(t *testing.T) {
+	got := inventoryURI("https://example.invalid/repo.git?token=synthetic&ref=release%21prod")
+	assert.Equal(t, "https://example.invalid/repo.git?ref=release%21prod", got, "valid exclamation revision was lost")
+}
+
+func TestInventoryRevisionGitRefRules(t *testing.T) {
+	const origin = "https://example.invalid/repo.git"
+	for _, ref := range []string{"release,prod", "v1@build", "release%prod", "refs/tags/été", "v1.0+meta", "release=prod", "release!prod"} {
+		encoded := url.QueryEscape(ref)
+		assert.Equal(t, origin+"?ref="+encoded, inventoryURI(origin+"?token=synthetic&ref="+encoded), ref)
+	}
+	for _, ref := range []string{"a&token=synthetic", "a;token=synthetic", "a#fragment", "a?query", "a b", "a\nb", "-option", "@", "a@{b", "a..b", "a//b", "a/.hidden", "a/b.lock", "a.", "a~1", "a^", "a:b", "a[b", "a*b", "a\\b"} {
+		assert.Equal(t, origin, inventoryURI(origin+"?ref="+url.QueryEscape(ref)), ref)
+	}
+	assert.Equal(t, origin, inventoryURI(origin+"?ref=one&ref=two&token=synthetic"))
 }

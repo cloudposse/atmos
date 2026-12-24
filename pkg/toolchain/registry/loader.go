@@ -2,9 +2,9 @@ package registry
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
-	github "github.com/cloudposse/atmos/pkg/github"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -27,6 +27,7 @@ var (
 	// DefaultRegistryFactory is the factory for the default registry (Aqua).
 	// Set by the aqua package's init() function.
 	defaultRegistryFactory registryFactory
+	officialAquaFactory    func(baseURL string) ToolRegistry
 
 	// AtmosRegistryConstructor is the factory for creating inline registries.
 	// Set by the atmos package's init() function.
@@ -44,6 +45,12 @@ func RegisterDefaultRegistry(factory registryFactory) {
 	defer perf.Track(nil, "registry.RegisterDefaultRegistry")()
 
 	defaultRegistryFactory = factory
+}
+
+// RegisterOfficialAquaRegistry registers the complete Aqua recipe loader for explicit upstream sources.
+func RegisterOfficialAquaRegistry(factory func(baseURL string) ToolRegistry) {
+	defer perf.Track(nil, "registry.RegisterOfficialAquaRegistry")()
+	officialAquaFactory = factory
 }
 
 // DefaultRegistry returns a fresh instance of the registered default registry
@@ -118,10 +125,12 @@ func LoadFromConfig(atmosConfig *schema.AtmosConfiguration) (ToolRegistry, error
 
 	// No user-configured registries: fall back to the default Aqua registry
 	// alongside the built-in.
-	if len(atmosConfig.Toolchain.Registries) == 0 {
+	if atmosConfig == nil || len(atmosConfig.Toolchain.Registries) == 0 {
 		if defaultRegistryFactory == nil {
 			return nil, fmt.Errorf("%w: no default registry factory registered", ErrRegistryNotRegistered)
 		}
+		mise := defaultMiseConfig()
+		registries = append(registries, PrioritizedRegistry{Name: mise.Name, Priority: mise.Priority, Registry: newMiseRegistry(&mise)})
 		registries = append(registries, PrioritizedRegistry{
 			Name:     "aqua-public",
 			Registry: defaultRegistryFactory(),
@@ -133,7 +142,7 @@ func LoadFromConfig(atmosConfig *schema.AtmosConfiguration) (ToolRegistry, error
 	// User configured one or more registries: append them after the built-in.
 	for i := range atmosConfig.Toolchain.Registries {
 		regConfig := &atmosConfig.Toolchain.Registries[i]
-		reg, err := createRegistry(regConfig)
+		reg, err := configuredRegistry(atmosConfig, regConfig)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create registry %q: %w", regConfig.Name, err)
 		}
@@ -148,6 +157,52 @@ func LoadFromConfig(atmosConfig *schema.AtmosConfiguration) (ToolRegistry, error
 	return NewCompositeRegistry(registries), nil
 }
 
+// configuredRegistry lets a mise recipe use the project's pinned Aqua sources.
+func configuredRegistry(cfg *schema.AtmosConfiguration, source *schema.ToolchainRegistry) (ToolRegistry, error) {
+	if source.Type != "mise" {
+		return createRegistry(source)
+	}
+	reg := newMiseRegistry(source)
+	if cfg != nil {
+		for _, entry := range cfg.Toolchain.Registries {
+			if entry.Type == "aqua" {
+				backend, err := AquaBackend(cfg)
+				if err != nil {
+					return nil, err
+				}
+				reg.aqua = func() ToolRegistry { return backend }
+				break
+			}
+		}
+	}
+	return reg, nil
+}
+
+// AquaBackend resolves qualified references exclusively through configured Aqua sources.
+func AquaBackend(cfg *schema.AtmosConfiguration) (ToolRegistry, error) {
+	defer perf.Track(nil, "registry.AquaBackend")()
+	var providers []PrioritizedRegistry
+	if cfg != nil {
+		for _, entry := range cfg.Toolchain.Registries {
+			if entry.Type != "aqua" {
+				continue
+			}
+			reg, err := createAquaRegistry(&entry)
+			if err != nil {
+				return nil, err
+			}
+			providers = append(providers, PrioritizedRegistry{Name: entry.Name, Priority: entry.Priority, Registry: reg})
+		}
+	}
+	if len(providers) > 0 {
+		return NewCompositeRegistry(providers), nil
+	}
+	if reg := DefaultRegistry(); reg != nil {
+		return reg, nil
+	}
+	return nil, ErrRegistryNotRegistered
+}
+
 // createRegistry creates a registry instance based on the configuration.
 func createRegistry(config *schema.ToolchainRegistry) (ToolRegistry, error) {
 	defer perf.Track(nil, "registry.createRegistry")()
@@ -155,11 +210,19 @@ func createRegistry(config *schema.ToolchainRegistry) (ToolRegistry, error) {
 	switch config.Type {
 	case "aqua":
 		return createAquaRegistry(config)
+	case "mise":
+		return newMiseRegistry(config), nil
 	case "atmos":
 		return createAtmosRegistry(config)
 	default:
-		return nil, fmt.Errorf("%w: %s (supported types: 'aqua', 'atmos')", ErrUnknownRegistry, config.Type)
+		return nil, fmt.Errorf("%w: %s (supported types: 'aqua', 'atmos', 'mise')", ErrUnknownRegistry, config.Type)
 	}
+}
+
+// ConfiguredAqua loads the single provider that selected an Aqua shorthand.
+func ConfiguredAqua(source *schema.ToolchainRegistry) (ToolRegistry, error) {
+	defer perf.Track(nil, "registry.ConfiguredAqua")()
+	return createAquaRegistry(source)
 }
 
 // createAquaRegistry creates an Aqua-format registry from the configuration.
@@ -172,9 +235,28 @@ func createAquaRegistry(config *schema.ToolchainRegistry) (ToolRegistry, error) 
 	if config.Ref != "" && !isGitHubURL(config.Source) {
 		return nil, fmt.Errorf("%w: 'ref' is only supported for github.com (or configured GitHub Enterprise Server) URLs, got %q", ErrRegistryConfiguration, config.Source)
 	}
-	// Custom Aqua-format registry at specified URL (e.g., corporate registry, mirror).
-	// If ref is provided, it will be used to pin the registry to a specific Git ref.
-	return NewURLRegistry(config.Source, config.Ref), nil
+	source := applyGitHubRef(config.Source, config.Ref)
+	if base, ok := officialAquaRoot(source); ok {
+		if officialAquaFactory == nil {
+			return nil, fmt.Errorf("%w: official Aqua registry factory missing", ErrRegistryNotRegistered)
+		}
+		return officialAquaFactory(base), nil
+	}
+	return newURLRegistry(source, config.Ref), nil
+}
+
+// officialAquaRoot recognizes the upstream index and package directory at a specific ref.
+func officialAquaRoot(source string) (string, bool) {
+	const prefix = "https://raw.githubusercontent.com/aquaproj/aqua-registry/"
+	path, ok := strings.CutPrefix(strings.TrimRight(source, "/"), prefix)
+	if !ok {
+		return "", false
+	}
+	ref, leaf, ok := strings.Cut(path, "/")
+	if !ok || ref == "" || (leaf != "pkgs" && leaf != "registry.yaml") {
+		return "", false
+	}
+	return prefix + ref, true
 }
 
 // createDefaultAquaRegistry creates the official Aqua registry (default).
@@ -202,14 +284,10 @@ func createAtmosRegistry(config *schema.ToolchainRegistry) (ToolRegistry, error)
 // isGitHubURL checks if the URL is a github.com URL (not raw.githubusercontent.com), or a URL
 // on the GitHub Enterprise Server host configured via RepoEndpoints (GITHUB_SERVER_URL).
 func isGitHubURL(rawURL string) bool {
-	if strings.Contains(rawURL, "raw.githubusercontent.com") {
+	u, err := url.Parse(rawURL)
+	if err != nil {
 		return false
 	}
-	if strings.Contains(rawURL, "github.com") {
-		return true
-	}
-	if host := github.RepoEndpoints().Host; host != "github.com" {
-		return strings.Contains(rawURL, host)
-	}
-	return false
+	_, ok := matchGitHubEndpoints(u.Host)
+	return ok
 }

@@ -34,6 +34,10 @@ func normalizeHelpTopicArgs(args []string) ([]string, helpTopicRequest, bool) {
 	changed := false
 
 	for i, arg := range normalized {
+		// Arguments after the `--` terminator are positional and never help topics.
+		if arg == "--" {
+			break
+		}
 		if !strings.HasPrefix(arg, "--help=") {
 			continue
 		}

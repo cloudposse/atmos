@@ -14,7 +14,7 @@ var profileCmd = &cobra.Command{
 	Use:                "profile",
 	Short:              "Manage configuration profiles",
 	Long:               "Discover, inspect, and manage configuration profiles. Profiles provide environment-specific configuration overrides for development, CI/CD, and production contexts without duplicating settings.",
-	FParseErrWhitelist: struct{ UnknownFlags bool }{UnknownFlags: false},
+	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: false},
 	ValidArgsFunction:  cobra.NoFileCompletions,
 }
 

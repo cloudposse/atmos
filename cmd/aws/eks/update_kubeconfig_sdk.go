@@ -9,6 +9,7 @@ import (
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/auth/cloud/kube"
 	"github.com/cloudposse/atmos/pkg/auth/credentials"
+	"github.com/cloudposse/atmos/pkg/auth/integrations"
 	"github.com/cloudposse/atmos/pkg/auth/realm"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/auth/validation"
@@ -68,8 +69,14 @@ func loadEKSAuthManager() (*schema.AtmosConfiguration, types.AuthManager, error)
 func executeEKSUpdateKubeconfigViaIntegration(integrationName, kubeconfigPath, alias string) error {
 	defer perf.Track(nil, "eks.executeEKSUpdateKubeconfigViaIntegration")()
 
-	_, mgr, err := loadEKSAuthManager()
+	atmosConfig, mgr, err := loadEKSAuthManager()
 	if err != nil {
+		return err
+	}
+
+	// Only aws/eks integrations write a kubeconfig; refuse any other kind (an
+	// aws/ecr login, for example) instead of running it.
+	if _, err := integrations.RequireKind(atmosConfig.Auth.Integrations, integrationName, integrations.KindAWSEKS); err != nil {
 		return err
 	}
 

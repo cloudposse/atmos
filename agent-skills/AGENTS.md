@@ -130,7 +130,7 @@ When a task involves Atmos, activate the matching skill for detailed guidance.
 | Store backends (SSM, Azure Key Vault, GCP Secret Manager, Redis, Artifactory), hooks, data sharing | `atmos-stores` | `agent-skills/skills/atmos-stores/SKILL.md` |
 | Secrets: `secrets.vars`, `!secret`, backends, secret init/set/get/import/push/pull/shell/exec/validate | `atmos-secrets` | `agent-skills/skills/atmos-secrets/SKILL.md` |
 | Hooks: lifecycle events, hook kinds, `kind: step`/`kind: steps`, `when:` conditions, scoping, `--skip-hooks`, toolchain-aware checks and uploads | `atmos-hooks` | `agent-skills/skills/atmos-hooks/SKILL.md` |
-| Experimental CEL policy authoring/tests, saved-plan guardrails, policy-required hooks, provider-native inputs and capability boundaries | `atmos-policy` | `agent-skills/skills/atmos-policy/SKILL.md` |
+| Experimental CEL policy authoring/tests, saved-plan guardrails, plan-based CI outputs, policy-required hooks, provider-native inputs and capability boundaries | `atmos-policy` | `agent-skills/skills/atmos-policy/SKILL.md` |
 | Native plugins (experimental): `plugins.packages`, `atmos plugin install/update/list/run`, release lock, registries and discovery, create/build/test/pack/publish/sign, local builds via a profile with `path`, `on: plugin` policy | `atmos-plugins` | `agent-skills/skills/atmos-plugins/SKILL.md` |
 | JSON Schema for stack manifests and atmos.yaml, IDE auto-completion, validate stacks/schema/config, SchemaStore | `atmos-schemas` | `agent-skills/skills/atmos-schemas/SKILL.md` |
 | Atmos CI: Native CI, GitHub Actions containers, collapsible log groups, Atlantis, affected/all matrices, OIDC profiles, cache, Pro dispatch | `atmos-ci` | `agent-skills/skills/atmos-ci/SKILL.md` |
@@ -152,7 +152,7 @@ When a task involves Atmos, activate the matching skill for detailed guidance.
 | AWS ECR: registry login, ECR auth integrations, Docker credential writes | `atmos-aws-ecr` | `agent-skills/skills/atmos-aws-ecr/SKILL.md` |
 | AWS compliance: Security Hub standards, compliance reports, CIS AWS, PCI DSS, SOC2, HIPAA, NIST | `atmos-aws-compliance` | `agent-skills/skills/atmos-aws-compliance/SKILL.md` |
 | AWS security: analyze findings, map to components/stacks, structured remediation | `atmos-aws-security` | `agent-skills/skills/atmos-aws-security/SKILL.md` |
-| Migrating to Atmos from Terraform, Terraform Workspaces, Fogg, Terramate, or a task runner (Make, Just, or Task): layout, workspace mapping, remote-state bridge, task-to-command mapping, generate_hcl/script decomposition, or migrating CLI tool-version management from mise or Aqua CLI to the Atmos toolchain | `atmos-migration` | `agent-skills/skills/atmos-migration/SKILL.md` |
+| Migrating to Atmos from Terraform, Terraform CLI workspaces, HCP Terraform (Terraform Cloud), Terraform Enterprise, HCP Stacks, Fogg, Terramate, or a task runner (Make, Just, or Task): layout, workspace mapping, remote-state bridge, task-to-command mapping, generate_hcl/script decomposition, or migrating CLI tool-version management from mise or Aqua CLI to the Atmos toolchain | `atmos-migration` | `agent-skills/skills/atmos-migration/SKILL.md` |
 | Atmos Modernization: replace deprecated patterns with current Atmos naming, CI, Pro, auth, secrets, and dependencies | `atmos-modernization` | `agent-skills/skills/atmos-modernization/SKILL.md` |
 
 ## Common Patterns

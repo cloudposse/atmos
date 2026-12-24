@@ -29,6 +29,8 @@ const (
 	qualityPerformanceStart = "<!-- atmos-quality-performance:start -->"
 	qualityPerformanceEnd   = "<!-- atmos-quality-performance:end -->"
 	qualityBenchmarkError   = "<!-- atmos-benchmark-report-error -->"
+	// Recorded with qualityBenchmarkError when the report ran out of time, so the schedule retries it.
+	qualityBenchmarkTimeout = "<!-- atmos-benchmark-report-timeout -->"
 	qualityCIPending        = "<!-- atmos-quality-ci-pending -->"
 )
 
@@ -61,6 +63,9 @@ type qualityClient struct {
 	prTimeout time.Duration
 	// trueUp permits selecting every open PR for an event that names none.
 	trueUp bool
+	// explicitPR marks a run that names its PR (quality:reportPR); that PR is
+	// bounded by the run budget instead of the per-PR timeout.
+	explicitPR bool
 }
 
 func (q *qualityClient) get(path string, response any) error {
@@ -110,7 +115,7 @@ func runQuality(repo string, trueUp bool, prs ...int) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), qualityRunBudget)
 	defer cancel()
-	q := qualityClient{ctx: ctx, api: client, repo: repo, trueUp: trueUp}
+	q := qualityClient{ctx: ctx, api: client, repo: repo, trueUp: trueUp, explicitPR: len(prs) == 1}
 	if len(prs) == 0 {
 		prs, err = q.eventPRs(started)
 		if err != nil {
@@ -284,14 +289,21 @@ func (q *qualityClient) reconcile(number int) error {
 // Refresh retains the original run so stale heads and newer attempts cannot be overwritten.
 func (q *qualityClient) recoverBenchmarkReport(number int, run *githubapi.Run) error {
 	published := 0
-	err := bench.ReportRun(q.ctx, q.api, q.repo, run.ID, func(n int, body string, reported *githubapi.Run) error {
+	// A report that runs out of time must not take the whole deadline: the fallback
+	// below still has to replace the pending CI snapshot and its label.
+	reportCtx, cancel := githubapi.ReserveContext(q.ctx, qualityPublishReserve)
+	defer cancel()
+	err := bench.ReportRun(reportCtx, q.api, q.repo, run.ID, func(n int, body string, reported *githubapi.Run) error {
 		// Multiple PRs can share a benchmark head. This invocation owns only
 		// the selected PR, including when recovering benchmark evidence.
 		if n != number {
 			return nil
 		}
 		published++
-		return q.refresh(n, body, reported)
+		// Publishing shares the report's deadline, so a stalled write leaves the reserve to the fallback.
+		publisher := *q
+		publisher.ctx = reportCtx
+		return publisher.refresh(n, body, reported)
 	})
 	if err == nil {
 		if published > 0 {
@@ -303,6 +315,9 @@ func (q *qualityClient) recoverBenchmarkReport(number int, run *githubapi.Run) e
 		return q.refresh(number, "", nil)
 	}
 	performance := qualityBenchmarkError + "\nComparison unavailable: benchmark report processing failed. See the reporter job logs; reconciliation will retry."
+	if errors.Is(err, context.DeadlineExceeded) {
+		performance = qualityBenchmarkTimeout + "\n" + performance
+	}
 	refreshErr := q.refresh(number, performance, run)
 	return errors.Join(fmt.Errorf("benchmark report: %w", err), refreshErr)
 }

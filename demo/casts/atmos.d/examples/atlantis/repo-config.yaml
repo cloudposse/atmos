@@ -1,0 +1,22 @@
+commands:
+  # Like Backstage, this recording requires an explicitly reviewed live run.
+  - name: casts generate examples atlantis repo-config
+    description: Combine the generator walkthrough with a completed local Atlantis recording
+    env: !include cast-defaults.yaml .env.command
+    steps:
+      - type: workdir
+        name: atlantis-fixture
+        source: "../../examples/atlantis"
+        path: "../../.context/cast-fixtures/atlantis"
+        reset: true
+      - type: script
+        name: record
+        interpreter: starlark
+        script: module.load("scripts/casts/atlantis.star").generate()
+  - name: casts validate examples atlantis repo-config
+    description: Validate the saved recording without Docker
+    steps:
+      - type: script
+        name: validate
+        interpreter: starlark
+        script: module.load("scripts/casts/atlantis.star").validate()

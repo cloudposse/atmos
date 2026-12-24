@@ -50,7 +50,7 @@ func sourceChange(stage, target, name string, flags sourceChangeFlags, protected
 		return false, err
 	}
 	path := filepath.Join(target, filepath.FromSlash(name))
-	runtime, err := runtimeOwned(path, name, protected)
+	runtime, err := sourceRuntimeOwned(path, name, protected)
 	if err != nil {
 		return false, fmt.Errorf("%w: inspect runtime artifact %s: %w", errUtils.ErrSourceCopyFailed, name, err)
 	}
@@ -62,7 +62,7 @@ func sourceChange(stage, target, name string, flags sourceChangeFlags, protected
 		return !os.IsNotExist(err), nil
 	}
 	if !owned {
-		if err := validateUnownedIncoming(stage, target, name); err != nil {
+		if err := validateUnownedIncoming(stage, target, name, protected != nil); err != nil {
 			return false, err
 		}
 	}
@@ -85,4 +85,11 @@ func validateRuntimeSource(stage, path, name string, flags sourceChangeFlags, pr
 		return nil
 	}
 	return fmt.Errorf("%w: downloaded source collides with runtime artifact %s", errUtils.ErrSourceCopyFailed, name)
+}
+
+func sourceRuntimeOwned(path, name string, protected map[string]bool) (bool, error) {
+	if protected == nil {
+		return false, nil
+	}
+	return runtimeOwned(path, name, protected)
 }

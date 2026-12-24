@@ -75,6 +75,10 @@ var (
 					PrefixSeparator: "-", // Character used in place of '/' in auto-generated backend key prefixes.
 				},
 			},
+			// The helm and kubernetes base_path defaults (components/<type>) are set in
+			// setDefaultConfiguration so an earlier edition pin can roll them back. Helmfile keeps
+			// its built-in default here: with no atmos.yaml there is nothing to set base_path, and
+			// Helmfile commands reject an empty base_path.
 			Helmfile: schema.Helmfile{
 				BasePath:              "components/helmfile",
 				KubeconfigPath:        "",
@@ -89,7 +93,6 @@ var (
 				Command:  "packer",
 			},
 			Kubernetes: schema.Kubernetes{
-				BasePath:          "components/kubernetes",
 				Provider:          "kubectl",
 				AutoGenerateFiles: false,
 			},
@@ -108,6 +111,7 @@ var (
 				Pager:    "false", // Disabled by default since PR #1642 (journaled in pkg/edition); previously "less" here contradicted setDefaultConfiguration.
 				Unicode:  true,
 				Help:     schema.HelpSettings{Filter: true}, // Focused --help by default since PR #2762 (journaled in pkg/edition).
+				Mask:     schema.MaskSettings{Enabled: true},
 				SyntaxHighlighting: schema.SyntaxHighlighting{
 					Enabled:     true,
 					Formatter:   "terminal",

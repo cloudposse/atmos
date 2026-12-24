@@ -1,0 +1,58 @@
+---
+slug: route-destructive-terraform-plans
+title: "Terraform plan policies can now publish CI outputs"
+authors: [osterman]
+tags: [feature, experimental]
+---
+
+We added [`set_outputs`](/policies/configuration#route-an-apply-using-a-plan-policy) so CI jobs can use the results of Terraform plan policies without repeating the policy logic. A matching rule can publish named values for later jobs. For example, a rule that detects a deletion can send the apply job to a protected environment.
+
+<!--truncate-->
+
+## The Problem
+
+A successful plan tells CI it can continue. It doesn't tell the next job which policy rules matched. A workflow that needs to act on one of those matches would have to inspect the plan again and maintain its own copy of the rule.
+
+## The Fix
+
+Declare `action: set_outputs` on a `terraform.plan` rule and give each output a name and a static string value. When the rule matches and the saved plan passes policy checks, Atmos publishes those values through the active CI provider. A rule that doesn't match leaves its outputs unset, so the workflow can supply a default. [Plan policy configuration](/policies/configuration#route-an-apply-using-a-plan-policy)
+
+## How to Use It
+
+### Route destructive Terraform plans to a protected environment
+
+Suppose production updates normally apply to `prod`, but deleting a resource requires a reviewer. The [destructive plan policy](/policies/library/terraform-route-destructive-plan) checks the saved plan for a managed resource deletion, including a replacement. If it finds one, it sets the `environment` output to `prod-destroy`.
+
+```yaml
+# Under spec.policies
+destructive:
+  on: terraform.plan
+  match:
+    stacks: [prod]
+  rule: >-
+    has(input.resource_changes) && input.resource_changes.exists(r,
+      r.mode == 'managed' && 'delete' in r.change.actions)
+  action: set_outputs
+  outputs:
+    environment: prod-destroy
+```
+
+Install the library policy in your protected policy bundle and enable CI outputs in the plan job. In GitHub Actions, configure required reviewers on the `prod-destroy` environment. Give the Atmos plan step the ID `plan_component` and pass its output to the apply job. An ordinary in-place update uses the `prod` default.
+
+```yaml
+jobs:
+  plan:
+    outputs:
+      environment: ${{ steps.plan_component.outputs.environment || 'prod' }}
+    # Existing plan steps
+  apply:
+    needs: plan
+    environment: ${{ needs.plan.outputs.environment }}
+    # Existing steps that fetch and apply the same saved plan
+```
+
+GitHub job outputs are scoped to one workflow run. If you plan on a pull request and apply on a push to the default branch, save the selected environment alongside each component's plan and recover it in a job before the apply job starts.
+
+## Get Involved
+
+What would you pass from a plan policy to your next CI job? Share your use case in [Atmos discussions](https://github.com/cloudposse/atmos/discussions).

@@ -1,7 +1,6 @@
 package installer
 
 import (
-	"context"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -54,7 +53,7 @@ func TestVerificationUsesDownloadedVersion(t *testing.T) {
 			if operation == "lock" {
 				require.NoError(t, installer.LockTool(tool, "1.0.0"))
 			} else {
-				binary, err := installer.installFromTool(context.Background(), tool, "1.0.0")
+				binary, err := installer.installFromTool(t.Context(), tool, "1.0.0")
 				require.NoError(t, err)
 				assert.FileExists(t, binary)
 				assert.Contains(t, binary, filepath.Join("example", "tool", "1.0.0"))

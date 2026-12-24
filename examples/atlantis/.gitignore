@@ -1,0 +1,6 @@
+/atlantis.yaml
+.terraform/
+backend.tf.json
+*.tfstate
+*.tfstate.*
+/.atmos/atlantis/
