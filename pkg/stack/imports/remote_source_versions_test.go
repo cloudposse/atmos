@@ -262,7 +262,7 @@ func TestSourceVersions_RetireUnused(t *testing.T) {
 	writeLease := func(version string, pid int) string {
 		dir := versions.leaseDir(version)
 		require.NoError(t, os.MkdirAll(dir, testDirPerm))
-		path := filepath.Join(dir, fmt.Sprintf("%d-lease", pid))
+		path := filepath.Join(dir, fmt.Sprintf("%s-%d-lease", sourceLeaseNamespace(), pid))
 		require.NoError(t, os.WriteFile(path, nil, testFilePerm))
 		return path
 	}
@@ -385,23 +385,40 @@ func TestRemoteImporter_ReleaseSourceLeases(t *testing.T) {
 	assert.Empty(t, importer.sourceLeases)
 }
 
-func TestLeaseHolderPID(t *testing.T) {
+func TestParseLeaseName(t *testing.T) {
 	tests := []struct {
-		name   string
-		want   int
-		wantOK bool
+		name          string
+		wantNamespace string
+		wantPID       int
+		wantOK        bool
 	}{
-		{name: "123-abc", want: 123, wantOK: true},
-		{name: "123"},
-		{name: "abc-123"},
-		{name: "0-abc"},
-		{name: "-5-abc"},
+		{name: "ns-123-abc", wantNamespace: "ns", wantPID: 123, wantOK: true},
+		{name: "ns-123-a-b", wantNamespace: "ns", wantPID: 123, wantOK: true},
+		{name: "ns-123"},
+		{name: "-123-abc"},
+		{name: "ns-abc-123"},
+		{name: "ns-0-abc"},
+		{name: "123-abc"},
 	}
 	for _, tt := range tests {
-		got, ok := leaseHolderPID(tt.name)
+		namespace, pid, ok := parseLeaseName(tt.name)
 		assert.Equal(t, tt.wantOK, ok, tt.name)
-		assert.Equal(t, tt.want, got, tt.name)
+		assert.Equal(t, tt.wantNamespace, namespace, tt.name)
+		assert.Equal(t, tt.wantPID, pid, tt.name)
 	}
+}
+
+func TestRemoteImporter_LeaseNamesCarryTheNamespace(t *testing.T) {
+	baseDir := t.TempDir()
+	var rev atomic.Int32
+	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
+	names := leaseNames(t, baseDir, filepath.Base(currentSourceVersionDir(t, baseDir, testSourceURI)))
+	require.Len(t, names, 1)
+
+	namespace, pid, ok := parseLeaseName(names[0])
+	require.True(t, ok)
+	assert.Equal(t, sourceLeaseNamespace(), namespace)
+	assert.Equal(t, os.Getpid(), pid)
 }
 
 func TestProcessAlive(t *testing.T) {
@@ -415,8 +432,9 @@ func TestProcessAlive(t *testing.T) {
 	assert.False(t, processAlive(cmd.Process.Pid))
 }
 
-func TestRemoteImporter_RemovesLegacySourceDir(t *testing.T) {
+func TestRemoteImporter_KeepsLegacySourceDirWithoutCredentials(t *testing.T) {
 	baseDir := t.TempDir()
+	// An older Atmos run may still read the clone it cached under the URL without credentials.
 	legacy := legacySourceDir(baseDir, testSourceURI)
 	require.NoError(t, os.MkdirAll(filepath.Join(legacy, "stacks"), testDirPerm))
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, "stacks", "a.yaml"), []byte("old"), testFilePerm))
@@ -424,8 +442,25 @@ func TestRemoteImporter_RemovesLegacySourceDir(t *testing.T) {
 	var rev atomic.Int32
 	path := resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
 
-	assert.NoDirExists(t, legacy)
+	assert.Equal(t, "old", readFileString(t, filepath.Join(legacy, "stacks", "a.yaml")))
 	assert.Equal(t, revisionContent(1), readFileString(t, path))
+}
+
+func TestSourceVersions_LeaseOfAnotherNamespace(t *testing.T) {
+	// A process ID from another PID namespace is never checked against this one's processes.
+	overrideLeaseHolderAlive(t, func(int) bool { return false })
+	versions := newSourceVersions(t.TempDir(), testSourceURI)
+	version := sourceVersionPrefix + "1"
+	require.NoError(t, os.MkdirAll(versions.leaseDir(version), testDirPerm))
+	fresh := filepath.Join(versions.leaseDir(version), fmt.Sprintf("other-%d-a", os.Getpid()))
+	require.NoError(t, os.WriteFile(fresh, nil, testFilePerm))
+
+	assert.True(t, versions.hasLiveLease(version), "a recent lease of another namespace counts as held")
+	assert.FileExists(t, fresh)
+
+	setModTime(t, fresh, foreignLeaseLifetime+time.Hour)
+	assert.False(t, versions.hasLiveLease(version), "an old lease of another namespace is not held")
+	assert.NoFileExists(t, fresh)
 }
 
 func TestRemoteImporter_PublishFailureKeepsVersionForRun(t *testing.T) {

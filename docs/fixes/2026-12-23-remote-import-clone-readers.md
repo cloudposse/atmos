@@ -31,22 +31,26 @@ apart (and is a no-op on Windows); it did not cover readers.
 - `pkg/stack/imports/remote_source_leases.go` (new): a run takes a lease on each version it uses, an empty file
   `leases/<version>/<pid>-<random>`, under the lock. After a refresh, versions that are not current and have no
   lease of a running process are removed, together with the leases of exited processes. A version is never
-  removed while a run uses it, however long the run takes. A lease holds no open file.
+  removed while a run uses it, however long the run takes. A lease holds no open file. Its name carries an ID
+  of the host and PID namespace: a lease written in another namespace, such as a container that shares the
+  host's cache, cannot be checked against the running processes and counts as held for 24 hours.
 - `pkg/stack/imports/process_alive_unix.go`, `process_alive_windows.go` (new): check whether a lease holder is
   still running.
 - `pkg/stack/imports/remote_nested.go`, `remote.go`: a run resolves each source once and keeps that version for
   the rest of the run (`sourceDirs` replaces `sessionFetched`). Cross-run reuse with a `ttl` reads the version
   that `current` names and checks its ready marker. The swap is removed.
-- The single `<name>.source` directory of earlier versions (named from the URL with and without credentials)
-  is removed after a refresh, best effort.
+- The `<name>.source` directory that earlier versions named from a URL with credentials is removed after a
+  refresh, best effort, because it can hold the credentials. The one named from the URL without credentials
+  holds none and is left in place, so an older Atmos run that still reads it is not disturbed. It can be
+  removed by hand.
 
 ## Validation
 
 - New tests in `pkg/stack/imports/remote_source_versions_test.go`.
   `TestRemoteImporter_PinnedVersionSurvivesRefreshByAnotherImporter`,
-  `TestRemoteImporter_RefreshRemovesVersionsOfFinishedRuns` and `TestRemoteImporter_RemovesLegacySourceDir`
-  failed on the previous code and pass with the fix. Other tests cover the pointer, leases taken before a
-  refresh, the lock, failed and unpublished refreshes, `ttl` reuse and expiry, and cleanup.
+  and `TestRemoteImporter_RefreshRemovesVersionsOfFinishedRuns` failed on the previous code and pass with the
+  fix. Other tests cover the pointer, leases taken before a refresh, leases of another namespace, the lock,
+  failed and unpublished refreshes, `ttl` reuse and expiry, cleanup, and the legacy directories.
 - Tests in `remote_credentials_test.go`, `remote_cache_test.go` and `remote_oci_test.go` use the new layout with
   the same checks.
 - `go test -race ./pkg/stack/imports/... ./pkg/downloader/...`, `go build ./...` and `GOOS=windows go vet

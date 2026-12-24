@@ -241,7 +241,7 @@ func (v sourceVersions) emptyTrash() {
 }
 
 // fetchSourceVersion clones the source into a new version with a lease of this run, completes and
-// publishes it, and removes unused versions and legacy clone directories.
+// publishes it, and removes unused versions and the legacy clone directory named with credentials.
 func (r *RemoteImporter) fetchSourceVersion(src cachedSource, versions sourceVersions) (dir, lease string, err error) {
 	dir, lease, err = versions.newVersion()
 	if err != nil {
@@ -253,7 +253,7 @@ func (r *RemoteImporter) fetchSourceVersion(src cachedSource, versions sourceVer
 		return "", "", err
 	}
 	versions.publishAndCleanup(dir)
-	removeLegacySourceDirs(r.cache.BaseDir(), src)
+	removeCredentialLegacySourceDir(r.cache.BaseDir(), src)
 	return dir, lease, nil
 }
 
@@ -272,12 +272,12 @@ func (r *RemoteImporter) populateSourceVersion(src cachedSource, dir string) err
 	return writeSourceMetadata(dir, src.cacheURI)
 }
 
-// removeLegacySourceDirs removes, best effort, the single clone directories that earlier Atmos versions
-// used for this source: the one named from the URL without credentials and, when the fetch URL carries
-// credentials, the one named from that URL. The latter kept the credentials in its ready marker and remote
-// URL. Neither is read anymore.
-func removeLegacySourceDirs(baseDir string, src cachedSource) {
-	_ = os.RemoveAll(legacySourceDir(baseDir, src.cacheURI))
+// removeCredentialLegacySourceDir removes, best effort, the single clone directory that earlier Atmos versions
+// cached for this source under a name made from a fetch URL with credentials. That clone can keep the
+// credentials in its ready marker and remote URL, so it is removed even though an older Atmos run may
+// still read it. The directory named from the URL without credentials holds none and is left for older
+// Atmos versions that may still run.
+func removeCredentialLegacySourceDir(baseDir string, src cachedSource) {
 	if src.fetchURI != src.cacheURI {
 		_ = os.RemoveAll(legacySourceDir(baseDir, src.fetchURI))
 	}
