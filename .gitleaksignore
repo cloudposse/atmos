@@ -30,3 +30,7 @@ pkg/auth/cloud/docker/config_inplace_test.go:generic-api-key:40
 592571cd36672f6864fd11612fde62f75496e6be:pkg/ai/context_security_test.go:private-key:151
 # Documentation example of format-aware masking (not a credential), in a docs commit.
 5e061761d32d75963f7292af5249cd0e673cfd07:website/docs/cli/configuration/settings/mask.mdx:generic-api-key:232
+# A fake sshkey query value in the URL stripping tests (commit 6f7bebffec); the test now builds it by
+# concatenation, but the earlier commit's diff still contains the literal.
+pkg/downloader/url_utils_test.go:generic-api-key:104
+pkg/downloader/url_utils_test.go:generic-api-key:109
