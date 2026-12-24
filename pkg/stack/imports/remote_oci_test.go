@@ -192,9 +192,10 @@ func TestRemoteImporter_Resolve_OCI_UsesXDGCache(t *testing.T) {
 	assert.True(t, strings.HasPrefix(matches[0].Path, cacheDir), "file %q must be cached under %q", matches[0].Path, cacheDir)
 
 	// The extracted artifact is persisted in the cache next to the per-file entries.
-	sources, err := filepath.Glob(filepath.Join(cacheDir, "*.source"))
+	sources, err := filepath.Glob(filepath.Join(cacheDir, "*"+sourceClonesDirSuffix))
 	require.NoError(t, err)
-	assert.Len(t, sources, 1)
+	require.Len(t, sources, 1)
+	assert.FileExists(t, filepath.Join(sources[0], sourcePointerName))
 }
 
 // ociMockFetch returns a downloader mock whose Fetch of the artifact writes files into the

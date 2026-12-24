@@ -110,7 +110,7 @@ func TestRemoteImporter_GitSubdir_CachedCloneHasNoCredentials(t *testing.T) {
 	require.Len(t, fetched, 1)
 	assert.Contains(t, fetched[0], credTestToken)
 
-	destDir := sourceCacheDir(baseDir, credTestCleanSourceURI)
+	destDir := currentSourceVersionDir(t, baseDir, credTestCleanSourceURI)
 	require.DirExists(t, destDir)
 
 	meta, err := readSourceMetadata(destDir)
@@ -139,7 +139,10 @@ func TestRemoteImporter_GitSubdir_CacheDirSameWithAndWithoutToken(t *testing.T) 
 		importer := newCredentialTestImporter(t, baseDir, &settings, &fetched)
 		_, err := importer.Resolve(credTestImportURI)
 		require.NoError(t, err)
-		dirs, err := filepath.Glob(filepath.Join(baseDir, "*.source"))
+		legacy, err := filepath.Glob(filepath.Join(baseDir, "*"+legacySourceDirSuffix))
+		require.NoError(t, err)
+		require.Empty(t, legacy)
+		dirs, err := filepath.Glob(filepath.Join(baseDir, "*"+sourceClonesDirSuffix))
 		require.NoError(t, err)
 		names := make([]string, 0, len(dirs))
 		for _, dir := range dirs {
@@ -152,7 +155,7 @@ func TestRemoteImporter_GitSubdir_CacheDirSameWithAndWithoutToken(t *testing.T) 
 	withoutToken := sourceDirs(schema.AtmosSettings{})
 
 	require.Len(t, withoutToken, 1)
-	assert.Equal(t, filepath.Base(sourceCacheDir("", credTestCleanSourceURI)), withoutToken[0])
+	assert.Equal(t, filepath.Base(sourceClonesDir("", credTestCleanSourceURI)), withoutToken[0])
 	assert.Equal(t, withoutToken, withToken)
 }
 
@@ -166,8 +169,8 @@ func TestRemoteImporter_GitSubdir_SessionDedupIgnoresToken(t *testing.T) {
 	require.NoError(t, err)
 
 	importer.sourceMu.Lock()
-	keys := make([]string, 0, len(importer.sessionFetched))
-	for key := range importer.sessionFetched {
+	keys := make([]string, 0, len(importer.sourceDirs))
+	for key := range importer.sourceDirs {
 		keys = append(keys, key)
 	}
 	importer.sourceMu.Unlock()
@@ -184,7 +187,7 @@ func TestRemoteImporter_GitSubdir_RemovesCredentialKeyedCacheDir(t *testing.T) {
 
 	// A clone cached by an earlier version, named from the URL with the token.
 	tokenURI := "git::https://x-access-token:" + credTestToken + "@github.com/acme/infrastructure.git?depth=1&ref=main"
-	oldDir := sourceCacheDir(baseDir, tokenURI)
+	oldDir := legacySourceDir(baseDir, tokenURI)
 	require.NoError(t, os.MkdirAll(oldDir, testDirPerm))
 	require.NoError(t, writeSourceMetadata(oldDir, "placeholder"))
 
@@ -194,7 +197,8 @@ func TestRemoteImporter_GitSubdir_RemovesCredentialKeyedCacheDir(t *testing.T) {
 	require.Len(t, fetched, 1)
 	assert.Equal(t, tokenURI, fetched[0], "the token-keyed directory must belong to the fetched URL")
 	assert.NoDirExists(t, oldDir)
-	assert.DirExists(t, sourceCacheDir(baseDir, credTestCleanSourceURI))
+	assert.NoDirExists(t, sourceClonesDir(baseDir, tokenURI))
+	assert.DirExists(t, currentSourceVersionDir(t, baseDir, credTestCleanSourceURI))
 }
 
 func TestRemoteImporter_GitSubdir_KeepsCacheDirWithoutCredentials(t *testing.T) {
@@ -203,15 +207,19 @@ func TestRemoteImporter_GitSubdir_KeepsCacheDirWithoutCredentials(t *testing.T) 
 	var fetched []string
 	importer := newCredentialTestImporter(t, baseDir, &schema.AtmosSettings{}, &fetched)
 
-	// An unrelated cached clone must not be removed when the source has no credentials.
-	otherDir := sourceCacheDir(baseDir, "git::https://github.com/acme/other.git?depth=1&ref=main")
-	require.NoError(t, os.MkdirAll(otherDir, testDirPerm))
+	// Unrelated cached clones, in the legacy and the current layout, must not be removed.
+	const otherURI = "git::https://github.com/acme/other.git?depth=1&ref=main"
+	otherLegacyDir := legacySourceDir(baseDir, otherURI)
+	require.NoError(t, os.MkdirAll(otherLegacyDir, testDirPerm))
+	otherVersionDir := filepath.Join(sourceClonesDir(baseDir, otherURI), sourceVersionPrefix+"other")
+	require.NoError(t, os.MkdirAll(otherVersionDir, testDirPerm))
 
 	_, err := importer.Resolve(credTestImportURI)
 	require.NoError(t, err)
 
-	assert.DirExists(t, otherDir)
-	assert.DirExists(t, sourceCacheDir(baseDir, credTestCleanSourceURI))
+	assert.DirExists(t, otherLegacyDir)
+	assert.DirExists(t, otherVersionDir)
+	assert.DirExists(t, currentSourceVersionDir(t, baseDir, credTestCleanSourceURI))
 }
 
 func TestWriteSourceMetadata_OmitsCredentials(t *testing.T) {
@@ -225,42 +233,6 @@ func TestWriteSourceMetadata_OmitsCredentials(t *testing.T) {
 	meta, err := readSourceMetadata(dir)
 	require.NoError(t, err)
 	assert.Equal(t, "git::https://gitlab.com/acme/infra.git?ref=main", meta.SourceURI)
-}
-
-func TestInstallSourceDir_ReplacesExistingClone(t *testing.T) {
-	base := t.TempDir()
-	destDir := filepath.Join(base, "clone.source")
-	require.NoError(t, os.MkdirAll(destDir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(destDir, "old.yaml"), []byte("old"), 0o600))
-
-	tempDir := filepath.Join(base, "clone.source-tmp")
-	require.NoError(t, os.MkdirAll(tempDir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "new.yaml"), []byte("new"), 0o600))
-	require.NoError(t, writeSourceMetadata(tempDir, credTestCleanSourceURI))
-
-	require.NoError(t, installSourceDir(tempDir, destDir))
-
-	assert.FileExists(t, filepath.Join(destDir, "new.yaml"))
-	assert.NoFileExists(t, filepath.Join(destDir, "old.yaml"))
-	assert.True(t, sourceDirComplete(destDir))
-	assert.NoDirExists(t, tempDir)
-}
-
-func TestInstallSourceDir_MissingTempDirFails(t *testing.T) {
-	base := t.TempDir()
-	destDir := filepath.Join(base, "clone.source")
-
-	err := installSourceDir(filepath.Join(base, "missing"), destDir)
-
-	require.Error(t, err)
-	assert.False(t, sourceDirComplete(destDir))
-}
-
-func TestSourceDirComplete(t *testing.T) {
-	dir := t.TempDir()
-	assert.False(t, sourceDirComplete(dir), "no ready marker yet")
-	require.NoError(t, writeSourceMetadata(dir, credTestCleanSourceURI))
-	assert.True(t, sourceDirComplete(dir))
 }
 
 func TestRemoteImporter_GitSubdir_InvalidCloneConfigFailsWithoutCaching(t *testing.T) {
@@ -284,19 +256,6 @@ func TestRemoteImporter_GitSubdir_InvalidCloneConfigFailsWithoutCaching(t *testi
 	_, err = importer.Resolve(credTestImportURI)
 
 	require.ErrorIs(t, err, errUtils.ErrGitRemoteCredentials)
-	assert.NoDirExists(t, sourceCacheDir(baseDir, credTestCleanSourceURI), "a clone that could not be cleaned is not cached")
-}
-
-func TestInstallSourceDir_DestinationUnderFileFails(t *testing.T) {
-	base := t.TempDir()
-	tempDir := filepath.Join(base, "fetched")
-	require.NoError(t, os.MkdirAll(tempDir, testDirPerm))
-	require.NoError(t, writeSourceMetadata(tempDir, credTestCleanSourceURI))
-	blocker := filepath.Join(base, "file")
-	require.NoError(t, os.WriteFile(blocker, []byte("x"), testFilePerm))
-
-	err := installSourceDir(tempDir, filepath.Join(blocker, "clone.source"))
-
-	require.Error(t, err)
-	assert.DirExists(t, tempDir, "the fetched clone is left for the caller to remove")
+	assert.Empty(t, sourceVersionNames(t, baseDir, credTestCleanSourceURI), "a clone that could not be cleaned is not cached")
+	assert.NoFileExists(t, newSourceVersions(baseDir, credTestCleanSourceURI).pointerPath())
 }
