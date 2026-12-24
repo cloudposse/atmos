@@ -1313,3 +1313,55 @@ func TestContextToComponentDependency(t *testing.T) {
 		})
 	}
 }
+
+func TestIsDependencyMatch_LegacyExplicitStackIgnoresUndeclaredContextFields(t *testing.T) {
+	t.Parallel()
+
+	// The depending component lives in stage "dev" and points at the "prod" stack explicitly.
+	// The provided component (in "prod") must match even though its stage differs from the
+	// depending component's stage, because an explicit stack is matched on its own.
+	stackVars := &schema.Context{Namespace: "acme", Tenant: "t1", Environment: "ue1", Stage: "dev"}
+	providedVars := &schema.Context{Namespace: "acme", Tenant: "t1", Environment: "ue1", Stage: "prod"}
+
+	tests := []struct {
+		name      string
+		dependsOn schema.ComponentDependency
+		expected  bool
+	}{
+		{
+			name:      "explicit stack with undeclared context fields matches",
+			dependsOn: schema.ComponentDependency{Component: "vpc", Stack: "prod"},
+			expected:  true,
+		},
+		{
+			name:      "explicit stack with a declared context field that matches",
+			dependsOn: schema.ComponentDependency{Component: "vpc", Stack: "prod", Stage: "prod"},
+			expected:  true,
+		},
+		{
+			name:      "explicit stack ignores a declared context field that mismatches",
+			dependsOn: schema.ComponentDependency{Component: "vpc", Stack: "prod", Stage: "staging"},
+			expected:  true,
+		},
+		{
+			name:      "explicit stack that differs from the provided stack",
+			dependsOn: schema.ComponentDependency{Component: "vpc", Stack: "other"},
+			expected:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := isDependencyMatch(&dependencyMatchParams{
+				depSource:             dependencySourceSettingsDependsOn,
+				dependsOn:             &tt.dependsOn,
+				args:                  &DescribeDependentsArgs{Component: "vpc", Stack: "prod"},
+				stackName:             "dev",
+				providedComponentVars: providedVars,
+				stackComponentVars:    stackVars,
+			})
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
