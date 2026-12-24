@@ -289,9 +289,9 @@ func TestSecretsManagerStore_Delete_Validation(t *testing.T) {
 }
 
 func TestSecretsManagerStore_GetKey(t *testing.T) {
-	t.Run("with prefix", func(t *testing.T) {
+	t.Run("prefix is not added to key", func(t *testing.T) {
 		fake := newFakeSecretsManager()
-		fake.data["atmos/secrets/external/token"] = `"tok"`
+		fake.data["external/token"] = `"tok"`
 		s := newTestASMStore(fake)
 
 		got, err := s.GetKey("external/token")

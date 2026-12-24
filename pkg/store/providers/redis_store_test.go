@@ -470,9 +470,8 @@ func TestRedisStore_GetKey(t *testing.T) {
 			redisStore.redisClient = mockClient
 
 			// Set up mock expectations
-			// GetKey prepends the prefix with a colon when prefix is set
-			expectedKey := "myapp:" + tt.key
-			mockClient.EXPECT().Get(context.Background(), expectedKey).Return(stringCmd(tt.mockReturn, tt.mockError))
+			// GetKey uses the key exactly as provided without adding prefix
+			mockClient.EXPECT().Get(context.Background(), tt.key).Return(stringCmd(tt.mockReturn, tt.mockError))
 
 			// Act
 			result, err := redisStore.GetKey(tt.key)
