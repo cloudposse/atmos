@@ -41,7 +41,7 @@ auth:
   <dt>`profile` (default)</dt>
   <dd>Atmos writes AWS profiles and passes `AWS_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE` and `AWS_SDK_LOAD_CONFIG=1`. Use this for Terraform configurations that select multiple named profiles with [required identities](/cli/configuration/auth/required).</dd>
   <dt>`env`</dt>
-  <dd>Atmos passes one session as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and its legacy alias `AWS_SECURITY_TOKEN`. It removes the four profile variables and writes no profile files for this handoff. This cannot supply multiple named profiles.</dd>
+  <dd>Atmos passes one session as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and its legacy alias `AWS_SECURITY_TOKEN`. It removes the four profile variables and writes no profile files for this handoff. This cannot supply multiple named profiles, so Atmos rejects a component run that combines environment delivery with [required identities](/cli/configuration/auth/required), whether the env-delivered identity is the primary or a required one.</dd>
 </dl>
 
 Both modes disable instance metadata with `AWS_EC2_METADATA_DISABLED=true` and set `AWS_REGION` and `AWS_DEFAULT_REGION` when a region is available.

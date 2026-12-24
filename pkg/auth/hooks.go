@@ -153,6 +153,11 @@ func isAuthenticationDisabled(identityName string) bool {
 }
 
 func authenticateAndWriteEnv(ctx context.Context, authManager types.AuthManager, identityName string, atmosConfig *schema.AtmosConfiguration, stackInfo *schema.ConfigAndStacksInfo) error {
+	// Reject environment delivery combined with required identities before any authentication.
+	if err := checkRequiredIdentityDelivery(authManager, identityName); err != nil {
+		return err
+	}
+
 	log.Debug("Authenticating with identity", "identity", identityName)
 	whoami, err := authManager.Authenticate(ctx, identityName)
 	if err != nil {
