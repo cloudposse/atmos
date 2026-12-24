@@ -36,6 +36,8 @@ const (
 	TerraformLockFile = ".terraform.lock.hcl"
 	// TerraformVarFileGlob is the glob pattern for generated variable files.
 	TerraformVarFileGlob = "*.tfvars.json"
+	// TerraformPlanFileGlob is the glob pattern for generated plan files.
+	TerraformPlanFileGlob = "*.planfile"
 	// TerraformStateDir is the directory for local state files.
 	TerraformStateDir = "terraform.tfstate.d"
 	// BackendConfigFile is the auto-generated backend configuration file.
@@ -135,6 +137,8 @@ func (s *Service) Execute(opts *Options, atmosConfig *schema.AtmosConfiguration)
 	if opts.Force {
 		info.AdditionalArgsAndFlags = append(info.AdditionalArgsAndFlags, ForceFlag)
 	}
+	// The deprecated --everything flag is passed through but changes nothing: local state is always
+	// part of the default file list.
 	if opts.Everything {
 		info.AdditionalArgsAndFlags = append(info.AdditionalArgsAndFlags, EverythingFlag)
 	}
@@ -267,8 +271,7 @@ func (s *Service) HandleSubCommand(info *schema.ConfigAndStacksInfo, componentPa
 		}
 	}
 
-	executeCleanDeletion(folders, tfDataDirFolders, relativePath, atmosConfig)
-	return nil
+	return executeCleanDeletion(folders, tfDataDirFolders, relativePath, atmosConfig)
 }
 
 // buildCleanPath determines the path to clean based on component info.
@@ -300,7 +303,7 @@ func buildRelativePath(basePath, componentPath string, baseComponent string) (st
 //nolint:gocritic // hugeParam: value type is required as info is modified within the function
 func (s *Service) initializeFilesToClear(info schema.ConfigAndStacksInfo, atmosConfig *schema.AtmosConfiguration) []string {
 	if info.ComponentFromArg == "" {
-		return []string{TerraformDir, TerraformLockFile, TerraformVarFileGlob, TerraformStateDir, ProvidersOverrideFile}
+		return allComponentsFilesToClear(&info, atmosConfig)
 	}
 	varFile := s.processor.ConstructTerraformComponentVarfileName(&info)
 	planFile := s.processor.ConstructTerraformComponentPlanfileName(&info)
@@ -318,6 +321,24 @@ func (s *Service) initializeFilesToClear(info schema.ConfigAndStacksInfo, atmosC
 	if atmosConfig.Components.Terraform.AutoGenerateFiles {
 		generateFiles := s.processor.GetGenerateFilenamesForComponent(info.ComponentSection)
 		files = append(files, generateFiles...)
+	}
+
+	return files
+}
+
+// allComponentsFilesToClear builds the file patterns to delete when no component is given. It mirrors
+// the single-component list with glob patterns: it includes planfiles, honors --skip-lock-file, and
+// includes the generated backend file when the project generates one.
+func allComponentsFilesToClear(info *schema.ConfigAndStacksInfo, atmosConfig *schema.AtmosConfiguration) []string {
+	files := []string{TerraformDir, TerraformVarFileGlob, TerraformPlanFileGlob, TerraformStateDir, ProvidersOverrideFile}
+
+	if !slices.Contains(info.AdditionalArgsAndFlags, SkipTerraformLockFileFlag) {
+		files = append(files, TerraformLockFile)
+	}
+
+	// Without a component there is no per-component backend choice, so the project setting decides.
+	if atmosConfig.Components.Terraform.AutoGenerateBackendFile {
+		files = append(files, BackendConfigFile)
 	}
 
 	return files

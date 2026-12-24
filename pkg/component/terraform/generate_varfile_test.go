@@ -19,6 +19,7 @@ import (
 	provWorkdir "github.com/cloudposse/atmos/pkg/provisioner/workdir"
 	schema "github.com/cloudposse/atmos/pkg/schema"
 	store "github.com/cloudposse/atmos/pkg/store"
+	tf "github.com/cloudposse/atmos/pkg/terraform"
 	tfoutput "github.com/cloudposse/atmos/pkg/terraform/output"
 	hcl "github.com/hashicorp/hcl/v2"
 	hclsyntax "github.com/hashicorp/hcl/v2/hclsyntax"
@@ -825,4 +826,90 @@ func TestSecretEnvForDeclaredTypesWrapsEncodingFailures(t *testing.T) {
 	var unsupported *json.UnsupportedTypeError
 	require.ErrorAs(t, err, &unsupported, "the JSON encoding error stays in the chain")
 	assert.Contains(t, err.Error(), `"typed_any"`)
+}
+
+// A dry run never downloads source, so an unprovisioned source component is not a missing component.
+func TestEnsureTerraformComponentExists_DryRunDefersUnprovisionedSource(t *testing.T) {
+	tests := []struct {
+		name    string
+		dryRun  bool
+		section map[string]any
+		wantErr bool
+	}{
+		{name: "dry run with source", dryRun: true, section: map[string]any{"source": map[string]any{"uri": "github.com/example/module"}}},
+		{name: "dry run without source", dryRun: true, section: map[string]any{}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			atmosConfig := &schema.AtmosConfiguration{
+				BasePath:   t.TempDir(),
+				Components: schema.Components{Terraform: schema.Terraform{BasePath: filepath.Join("components", "terraform")}},
+			}
+			info := &schema.ConfigAndStacksInfo{
+				ComponentFromArg: "missing",
+				FinalComponent:   "missing",
+				Stack:            "dev",
+				DryRun:           tt.dryRun,
+				ComponentSection: tt.section,
+			}
+			err := EnsureTerraformComponentExists(atmosConfig, info)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// The dry-run option reaches stack processing, and a dry run resolves the component without writing the varfile.
+func TestExecuteGenerateVarfile_DryRunSkipsWrite(t *testing.T) {
+	tests := []struct {
+		name      string
+		dryRun    bool
+		wantWrite bool
+	}{
+		{name: "dry run does not write the varfile", dryRun: true, wantWrite: false},
+		{name: "normal run writes the varfile", dryRun: false, wantWrite: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			componentPath := filepath.Join(tempDir, "components", "terraform", "vpc")
+			require.NoError(t, os.MkdirAll(componentPath, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(componentPath, "main.tf"), []byte("# vpc\n"), 0o600))
+			atmosConfig := &schema.AtmosConfiguration{
+				BasePath:   tempDir,
+				Components: schema.Components{Terraform: schema.Terraform{BasePath: filepath.Join("components", "terraform")}},
+			}
+			varfilePath := filepath.Join(tempDir, "out.tfvars.json")
+
+			host := NewMockOperationServices(gomock.NewController(t))
+			host.EXPECT().ProcessStacks(gomock.Any(), gomock.Any(), true, true, true, gomock.Any(), nil).
+				DoAndReturn(func(_ *schema.AtmosConfiguration, in schema.ConfigAndStacksInfo, _, _, _ bool, _ []string, _ any) (schema.ConfigAndStacksInfo, error) {
+					assert.Equal(t, tt.dryRun, in.DryRun, "the dry-run option must reach stack processing")
+					in.FinalComponent = "vpc"
+					in.ComponentSection = map[string]any{}
+					in.ComponentVarsSection = map[string]any{"name": "vpc-dev"}
+					return in, nil
+				})
+
+			err := NewOperations(host).ExecuteGenerateVarfile(&VarfileOptions{
+				Component:         "vpc",
+				Stack:             "dev",
+				File:              varfilePath,
+				DryRun:            tt.dryRun,
+				ProcessingOptions: tf.ProcessingOptions{ProcessTemplates: true, ProcessFunctions: true},
+			}, atmosConfig)
+			require.NoError(t, err)
+
+			if !tt.wantWrite {
+				assert.NoFileExists(t, varfilePath)
+				return
+			}
+			content, readErr := os.ReadFile(varfilePath)
+			require.NoError(t, readErr)
+			assert.Contains(t, string(content), "vpc-dev")
+		})
+	}
 }
