@@ -65,22 +65,27 @@ This automatically resolves the path to the component name configured in your st
 - `../other-component` - Relative path to sibling directory
 - `/absolute/path/to/component` - Absolute path
 
+An argument that does not start with `./`, `../`, or `/` (and is not `.`) is treated as a
+component name, even if it contains slashes. To pass a path from the project root, prefix
+it with `./`, for example `./components/helmfile/echo-server`.
+
 **Requirements:**
 - Must be inside a component directory under the configured base path
 - Must specify `--stack` flag
 - Component must exist in the specified stack configuration
-- **The component path must resolve to a unique component name** - If multiple components in the stack reference the same component path, you must use the unique component name instead of the path
+- **The component path should resolve to a unique component name** - If multiple components in the stack reference the same component path, Atmos asks you to pick one in an interactive terminal; in non-interactive runs it fails and you must use the unique component name instead of the path
 
 :::warning Path Resolution Limitation
-Path-based resolution only works when the component path resolves to a **single unique component** in the stack.
+Path-based resolution is unambiguous only when the component path resolves to a **single unique component** in the stack.
 
 For example, if both `app/1` and `app/2` reference `components/helmfile/my-app`:
 ```bash
 cd components/helmfile/my-app
-atmos helmfile apply . --stack dev  # ❌ Error: ambiguous - which component?
+atmos helmfile apply . --stack dev  # Ambiguous: prompts in a terminal, fails in non-interactive runs (e.g. CI)
 ```
 
-Instead, you must use the unique component names:
+In an interactive terminal, Atmos prompts you to choose one of the matching components.
+In non-interactive runs it exits with an error, so use the unique component names instead:
 ```bash
 atmos helmfile apply app/1 --stack dev  # ✓ Explicit and unambiguous
 atmos helmfile apply app/2 --stack dev  # ✓ Explicit and unambiguous
@@ -101,13 +106,18 @@ In addition, the `component` argument and `stack` flag are required to generate 
   Pass the space-separated options as one quoted value; Atmos inserts them before the native Helmfile subcommand.
   Usage: `atmos helmfile <command> <component> -s <stack> [command options] [arguments] --global-options="--no-color --namespace=test"`
 
-- before executing the `helmfile` commands, Atmos runs `aws eks update-kubeconfig` to read kubeconfig from the EKS cluster and use it to
-  authenticate with the cluster. This can be disabled in `atmos.yaml` CLI config by setting `components.helmfile.use_eks` to `false`
+- when `components.helmfile.use_eks` is set to `true` in `atmos.yaml` (the default is `false`), Atmos runs `aws eks update-kubeconfig`
+  before executing the `helmfile` commands to read kubeconfig from the EKS cluster and use it to authenticate with the cluster
 
 - double-dash `--` can be used to signify the end of the options for Atmos and the start of the additional native arguments and flags for
   the `helmfile` commands.
 
 - `--ci` enables Atmos native CI mode for supported Helmfile operations and is not forwarded to the `helmfile` binary.
+
+- `atmos helmfile` has no bulk mode: it runs one component in one stack per invocation and does not accept
+  `--all`, `--affected`, `--tags`, or `--labels`. Flags that Atmos does not recognize are passed through to the
+  `helmfile` binary without an error from Atmos, so a flag such as `--all` is forwarded to `helmfile` instead of
+  selecting components.
 
 ## Native CI Summaries
 
@@ -161,8 +171,8 @@ atmos helmfile apply . -s dev
 cd components/helmfile
 atmos helmfile sync ./echo-server -s prod
 
-# Use from project root with relative path
-atmos helmfile apply components/helmfile/echo-server -s dev
+# Use from project root with relative path (the ./ prefix marks it as a path)
+atmos helmfile apply ./components/helmfile/echo-server -s dev
 
 # Combine with other flags
 cd components/helmfile/echo-server
@@ -179,7 +189,7 @@ atmos helmfile sync . -s dev --global-options="--no-color"
     Supports both:
     <ul>
       <li>Component names: <code>echo-server</code>, <code>apps/nginx</code></li>
-      <li>Filesystem paths: <code>.</code> (current directory), <code>./echo-server</code>, <code>components/helmfile/echo-server</code></li>
+      <li>Filesystem paths: <code>.</code> (current directory), <code>./echo-server</code>, <code>./components/helmfile/echo-server</code></li>
     </ul>
     When using paths, Atmos automatically resolves the path to the component name based on your stack configuration.
     See <a href="#path-based-component-resolution">Path-Based Component Resolution</a> above.
@@ -197,7 +207,20 @@ atmos helmfile sync . -s dev --global-options="--no-color"
 
   <dt>`--redirect-stderr` <em>(optional)</em></dt>
   <dd>File descriptor to redirect `stderr` to.<br/>Errors can be redirected to any file or any standard file descriptor<br/>(including `/dev/null`).</dd>
+
+  <dt>`--target` <em>(optional)</em></dt>
+  <dd>
+    Provision target to deliver to (e.g. a Git deployment repository), like `atmos helm apply --target`. Atmos consumes this flag and never forwards it to `helmfile`.
+    With `apply`, `sync`, or `deploy`, a non-cluster target makes Atmos render the releases with `helmfile template` and deliver the manifests to the target instead of applying them to the cluster.
+    When `--target` is omitted, `apply`, `sync`, and `deploy` use the component's `provision.default`, otherwise the cluster. Other subcommands run against the cluster unless `--target` is set.
+    Projects pinned to an [edition](/cli/configuration/edition) before `2026-12-14` ignore `provision.default` and deliver to a target only when `--target` is set.
+  </dd>
 </dl>
+
+```shell
+# Deliver rendered manifests to the Git deployment repository instead of the cluster
+atmos helmfile apply echo-server -s tenant1-ue2-dev --target deployment-repo
+```
 
 :::note
 

@@ -384,6 +384,28 @@ func ContainsSecret(value string) bool {
 	return ctx.Masker().ContainsSecret(value)
 }
 
+// MatchesSecret reports whether value contains a registered secret literal or matches a
+// registered secret pattern, using the global masker. Like ContainsSecret, it is independent
+// of the --mask display flag, so it can warn about secrets written to disk while display
+// masking is off. Returns false if the I/O context isn't initialized.
+func MatchesSecret(value string) bool {
+	defer perf.Track(nil, "io.MatchesSecret")()
+
+	if value == "" {
+		return false
+	}
+
+	globalMu.RLock()
+	ctx := globalContext
+	globalMu.RUnlock()
+
+	if ctx == nil {
+		return false
+	}
+
+	return ctx.Masker().MatchesSecret(value)
+}
+
 // RegisterSecretValue registers every secret-bearing representation of a value with the
 // masker, not only plain strings. Direct scalars are registered via their string form;
 // maps and slices register only nested string leaves so common structured metadata such

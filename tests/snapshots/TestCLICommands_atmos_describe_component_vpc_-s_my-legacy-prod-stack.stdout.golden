@@ -43,7 +43,7 @@
         "workspace": {}
       },
       "helmfile": {
-        "base_path": "",
+        "base_path": "components/helmfile",
         "use_eks": false,
         "kubeconfig_path": "",
         "helm_aws_profile_pattern": "",
@@ -64,12 +64,12 @@
         "auto_generate_files": false
       },
       "kubernetes": {
-        "base_path": "",
+        "base_path": "components/kubernetes",
         "provider": "",
         "auto_generate_files": false
       },
       "helm": {
-        "base_path": "",
+        "base_path": "components/helm",
         "auto_generate_files": false
       },
       "container": {

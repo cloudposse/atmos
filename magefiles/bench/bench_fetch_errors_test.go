@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cli/go-gh/v2/pkg/api"
 	"github.com/cloudposse/atmos/magefiles/internal/githubapi"
@@ -114,4 +115,69 @@ func TestBenchFetchFailuresAndExpirationRace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hangingAPI answers requests until hang returns true for one, which then blocks until its context ends.
+type hangingAPI struct {
+	*githubtest.FakeAPI
+	hang func(path string) bool
+}
+
+func (h *hangingAPI) DoWithContext(ctx context.Context, method, path string, body io.Reader, response interface{}) error {
+	if h.hang(path) {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return h.FakeAPI.DoWithContext(ctx, method, path, body, response)
+}
+
+// TestBenchFetchStopsSearchBeforeDeadline verifies a history search that runs out of time keeps the snapshots it
+// found and leaves time for the comparison, instead of spending the caller's whole deadline and failing the report.
+func TestBenchFetchStopsSearchBeforeDeadline(t *testing.T) {
+	newer, older := githubtest.Run(), githubtest.Run()
+	older.ID, older.HeadSHA = 9, githubtest.Base
+	newClient := func() *hangingAPI {
+		fake := &githubtest.FakeAPI{T: t, Archive: benchSnapshotArchive(t, newer)}
+		fake.Get = func(path string, response any) error {
+			switch {
+			case strings.Contains(path, "/workflows/"):
+				return githubtest.Respond(map[string]any{"workflow_runs": []githubapi.Run{newer, older}}, response)
+			case strings.Contains(path, "/compare/"):
+				return githubtest.Respond(map[string]string{"status": "identical"}, response)
+			default:
+				return githubtest.Respond(map[string]any{"artifacts": []benchArtifact{{ID: 1, Name: benchArtifactName(&newer)}}}, response)
+			}
+		}
+		// The first run answers, and the search runs out of time on the second one.
+		return &hangingAPI{FakeAPI: fake, hang: func(path string) bool { return strings.HasSuffix(path, "..."+older.HeadSHA) }}
+	}
+	candidate := benchTestSnapshot(100)
+	candidate.Manifest.Started = newer.Updated
+
+	t.Run("search time limit keeps the found snapshots", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		dir := t.TempDir()
+		require.NoError(t, benchFetch(ctx, newClient(), githubtest.Repo, githubtest.SHA, dir, candidate))
+		require.NoError(t, ctx.Err(), "the caller must have time left to compare and publish")
+		require.DirExists(t, filepath.Join(dir, "10"))
+		data, err := os.ReadFile(filepath.Join(dir, "unavailable.json"))
+		require.NoError(t, err)
+		var reasons []string
+		require.NoError(t, json.Unmarshal(data, &reasons))
+		require.Equal(t, []string{"History search stopped at its time limit with 1 of 10 compatible snapshots"}, reasons)
+	})
+	t.Run("canceled caller is still an error", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		client := newClient()
+		hang := client.hang
+		client.hang = func(path string) bool {
+			if hang(path) {
+				cancel()
+				return true
+			}
+			return false
+		}
+		require.ErrorIs(t, benchFetch(ctx, client, githubtest.Repo, githubtest.SHA, t.TempDir(), candidate), context.Canceled)
+	})
 }

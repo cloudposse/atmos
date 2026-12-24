@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/cloudposse/atmos/cmd/internal"
+	"github.com/cloudposse/atmos/cmd/internal/selection"
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
 	"github.com/cloudposse/atmos/pkg/component"
@@ -123,6 +124,7 @@ func newOperationCommand(name, short string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   name + " [component]",
 		Short: short,
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			parsed, err := parser.Parse(cmd.Context(), args)
 			if err != nil {
@@ -136,12 +138,6 @@ func newOperationCommand(name, short string) *cobra.Command {
 	if name == "delete" {
 		cmd.Aliases = append(cmd.Aliases, "destroy")
 	}
-	options = append(options, flags.WithConditionalPositionalArgPrompt(
-		"component",
-		"Choose a Helm component",
-		componentArgCompletion,
-		func(_ *flags.ParsedConfig) bool { return !hasSelectionFlags(cmd) },
-	))
 	parser = flags.NewStandardParser(options...)
 	argsBuilder := flags.NewPositionalArgsBuilder()
 	argsBuilder.AddArg(&flags.PositionalArgSpec{
@@ -170,9 +166,10 @@ func newOperationCommand(name, short string) *cobra.Command {
 // operationFlagOptions returns the standard-parser options for a Helm operation
 // command: the shared selection/affected flags plus operation-specific output and target flags.
 func operationFlagOptions(name string) []flags.Option {
+	order := selectionOrder(name)
 	options := []flags.Option{
-		flags.WithBoolFlag("all", "", false, "Process all Helm components in dependency order."),
-		flags.WithBoolFlag("affected", "", false, "Process affected Helm components in dependency order."),
+		flags.WithBoolFlag("all", "", false, "Process all Helm components in "+order+"."),
+		flags.WithBoolFlag("affected", "", false, "Process affected Helm components in "+order+"."),
 		flags.WithBoolFlag("ci", "", false, "Enable CI mode for automated pipelines (writes job summary)."),
 		flags.WithBoolFlag("include-dependents", "", false, "Include dependent components when processing affected Helm components."),
 		flags.WithStringFlag("repo-path", "", "", "Path to the already cloned target repository to use as the affected baseline."),
@@ -288,10 +285,22 @@ func validateOperationArgs(cmd *cobra.Command, args []string) error {
 	if all || affected || hasTagsOrLabels {
 		return validateSelectionFlags(cmd, args)
 	}
+	if len(args) == 0 && selection.Interactive(cmd) {
+		return nil
+	}
 	if len(args) != 1 {
 		return errUtils.ErrHelmComponentArgRequired
 	}
 	return nil
+}
+
+// selectionOrder describes the order bulk selection processes components in:
+// delete removes dependents before their dependencies, so it runs in reverse.
+func selectionOrder(name string) string {
+	if name == "delete" {
+		return "reverse dependency order"
+	}
+	return "dependency order"
 }
 
 func hasSelectionFlags(cmd *cobra.Command) bool {
@@ -341,6 +350,14 @@ func validateSelectionFlags(cmd *cobra.Command, args []string) error {
 
 func runOperation(cmd *cobra.Command, subCommand string, args []string) error {
 	info := initConfigAndStacksInfo(cmd, subCommand, args)
+	if !hasSelectionFlags(cmd) {
+		if err := selection.Resolve(cmd, &info); err != nil {
+			return err
+		}
+		if len(args) == 0 && info.ComponentFromArg != "" {
+			args = []string{info.ComponentFromArg}
+		}
+	}
 	provider := component.MustGetProvider(cfg.HelmComponentType)
 
 	return provider.Execute(&component.ExecutionContext{

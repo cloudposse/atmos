@@ -25,6 +25,8 @@ const (
 	scheduleCommentOldHead                                 // Report for a previous head.
 	scheduleCommentUnavailable                             // Report for the current head with a gate whose evidence was unavailable.
 	scheduleCommentPending                                 // Initial snapshot awaiting CI completion.
+	scheduleCommentTimeout                                 // Report whose benchmark comparison ran out of time.
+	scheduleCommentRejected                                // Report whose benchmark results were rejected.
 	scheduleCommentNone
 	scheduleCommentError
 )
@@ -150,6 +152,10 @@ func (s *scheduleServer) commentsFor(number int, response any) error {
 			body = qualityMarker + "\n" + qualityHeadMarker(scheduleSHA(number)) + "\nAll CI checks and workflows " + qualityUnavailableProblem + "\n"
 		case scheduleCommentPending:
 			body = qualityMarker + "\n" + qualityHeadMarker(scheduleSHA(number)) + "\n" + qualityCIPending + "\n"
+		case scheduleCommentTimeout:
+			body = qualityMarker + "\n" + qualityHeadMarker(scheduleSHA(number)) + "\n" + qualityBenchmarkTimeout + "\n" + qualityBenchmarkError + "\n"
+		case scheduleCommentRejected:
+			body = qualityMarker + "\n" + qualityHeadMarker(scheduleSHA(number)) + "\n" + qualityBenchmarkError + "\n"
 		case scheduleCommentOldHead:
 			body = qualityMarker + "\n" + qualityHeadMarker(githubtest.Base) + "\n"
 		case scheduleCommentNone:
@@ -224,6 +230,16 @@ func TestQualityScheduledSelection(t *testing.T) {
 			prs: []schedulePR{
 				{number: 1, labeled: true, updated: old, committed: old, comment: scheduleCommentPending},
 				{number: 2, labeled: true, updated: old, committed: old, comment: scheduleCommentCurrent},
+			},
+			want:         []int{1},
+			wantComments: []int{1, 2},
+			wantStatuses: []int{2},
+		},
+		{
+			name: "benchmark timeout stays eligible at any age, rejected benchmark results do not",
+			prs: []schedulePR{
+				{number: 1, labeled: true, notReady: true, updated: old, committed: old, comment: scheduleCommentTimeout},
+				{number: 2, labeled: true, updated: old, committed: old, comment: scheduleCommentRejected},
 			},
 			want:         []int{1},
 			wantComments: []int{1, 2},

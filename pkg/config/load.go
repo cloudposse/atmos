@@ -448,6 +448,11 @@ func readConfig(v *viper.Viper, configAndStacksInfo *schema.ConfigAndStacksInfo)
 		return atmosConfig, err
 	}
 
+	// ATMOS_AI_SEND_CONTEXT is applied after profiles, because a profile with imports writes its
+	// settings with v.Set and would otherwise replace the environment override, and after env
+	// promotion, so a value declared in the config's env section applies too.
+	setAISendContextEnv(v)
+
 	// Apply the edition pin (if any) as a rollback overlay on the defaults layer.
 	// This must run after every config source has merged (so the `edition:` key is
 	// visible) and before the final unmarshal; SetDefault never beats user-set values.
@@ -569,6 +574,10 @@ func validateLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration
 		return err
 	}
 
+	if err := validateKubernetesProvider(atmosConfig.Components.Kubernetes.Provider); err != nil {
+		return err
+	}
+
 	// Validate components.terraform.flags against its raw viper map, not the just-unmarshalled
 	// atmosConfig.Components.Terraform.Flags: the typed TerraformFlags decode above silently
 	// drops any unrecognized key (e.g. a typo like `lock_timout`), so a global-level typo would
@@ -591,6 +600,21 @@ func validateLoadedConfig(v *viper.Viper, atmosConfig *schema.AtmosConfiguration
 	}
 
 	return nil
+}
+
+// supportedKubernetesProviders lists the values components.kubernetes.provider accepts.
+// An empty value means the runtime default (kubectl).
+var supportedKubernetesProviders = []string{"", "kubectl", "kustomize"}
+
+// validateKubernetesProvider rejects an unsupported components.kubernetes.provider when
+// atmos.yaml is loaded, instead of failing later on the first Kubernetes command.
+func validateKubernetesProvider(provider string) error {
+	if slices.Contains(supportedKubernetesProviders, provider) {
+		return nil
+	}
+	return errUtils.Build(fmt.Errorf("%w: %q", errUtils.ErrInvalidKubernetesProvider, provider)).
+		WithHint("Set `components.kubernetes.provider` in atmos.yaml to `kubectl` or `kustomize`.").
+		Err()
 }
 
 func applyConfigSelectionFallback(configAndStacksInfo *schema.ConfigAndStacksInfo) {
@@ -929,6 +953,9 @@ func setServiceEnv(v *viper.Viper) {
 	// so one setting releases both the clone gate and the reporter's posting gate.
 	bindEnv(v, "ci.allow_unsafe_fork_execution", "ATMOS_ALLOW_UNSAFE_FORK_EXECUTION")
 
+	// AI stack context opt-in (ATMOS_AI_SEND_CONTEXT) is applied in LoadConfig after profiles are
+	// loaded, by setAISendContextEnv, not bound here.
+
 	// Cast recording dimensions (env override for recording pipelines, e.g. docs screengrabs).
 	bindEnv(v, "cast.recording.width", "ATMOS_CAST_RECORDING_WIDTH")
 	bindEnv(v, "cast.recording.height", "ATMOS_CAST_RECORDING_HEIGHT")
@@ -976,6 +1003,12 @@ func setDefaultConfiguration(v *viper.Viper) {
 	// EKS is opt-in since PR #1903 (journaled in pkg/edition; previously this
 	// SetDefault contradicted defaultCliConfig and kept the old behavior alive).
 	v.SetDefault("components.helmfile.use_eks", false)
+	// Component directories default to components/<type> when atmos.yaml omits base_path
+	// (journaled in pkg/edition). Earlier editions keep an unset base_path, which resolves
+	// component directories at the project root.
+	v.SetDefault("components.helmfile.base_path", "components/helmfile")
+	v.SetDefault("components.helm.base_path", "components/helm")
+	v.SetDefault("components.kubernetes.base_path", "components/kubernetes")
 	v.SetDefault("components.terraform.append_user_agent",
 		fmt.Sprintf("Atmos/%s (Cloud Posse; +https://atmos.tools)", version.Version))
 	// Plugin cache enabled by default for zero-config performance.
@@ -1040,6 +1073,7 @@ func setRuntimeDefaults(v *viper.Viper) {
 	v.SetDefault("settings.terminal.no_color", false)
 	v.SetDefault("settings.terminal.pager", "false") // String value to match the field type
 	v.SetDefault("settings.terminal.speed", 0.0)
+	v.SetDefault("settings.terminal.mask.enabled", true)
 	// Warn once per feature every 24 hours; earlier editions restore warn.
 	v.SetDefault("settings.experimental", "warn-daily")
 	// Provenance annotations in `describe component` output, on by default (journaled in pkg/edition).

@@ -1,0 +1,39 @@
+---
+title: atmos plugin uninstall
+sidebar_label: uninstall
+sidebar_class_name: command
+id: uninstall
+description: Clear a cached plugin release while keeping its declaration and lock.
+---
+
+import Intro from '@site/src/components/Intro'
+import Experimental from '@site/src/components/Experimental'
+
+<Intro>Clear a cached plugin release while keeping its declaration and lock.</Intro>
+
+<Experimental />
+
+## Usage
+
+```shell
+atmos plugin uninstall <alias>
+```
+
+Atmos deletes the locked release for the current platform from the shared local cache.
+It keeps `atmos.yaml` and `.atmos.plugins.lock.yaml` unchanged. The next command that needs
+the plugin restores the locked digest. In offline mode, supply a local layout to restore it.
+
+The command refuses local path packages and releases used by another alias in the same
+project. Other projects sharing this cache may need to download the release again.
+
+## Example
+
+In a project with an enabled Terragrunt provider, force a fresh download on the next use:
+
+```shell
+atmos plugin uninstall terragrunt
+atmos list instances
+```
+
+To remove the declaration and lock entry too, see [`atmos plugin remove --purge`](remove.mdx).
+To delete a published registry release, see [`atmos plugin delete`](delete.mdx).

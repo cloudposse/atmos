@@ -20,6 +20,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/provisioner/source"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 	u "github.com/cloudposse/atmos/pkg/utils"
@@ -756,6 +757,12 @@ func ComponentPath(ctx *ExecContext) string {
 // provisionable component types.
 func resolveProvisionedWorkdir(ctx *ExecContext, componentType string) (string, bool) {
 	switch componentType {
+	case cfg.KubernetesComponentType, cfg.HelmComponentType, cfg.CloudFormationComponentType:
+		// A leftover workdir must not redirect a local component's hooks.
+		if !source.HasSource(ctx.Info.ComponentSection) {
+			return "", false
+		}
+		fallthrough
 	case cfg.TerraformComponentType, cfg.HelmfileComponentType, cfg.PackerComponentType, cfg.AnsibleComponentType:
 		if path, exists, err := component.BuildAndResolveWorkdirPath(ctx.AtmosConfig, ctx.Info, componentType); err == nil && exists && path != "" {
 			return path, true

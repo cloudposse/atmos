@@ -231,7 +231,7 @@ atmos describe component . --stack dev --provenance
   <dd>
     Enable provenance tracking to show where configuration values originated.
     <br/><br/>
-    <strong>Enabled by default.</strong> Component descriptions include provenance annotations unless disabled. Disable per-invocation with <code>--provenance=false</code>, per-environment with the <code>ATMOS_DESCRIBE_PROVENANCE</code> environment variable, or per-project with <code>describe.provenance: false</code> in <code>atmos.yaml</code>.
+    <strong>Enabled by default for YAML output.</strong> The default applies only to YAML output (the default <code>--format</code>) without <code>--query</code>. With <code>--query</code>, provenance is off unless you pass <code>--provenance</code> explicitly. JSON output never includes provenance (see the JSON format notes below). Component descriptions include provenance annotations unless disabled. Disable per-invocation with <code>--provenance=false</code>, per-environment with the <code>ATMOS_DESCRIBE_PROVENANCE</code> environment variable, or per-project with <code>describe.provenance: false</code> in <code>atmos.yaml</code>.
     <br/><br/>
     <strong>Precedence</strong> (highest wins): <code>--provenance</code> flag &gt; <code>ATMOS_DESCRIBE_PROVENANCE</code> environment variable &gt; <code>describe.provenance</code> in <code>atmos.yaml</code> &gt; default (<code>true</code>).
     <br/><br/>
@@ -294,13 +294,13 @@ The output contains the following sections:
 
 - `component` - the Terraform/OpenTofu component for which the Atmos component provides configuration
 
-- `component_type` - the type of the component (`terraform` or `helmfile`)
+- `component_type` - the type of the component (`terraform`, `helmfile`, `helm`, or `kubernetes`)
 
-- `component_info` - a block describing the Terraform or Helmfile components that the Atmos component manages. The `component_info` block has the
+- `component_info` - a block describing the Terraform, Helmfile, Helm, or Kubernetes component that the Atmos component manages. The `component_info` block has the
   following sections:
-  - `component_path` - the filesystem path to the Terraform/OpenTofu or Helmfile component
+  - `component_path` - the filesystem path to the Terraform/OpenTofu, Helmfile, Helm, or Kubernetes component directory
 
-  - `component_type` - the type of the component (`terraform` or `helmfile`)
+  - `component_type` - the type of the component (`terraform`, `helmfile`, `helm`, or `kubernetes`)
 
   - `terraform_config` - if the component type is `terraform`, this sections describes the high-level metadata about the Terraform component from its
     source code, including variables, outputs and child Terraform modules (using a Terraform parser from HashiCorp). The file names and line numbers

@@ -20,6 +20,7 @@ import (
 	atmosoci "github.com/cloudposse/atmos/pkg/oci"
 	"github.com/cloudposse/atmos/pkg/plugin/install"
 	pluginlock "github.com/cloudposse/atmos/pkg/plugin/lock"
+	"github.com/cloudposse/atmos/pkg/plugin/manage"
 	pluginoci "github.com/cloudposse/atmos/pkg/plugin/oci"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -246,3 +247,48 @@ spec:
     commands:
       about: {description: Static automatic-install fixture}
 `
+
+func TestUninstallRestoresLockedReleaseOnNextUse(t *testing.T) {
+	checkUninstallRestore(t, false)
+}
+
+func TestCIRestoresMarkedReleaseOnNextUse(t *testing.T) {
+	checkUninstallRestore(t, true)
+}
+
+func checkUninstallRestore(t *testing.T, keepVariant bool) {
+	t.Helper()
+	atmos, requests := automaticFixture(t)
+	state, err := selectedPackages(t.Context(), atmos)
+	require.NoError(t, err)
+	path := state.Packages["fixture"].Path
+	lock, err := os.ReadFile(pluginlock.Path(atmos.BasePathConfigDir))
+	require.NoError(t, err)
+	descriptors, err := Descriptors()
+	require.NoError(t, err)
+	service, err := install.NewService(atmos, descriptors)
+	require.NoError(t, err)
+	manager := manage.Manager{Installer: service, Project: atmos.BasePathConfigDir, Config: atmos, ConfigFile: "atmos.yaml"}
+	variant := filepath.Join(filepath.Dir(path), "v3", "payload")
+	if keepVariant {
+		require.NoError(t, os.MkdirAll(variant, 0o700))
+	}
+	requests.Store(0)
+	require.NoError(t, manager.Uninstall(t.Context(), "fixture"))
+	require.NoDirExists(t, path)
+	require.Zero(t, requests.Load())
+	if keepVariant {
+		withCI(t, true)
+		require.DirExists(t, variant)
+	}
+	_, err = selectedPackages(t.Context(), atmos)
+	require.NoError(t, err)
+	require.Positive(t, requests.Load())
+	require.DirExists(t, path)
+	if keepVariant {
+		require.DirExists(t, variant)
+	}
+	after, err := os.ReadFile(pluginlock.Path(atmos.BasePathConfigDir))
+	require.NoError(t, err)
+	require.Equal(t, lock, after)
+}

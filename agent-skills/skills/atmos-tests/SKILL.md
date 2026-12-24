@@ -3,7 +3,7 @@ name: atmos-tests
 description: "Author Atmos smoke tests, post-deployment stack checks, and integration tests using type: test, HTTP assertions, shell or script/interpreter checks, require gates, parallel dependencies, matrix cases, and lifecycle hooks. Use for test suites in Atmos configuration, not Go unit tests of Atmos itself."
 metadata:
   copyright: Copyright Cloud Posse, LLC 2026
-  version: "1.0.0"
+  version: "1.1.0"
   category: ci-automation
 ---
 
@@ -13,6 +13,11 @@ Use `type: test` to run smoke tests that validate deployed stacks or other
 integration tests. It groups existing typed steps into a test report: passing
 logs stay hidden, failures reveal their buffered output, and independent checks
 continue by default.
+
+Use a native test group for example commands too, even when the first version
+has one case. A command named `test` or a standalone script does not produce
+the test report by itself. Keep the group in YAML when the cases are known.
+Use `steps.test(...)` inside Starlark when the cases are determined at runtime.
 
 Read [patterns](references/patterns.md) for complete custom-command, HTTP,
 parallel/dependency, matrix, script/interpreter, and post-apply hook examples.
@@ -48,15 +53,21 @@ For embedded Starlark script checks, also read [atmos-starlark](../atmos-starlar
 | Need | Step and pattern |
 |---|---|
 | HTTP status, health endpoint, or response text | `http` with `expect.status` and optionally `expect.response`; prefer this over `curl` and shell parsing. |
-| JSON structure, numerical comparisons, or multi-part assertions | `script` with explicit `interpreter` and `script`; consume an HTTP step's response through its result value or use a language client. |
-| Existing test script or external CLI | `shell` with `command`; ensure assertion failures propagate as a nonzero exit. Prefer checked-in scripts for substantial logic. |
+| JSON structure or multi-part assertions | Use a Starlark `script` child. Call `steps.http(...)` and assert on `.data` for JSON, or consume a prior response. |
+| Existing Starlark test | Use a named `type: script` child with `source: scripts/check.star`. The command's parsed flags are available in `ctx.flags`. |
+| External test runner | Use a `shell` child only when no native step fits. Ensure assertion failures produce a nonzero exit. |
 | Required tools, files, or directories | `require` with `tools`, `files`, or `dirs`; useful as a precondition, not proof that a service is healthy. |
 | Atmos validation or inspection with meaningful exit status | `atmos` with a command such as `validate stacks`; inspect-only commands need a separate assertion on their output. |
 | An isolated test runner image | Foreground `container` with a finite test command; consult its step documentation for image/runtime fields. Do not detach it or request a TTY. |
 | Independent named checks | `parallel` with `max_concurrency`; use child `needs` for prerequisites and result consumption. |
 | The same checks across regions, endpoints, runtimes, or other axes | `matrix` with named axis lists and `max_concurrency`; use `{{ .matrix.<axis> }}` in child fields. |
 
-`script` requires both `interpreter` and `script`; do not put `command` on it.
+For inline scripts specify `interpreter` and `script`. For a file use `source`
+instead of `script`. Atmos infers the interpreter for a `.star` file.
+When readiness depends on a JSON field, retry the entire read-only assertion.
+A successful HTTP status alone ends an HTTP retry even if the script later
+rejects the JSON. Keep state-changing operations outside the retry.
+
 Python, Node.js, and other interpreters are patterns, not new step types. Declare
 needed runtimes using the owning command/workflow's `dependencies.tools` and the
 project's toolchain conventions. `require` verifies availability; it never installs.
@@ -92,6 +103,11 @@ Set `output: failures` (the default) or `output: all` on the test group. These a
 scalar test-specific choices, not `raw`, `none`, `log`, or `viewport`. Both buffer
 per leaf; `all` also reveals successful logs at completion. Do not redirect leaf
 output to `/dev/null`: it removes the evidence needed when a test fails.
+
+An HTTP child can reveal the response body in the failure report even with
+`output: none`. For private responses use a script child with
+`steps.http(..., output = "none")` and a safe assertion message. Verify both
+output streams with a harmless marker in a failing response before using secrets.
 
 The terminal report uses a hierarchical tree and progress bar. CI/non-TTY output
 is static. Counts cover expanded leaves once, excluding group nodes; retries do

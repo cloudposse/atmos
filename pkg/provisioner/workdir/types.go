@@ -18,6 +18,11 @@ type WorkdirMetadata struct {
 	// Component is the component name.
 	Component string `json:"component"`
 
+	// ComponentType distinguishes same-named owners in an explicit workdir.
+	ComponentType string `json:"component_type,omitempty"`
+	// RefreshPending preserves ownership without authorizing reuse of partial content.
+	RefreshPending bool `json:"refresh_pending,omitempty"`
+
 	// Stack is the stack name (optional, for stack-specific workdirs).
 	Stack string `json:"stack,omitempty"`
 
@@ -29,6 +34,9 @@ type WorkdirMetadata struct {
 
 	// SourceURI is the remote source URI (for remote sources).
 	SourceURI string `json:"source_uri,omitempty"`
+
+	// SourceSelection binds redacted Ansible metadata to the requested revision and file filters.
+	SourceSelection string `json:"source_selection,omitempty"`
 
 	// SourceVersion is the remote source version (for remote sources).
 	SourceVersion string `json:"source_version,omitempty"`

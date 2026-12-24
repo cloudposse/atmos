@@ -214,24 +214,7 @@ func BuildAndResolveWorkdirPath(
 ) (string, bool, error) {
 	defer perf.Track(atmosConfig, "component.BuildAndResolveWorkdirPath")()
 
-	workdirRoot, err := provWorkdir.BuildPath(
-		atmosConfig.BasePath,
-		componentType,
-		info.FinalComponent,
-		info.Stack,
-		info.ComponentSection,
-	)
-	if err != nil {
-		return "", false, err
-	}
-	if provSource.HasSource(info.ComponentSection) {
-		target, targetErr := provSource.ResolveTarget(atmosConfig, componentType, info.FinalComponent, info.ComponentSection)
-		if targetErr != nil {
-			return "", false, targetErr
-		}
-		workdirRoot = target.Dir
-	}
-	resolved, err := ResolveConfiguredSubpath(info, workdirRoot)
+	resolved, err := resolveHookTarget(atmosConfig, info, componentType)
 	if err != nil {
 		return "", false, err
 	}
@@ -247,6 +230,24 @@ func BuildAndResolveWorkdirPath(
 		return "", false, errors.Join(errUtils.ErrWorkdirProvision, fmt.Errorf("workdir component path %q exists but is not a directory", resolved))
 	}
 	return resolved, true, nil
+}
+
+func resolveHookTarget(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, kind string) (string, error) {
+	if provSource.HasSource(info.ComponentSection) {
+		target, err := provSource.ResolveTarget(config, kind, info.FinalComponent, info.ComponentSection)
+		if err != nil {
+			return "", err
+		}
+		if !target.IsWorkdir {
+			return sharedSourcePath(info, target.Dir)
+		}
+		return ResolveConfiguredSubpath(info, target.Dir)
+	}
+	root, err := provWorkdir.BuildPath(config.BasePath, kind, info.FinalComponent, info.Stack, info.ComponentSection)
+	if err != nil {
+		return "", err
+	}
+	return ResolveConfiguredSubpath(info, root)
 }
 
 // componentDirExists stats componentPath and reports whether it is an
@@ -367,10 +368,14 @@ func ProvisionAndResolveComponentPath(
 		return workdirPath, exists, nil
 	}
 
-	// Re-check existence after provisioning (source-only, no workdir): the
-	// fallback is again a local component dir, so wrap with ErrInvalidComponent.
-	exists, err := componentDirExists(fallbackComponentPath, "re-check component path after provisioning", errUtils.ErrInvalidComponent)
-	return fallbackComponentPath, exists, err
+	// A shared source can have a working_directory override. Use the same
+	// destination as the provisioner, hooks and dry run even if a local copy exists.
+	path, err := resolveSourceTargetPath(atmosConfig, info, componentType)
+	if err != nil {
+		return "", false, err
+	}
+	exists, err := componentDirExists(path, "re-check component path after provisioning", errUtils.ErrInvalidComponent)
+	return path, exists, err
 }
 
 // DryRunDefersMissingPath reports whether an absent component directory is expected for this run.
@@ -417,7 +422,7 @@ func resolveDryRunComponentPath(atmosConfig *schema.AtmosConfiguration, info *sc
 	isWorkdir := provWorkdir.IsWorkdirEnabled(info.ComponentSection) &&
 		(componentType == cfg.TerraformComponentType || sourced)
 	if sourced {
-		fallback, err = dryRunSourceTarget(atmosConfig, info, componentType)
+		fallback, err = resolveSourceTargetPath(atmosConfig, info, componentType)
 	} else if componentType == cfg.TerraformComponentType && isWorkdir {
 		fallback, err = provWorkdir.BuildPath(atmosConfig.BasePath, componentType, info.FinalComponent, info.Stack, info.ComponentSection)
 	}
@@ -454,12 +459,28 @@ func ResolveRetainedWorkdir(atmosConfig *schema.AtmosConfiguration, info *schema
 	return path, err
 }
 
-func dryRunSourceTarget(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, componentType string) (string, error) {
+func resolveSourceTargetPath(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, componentType string) (string, error) {
 	target, err := provSource.ResolveTarget(config, componentType, info.FinalComponent, info.ComponentSection)
 	if err != nil {
 		return "", err
 	}
-	return target.Dir, nil
+	if target.IsWorkdir {
+		return target.Dir, nil
+	}
+	return sharedSourcePath(info, target.Dir)
+}
+
+func sharedSourcePath(info *schema.ConfigAndStacksInfo, root string) (string, error) {
+	metadata, _ := info.ComponentSection["metadata"].(map[string]any)
+	subdir, _ := metadata["source_subdir"].(string)
+	if subdir == "" {
+		return root, nil
+	}
+	if info.DryRun {
+		selected, _, err := ResolvePendingSubpath(info, root)
+		return selected, err
+	}
+	return ResolveConfiguredSubpath(info, root)
 }
 
 // wrapWorkdirProvisionError classifies a workdir provisioning failure as ErrWorkdirProvision without

@@ -326,277 +326,6 @@ func TestGatherStackContext(t *testing.T) {
 	}
 }
 
-func TestQuestionNeedsContext(t *testing.T) {
-	tests := []struct {
-		name     string
-		question string
-		expected bool
-	}{
-		{
-			name:     "question with 'this repo'",
-			question: "Can you analyze this repo?",
-			expected: true,
-		},
-		{
-			name:     "question with 'my stack'",
-			question: "What components are in my stack?",
-			expected: true,
-		},
-		{
-			name:     "question with 'my component'",
-			question: "How do I configure my component?",
-			expected: true,
-		},
-		{
-			name:     "question with 'what stacks'",
-			question: "What stacks are deployed?",
-			expected: true,
-		},
-		{
-			name:     "question with 'list stacks'",
-			question: "Can you list stacks in prod?",
-			expected: true,
-		},
-		{
-			name:     "question with 'show me'",
-			question: "Show me the configuration",
-			expected: true,
-		},
-		{
-			name:     "question with 'describe the'",
-			question: "Describe the VPC component",
-			expected: true,
-		},
-		{
-			name:     "question with 'analyze'",
-			question: "Please analyze this structure",
-			expected: true,
-		},
-		{
-			name:     "question with 'review my'",
-			question: "Please review my configuration",
-			expected: true,
-		},
-		{
-			name:     "general question no context needed",
-			question: "What is Terraform?",
-			expected: false,
-		},
-		{
-			name:     "question about atmos in general",
-			question: "How does atmos work?",
-			expected: false,
-		},
-		{
-			name:     "empty question",
-			question: "",
-			expected: false,
-		},
-		{
-			name:     "case insensitive matching",
-			question: "WHAT STACKS are there?",
-			expected: true,
-		},
-		{
-			name:     "question with 'these stacks'",
-			question: "What do these stacks do?",
-			expected: true,
-		},
-		{
-			name:     "question with 'these components'",
-			question: "How do these components work?",
-			expected: true,
-		},
-		{
-			name:     "question with 'my configuration'",
-			question: "Is my configuration correct?",
-			expected: true,
-		},
-		{
-			name:     "question with 'my config'",
-			question: "Can you check my config?",
-			expected: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := QuestionNeedsContext(tt.question)
-
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-func TestSanitizeContext(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		contains []string
-	}{
-		{
-			name:  "adds privacy warning",
-			input: "some config content",
-			contains: []string{
-				"PRIVACY NOTE",
-				"sent to the AI provider",
-				"some config content",
-			},
-		},
-		{
-			name:  "preserves original content",
-			input: "key: value\nother: data",
-			contains: []string{
-				"key: value",
-				"other: data",
-			},
-		},
-		{
-			name:  "handles empty string",
-			input: "",
-			contains: []string{
-				"PRIVACY NOTE",
-				"========================================",
-			},
-		},
-		{
-			name:  "adds separator line",
-			input: "test",
-			contains: []string{
-				"========================================",
-			},
-		},
-		{
-			name:  "redacts secrets",
-			input: "password: mysecretpassword\naws_access_key_id: AKIA1234567890123456",
-			contains: []string{
-				"password: \"***MASKED***\"",
-				"AKIA****************",
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := SanitizeContext(tt.input)
-
-			for _, expected := range tt.contains {
-				assert.Contains(t, result, expected)
-			}
-		})
-	}
-}
-
-func TestShouldSendContext_WithEnvVar(t *testing.T) {
-	// Note: This test modifies environment variables, which can affect other tests.
-	// In production code, we'd use dependency injection for viper.
-
-	tests := []struct {
-		name           string
-		envValue       string
-		expectedSend   bool
-		expectedPrompt bool
-	}{
-		{
-			name:           "env var true",
-			envValue:       "true",
-			expectedSend:   true,
-			expectedPrompt: false,
-		},
-		{
-			name:           "env var 1",
-			envValue:       "1",
-			expectedSend:   true,
-			expectedPrompt: false,
-		},
-		{
-			name:           "env var yes",
-			envValue:       "yes",
-			expectedSend:   true,
-			expectedPrompt: false,
-		},
-		{
-			name:           "env var YES uppercase",
-			envValue:       "YES",
-			expectedSend:   true,
-			expectedPrompt: false,
-		},
-		{
-			name:           "env var false",
-			envValue:       "false",
-			expectedSend:   false,
-			expectedPrompt: false,
-		},
-		{
-			name:           "env var 0",
-			envValue:       "0",
-			expectedSend:   false,
-			expectedPrompt: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Set environment variable.
-			t.Setenv("ATMOS_AI_SEND_CONTEXT", tt.envValue)
-
-			atmosConfig := &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					SendContext:  false,
-					PromptOnSend: false,
-				},
-			}
-
-			sendContext, prompted, err := ShouldSendContext(atmosConfig, "test question")
-
-			assert.NoError(t, err)
-			assert.Equal(t, tt.expectedSend, sendContext)
-			assert.Equal(t, tt.expectedPrompt, prompted)
-		})
-	}
-}
-
-func TestShouldSendContext_WithConfig(t *testing.T) {
-	tests := []struct {
-		name           string
-		sendContext    bool
-		promptOnSend   bool
-		expectedSend   bool
-		expectedPrompt bool
-	}{
-		{
-			name:           "send_context true without prompt",
-			sendContext:    true,
-			promptOnSend:   false,
-			expectedSend:   true,
-			expectedPrompt: false,
-		},
-		// Note: We can't easily test the prompting behavior without mocking stdin.
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Clear env var to test config-based behavior.
-			t.Setenv("ATMOS_AI_SEND_CONTEXT", "")
-
-			atmosConfig := &schema.AtmosConfiguration{
-				AI: schema.AISettings{
-					SendContext:  tt.sendContext,
-					PromptOnSend: tt.promptOnSend,
-				},
-			}
-
-			// Use a question that doesn't need context to avoid prompting.
-			sendContext, _, err := ShouldSendContext(atmosConfig, "what is terraform")
-
-			assert.NoError(t, err)
-			if tt.sendContext && !tt.promptOnSend {
-				assert.Equal(t, tt.expectedSend, sendContext)
-			}
-		})
-	}
-}
-
 func TestDefaultConstants(t *testing.T) {
 	// Verify the default constants are reasonable.
 	assert.Equal(t, 10, DefaultMaxContextFiles)
@@ -751,4 +480,34 @@ func TestFindStackFiles_MixedExtensions(t *testing.T) {
 		// The **/*.yml pattern does not work as expected with standard Go glob.
 	}
 	assert.True(t, foundYaml, "should find .yaml files")
+}
+
+func TestFormatFileContent_RedactsBeforeTruncation(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{"double quoted spanning lines", "vars:\n  password: \"sentinel-first\n    sentinel-rest\"\n  other: x\n"},
+		{"single quoted spanning lines", "vars:\n  password: 'sentinel-first\n    sentinel-rest'\n  other: x\n"},
+		{"unterminated double quote", "vars:\n  password: \"sentinel-first\n"},
+		{"unterminated single quote", "vars:\n  password: 'sentinel-first\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			filePath := filepath.Join(t.TempDir(), "stack.yaml")
+			require.NoError(t, os.WriteFile(filePath, []byte(tt.content), 0o644))
+
+			result := formatFileContent(filePath, 2)
+
+			assert.NotContains(t, result, "sentinel")
+			assert.Contains(t, result, "***MASKED***")
+		})
+	}
+
+	t.Run("non-secret content is preserved", func(t *testing.T) {
+		filePath := filepath.Join(t.TempDir(), "stack.yaml")
+		require.NoError(t, os.WriteFile(filePath, []byte("vars:\n  region: us-east-1\n"), 0o644))
+
+		assert.Contains(t, formatFileContent(filePath, 5), "region: us-east-1")
+	})
 }

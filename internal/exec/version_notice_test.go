@@ -3,6 +3,7 @@ package exec
 import (
 	"bytes"
 	"encoding/json"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -96,7 +97,21 @@ func TestVersionStructuredOutputDoesNotNotify(t *testing.T) {
 			if format == "json" {
 				var decoded map[string]any
 				require.NoError(t, json.Unmarshal(stdout.Bytes(), &decoded))
-				assert.Len(t, decoded, 5, "version schema must remain unchanged")
+				assert.Equal(t, map[string]any{
+					"version":        "1.0.0",
+					"os":             runtime.GOOS,
+					"arch":           runtime.GOARCH,
+					"fips":           isFIPSBuild(),
+					"update_version": "9999.0.0",
+					"capabilities": map[string]any{
+						"container.managed_network": true,
+						"emulator.private_ports":    true,
+						"ci.atlantis":               true,
+						"http.follow_redirects":     true,
+					},
+				}, decoded)
+			} else {
+				assert.NotContains(t, stdout.String(), "capabilities")
 			}
 		})
 	}

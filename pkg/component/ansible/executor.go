@@ -19,7 +19,9 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/provisioner"
+	"github.com/cloudposse/atmos/pkg/provisioner/source"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/terraform/generate"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -110,54 +112,33 @@ func ExecutePlaybook(
 		return nil
 	}
 
-	// Check if the component exists as an Ansible component.
-	initialPath, err := u.GetComponentPath(&atmosConfig, "ansible", info.ComponentFolderPrefix, info.FinalComponent)
-	if err != nil {
-		return errors.Join(errUtils.ErrPathResolution, fmt.Errorf("component path: %w", err))
+	run := func(locked context.Context) error {
+		return runPlaybook(locked, &atmosConfig, info, flags)
 	}
-
-	// Auto-generate files BEFORE path validation.
-	// This allows generating entire components from stack configuration.
-	if err := maybeAutoGenerateFiles(&atmosConfig, info, initialPath); err != nil {
-		return err
+	if info.DryRun || !source.HasSource(info.ComponentSection) {
+		return run(ctx)
 	}
-
-	// Resolve component path with JIT provisioning support.
-	componentPath, err := resolveComponentPath(&atmosConfig, info, initialPath)
+	target, err := source.ResolveProvisionPath(&atmosConfig, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
 	if err != nil {
 		return err
 	}
+	return runWithCheckoutLock(ctx, target.Dir, run)
+}
 
-	// Validate component metadata (abstract/locked checks).
-	if err := validateComponentMetadata(info); err != nil {
-		return err
+func runWithCheckoutLock(ctx context.Context, root string, run func(context.Context) error) error {
+	// Reject a nested temporary root before even creating a coordination file there.
+	if _, err := os.Stat(root); err == nil {
+		if _, err := privateVarsBase(root); err != nil {
+			return err
+		}
 	}
+	return source.WithCheckoutLock(ctx, root, run)
+}
 
-	// Resolve and install component dependencies.
-	info.ComponentEnvList, err = ensureDependencies(&atmosConfig, info)
+func runPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, flags *Flags) error {
+	componentPath, err := preparePlaybookPath(ctx, atmosConfig, info)
 	if err != nil {
 		return err
-	}
-
-	// Check if the component 'settings.validation' section is specified and validate the component.
-	valid, err := e.ValidateComponent(
-		&atmosConfig,
-		info.ComponentFromArg,
-		info.ComponentSection,
-		"",
-		"",
-		nil,
-		0,
-	)
-	if err != nil {
-		return err
-	}
-	if !valid {
-		return fmt.Errorf(
-			"%w: the component '%s' did not pass the validation policies",
-			errUtils.ErrInvalidComponent,
-			info.ComponentFromArg,
-		)
 	}
 
 	// Resolve playbook and inventory configuration.
@@ -166,29 +147,115 @@ func ExecutePlaybook(
 		return err
 	}
 
-	// Print component variables.
-	log.Debug("Variables for component in stack", "component", info.ComponentFromArg, "stack", info.Stack, "variables", info.ComponentVarsSection)
-
-	// Write variables to a file.
-	varFilePath := constructVarfilePath(&atmosConfig, info)
-
-	log.Debug("Writing the variables to file", "file", varFilePath)
-
-	if !info.DryRun {
-		err = u.WriteToFileAsYAML(varFilePath, info.ComponentVarsSection, 0o644)
-		if err != nil {
-			return errors.Join(errUtils.ErrFileOperation, fmt.Errorf("failed to write varfile %s: %w", varFilePath, err))
-		}
-
-		// Defer cleanup of the variable file.
-		// Use a closure to capture varFilePath and ensure cleanup runs even on early errors.
-		defer func() {
-			if removeErr := os.Remove(varFilePath); removeErr != nil && !os.IsNotExist(removeErr) {
-				log.Trace("Failed to remove var file during cleanup", "error", removeErr, "file", varFilePath)
-			}
-		}()
+	checkout, err := checkSelectedPlaybook(atmosConfig, info, componentPath, playbookConfig.Playbook)
+	if err != nil {
+		return err
 	}
 
+	return withPlaybookVars(ctx, checkout, info, func(varFilePath string) error {
+		return runPreparedPlaybook(ctx, atmosConfig, info, playbookConfig, playbookExecution{componentPath, varFilePath})
+	})
+}
+
+type playbookExecution struct{ directory, variables string }
+
+func runPreparedPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, playbookConfig *PlaybookConfig, paths playbookExecution) error {
+	componentPath, varFilePath := paths.directory, paths.variables
+	logPlaybookContext(info, playbookConfig, componentPath)
+
+	// Build command arguments.
+	cmdArgs, err := buildCommandArgs(info, playbookConfig, varFilePath)
+	if err != nil {
+		return err
+	}
+
+	// Convert ComponentEnvSection to ComponentEnvList.
+	e.ConvertComponentEnvSectionToList(info)
+
+	// Prepare ENV vars.
+	envVars, err := prepareEnvVars(atmosConfig, info.ComponentEnvList)
+	if err != nil {
+		return err
+	}
+	log.Debug("Using ENV", "variables", envVars)
+
+	// In dry-run mode, print the command that would be executed.
+	if info.DryRun {
+		return data.Writeln(strings.Join(append([]string{cmdArgs.Command}, cmdArgs.Args...), " "))
+	}
+
+	return executePlaybookCommandWithRetry(ctx, atmosConfig, info, cmdArgs, componentPath, envVars)
+}
+
+func checkSelectedPlaybook(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo, dir, playbook string) (string, error) {
+	if info.DryRun || !source.HasSource(info.ComponentSection) {
+		return dir, nil
+	}
+	target, err := source.ResolveTarget(config, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
+	if err != nil {
+		return "", err
+	}
+	return target.Dir, validateSourcePlaybook(target.Dir, dir, playbook)
+}
+
+const playbookVarsMode = 0o600
+
+// Only a dry run displays the conventional filename. Never write variables
+// into a checkout where an authored file could have that name.
+func withPlaybookVars(ctx context.Context, checkout string, info *schema.ConfigAndStacksInfo, run func(string) error) (result error) {
+	if info.DryRun {
+		return run(constructVarfilePath(checkout, info))
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	base, err := privateVarsBase(checkout)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(base, "atmos-ansible-vars-")
+	if err != nil {
+		return fmt.Errorf("%w: create private Ansible variables directory: %w", errUtils.ErrFileOperation, err)
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			result = errors.Join(result, fmt.Errorf("%w: remove private Ansible variables: %w", errUtils.ErrFileOperation, err))
+		}
+	}()
+	file := filepath.Join(dir, "vars.yaml")
+	if err := u.WriteToFileAsYAML(file, info.ComponentVarsSection, playbookVarsMode); err != nil {
+		return fmt.Errorf("%w: write private Ansible variables: %w", errUtils.ErrFileOperation, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return run(file)
+}
+
+func privateVarsBase(checkout string) (string, error) {
+	root, err := filepath.Abs(checkout)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve checkout path: %w", errUtils.ErrFileOperation, err)
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve checkout links: %w", errUtils.ErrFileOperation, err)
+	}
+	base, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve temporary path: %w", errUtils.ErrFileOperation, err)
+	}
+	base, err = filepath.EvalSymlinks(base)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve temporary directory links: %w", errUtils.ErrFileOperation, err)
+	}
+	if rel, err := filepath.Rel(root, base); err == nil && filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%w: Ansible temporary directory must be outside the checkout", errUtils.ErrFileOperation)
+	}
+	return base, nil
+}
+
+func logPlaybookContext(info *schema.ConfigAndStacksInfo, playbookConfig *PlaybookConfig, componentPath string) {
 	// Log context for debugging.
 	var inheritance string
 	if len(info.ComponentInheritanceChain) > 0 {
@@ -204,34 +271,10 @@ func ExecutePlaybook(
 		"ansible component", info.BaseComponentPath,
 		"ansible playbook", playbookConfig.Playbook,
 		"ansible inventory", playbookConfig.Inventory,
-		"working directory", constructWorkingDir(&atmosConfig, info),
+		"working directory", componentPath,
 		"inheritance", inheritance,
 		"arguments and flags", info.AdditionalArgsAndFlags,
 	)
-
-	// Build command arguments.
-	cmdArgs, err := buildCommandArgs(info, playbookConfig, varFilePath)
-	if err != nil {
-		return err
-	}
-
-	// Convert ComponentEnvSection to ComponentEnvList.
-	e.ConvertComponentEnvSectionToList(info)
-
-	// Prepare ENV vars.
-	envVars, err := prepareEnvVars(&atmosConfig, info.ComponentEnvList)
-	if err != nil {
-		return err
-	}
-	log.Debug("Using ENV", "variables", envVars)
-
-	// In dry-run mode, print the command that would be executed.
-	if info.DryRun {
-		data.Writeln(strings.Join(append([]string{cmdArgs.Command}, cmdArgs.Args...), " "))
-		return nil
-	}
-
-	return executePlaybookCommandWithRetry(ctx, &atmosConfig, info, cmdArgs, componentPath, envVars)
 }
 
 // executePlaybookCommandWithRetry runs the resolved ansible-playbook command through
@@ -352,26 +395,14 @@ func constructVarfileName(info *schema.ConfigAndStacksInfo) string {
 }
 
 // constructVarfilePath constructs the full path to the variable file.
-func constructVarfilePath(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) string {
-	defer perf.Track(atmosConfig, "ansible.constructVarfilePath")()
-
-	return filepath.Join(
-		atmosConfig.AnsibleDirAbsolutePath,
-		info.ComponentFolderPrefix,
-		info.FinalComponent,
-		constructVarfileName(info),
-	)
+func constructVarfilePath(componentPath string, info *schema.ConfigAndStacksInfo) string {
+	defer perf.Track(nil, "ansible.constructVarfilePath")()
+	return filepath.Join(componentPath, constructVarfileName(info))
 }
 
-// constructWorkingDir constructs the working directory for an Ansible component.
-func constructWorkingDir(atmosConfig *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) string {
-	defer perf.Track(atmosConfig, "ansible.constructWorkingDir")()
-
-	return filepath.Join(
-		atmosConfig.AnsibleDirAbsolutePath,
-		info.ComponentFolderPrefix,
-		info.FinalComponent,
-	)
+// constructWorkingDir resolves the local component before source provisioning.
+func constructWorkingDir(config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (string, error) {
+	return u.GetComponentPath(config, cfg.AnsibleComponentType, info.ComponentFolderPrefix, info.FinalComponent)
 }
 
 // getGenerateSectionFromComponent extracts the generate section from a component configuration.
@@ -414,13 +445,33 @@ func maybeAutoGenerateFiles(
 		return nil
 	}
 
+	if source.HasSource(info.ComponentSection) {
+		target, err := source.ResolveTarget(atmosConfig, cfg.AnsibleComponentType, info.FinalComponent, info.ComponentSection)
+		if err != nil {
+			return err
+		}
+		if err := generateCheckoutInputs(target.Dir, componentPath, info, generateSection); err != nil {
+			return errors.Join(errUtils.ErrFileOperation, err)
+		}
+		return nil
+	}
 	// Ensure component directory exists for file generation.
 	if mkdirErr := os.MkdirAll(componentPath, 0o755); mkdirErr != nil { //nolint:revive
 		return errors.Join(errUtils.ErrCreateDirectory, fmt.Errorf("auto-generation: %w", mkdirErr))
 	}
 
 	// Generate files before path validation.
-	if genErr := e.GenerateFilesForComponent(atmosConfig, info, componentPath); genErr != nil {
+	results, genErr := generate.GenerateFiles(generateSection, componentPath, generate.BuildTemplateContext(info), generate.GenerateConfig{})
+	return generationErrors(results, genErr)
+}
+
+func generationErrors(results []generate.GenerateResult, genErr error) error {
+	for _, result := range results {
+		if result.Error != nil {
+			genErr = errors.Join(genErr, result.Error)
+		}
+	}
+	if genErr != nil {
 		return errors.Join(errUtils.ErrFileOperation, genErr)
 	}
 
@@ -430,13 +481,22 @@ func maybeAutoGenerateFiles(
 // resolveComponentPath resolves the component path, handling JIT source provisioning if needed.
 // It returns the resolved component path or an error if the component cannot be found.
 func resolveComponentPath(
+	parent context.Context,
 	atmosConfig *schema.AtmosConfiguration,
 	info *schema.ConfigAndStacksInfo,
 	initialPath string,
 ) (string, error) {
 	defer perf.Track(atmosConfig, "ansible.resolveComponentPath")()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	// Local components can be entirely generated. For a source, fetch first so
+	// generation neither masks a missing checkout nor writes into a stale local tree.
+	sourced := source.HasSource(info.ComponentSection)
+	if !sourced {
+		if err := maybeAutoGenerateFiles(atmosConfig, info, initialPath); err != nil {
+			return "", err
+		}
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
 	componentPath, componentPathExists, err := component.ProvisionAndResolveComponentPath(
 		ctx, provisioner.OutputWriters{}, atmosConfig, info, cfg.AnsibleComponentType, initialPath,
@@ -444,8 +504,14 @@ func resolveComponentPath(
 	if err != nil {
 		return "", err
 	}
-	if componentPathExists {
-		return componentPath, nil
+	if componentPathExists || component.DryRunDefersMissingPath(info) {
+		if sourced {
+			if err := maybeAutoGenerateFiles(atmosConfig, info, componentPath); err != nil {
+				return "", err
+			}
+		}
+		// The runner resolves --extra-vars from inside the component directory.
+		return filepath.Abs(componentPath)
 	}
 
 	// If still doesn't exist, return the error.
@@ -466,6 +532,31 @@ func resolveComponentPath(
 		info.FinalComponent,
 		basePath,
 	)
+}
+
+// preparePlaybookPath checks authorization before generating or provisioning any files.
+func preparePlaybookPath(ctx context.Context, config *schema.AtmosConfiguration, info *schema.ConfigAndStacksInfo) (string, error) {
+	defer perf.Track(config, "ansible.preparePlaybookPath")()
+
+	if err := validateComponentMetadata(info); err != nil {
+		return "", err
+	}
+	valid, err := e.ValidateComponent(config, info.ComponentFromArg, info.ComponentSection, "", "", nil, 0)
+	if err != nil {
+		return "", err
+	}
+	if !valid {
+		return "", fmt.Errorf("%w: the component '%s' did not pass the validation policies", errUtils.ErrInvalidComponent, info.ComponentFromArg)
+	}
+	initialPath, err := constructWorkingDir(config, info)
+	if err != nil {
+		return "", errors.Join(errUtils.ErrPathResolution, fmt.Errorf("component path: %w", err))
+	}
+	info.ComponentEnvList, err = ensureDependencies(config, info)
+	if err != nil {
+		return "", err
+	}
+	return resolveComponentPath(ctx, config, info, initialPath)
 }
 
 // validateComponentMetadata checks if the component can be provisioned based on metadata.

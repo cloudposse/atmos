@@ -411,6 +411,8 @@ func (m *ChatModel) loadSessionList() tea.Cmd {
 
 // switchSession switches to a different session.
 func (m *ChatModel) switchSession(sess *session.Session) tea.Cmd {
+	currentProvider := m.getCurrentProvider()
+	atmosConfig := m.configSnapshot()
 	return func() tea.Msg {
 		if m.manager == nil {
 			return sessionSwitchedMsg{err: errUtils.ErrAISessionManagerNotAvailable}
@@ -428,6 +430,8 @@ func (m *ChatModel) switchSession(sess *session.Session) tea.Cmd {
 		return sessionSwitchedMsg{
 			session:  sess,
 			messages: messages,
+			client:   m.sessionClient(atmosConfig, sess, currentProvider),
+			current:  currentProvider,
 		}
 	}
 }
@@ -515,7 +519,7 @@ func navigateListDown(current, total int) int {
 }
 
 // selectProvider handles the Enter key in provider selection view.
-func (m *ChatModel) selectProvider(configuredProviders []struct{ Name, Description string }) tea.Cmd {
+func (m *ChatModel) selectProvider(configuredProviders []providerChoice) tea.Cmd {
 	if m.selectedProviderIdx >= len(configuredProviders) {
 		return m.returnToChat()
 	}

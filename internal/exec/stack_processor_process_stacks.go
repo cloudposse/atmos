@@ -161,6 +161,8 @@ func ProcessStackConfig(
 	ansibleCommand := ""
 	ansibleAuth := map[string]any{}
 	ansibleDependencies := map[string]any{}
+	ansibleSource := map[string]any{}
+	ansibleProvision := map[string]any{}
 
 	kubernetesVars := map[string]any{}
 	kubernetesSettings := map[string]any{}
@@ -620,6 +622,13 @@ func ProcessStackConfig(
 		return nil, nil, err
 	}
 
+	// Helmfile hooks section: root-level `hooks:` merged with `helmfile.hooks:`,
+	// gated by edition (see resolveGlobalAndHelmfileHooks).
+	globalAndHelmfileHooks, err := resolveGlobalAndHelmfileHooks(atmosConfig, globalHooksSection, globalHelmfileSection, stackName)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// Packer section.
 	if i, ok := globalPackerSection[cfg.CommandSectionName]; ok {
 		packerCommand, ok = i.(string)
@@ -745,6 +754,19 @@ func ProcessStackConfig(
 	globalAndAnsibleAuth, err := m.Merge(atmosConfig, auth.ClearSupersededAuthDefaults([]map[string]any{globalAuthSection, ansibleAuth}))
 	if err != nil {
 		return nil, nil, err
+	}
+
+	if raw, ok := globalAnsibleSection[cfg.SourceSectionName]; ok {
+		ansibleSource, ok = normalizeComponentSourceSection(raw)
+		if !ok {
+			return nil, nil, fmt.Errorf(errFormatWithFile, errUtils.ErrInvalidComponentSource, stackName)
+		}
+	}
+	if raw, ok := globalAnsibleSection[cfg.ProvisionSectionName]; ok {
+		ansibleProvision, ok = raw.(map[string]any)
+		if !ok {
+			return nil, nil, fmt.Errorf(errFormatWithFile, errUtils.ErrInvalidComponentProvision, stackName)
+		}
 	}
 
 	// Ansible dependencies section (Scope 2).
@@ -1182,6 +1204,7 @@ func ProcessStackConfig(
 					GlobalAuth:               globalAndHelmfileAuth,
 					GlobalSecrets:            globalSecretsSection,
 					GlobalDependencies:       globalAndHelmfileDependencies,
+					GlobalAndTerraformHooks:  globalAndHelmfileHooks,
 					GlobalMetadata:           globalMetadataSection,
 					GlobalComponentRetry:     globalRetrySection,
 					GlobalCommand:            helmfileCommand,
@@ -1272,6 +1295,8 @@ func ProcessStackConfig(
 					GlobalMetadata:           globalMetadataSection,
 					GlobalComponentRetry:     globalRetrySection,
 					GlobalCommand:            ansibleCommand,
+					GlobalSourceSection:      ansibleSource,
+					GlobalProvisionSection:   ansibleProvision,
 					AtmosGlobalAuthMap:       atmosAuthConfig,
 					AtmosConfig:              atmosConfig,
 				}, nil

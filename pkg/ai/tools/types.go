@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"time"
 )
 
 // Tool represents an executable operation that AI can perform.
@@ -81,6 +82,13 @@ type BridgedToolInfo interface {
 	ServerName() string
 	// OriginalName returns the tool's original name (before sanitization).
 	OriginalName() string
+}
+
+// TimeoutProvider is an optional interface for tools that set their own execution time limit,
+// for example an external MCP server with a configured `timeout`. A positive Timeout replaces
+// the executor's default limit for that tool.
+type TimeoutProvider interface {
+	Timeout() time.Duration
 }
 
 // Category represents a tool category.

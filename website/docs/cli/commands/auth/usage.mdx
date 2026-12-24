@@ -207,6 +207,8 @@ auth:
 
 :::note
 The `aws/saml` provider requires the next identity to be of kind `aws/assume-role`. This is because the `assume_role` is the chosen role to sign into after the SAML authentication.
+`assume_role` must be the full ARN of a role offered in the SAML assertion. Atmos assumes only the role whose ARN matches it (case is ignored);
+a partial ARN or a bare role name does not match. If the assertion does not offer the configured role, login fails and the error lists the roles it does offer.
 :::
 
 ```yaml
@@ -436,16 +438,18 @@ When disabled, Atmos skips all identity authentication and falls back to standar
 
 ## Environment Variable Formats
 
-The `atmos auth env` command outputs credentials in multiple formats:
+The `atmos auth env` command outputs environment variables in multiple formats. For AWS identities it does not export the credentials themselves: it exports the paths to the Atmos-managed credentials and config files and the profile to use, so the AWS SDK and CLI read the credentials from those files (the region variables appear when a region is configured):
 
 ### Bash Format
 
 ```bash
 atmos auth env --format bash
 # Output:
-export AWS_ACCESS_KEY_ID="AKIA..."
-export AWS_SECRET_ACCESS_KEY="..."
-export AWS_SESSION_TOKEN="..."
+export AWS_CONFIG_FILE=/home/user/.config/atmos/aws/company-sso/config
+export AWS_DEFAULT_REGION=us-east-1
+export AWS_PROFILE=prod-admin
+export AWS_REGION=us-east-1
+export AWS_SHARED_CREDENTIALS_FILE=/home/user/.config/atmos/aws/company-sso/credentials
 ```
 
 ### JSON Format
@@ -454,9 +458,11 @@ export AWS_SESSION_TOKEN="..."
 atmos auth env --format json
 # Output:
 {
-  "AWS_ACCESS_KEY_ID": "AKIA...",
-  "AWS_SECRET_ACCESS_KEY": "...",
-  "AWS_SESSION_TOKEN": "..."
+  "AWS_CONFIG_FILE": "/home/user/.config/atmos/aws/company-sso/config",
+  "AWS_DEFAULT_REGION": "us-east-1",
+  "AWS_PROFILE": "prod-admin",
+  "AWS_REGION": "us-east-1",
+  "AWS_SHARED_CREDENTIALS_FILE": "/home/user/.config/atmos/aws/company-sso/credentials"
 }
 ```
 
@@ -465,9 +471,11 @@ atmos auth env --format json
 ```bash
 atmos auth env --format dotenv
 # Output:
-AWS_ACCESS_KEY_ID=AKIA...
-AWS_SECRET_ACCESS_KEY=...
-AWS_SESSION_TOKEN=...
+AWS_CONFIG_FILE=/home/user/.config/atmos/aws/company-sso/config
+AWS_DEFAULT_REGION=us-east-1
+AWS_PROFILE=prod-admin
+AWS_REGION=us-east-1
+AWS_SHARED_CREDENTIALS_FILE=/home/user/.config/atmos/aws/company-sso/credentials
 ```
 
 ## CI/CD Integration
