@@ -240,3 +240,19 @@ func TestParseSecretArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestOnePasswordFailureCannotUseDefault(t *testing.T) {
+	for _, failure := range []error{store.ErrOnePasswordNoAuth, store.ErrOnePasswordResolve, store.ErrOnePasswordUnknownMode} {
+		backend := store.NewMockStore(gomock.NewController(t))
+		backend.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).Times(2).Return(nil, failure)
+		cfg, section := newSecretTestConfig(backend)
+		info := &schema.ConfigAndStacksInfo{Stack: "dev", Component: "api", ComponentSection: section}
+		_, err := Resolve(cfg, "!secret DATADOG_API_KEY | default fallback", "dev", info)
+		require.ErrorIs(t, err, failure)
+		require.NotErrorIs(t, err, ErrSecretMissing)
+		fallback := "fallback"
+		_, err = NewService(cfg, "dev", "api", section).Get("DATADOG_API_KEY", ResolveOptions{Default: &fallback})
+		require.ErrorIs(t, err, failure)
+		require.NotErrorIs(t, err, ErrSecretMissing)
+	}
+}

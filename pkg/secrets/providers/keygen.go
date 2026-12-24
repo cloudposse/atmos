@@ -1,5 +1,7 @@
 package providers
 
+import "github.com/cloudposse/atmos/pkg/perf"
+
 // KeyGenerator is the optional, backend-agnostic capability a provider implements to generate its
 // own key material. It follows the registry pattern: any registered provider that implements it is
 // dispatched by `atmos secret keygen` with no backend-specific code in the command. The SOPS (age)
@@ -45,4 +47,14 @@ type KeygenOutput struct {
 	Location string
 	// Sensitive marks private material that must be kept out of version control.
 	Sensitive bool
+}
+
+// KeyStatus lets remote key stores signal that presence cannot be determined.
+func KeyStatus(kg KeyGenerator) (bool, error) {
+	defer perf.Track(nil, "providers.KeyStatus")()
+
+	if checker, ok := kg.(interface{ KeyStatus() (bool, error) }); ok {
+		return checker.KeyStatus()
+	}
+	return kg.HasKey(), nil
 }

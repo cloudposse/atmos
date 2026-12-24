@@ -10,6 +10,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/schema"
 	pstore "github.com/cloudposse/atmos/pkg/store"
+	"github.com/cloudposse/atmos/pkg/store/providers"
 )
 
 // TestStoreDefaultIdentity covers the precedence used to pick the default identity for
@@ -92,4 +93,14 @@ func TestBindStoreOperationSelectsOnlyTheRequestedIdentity(t *testing.T) {
 		config := &schema.AtmosConfiguration{Stores: pstore.StoreRegistry{"selected": backend}}
 		bindStoreOperation(config, nil, storeScope{}, "selected")
 	})
+}
+
+func TestBareDesktopStoreIgnoresDefaultIdentity(t *testing.T) {
+	op, err := providers.NewOnePasswordStore(&providers.OnePasswordStoreOptions{})
+	if !assert.NoError(t, err) {
+		return
+	}
+	ac := &schema.AtmosConfiguration{Stores: pstore.StoreRegistry{"op": op}}
+	bindStoreOperation(ac, authtypes.NewMockAuthManager(gomock.NewController(t)), storeScope{Identity: "aws"}, "op")
+	assert.Empty(t, op.(pstore.BoundIdentityStore).IdentityName())
 }

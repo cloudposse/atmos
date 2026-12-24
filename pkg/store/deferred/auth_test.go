@@ -291,3 +291,25 @@ func TestOperationIdentityRejectsMissingIdentity(t *testing.T) {
 	backend.EXPECT().ResetAuthContext()
 	require.ErrorIs(t, resolveStoreAuth(ac, nil, "remote"), store.ErrIdentityNotConfigured)
 }
+
+func TestDesktopStoreResolvesComponentAccountLazily(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	op, err := providers.NewOnePasswordStore(&providers.OnePasswordStoreOptions{})
+	require.NoError(t, err)
+	factory := authdeferred.NewMockAuthFactory(ctrl)
+	ac := &schema.AtmosConfiguration{Stores: store.StoreRegistry{"op": op}, StoresConfig: store.StoresConfig{"op": {Identity: "Work"}}}
+	ac.AuthManager = authdeferred.NewManager(authdeferred.AuthOptions{Factory: factory})
+	for _, account := range []string{"one.test", "two.test"} {
+		info := &schema.ConfigAndStacksInfo{Stack: "dev", ComponentSection: map[string]any{
+			"auth": map[string]any{"identities": map[string]any{"work": map[string]any{"kind": "onepassword/account", "spec": map[string]any{"account": account}}}},
+		}}
+		require.NoError(t, resolveStoreAuth(ac, info, "op"))
+		manager := types.NewMockAuthManager(ctrl)
+		manager.EXPECT().GetStackInfo().Return(&schema.ConfigAndStacksInfo{AuthContext: &schema.AuthContext{OnePasswordAccount: account}}).AnyTimes()
+		factory.EXPECT().Create(gomock.Any(), gomock.Cond(func(config *schema.AuthConfig) bool { return config.Identities["work"].Spec["account"] == account }), "dev").Return(manager, nil)
+		resolver := op.(store.BoundIdentityStore).AuthResolver().(store.OnePasswordAuthContextResolver)
+		got, err := resolver.ResolveOnePasswordAccount(t.Context(), "Work")
+		require.NoError(t, err)
+		require.Equal(t, account, got)
+	}
+}

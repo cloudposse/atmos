@@ -70,8 +70,8 @@ func LocalSelections(project string, packages map[string]schema.PluginPackage) (
 	return result, nil
 }
 
-// DisplayPath renders a directory for a status message: relative to the current directory when it
-// lies below it, absolute otherwise, so a path is never ambiguous.
+// DisplayPath renders paths relative to the working directory, including sibling
+// directories. Keep the absolute path when no relative path exists (e.g. another drive).
 func DisplayPath(path string) string {
 	defer perf.Track(nil, "pluginconfig.DisplayPath")()
 
@@ -83,7 +83,7 @@ func DisplayPath(path string) string {
 		return path
 	}
 	relative, err := filepath.Rel(workingDirectory, path)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+	if err != nil {
 		return path
 	}
 	return relative

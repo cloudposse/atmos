@@ -69,8 +69,8 @@ func TestDisplayPath(t *testing.T) {
 		"relative":          {filepath.Join("build", "..", "plugin"), "plugin"},
 		"working directory": {workingDirectory, "."},
 		"descendant":        {filepath.Join(workingDirectory, "build", "plugin"), filepath.Join("build", "plugin")},
-		"parent":            {filepath.Dir(workingDirectory), filepath.Dir(workingDirectory)},
-		"sibling":           {filepath.Join(filepath.Dir(workingDirectory), "another-project", "plugin"), filepath.Join(filepath.Dir(workingDirectory), "another-project", "plugin")},
+		"parent":            {filepath.Dir(workingDirectory), ".."},
+		"sibling":           {filepath.Join(filepath.Dir(workingDirectory), "another-project", "plugin"), filepath.Join("..", "another-project", "plugin")},
 	} {
 		t.Run(name, func(t *testing.T) { assert.Equal(t, testCase.expected, DisplayPath(testCase.input)) })
 	}

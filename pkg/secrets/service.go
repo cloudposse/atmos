@@ -11,6 +11,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets/providers"
+	"github.com/cloudposse/atmos/pkg/store"
 	"github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -99,7 +100,19 @@ func (s *Service) VaultsMissingKeys() ([]GenerableVault, error) {
 			}
 			return nil, err
 		}
-		if kg, ok := prov.(providers.KeyGenerator); ok && !kg.HasKey() {
+		kg, ok := prov.(providers.KeyGenerator)
+		if !ok {
+			continue
+		}
+		has, err := providers.KeyStatus(kg)
+		// An unknown key status must never trigger generation or block other vaults.
+		if errors.Is(err, store.ErrStatusUnsupported) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !has {
 			missing = append(missing, GenerableVault{Track: string(d.BackendType), Name: d.BackendName})
 		}
 	}
@@ -191,6 +204,9 @@ func (s *Service) Get(name string, opts ResolveOptions) (any, error) {
 
 	value, err := provider.Get(coord)
 	if err != nil {
+		if backendFailure(err) {
+			return nil, err
+		}
 		if opts.Default != nil {
 			return *opts.Default, nil
 		}

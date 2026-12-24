@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	"github.com/cloudposse/atmos/pkg/filesystem"
 	adapter "github.com/cloudposse/atmos/pkg/plugin/adapter/auth"
 	"github.com/cloudposse/atmos/pkg/plugin/config"
 	"github.com/cloudposse/atmos/pkg/plugin/install"
@@ -109,6 +108,9 @@ func TestPathPackageWarnsOncePerAliasPerInvocation(t *testing.T) {
 	t.Setenv("ATMOS_KEYRING_TYPE", "memory")
 	t.Setenv("ATMOS_XDG_CACHE_HOME", t.TempDir())
 	local := localAuthPackage(t, "bin/plugin")
+	workingDir := filepath.Join(filepath.Dir(local), "manual")
+	require.NoError(t, os.Mkdir(workingDir, 0o700))
+	t.Chdir(workingDir)
 	declareLocal(atmos, "fixture", local)
 	atmos.Auth.Providers = map[string]schema.Provider{"corporate": {Kind: localAuthKind}}
 	atmos.Auth.Identities = map[string]schema.Identity{"reader": {Kind: "aws/assume-role", Via: &schema.IdentityVia{Provider: "corporate"}}}
@@ -123,7 +125,8 @@ func TestPathPackageWarnsOncePerAliasPerInvocation(t *testing.T) {
 	plain := ansi.Strip(output.String())
 	assert.Equal(t, 1, strings.Count(plain, "Plugin fixture runs from local path"), plain)
 	assert.Contains(t, plain, "lock, signature and version checks are bypassed")
-	assert.Contains(t, plain, filesystem.DisplayPath(local))
+	assert.Contains(t, plain, filepath.Join("..", filepath.Base(local)))
+	assert.NotContains(t, plain, local)
 
 	// A copied configuration within the same process does not warn again.
 	next := *atmos

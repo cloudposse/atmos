@@ -102,3 +102,26 @@ func (r *lazyContext) ResolveEnvironmentAuthContext(ctx context.Context, identit
 	}
 	return (&resolvedContext{auth: auth}).ResolveEnvironmentAuthContext(ctx, identity)
 }
+
+func (r *resolvedContext) ResolveOnePasswordAccount(_ context.Context, _ string) (string, error) {
+	if r.auth == nil || r.auth.OnePasswordAccount == "" {
+		return "", errUtils.ErrAuthenticationUnavailable
+	}
+	return r.auth.OnePasswordAccount, nil
+}
+
+func (r *lazyContext) ResolveOnePasswordAccount(ctx context.Context, name string) (string, error) {
+	auth, err := r.resolve(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	return (&resolvedContext{auth: auth}).ResolveOnePasswordAccount(ctx, name)
+}
+
+func (r *Resolver) ResolveOnePasswordAccount(ctx context.Context, name string) (string, error) {
+	auth, err := r.authenticateIsolated(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	return (&resolvedContext{auth: auth}).ResolveOnePasswordAccount(ctx, name)
+}

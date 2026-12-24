@@ -78,6 +78,12 @@ func commandSelection(ctx context.Context, atmos *schema.AtmosConfiguration, ali
 	if err != nil {
 		return extension.Activation{}, err
 	}
+	return selectExport(atmos, state, alias, func(bindings []extension.Binding) (extension.Binding, error) {
+		return selectCommand(bindings, atmos.Plugins.Packages[alias].Command)
+	})
+}
+
+func selectExport(atmos *schema.AtmosConfiguration, state *pluginconfig.Selections, alias string, choose func([]extension.Binding) (extension.Binding, error)) (extension.Activation, error) {
 	entry, exists := state.Packages[alias]
 	if !exists {
 		return extension.Activation{}, fmt.Errorf("%w: %s", errUtils.ErrPluginNotInstalled, alias)
@@ -103,7 +109,7 @@ func commandSelection(ctx context.Context, atmos *schema.AtmosConfiguration, ali
 	if err := validateExecutable(entry.Path, executable); err != nil {
 		return extension.Activation{}, repairLocal(alias, &entry, err)
 	}
-	binding, err := selectCommand(bindings, atmos.Plugins.Packages[alias].Command)
+	binding, err := choose(bindings)
 	if err != nil {
 		return extension.Activation{}, err
 	}
