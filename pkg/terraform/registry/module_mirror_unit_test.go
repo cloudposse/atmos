@@ -304,10 +304,13 @@ func TestSymlinkInTree_BackslashIsAFileNameOnPOSIX(t *testing.T) {
 		t.Skip(`on Windows a leading "\" makes the target rooted`)
 	}
 	root := t.TempDir()
-	// The backslash is part of each file name, so the names are joined by hand: they are not paths.
-	inRoot := func(name string) string { return root + string(os.PathSeparator) + name }
-	require.NoError(t, os.WriteFile(inRoot(`\config.txt`), []byte("cfg"), 0o644))
-	require.NoError(t, os.WriteFile(inRoot(`a\b.txt`), []byte("ab"), 0o644))
+	// The backslash is part of each file name, not a path separator, so the files are written by name
+	// inside root.
+	dir, err := os.OpenRoot(root)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = dir.Close() })
+	require.NoError(t, dir.WriteFile(`\config.txt`, []byte("cfg"), 0o644))
+	require.NoError(t, dir.WriteFile(`a\b.txt`, []byte("ab"), 0o644))
 	require.NoError(t, os.Symlink(`\config.txt`, filepath.Join(root, "cfg")))
 	require.NoError(t, os.Symlink(`a\b.txt`, filepath.Join(root, "ab")))
 
