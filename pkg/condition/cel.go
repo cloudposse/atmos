@@ -158,8 +158,10 @@ func celMentionsIdentifier(expr, ident string) bool {
 
 // celIdentifierTokens splits code into identifier tokens, keeping a dotted field-selection chain
 // as one token. A leading dot marks an absolute reference to a declared variable (`.status` reads
-// the same variable as `status`), so it is dropped. A dot that follows a closing `)`, `]` or `}`
-// selects a field of that value, so the token keeps its dot and never reads as a root variable.
+// the same variable as `status`), so it is dropped. CEL ignores whitespace between tokens, so a dot
+// that follows a closing `)`, `]` or `}`, or a word (`env .status`), selects a field of that value:
+// the token keeps its dot and never reads as a root variable. The keyword `in` is the exception,
+// since `"ready" in .status` reads the variable.
 func celIdentifierTokens(code string) []string {
 	var tokens []string
 	start := -1
@@ -186,8 +188,18 @@ func celRootToken(code string, start, end int) string {
 		return token
 	}
 	before := strings.TrimRight(code[:start], " \t\r\n")
-	if before != "" && strings.ContainsRune(")]}", rune(before[len(before)-1])) {
+	if before == "" {
+		return token[1:]
+	}
+	last := rune(before[len(before)-1])
+	if strings.ContainsRune(")]}", last) {
 		return token
+	}
+	if !isNotCELIdentifierRune(last) {
+		word := before[strings.LastIndexFunc(before, isNotCELIdentifierRune)+1:]
+		if word != "in" {
+			return token
+		}
 	}
 	return token[1:]
 }

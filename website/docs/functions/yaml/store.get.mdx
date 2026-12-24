@@ -167,10 +167,10 @@ vars:
 - **Store Prefix**: When the store configures a `prefix`, Atmos prepends it to the key, so do not repeat the prefix in the
 key. The separator depends on the backend: `<prefix>/<key>` for AWS SSM Parameter Store (with a leading `/` added when
 missing), AWS Secrets Manager, Artifactory, and HashiCorp Vault; `<prefix>:<key>` for Redis; and `<prefix>_<key>` for
-Google Secret Manager. GitHub Actions stores are secret stores, which `!store.get` does not read; use [`!secret`](/functions/yaml/secret) instead. Azure Key Vault is the exception: `!store.get` does not prepend the configured `prefix`, so include the full secret name (for example, `app-config`, not `config`). Without a prefix, the key is used as written, except that AWS SSM Parameter Store still adds a leading `/` and Artifactory appends `.json` when the key does not end in `.json` (so `config.yaml` reads `config.yaml.json`), with or without a prefix.
+Google Secret Manager. GitHub Actions stores are secret stores, which `!store.get` does not read; use [`!secret`](/functions/yaml/secret) instead. Azure Key Vault is the exception: `!store.get` does not prepend the configured `prefix`, so include the full secret name (for example, `app-config`, not `config`). Without a prefix, the key is used as written (apart from the normalization described under **Key Matching**), except that AWS SSM Parameter Store still adds a leading `/` and Artifactory appends `.json` when the key does not end in `.json` (so `config.yaml` reads `config.yaml.json`), with or without a prefix.
 - **Key Matching**: Apart from the prefix, the key must match how the value is stored in the backend, including any path
 or normalization specific to that store. For example, Azure Key Vault replaces characters other than letters, digits,
-and hyphens with hyphens, and Google Secret Manager always reads the latest version of the named secret in the store's
+and hyphens with hyphens and collapses consecutive hyphens (`foo--bar` reads `foo-bar`), and Google Secret Manager always reads the latest version of the named secret in the store's
 project
 - **External Systems**: This function is ideal for interoperability with values written by external systems that don't
 follow Atmos naming conventions

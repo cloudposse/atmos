@@ -151,7 +151,7 @@ Create a stack YAML file for one environment. Start by referencing your existing
 
     <EmbedFile filePath="examples/native-terraform/stacks/dev.yaml" />
 
-    The `!include` function resolves paths that start with `./` or `../` relative to the stack file (other relative paths resolve relative to `base_path`, then the working directory if the file is not under `base_path`) and automatically parses `.tfvars` files (HCL format). This is the fastest migration path - your existing variable files keep working. You still get stack inheritance, imports, and all other Atmos features.
+    The `!include` function resolves paths that start with `./` or `../` relative to the stack file (other relative paths resolve relative to `base_path`, then the working directory if the `base_path` candidate does not exist) and automatically parses `.tfvars` files (HCL format). This is the fastest migration path - your existing variable files keep working. You still get stack inheritance, imports, and all other Atmos features.
   </TabItem>
   <TabItem value="convert" label="Convert to YAML">
     As you grow, convert your `.tfvars` to native YAML so you can define and override individual variables directly in stacks:
@@ -591,7 +591,7 @@ components:
 </File>
 
 The `!include` function:
-- Resolves `./` and `../` paths relative to the stack file; other relative paths (such as `dev.tfvars`) resolve relative to `base_path`, then the working directory if the file is not under `base_path`
+- Resolves `./` and `../` paths relative to the stack file; other relative paths (such as `dev.tfvars`) resolve relative to `base_path`, then the working directory if the `base_path` candidate does not exist
 - Automatically parses `.tfvars` (HCL format)
 - Converts to proper YAML types (maps, lists, booleans)
 - Works with local and remote files

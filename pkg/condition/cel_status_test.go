@@ -21,6 +21,7 @@ func TestCELStatusReferenceIgnoresStringLiterals(t *testing.T) {
 		{name: "absolute status reference", expr: `.status == env['status']`, mentions: true},
 		{name: "absolute status reference after an operator", expr: `env['MODE'] == 'x' || .status == "failure"`, mentions: true},
 		{name: "status field of a map value", expr: `answers['MODE'].status == "x"`, mentions: false},
+		{name: "status field selected after whitespace", expr: `env .status == "ready"`, mentions: false},
 		{name: "absolute status only inside a literal", expr: `env['MODE'] == '.status'`, mentions: false},
 		{name: "double-quoted literal", expr: `env['MODE'] == "status"`, mentions: false},
 		{name: "single-quoted literal", expr: `env["MODE"] == 'status'`, mentions: false},
@@ -97,4 +98,7 @@ func TestCELIdentifierDetectionKeepsBracketAndDottedAccess(t *testing.T) {
 	assert.True(t, celMentionsIdentifier(`env['MODE'] == 'x' && answers["b"] == "yes"`, "answers.b"))
 	assert.False(t, celMentionsIdentifier(`myanswers["b"] == "yes"`, "answers.b"))
 	assert.False(t, celMentionsIdentifier(`component == "answers.derived"`, "answers.derived"))
+	// An absolute reference after the keyword in reads the variable; after another word it selects a field.
+	assert.True(t, celMentionsIdentifier(`"prod" in .tags`, "tags"))
+	assert.False(t, celMentionsIdentifier(`labels .tags == "x"`, "tags"))
 }

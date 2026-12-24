@@ -26,7 +26,8 @@ became a token. Reported by CodeRabbit on PR #3885 while reviewing the step docu
   never matches field `a_b`. Bracket map access detection (`answers["derived"]`) ignores matches inside literals
   and comments, so `env['MODE'] == 'answers["b"]'` is not a reference to `b`.
   An absolute reference such as `.status` reads as `status`; blanking the literal in
-  `.status == env['status']` no longer hides it. A dot after `)`, `]` or `}` is a field selection, not a root.
+  `.status == env['status']` no longer hides it. A dot after `)`, `]`, `}` or a word (`env .status`) is a field selection, not a
+  root; after the keyword `in` it is still a root.
 - `pkg/workflow/auth_preflight.go` (new `StepsNeedAuth`, called from `internal/exec/workflow_utils.go`): the
   workflow auth preflight evaluated each `when:` at startup, when the status is always success, so a failure
   handler with an `identity` never got an auth manager and failed when it ran. This gap predates the change. The
