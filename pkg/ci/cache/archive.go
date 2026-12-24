@@ -27,19 +27,19 @@ const (
 // archiveRoot writes a gzip-compressed tar of root to w. When includes is
 // non-empty, only entries whose path (relative to root) is within one of the
 // listed relative subpaths are included; otherwise the whole root is archived.
-// The state directory (stateDirName) is always skipped, as are the
-// default-excluded auth-cache subpaths (DefaultExcludedPaths), regardless of
-// includes.
+// The state directory (stateDirName) is always skipped, as are the excluded
+// subpaths (Config.ExcludedPaths, normally DefaultExcludedPaths plus a
+// relocated registry certificate directory), regardless of includes.
 //
 // Tar entry names are stored relative to root with forward slashes so archives
 // are portable across platforms.
-func archiveRoot(w io.Writer, root string, includes []string) error {
+func archiveRoot(w io.Writer, root string, includes, excludes []string) error {
 	defer perf.Track(nil, "cache.archiveRoot")()
 
 	gw := gzip.NewWriter(w)
 	tw := tar.NewWriter(gw)
 
-	a := &archiver{tw: tw, root: root, includes: includes, excludes: DefaultExcludedPaths()}
+	a := &archiver{tw: tw, root: root, includes: includes, excludes: excludes}
 	walkErr := filepath.WalkDir(root, a.walk)
 
 	if walkErr != nil {
@@ -99,10 +99,11 @@ func archiveSkipDecision(rel string, includes, excludes []string, isDir bool) (b
 		return true, pruneAction(isDir)
 	}
 
-	// Always exclude default auth-cache subpaths, regardless of includes.
+	// Always exclude the excluded subpaths (auth caches, the registry
+	// certificate directory), regardless of includes.
 	// Evaluated before the includes check so an explicit
 	// `ci.cache.paths: [auth]` cannot re-include it.
-	if isUnderPrefix(rel, excludes) {
+	if isExcluded(rel, excludes) {
 		return true, pruneAction(isDir)
 	}
 
@@ -195,14 +196,39 @@ func matchesIncludes(rel string, includes []string) bool {
 // prefixes. Unlike matchesIncludes, an empty prefixes list matches nothing —
 // this is used for exclusion checks, where an empty list must mean "exclude
 // nothing", not "exclude everything".
+//
+// Both sides are compared in slash form, so an OS-native walked path
+// (terraform\registry\tls on Windows) matches a slash-form prefix
+// (terraform/registry/tls, as the exclusion constants are written) and the
+// other way around.
 func isUnderPrefix(rel string, prefixes []string) bool {
+	rel = slashClean(rel)
 	for _, p := range prefixes {
-		p = filepath.Clean(p)
-		if rel == p || strings.HasPrefix(rel, p+string(os.PathSeparator)) {
+		p = slashClean(p)
+		if rel == p || strings.HasPrefix(rel, p+"/") {
 			return true
 		}
 	}
 	return false
+}
+
+// isExcluded reports whether rel equals or is nested under one of the excluded
+// subpaths, ignoring letter case. On a case-insensitive volume (macOS, Windows)
+// a directory can exist in a spelling other than the excluded one, for example
+// when it is created after the exclusions were resolved. Ignoring case on every
+// volume only also excludes directories whose names differ from an excluded
+// one by letter case alone.
+func isExcluded(rel string, excludes []string) bool {
+	lowered := make([]string, len(excludes))
+	for i, ex := range excludes {
+		lowered[i] = strings.ToLower(ex)
+	}
+	return isUnderPrefix(strings.ToLower(rel), lowered)
+}
+
+// slashClean cleans a root-relative path and converts it to slash form.
+func slashClean(p string) string {
+	return filepath.ToSlash(filepath.Clean(p))
 }
 
 // includePrefixPossible reports whether the directory rel could still contain a
@@ -220,7 +246,10 @@ func includePrefixPossible(rel string, includes []string) bool {
 
 // extractToRoot extracts a gzip-compressed tar stream into root. Entry names
 // are treated as root-relative; any entry that would escape root is rejected.
-func extractToRoot(r io.Reader, root string) error {
+// Entries under the excluded subpaths (excludes, see Config.ExcludedPaths) are
+// skipped, so an archive saved by an older Atmos version that still contains
+// them does not write them back to disk.
+func extractToRoot(r io.Reader, root string, excludes []string) error {
 	defer perf.Track(nil, "cache.extractToRoot")()
 
 	gr, err := gzip.NewReader(r)
@@ -244,6 +273,15 @@ func extractToRoot(r io.Reader, root string) error {
 		target, err := safeJoin(cleanRoot, header.Name)
 		if err != nil {
 			return err
+		}
+		// Match against the path relative to the root, as resolved by safeJoin, so a
+		// name such as "/terraform/registry/tls/x" is matched like the walked path.
+		rel, err := filepath.Rel(cleanRoot, target)
+		if err != nil {
+			return wrapErr(errUtils.ErrCacheExtractFailed, err)
+		}
+		if isExcluded(rel, excludes) {
+			continue
 		}
 
 		if err := extractTarEntry(tr, header, target); err != nil {

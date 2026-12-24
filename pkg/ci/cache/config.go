@@ -47,6 +47,11 @@ type Config struct {
 	// Includes are root-relative subpaths to include; empty means the whole root.
 	Includes []string
 
+	// Excludes are root-relative subpaths that are never archived or restored,
+	// even when Includes lists them (see ExcludedPaths). Nil means
+	// DefaultExcludedPaths.
+	Excludes []string
+
 	// Key is the resolved exact cache key.
 	Key string
 
@@ -86,6 +91,9 @@ func ResolveConfig(atmosConfig *schema.AtmosConfiguration) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkRootOutsideRegistryTLSDir(atmosConfig, root); err != nil {
+		return nil, err
+	}
 
 	compression := cc.Compression
 	if compression == "" {
@@ -102,6 +110,7 @@ func ResolveConfig(atmosConfig *schema.AtmosConfiguration) (*Config, error) {
 		Auto:        auto,
 		Root:        root,
 		Includes:    normalizeIncludes(cc.Paths),
+		Excludes:    ExcludedPaths(atmosConfig, root),
 		Compression: compression,
 	}
 
@@ -198,6 +207,18 @@ func normalizeIncludes(paths []string) []string {
 		out = append(out, p)
 	}
 	return out
+}
+
+// ExcludedPaths returns the root-relative subpaths excluded from this cache:
+// the resolved Excludes, or DefaultExcludedPaths when the Config was built
+// without them. The returned slice is a copy.
+func (c *Config) ExcludedPaths() []string {
+	defer perf.Track(nil, "cache.Config.ExcludedPaths")()
+
+	if c == nil || c.Excludes == nil {
+		return DefaultExcludedPaths()
+	}
+	return append([]string(nil), c.Excludes...)
 }
 
 // AutoRestoreEnabled reports whether automatic restore-on-start is configured.
