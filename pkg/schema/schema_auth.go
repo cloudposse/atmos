@@ -79,10 +79,11 @@ type Identity struct {
 	// Multiple identities can be required. Required identities that are not default
 	// are authenticated as secondary — their profiles are written to the shared
 	// credentials file for multi-account Terraform components.
-	Required    bool                   `yaml:"required,omitempty" json:"required,omitempty" mapstructure:"required"`
-	Provider    string                 `yaml:"provider,omitempty" json:"provider,omitempty" mapstructure:"provider"` // Provider name for direct provider association (for provisioned identities).
-	Via         *IdentityVia           `yaml:"via,omitempty" json:"via,omitempty" mapstructure:"via"`
-	Principal   map[string]interface{} `yaml:"principal,omitempty" json:"principal,omitempty" mapstructure:"principal"` // Principal information (role name, account, etc.). For AWS permission sets: {name: string, account: {name: string, id: string}}.
+	Required  bool                   `yaml:"required,omitempty" json:"required,omitempty" mapstructure:"required"`
+	Provider  string                 `yaml:"provider,omitempty" json:"provider,omitempty" mapstructure:"provider"` // Provider name for direct provider association (for provisioned identities).
+	Via       *IdentityVia           `yaml:"via,omitempty" json:"via,omitempty" mapstructure:"via"`
+	Principal map[string]interface{} `yaml:"principal,omitempty" json:"principal,omitempty" mapstructure:"principal"` // Principal information (role name, account, etc.). For AWS permission sets: {name: string, account: {name: string, id: string}}.
+	// Credentials includes delivery (profile or env) for supported AWS identities.
 	Credentials map[string]interface{} `yaml:"credentials,omitempty" json:"credentials,omitempty" mapstructure:"credentials"`
 	Spec        map[string]interface{} `yaml:"spec,omitempty" json:"spec,omitempty" mapstructure:"spec"` // Kind-specific SDK/client configuration.
 	Alias       string                 `yaml:"alias,omitempty" json:"alias,omitempty" mapstructure:"alias"`

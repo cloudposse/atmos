@@ -186,6 +186,48 @@ than once per identity. A request that times out, fails on the network, or gets 
 is retried with exponential backoff, up to four attempts in total.
 :::
 
+## GitLab CI/CD OIDC
+
+Request a job ID token in `.gitlab-ci.yml`. Match its audience to the audience registered in AWS.
+Restrict the role's trust policy to the intended project and ref using [GitLab's AWS OIDC guide](https://docs.gitlab.com/ci/cloud_services/aws/).
+
+```yaml
+deploy:
+  id_tokens:
+    ATMOS_OIDC_TOKEN:
+      aud: sts.amazonaws.com
+  script:
+    - atmos auth exec --identity deploy -- aws sts get-caller-identity
+```
+
+Connect the provider to an AWS role in `atmos.yaml`. The provider reads the token and the identity exchanges it with AWS STS.
+
+```yaml
+auth:
+  providers:
+    gitlab:
+      kind: gitlab/oidc
+      spec:
+        token_environment_variable: ATMOS_OIDC_TOKEN
+  identities:
+    deploy:
+      kind: aws/assume-role
+      via:
+        provider: gitlab
+      principal:
+        assume_role: arn:aws:iam::123456789012:role/GitLabDeploy
+        region: us-east-1
+```
+
+<dl>
+  <dt>`spec.token_environment_variable`</dt>
+  <dd>Defaults to `ATMOS_OIDC_TOKEN`. Set this to the variable name under `id_tokens` if your job uses another name.</dd>
+</dl>
+
+As with GitHub OIDC, the default writes credentials and config files under the runner's Atmos XDG configuration directory.
+On shared or persistent runners, including shell executors, set [credentials.delivery](/cli/configuration/auth/identities#aws-credential-delivery)
+to `env` on the target identity when the command needs only one session.
+
 </TabItem>
 <TabItem value="azure" label="Azure">
 

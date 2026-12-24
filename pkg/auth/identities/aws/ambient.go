@@ -138,6 +138,11 @@ func (i *awsAmbientIdentity) Authenticate(ctx context.Context, _ types.ICredenti
 // Validate validates the identity configuration.
 // AWS ambient identities have no required fields.
 func (i *awsAmbientIdentity) Validate() error {
+	if i.config != nil {
+		if _, set := i.config.Credentials["delivery"]; set {
+			return fmt.Errorf("%w: identity %q (%s) does not support credentials.delivery", errUtils.ErrInvalidCredentialDelivery, i.name, i.config.Kind)
+		}
+	}
 	return nil
 }
 

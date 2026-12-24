@@ -2,6 +2,7 @@ package authbridge
 
 import (
 	"context"
+	"fmt"
 	"maps"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -21,6 +22,9 @@ func (r *resolvedContext) ResolveAWSAuthContext(_ context.Context, _ string) (*s
 		return nil, errUtils.ErrAuthenticationUnavailable
 	}
 	a := r.auth.AWS
+	if a.EnvDelivery {
+		return nil, fmt.Errorf("%w for store identity %q", errUtils.ErrUnsupportedEnvDelivery, a.Profile)
+	}
 	return &store.AWSAuthConfig{CredentialsFile: a.CredentialsFile, ConfigFile: a.ConfigFile, Profile: a.Profile, Region: a.Region, EndpointURL: a.EndpointURL}, nil
 }
 

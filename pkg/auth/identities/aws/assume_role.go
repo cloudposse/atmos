@@ -35,6 +35,7 @@ const (
 
 // assumeRoleIdentity implements AWS assume role identity.
 type assumeRoleIdentity struct {
+	delivery         identityDelivery
 	name             string
 	config           *schema.Identity
 	region           string
@@ -332,6 +333,10 @@ func (i *assumeRoleIdentity) toAWSCredentialsFromWebIdentity(result *sts.AssumeR
 
 // Validate validates the identity configuration.
 func (i *assumeRoleIdentity) Validate() error {
+	if _, err := deliveryMode(i.name, i.config); err != nil {
+		return err
+	}
+
 	if i.config.Principal == nil {
 		return errUtils.Build(errUtils.ErrMissingPrincipal).
 			WithExplanationf("Identity '%s' requires principal configuration", i.name).
@@ -365,6 +370,10 @@ func (i *assumeRoleIdentity) Validate() error {
 
 // Environment returns environment variables for this identity.
 func (i *assumeRoleIdentity) Environment() (map[string]string, error) {
+	if env, err := i.delivery.identityEnvironment(i.name, i.config); err != nil || env != nil {
+		return env, err
+	}
+
 	env := make(map[string]string)
 
 	// Get root provider name for file storage.
@@ -412,6 +421,10 @@ func (i *assumeRoleIdentity) Paths() ([]types.Path, error) {
 func (i *assumeRoleIdentity) PrepareEnvironment(ctx context.Context, environ map[string]string) (map[string]string, error) {
 	defer perf.Track(nil, "aws.assumeRoleIdentity.PrepareEnvironment")()
 
+	if env, err := i.delivery.environment(i.name, i.config, environ); err != nil || env != nil {
+		return env, err
+	}
+
 	// Get root provider name for file storage.
 	providerName, err := i.resolveRootProviderName()
 	if err != nil {
@@ -430,7 +443,10 @@ func (i *assumeRoleIdentity) PrepareEnvironment(ctx context.Context, environ map
 	region := i.resolveRegion()
 
 	// Use shared AWS environment preparation helper.
-	return awsCloud.PrepareEnvironment(environ, i.name, credentialsFile, configFile, region), nil
+	return awsCloud.PrepareDeliveryEnvironment(environ, &awsCloud.DeliveryEnvironment{
+		Mode: awsCloud.DeliveryProfile, Profile: i.name,
+		CredentialsFile: credentialsFile, ConfigFile: configFile, Region: region,
+	})
 }
 
 // GetProviderName extracts the provider name from the identity configuration.
@@ -531,14 +547,7 @@ func (i *assumeRoleIdentity) PostAuthenticate(ctx context.Context, params *types
 	i.manager = params.Manager
 	i.rootProviderName = params.ProviderName
 
-	// Setup AWS files using shared AWS cloud package.
-	// Use realm from params for credential isolation.
-	if err := awsCloud.SetupFiles(params.ProviderName, params.IdentityName, params.Credentials, filesBasePath(params.Manager, params.IdentityName), params.Realm); err != nil {
-		return errors.Join(errUtils.ErrAwsAuth, err)
-	}
-
-	// Populate auth context (single source of truth for runtime credentials).
-	if err := awsCloud.SetAuthContext(&awsCloud.SetAuthContextParams{
+	return i.delivery.setup(i.config, &awsCloud.SetAuthContextParams{
 		AuthContext:  params.AuthContext,
 		StackInfo:    params.StackInfo,
 		ProviderName: params.ProviderName,
@@ -547,16 +556,7 @@ func (i *assumeRoleIdentity) PostAuthenticate(ctx context.Context, params *types
 		BasePath:     filesBasePath(params.Manager, params.IdentityName),
 		Manager:      params.Manager,
 		Realm:        params.Realm,
-	}); err != nil {
-		return errors.Join(errUtils.ErrAwsAuth, err)
-	}
-
-	// Derive environment variables from auth context for spawned processes.
-	if err := awsCloud.SetEnvironmentVariables(params.AuthContext, params.StackInfo); err != nil {
-		return errors.Join(errUtils.ErrAwsAuth, err)
-	}
-
-	return nil
+	})
 }
 
 // resolveRoleSessionName returns the STS role session name for this identity. When the
@@ -617,6 +617,10 @@ func sanitizeRoleSessionNameLengthAndTrim(name string) string {
 func (i *assumeRoleIdentity) CredentialsExist() (bool, error) {
 	defer perf.Track(nil, "aws.assumeRoleIdentity.CredentialsExist")()
 
+	if exists, handled, err := i.delivery.credentialsExist(i.name, i.config); handled {
+		return exists, err
+	}
+
 	// Get root provider name for file storage.
 	providerName, err := i.resolveRootProviderName()
 	if err != nil {
@@ -654,10 +658,16 @@ func (i *assumeRoleIdentity) CredentialsExist() (bool, error) {
 	return true, nil
 }
 
-// LoadCredentials loads AWS credentials from files using environment variables.
+// LoadCredentials reads the current session or loads profile credentials from files.
 // This is used with noop keyring to enable credential validation in whoami.
 func (i *assumeRoleIdentity) LoadCredentials(ctx context.Context) (types.ICredentials, error) {
 	defer perf.Track(nil, "aws.assumeRoleIdentity.LoadCredentials")()
+
+	if session, err := i.delivery.cachedSession(i.name, i.config); err != nil {
+		return nil, err
+	} else if session != nil {
+		return session, nil
+	}
 
 	// Get environment variables that specify where credentials are stored.
 	env, err := i.Environment()
@@ -677,6 +687,9 @@ func (i *assumeRoleIdentity) LoadCredentials(ctx context.Context) (types.ICreden
 // Logout removes identity-specific credential storage.
 func (i *assumeRoleIdentity) Logout(ctx context.Context) error {
 	defer perf.Track(nil, "aws.assumeRoleIdentity.Logout")()
+
+	// Clear the env-delivery session first so it is gone even if file cleanup fails.
+	i.delivery.clear()
 
 	log.Debug("Logout assume-role identity", "identity", i.name, "provider", i.rootProviderName)
 
