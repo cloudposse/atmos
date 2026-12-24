@@ -1006,8 +1006,61 @@ func TestExecutor_CalculateDelay_ExponentialDoesNotOverflow(t *testing.T) {
 		RandomJitter:    float64Ptr(0.0),
 		Multiplier:      float64Ptr(2.0),
 	})
-	if delay := uncapped.calculateDelay(100); delay <= 0 {
-		t.Errorf("attempt 100 without max_delay: expected a positive delay, got %v", delay)
+	if delay := uncapped.calculateDelay(100); delay != time.Duration(math.MaxInt64) {
+		t.Errorf("attempt 100 without max_delay: expected the saturated delay %v, got %v", time.Duration(math.MaxInt64), delay)
+	}
+}
+
+func TestExecutor_CalculateDelay_JitterStaysWithinMaxDelay(t *testing.T) {
+	// A constant delay already at max_delay, with the largest allowed jitter.
+	// When jitter is added, the result must still not exceed max_delay, while
+	// the subtraction branch must keep producing delays below it.
+	maxDelay := 1 * time.Second
+	e := New(schema.RetryConfig{
+		BackoffStrategy: schema.BackoffConstant,
+		InitialDelay:    durationPtr(maxDelay),
+		MaxDelay:        durationPtr(maxDelay),
+		RandomJitter:    float64Ptr(1.0),
+	})
+
+	sawBelow := false
+	for i := 0; i < 500; i++ {
+		delay := e.calculateDelay(1)
+		if delay > maxDelay {
+			t.Fatalf("iteration %d: delay %v exceeds max_delay %v", i, delay, maxDelay)
+		}
+		if delay < 0 {
+			t.Fatalf("iteration %d: negative delay %v", i, delay)
+		}
+		if delay < maxDelay {
+			sawBelow = true
+		}
+	}
+	if !sawBelow {
+		t.Error("expected jitter to still produce delays below max_delay")
+	}
+
+	// Jitter below the cap keeps its spread: with max_delay well above the
+	// delay, the addition branch may still exceed the base delay.
+	base := 100 * time.Millisecond
+	loose := New(schema.RetryConfig{
+		BackoffStrategy: schema.BackoffConstant,
+		InitialDelay:    durationPtr(base),
+		MaxDelay:        durationPtr(10 * time.Second),
+		RandomJitter:    float64Ptr(0.5),
+	})
+	sawAbove := false
+	for i := 0; i < 500; i++ {
+		delay := loose.calculateDelay(1)
+		if delay > 10*time.Second {
+			t.Fatalf("iteration %d: delay %v exceeds max_delay", i, delay)
+		}
+		if delay > base {
+			sawAbove = true
+		}
+	}
+	if !sawAbove {
+		t.Error("expected jitter below the cap to still produce delays above the base delay")
 	}
 }
 

@@ -310,6 +310,13 @@ func (e *Executor) calculateDelay(attempt int) time.Duration {
 		if delay < 0 {
 			delay = 0
 		}
+
+		// Jitter is applied after the cap, so adding jitter can push the
+		// delay past max_delay. Re-apply the cap so max_delay stays the
+		// maximum delay between retries.
+		if e.config.MaxDelay != nil && delay > *e.config.MaxDelay {
+			delay = *e.config.MaxDelay
+		}
 	}
 
 	return delay
