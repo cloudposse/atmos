@@ -1,6 +1,7 @@
 package imports
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,20 +10,25 @@ import (
 	"time"
 
 	"github.com/cloudposse/atmos/pkg/downloader"
+	"github.com/cloudposse/atmos/pkg/filelock"
 	log "github.com/cloudposse/atmos/pkg/logger"
 )
 
 // A cached source repo lives in its own directory, <base>/<name>.clones/, which holds one directory per
-// refresh (a version) and a pointer file naming the version to reuse across runs:
+// refresh (a version), a pointer file naming the version to reuse across runs, and the leases of the runs
+// that use a version:
 //
 //	<name>.clones/
-//	  current             the name of the newest published version
-//	  v-<unixnano>-<rand>/ one complete clone with its ready marker
+//	  lock                           held briefly while a version is taken, published or removed
+//	  current                        the name of the newest published version
+//	  v-<unixnano>-<rand>/           one clone with its ready marker
+//	  leases/v-<unixnano>-<rand>/<pid>-<rand>  a run that uses that version
 //
 // A version is cloned into a new directory, completed (credentials removed, ready marker written) and only
-// then published by replacing the pointer file with a rename. A published version is never changed, so a
-// process can keep reading the version it resolved while another process publishes a newer one. Nothing
-// needs a lock, which also keeps this working on Windows.
+// then published by replacing the pointer file with a rename. A published version is never changed. A run
+// takes a lease on each version it uses, under the lock, and keeps it until the run ends. Cleanup, also
+// under the lock, removes only versions that are not current and have no lease of a running process, so
+// a version is never removed while a run uses it, however long that run takes.
 const (
 	// sourceClonesDirSuffix names the per-source directory that holds the versions.
 	sourceClonesDirSuffix = ".clones"
@@ -34,17 +40,23 @@ const (
 	sourcePointerName = "current"
 	// sourcePointerTempPrefix starts the name of a pointer file that is being written.
 	sourcePointerTempPrefix = "current-"
+	// sourceLockName is the lock file of the per-source directory. It is never removed.
+	sourceLockName = "lock"
+	// sourceLeasesDirName is the directory that holds the leases of each version.
+	sourceLeasesDirName = "leases"
+	// sourceTrashPrefix starts the name of a version that is being removed.
+	sourceTrashPrefix = "trash-"
 	// sourceClonesDirPerm is the mode of the per-source directory.
 	sourceClonesDirPerm = 0o700
-	// sourceVersionGracePeriod is how long a version that is no longer current is kept after its last use,
-	// and how long an unfinished version or pointer file is kept. It is much longer than a clone takes
-	// (see defaultDownloadTimeout) and than the time a run reads the files it resolved.
-	sourceVersionGracePeriod = time.Hour
 	// sourcePointerRenameAttempts and sourcePointerRenameDelay bound the retries of the pointer rename,
-	// which can fail on Windows while another process has the pointer file open.
+	// which can fail on Windows while another program, such as a virus scanner, has the file open.
 	sourcePointerRenameAttempts = 5
 	sourcePointerRenameDelay    = 20 * time.Millisecond
 )
+
+// sourceLockTimeout bounds the wait for the lock of a per-source directory. The lock is held only for
+// short file operations, never during a clone. Tests shorten it.
+var sourceLockTimeout = time.Minute
 
 // sourceVersions is the versioned cache of one source repo.
 type sourceVersions struct {
@@ -72,12 +84,32 @@ func (v sourceVersions) pointerPath() string {
 	return filepath.Join(v.dir, sourcePointerName)
 }
 
-// newVersionDir creates an empty, unpublished version directory to clone into.
-func (v sourceVersions) newVersionDir() (string, error) {
+// withLock runs fn while holding the lock of the per-source directory, which it creates when needed.
+func (v sourceVersions) withLock(fn func() error) error {
 	if err := os.MkdirAll(v.dir, sourceClonesDirPerm); err != nil {
-		return "", err
+		return err
 	}
-	return os.MkdirTemp(v.dir, fmt.Sprintf("%s%d-", sourceVersionPrefix, time.Now().UnixNano()))
+	ctx, cancel := context.WithTimeout(context.Background(), sourceLockTimeout)
+	defer cancel()
+	return filelock.New(filepath.Join(v.dir, sourceLockName)).WithExclusive(ctx, fn)
+}
+
+// newVersion creates an empty, unpublished version directory to clone into, with a lease of this run.
+func (v sourceVersions) newVersion() (dir, lease string, err error) {
+	err = v.withLock(func() error {
+		created, err := os.MkdirTemp(v.dir, fmt.Sprintf("%s%d-", sourceVersionPrefix, time.Now().UnixNano()))
+		if err != nil {
+			return err
+		}
+		taken, err := v.addLease(filepath.Base(created))
+		if err != nil {
+			_ = os.RemoveAll(created)
+			return err
+		}
+		dir, lease = created, taken
+		return nil
+	})
+	return dir, lease, err
 }
 
 // currentName returns the name of the version the pointer file names, if it names a valid version.
@@ -93,25 +125,51 @@ func (v sourceVersions) currentName() (string, bool) {
 	return name, true
 }
 
-// reuseCurrent returns the current version when ttl is set and the version is still fresh. The version is
-// marked as in use before its ready marker is checked, so cleanup in another process keeps it.
-func (v sourceVersions) reuseCurrent(ttl string) (string, bool) {
+// acquireCurrent returns the current version with a lease of this run when ttl is set and the version is
+// still fresh. It returns an empty dir when there is no such version.
+func (v sourceVersions) acquireCurrent(ttl string) (dir, lease string, err error) {
 	if ttl == "" {
-		return "", false
+		return "", "", nil
 	}
-	name, ok := v.currentName()
-	if !ok {
-		return "", false
-	}
-	dir := filepath.Join(v.dir, name)
-	if markSourceVersionInUse(dir) != nil || !sourceCacheFresh(dir, ttl) {
-		return "", false
-	}
-	return dir, true
+	err = v.withLock(func() error {
+		name, ok := v.currentName()
+		if !ok {
+			return nil
+		}
+		current := filepath.Join(v.dir, name)
+		if !sourceCacheFresh(current, ttl) {
+			return nil
+		}
+		taken, err := v.addLease(name)
+		if err != nil {
+			return err
+		}
+		dir, lease = current, taken
+		return nil
+	})
+	return dir, lease, err
 }
 
-// publish makes the complete version at versionDir the current one by writing the pointer to a temp file
-// and renaming it over the pointer file.
+// publishAndCleanup makes the complete version at versionDir the current one and removes, best effort,
+// the versions no running process uses. When the pointer cannot be replaced, the version stays unpublished
+// and is used by this run only.
+func (v sourceVersions) publishAndCleanup(versionDir string) {
+	err := v.withLock(func() error {
+		if err := v.publish(versionDir); err != nil {
+			log.Debug("Could not publish the cached remote import clone; this run uses it alone",
+				"dir", versionDir, "error", err)
+		}
+		v.retireUnused()
+		return nil
+	})
+	if err != nil {
+		log.Debug("Could not clean up the cached remote import clones", "dir", v.dir, "error", err)
+	}
+	v.emptyTrash()
+}
+
+// publish writes the name of versionDir to a temp file and renames it over the pointer file. The caller
+// holds the lock.
 func (v sourceVersions) publish(versionDir string) error {
 	tmp, err := os.CreateTemp(v.dir, sourcePointerTempPrefix+"*.tmp")
 	if err != nil {
@@ -140,60 +198,63 @@ func renameWithRetry(from, to string) error {
 	return err
 }
 
-// cleanup removes, best effort, versions and pointer temp files that are not current, not pinned, and not
-// used within the grace period. An unfinished version counts as used when it was last written.
-func (v sourceVersions) cleanup(pinned string) {
+// retireUnused moves every version that is not current and has no lease of a running process to a trash
+// name, removes the leases of finished runs and the pointer temp files of interrupted publishes. The
+// caller holds the lock, so no run can take a lease on a version while it is retired. Nothing with another
+// name is touched.
+func (v sourceVersions) retireUnused() {
 	entries, err := os.ReadDir(v.dir)
 	if err != nil {
 		return
 	}
 	current, _ := v.currentName()
-	cutoff := time.Now().Add(-sourceVersionGracePeriod)
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == current || name == filepath.Base(pinned) || !isSourceCleanupCandidate(name) {
-			continue
+		switch {
+		case strings.HasPrefix(name, sourcePointerTempPrefix):
+			// Pointer temp files are renamed under the lock, so one that is left was abandoned.
+			_ = os.Remove(filepath.Join(v.dir, name))
+		case strings.HasPrefix(name, sourceVersionPrefix):
+			if v.hasLiveLease(name) || name == current {
+				continue
+			}
+			if os.Rename(filepath.Join(v.dir, name), filepath.Join(v.dir, sourceTrashPrefix+name)) == nil {
+				_ = os.RemoveAll(v.leaseDir(name))
+			}
 		}
-		info, err := entry.Info()
-		if err != nil || info.ModTime().After(cutoff) {
-			continue
+	}
+	v.removeOrphanLeases()
+}
+
+// emptyTrash removes, best effort, the versions retired by retireUnused. It runs without the lock: a
+// retired version has no lease and no run can take one.
+func (v sourceVersions) emptyTrash() {
+	entries, err := os.ReadDir(v.dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), sourceTrashPrefix) {
+			_ = os.RemoveAll(filepath.Join(v.dir, entry.Name()))
 		}
-		_ = os.RemoveAll(filepath.Join(v.dir, name))
 	}
 }
 
-// isSourceCleanupCandidate reports whether name is a version directory or a pointer temp file. Nothing
-// else in the per-source directory is ever removed.
-func isSourceCleanupCandidate(name string) bool {
-	return strings.HasPrefix(name, sourceVersionPrefix) || strings.HasPrefix(name, sourcePointerTempPrefix)
-}
-
-// markSourceVersionInUse sets the modification time of a version directory to now. Cleanup keeps versions
-// used within the grace period. It fails when the version does not exist.
-func markSourceVersionInUse(dir string) error {
-	now := time.Now()
-	return os.Chtimes(dir, now, now)
-}
-
-// fetchSourceVersion clones the source into a new version, completes and publishes it, and removes old
-// versions and legacy clone directories. When the pointer cannot be replaced, the new version is still
-// used by this process.
-func (r *RemoteImporter) fetchSourceVersion(src cachedSource, versions sourceVersions) (string, error) {
-	dir, err := versions.newVersionDir()
+// fetchSourceVersion clones the source into a new version with a lease of this run, completes and
+// publishes it, and removes unused versions and legacy clone directories.
+func (r *RemoteImporter) fetchSourceVersion(src cachedSource, versions sourceVersions) (dir, lease string, err error) {
+	dir, lease, err = versions.newVersion()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := r.populateSourceVersion(src, dir); err != nil {
 		_ = os.RemoveAll(dir)
-		return "", err
+		releaseSourceLease(lease)
+		return "", "", err
 	}
-	if err := versions.publish(dir); err != nil {
-		log.Debug("Could not publish the cached remote import clone; this run uses it alone",
-			"dir", dir, "error", err)
-	}
-	versions.cleanup(dir)
+	versions.publishAndCleanup(dir)
 	removeLegacySourceDirs(r.cache.BaseDir(), src)
-	return dir, nil
+	return dir, lease, nil
 }
 
 // populateSourceVersion clones the source into dir, removes credentials from the clone's remote URLs and

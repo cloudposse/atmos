@@ -3,6 +3,7 @@ package imports
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/cloudposse/atmos/pkg/cache"
 	"github.com/cloudposse/atmos/pkg/downloader"
+	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -108,6 +110,36 @@ func readFileString(t *testing.T, path string) string {
 	return string(data)
 }
 
+// leaseNames returns the names of the lease files on version.
+func leaseNames(t *testing.T, baseDir, version string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(newSourceVersions(baseDir, testSourceURI).leaseDir(version))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	require.NoError(t, err)
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+// releaseImporterLeases releases the leases of importer, as the end of its run does.
+func releaseImporterLeases(importer *RemoteImporter) {
+	importer.sourceMu.Lock()
+	importer.releaseSourceLeases()
+	importer.sourceMu.Unlock()
+}
+
+// overrideLeaseHolderAlive replaces the check of lease holders for the test.
+func overrideLeaseHolderAlive(t *testing.T, alive func(pid int) bool) {
+	t.Helper()
+	previous := sourceLeaseHolderAlive
+	sourceLeaseHolderAlive = alive
+	t.Cleanup(func() { sourceLeaseHolderAlive = previous })
+}
+
 // setModTime sets the modification time of path to age in the past.
 func setModTime(t *testing.T, path string, age time.Duration) {
 	t.Helper()
@@ -169,8 +201,9 @@ func TestRemoteImporter_CurrentPointsToNewestCompleteVersion(t *testing.T) {
 func TestRemoteImporter_IncompleteCurrentVersionIsNotReused(t *testing.T) {
 	baseDir := t.TempDir()
 	versions := newSourceVersions(baseDir, testSourceURI)
-	incomplete, err := versions.newVersionDir()
+	incomplete, lease, err := versions.newVersion()
 	require.NoError(t, err)
+	releaseSourceLease(lease)
 	require.NoError(t, versions.publish(incomplete))
 
 	var rev atomic.Int32
@@ -185,75 +218,201 @@ func TestRemoteImporter_TTLReuseReadsCurrentVersion(t *testing.T) {
 	baseDir := t.TempDir()
 	var rev atomic.Int32
 
-	firstPath := resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "1h")
+	first := newRevisionImporter(t, baseDir, &rev)
+	firstPath := resolveRemoteMode(t, first, "1h")
 	firstVersion := currentSourceVersionDir(t, baseDir, testSourceURI)
-	setModTime(t, firstVersion, versionTestStaleAge)
 
-	// A later run within the TTL reads the current version and marks it as in use.
-	reusedPath := resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "1h")
+	// A later run within the TTL reads the current version and takes a lease on it.
+	second := newRevisionImporter(t, baseDir, &rev)
+	reusedPath := resolveRemoteMode(t, second, "1h")
 	assert.Equal(t, firstPath, reusedPath)
 	assert.Equal(t, int32(1), rev.Load())
-	info, err := os.Stat(firstVersion)
-	require.NoError(t, err)
-	assert.WithinDuration(t, time.Now(), info.ModTime(), time.Minute, "reuse must mark the version as in use")
+	assert.Len(t, leaseNames(t, baseDir, filepath.Base(firstVersion)), 2, "each run must hold a lease")
 
-	// After the TTL expires, a run fetches and publishes a new version, and keeps the recently used one.
+	// After the TTL expires, a run fetches and publishes a new version. The old one is kept while the
+	// runs that use it hold their leases, and removed by a later refresh once they are released.
 	backdateSourceMetadata(t, firstVersion, versionTestStaleAge)
 	expiredPath := resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "1h")
 	assert.Equal(t, int32(2), rev.Load())
 	assert.Equal(t, revisionContent(2), readFileString(t, expiredPath))
 	assert.NotEqual(t, firstVersion, currentSourceVersionDir(t, baseDir, testSourceURI))
 	assert.Equal(t, revisionContent(1), readFileString(t, firstPath))
+
+	releaseImporterLeases(first)
+	releaseImporterLeases(second)
+	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
+	assert.NoDirExists(t, firstVersion)
 }
 
-func TestSourceVersions_Cleanup(t *testing.T) {
+func TestSourceVersions_RetireUnused(t *testing.T) {
+	deadPID := os.Getpid() + 1
+	overrideLeaseHolderAlive(t, func(pid int) bool { return pid != deadPID })
+
 	versions := newSourceVersions(t.TempDir(), testSourceURI)
-	makeEntry := func(name string, complete bool, age time.Duration) string {
+	makeVersion := func(name string, complete bool) string {
 		path := filepath.Join(versions.dir, name)
 		require.NoError(t, os.MkdirAll(path, testDirPerm))
 		if complete {
 			require.NoError(t, writeSourceMetadata(path, testSourceURI))
 		}
-		setModTime(t, path, age)
+		// Age does not matter: only leases keep a version.
+		setModTime(t, path, versionTestStaleAge)
 		return path
 	}
-	current := makeEntry(sourceVersionPrefix+"current", true, versionTestStaleAge)
+	writeLease := func(version string, pid int) string {
+		dir := versions.leaseDir(version)
+		require.NoError(t, os.MkdirAll(dir, testDirPerm))
+		path := filepath.Join(dir, fmt.Sprintf("%d-lease", pid))
+		require.NoError(t, os.WriteFile(path, nil, testFilePerm))
+		return path
+	}
+	current := makeVersion(sourceVersionPrefix+"current", true)
 	require.NoError(t, versions.publish(current))
-	pinned := makeEntry(sourceVersionPrefix+"pinned", true, versionTestStaleAge)
-	recent := makeEntry(sourceVersionPrefix+"recent", true, time.Minute)
-	recentUnfinished := makeEntry(sourceVersionPrefix+"recent-unfinished", false, time.Minute)
-	unrelated := makeEntry("unrelated", false, versionTestStaleAge)
-	stale := makeEntry(sourceVersionPrefix+"stale", true, versionTestStaleAge)
-	abandoned := makeEntry(sourceVersionPrefix+"abandoned", false, versionTestStaleAge)
+	deadOnCurrent := writeLease(filepath.Base(current), deadPID)
+	leased := makeVersion(sourceVersionPrefix+"leased", true)
+	liveLease := writeLease(filepath.Base(leased), os.Getpid())
+	deadLease := writeLease(filepath.Base(leased), deadPID)
+	unfinishedLeased := makeVersion(sourceVersionPrefix+"unfinished-leased", false)
+	writeLease(filepath.Base(unfinishedLeased), os.Getpid())
+	finished := makeVersion(sourceVersionPrefix+"finished", true)
+	finishedLease := writeLease(filepath.Base(finished), deadPID)
+	unleased := makeVersion(sourceVersionPrefix+"unleased", true)
+	abandoned := makeVersion(sourceVersionPrefix+"abandoned", false)
+	unrelated := makeVersion("unrelated", false)
+	orphanLeases := filepath.Dir(writeLease(sourceVersionPrefix+"gone", os.Getpid()))
 	pointerTemp := filepath.Join(versions.dir, sourcePointerTempPrefix+"old.tmp")
 	require.NoError(t, os.WriteFile(pointerTemp, []byte("x"), testFilePerm))
-	setModTime(t, pointerTemp, versionTestStaleAge)
 
-	versions.cleanup(pinned)
+	versions.retireUnused()
+	versions.emptyTrash()
 
-	for _, kept := range []string{current, pinned, recent, recentUnfinished, unrelated} {
+	for _, kept := range []string{current, leased, unfinishedLeased, unrelated} {
 		assert.DirExists(t, kept)
 	}
+	for _, removed := range []string{finished, unleased, abandoned, orphanLeases} {
+		assert.NoDirExists(t, removed)
+	}
 	assert.FileExists(t, versions.pointerPath())
-	assert.NoDirExists(t, stale)
-	assert.NoDirExists(t, abandoned)
+	assert.FileExists(t, liveLease)
+	assert.NoFileExists(t, deadLease, "the lease of an exited process must be removed")
+	assert.NoFileExists(t, deadOnCurrent, "the lease of an exited process on the current version must be removed")
+	assert.NoFileExists(t, finishedLease)
 	assert.NoFileExists(t, pointerTemp)
+	entries, err := os.ReadDir(versions.dir)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		assert.False(t, strings.HasPrefix(entry.Name(), sourceTrashPrefix), "the trash must be emptied")
+	}
 }
 
-func TestRemoteImporter_RefreshRemovesStaleVersions(t *testing.T) {
+func TestRemoteImporter_RefreshRemovesVersionsOfFinishedRuns(t *testing.T) {
 	baseDir := t.TempDir()
 	var rev atomic.Int32
+	finished := newRevisionImporter(t, baseDir, &rev)
+	resolveRemoteMode(t, finished, "")
+	finishedVersion := currentSourceVersionDir(t, baseDir, testSourceURI)
 	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
-	staleVersion := currentSourceVersionDir(t, baseDir, testSourceURI)
-	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
-	recentVersion := currentSourceVersionDir(t, baseDir, testSourceURI)
-	setModTime(t, staleVersion, versionTestStaleAge)
+	runningVersion := currentSourceVersionDir(t, baseDir, testSourceURI)
+	// The version of a run that is still going is kept however old it is.
+	setModTime(t, runningVersion, versionTestStaleAge)
+	releaseImporterLeases(finished)
 
 	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
 
-	assert.NoDirExists(t, staleVersion, "an unused old version must be removed")
-	assert.DirExists(t, recentVersion, "a recently used version must be kept")
+	assert.NoDirExists(t, finishedVersion, "the version of a finished run must be removed")
+	assert.DirExists(t, runningVersion, "the version of a running run must be kept")
 	assert.Len(t, sourceVersionNames(t, baseDir, testSourceURI), 2)
+}
+
+func TestRemoteImporter_LeaseTakenBeforeRefreshKeepsVersion(t *testing.T) {
+	baseDir := t.TempDir()
+	var rev atomic.Int32
+	first := newRevisionImporter(t, baseDir, &rev)
+	resolveRemoteMode(t, first, "1h")
+	versions := newSourceVersions(baseDir, testSourceURI)
+
+	// A run takes the current version just before another process publishes a newer one and cleans up.
+	readerDir, readerLease, err := versions.acquireCurrent("1h")
+	require.NoError(t, err)
+	require.NotEmpty(t, readerDir)
+	releaseImporterLeases(first)
+	backdateSourceMetadata(t, readerDir, versionTestStaleAge)
+	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "1h")
+
+	assert.NotEqual(t, readerDir, currentSourceVersionDir(t, baseDir, testSourceURI))
+	assert.DirExists(t, readerDir, "a version leased before the refresh must be kept")
+
+	// Once the run releases its lease, the next refresh removes the version.
+	releaseSourceLease(readerLease)
+	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
+	assert.NoDirExists(t, readerDir)
+}
+
+func TestSourceVersions_TakingAVersionWaitsForTheLock(t *testing.T) {
+	baseDir := t.TempDir()
+	var rev atomic.Int32
+	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "1h")
+	versions := newSourceVersions(baseDir, testSourceURI)
+	sourceLockTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { sourceLockTimeout = time.Minute })
+
+	// While another process holds the lock, for example to remove versions, no version is taken.
+	release, err := filelock.New(filepath.Join(versions.dir, sourceLockName)).Exclusive(t.Context())
+	require.NoError(t, err)
+	_, _, err = versions.acquireCurrent("1h")
+	require.ErrorIs(t, err, filelock.ErrAcquire)
+	_, err = newRevisionImporter(t, baseDir, &rev).resolveNested(versionTestImportURI, schema.StackImportNestedImportsRemote, "1h")
+	require.ErrorIs(t, err, filelock.ErrAcquire)
+	release()
+
+	dir, lease, err := versions.acquireCurrent("1h")
+	require.NoError(t, err)
+	assert.Equal(t, currentSourceVersionDir(t, baseDir, testSourceURI), dir)
+	assert.FileExists(t, lease)
+}
+
+func TestRemoteImporter_ReleaseSourceLeases(t *testing.T) {
+	baseDir := t.TempDir()
+	var rev atomic.Int32
+	importer := newRevisionImporter(t, baseDir, &rev)
+	resolveRemoteMode(t, importer, "")
+	version := filepath.Base(currentSourceVersionDir(t, baseDir, testSourceURI))
+	require.Len(t, leaseNames(t, baseDir, version), 1)
+
+	releaseImporterLeases(importer)
+
+	assert.Empty(t, leaseNames(t, baseDir, version))
+	assert.Empty(t, importer.sourceLeases)
+}
+
+func TestLeaseHolderPID(t *testing.T) {
+	tests := []struct {
+		name   string
+		want   int
+		wantOK bool
+	}{
+		{name: "123-abc", want: 123, wantOK: true},
+		{name: "123"},
+		{name: "abc-123"},
+		{name: "0-abc"},
+		{name: "-5-abc"},
+	}
+	for _, tt := range tests {
+		got, ok := leaseHolderPID(tt.name)
+		assert.Equal(t, tt.wantOK, ok, tt.name)
+		assert.Equal(t, tt.want, got, tt.name)
+	}
+}
+
+func TestProcessAlive(t *testing.T) {
+	assert.True(t, processAlive(os.Getpid()))
+
+	// A process that has exited and been waited for is not running.
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.Command(exe, "-test.run=^$")
+	require.NoError(t, cmd.Run())
+	assert.False(t, processAlive(cmd.Process.Pid))
 }
 
 func TestRemoteImporter_RemovesLegacySourceDir(t *testing.T) {
@@ -355,4 +514,28 @@ func TestSourceVersions_PublishWithoutClonesDirFails(t *testing.T) {
 	require.Error(t, versions.publish(filepath.Join(versions.dir, sourceVersionPrefix+"1")))
 	_, ok := versions.currentName()
 	assert.False(t, ok)
+}
+
+func TestSourceVersions_LeaseFailureTakesNoVersion(t *testing.T) {
+	baseDir := t.TempDir()
+	var rev atomic.Int32
+	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "1h")
+	versions := newSourceVersions(baseDir, testSourceURI)
+	before := sourceVersionNames(t, baseDir, testSourceURI)
+	// A file in place of the leases directory makes every lease fail.
+	leases := filepath.Join(versions.dir, sourceLeasesDirName)
+	require.NoError(t, os.RemoveAll(leases))
+	require.NoError(t, os.WriteFile(leases, []byte("x"), testFilePerm))
+
+	dir, _, err := versions.acquireCurrent("1h")
+	require.Error(t, err)
+	assert.Empty(t, dir)
+
+	_, _, err = versions.newVersion()
+	require.Error(t, err)
+	assert.Equal(t, before, sourceVersionNames(t, baseDir, testSourceURI), "a version without a lease must be removed")
+
+	_, err = newRevisionImporter(t, baseDir, &rev).resolveNested(versionTestImportURI, schema.StackImportNestedImportsRemote, "")
+	require.Error(t, err)
+	assert.Equal(t, int32(1), rev.Load(), "no clone is made without a lease")
 }

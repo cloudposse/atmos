@@ -54,8 +54,11 @@ type RemoteImporter struct {
 	// subdir imports is cloned at most once per invocation, regardless of TTL, and every
 	// import of it reads the same version. Guarded by sourceMu.
 	sourceDirs map[string]string
-	memMu      sync.RWMutex
-	sourceMu   sync.Mutex
+	// sourceLeases are the lease files that keep the pinned versions from being removed by
+	// other processes. Guarded by sourceMu.
+	sourceLeases []string
+	memMu        sync.RWMutex
+	sourceMu     sync.Mutex
 }
 
 // RemoteImporterOption is a functional option for configuring RemoteImporter.
@@ -588,6 +591,7 @@ func (r *RemoteImporter) ClearCache() error {
 	r.matchCache = make(map[string][]RemoteImportMatch)
 
 	r.sourceMu.Lock()
+	r.releaseSourceLeases()
 	r.sourceDirs = make(map[string]string)
 	r.sourceMu.Unlock()
 

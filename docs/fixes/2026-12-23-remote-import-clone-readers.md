@@ -23,24 +23,30 @@ apart (and is a no-op on Windows); it did not cover readers.
   one directory per refresh (`v-<unixnano>-<random>`) and a pointer file `current` that names the newest
   published version.
   - A refresh clones into a new version directory, removes credentials from the clone, writes the ready marker,
-    and only then publishes it: the pointer is written to a temp file and renamed over `current`. The rename is
-    retried briefly; if it still fails, the new version is used by this run only.
-  - A published version is never changed or moved, so no lock is needed.
-  - Using a version sets its directory modification time. After a refresh, versions that are not current, not
-    used by this run and not used within one hour are removed, best effort, and so are unfinished versions and
-    pointer temp files older than one hour. Only names with these prefixes are removed.
-  - The single `<name>.source` directory of earlier versions (named from the URL with and without credentials)
-    is removed after a refresh, best effort.
+    and only then publishes it: the pointer is written to a temp file and renamed over `current`. If the rename
+    fails, the new version is used by this run only.
+  - A published version is never changed or moved.
+  - A short lock on `<name>.clones/lock` (`pkg/filelock`, which also works on Windows) covers taking a
+    version, publishing one and cleanup. It is never held during a clone.
+- `pkg/stack/imports/remote_source_leases.go` (new): a run takes a lease on each version it uses, an empty file
+  `leases/<version>/<pid>-<random>`, under the lock. After a refresh, versions that are not current and have no
+  lease of a running process are removed, together with the leases of exited processes. A version is never
+  removed while a run uses it, however long the run takes. A lease holds no open file.
+- `pkg/stack/imports/process_alive_unix.go`, `process_alive_windows.go` (new): check whether a lease holder is
+  still running.
 - `pkg/stack/imports/remote_nested.go`, `remote.go`: a run resolves each source once and keeps that version for
   the rest of the run (`sourceDirs` replaces `sessionFetched`). Cross-run reuse with a `ttl` reads the version
-  that `current` names and checks its ready marker. The swap and its file lock are removed.
+  that `current` names and checks its ready marker. The swap is removed.
+- The single `<name>.source` directory of earlier versions (named from the URL with and without credentials)
+  is removed after a refresh, best effort.
 
 ## Validation
 
 - New tests in `pkg/stack/imports/remote_source_versions_test.go`.
-  `TestRemoteImporter_PinnedVersionSurvivesRefreshByAnotherImporter` and `TestRemoteImporter_RemovesLegacySourceDir`
-  failed on the previous code and pass with the fix. The other tests cover the pointer, failed and unpublished
-  refreshes, `ttl` reuse and expiry, and cleanup.
+  `TestRemoteImporter_PinnedVersionSurvivesRefreshByAnotherImporter`,
+  `TestRemoteImporter_RefreshRemovesVersionsOfFinishedRuns` and `TestRemoteImporter_RemovesLegacySourceDir`
+  failed on the previous code and pass with the fix. Other tests cover the pointer, leases taken before a
+  refresh, the lock, failed and unpublished refreshes, `ttl` reuse and expiry, and cleanup.
 - Tests in `remote_credentials_test.go`, `remote_cache_test.go` and `remote_oci_test.go` use the new layout with
   the same checks.
 - `go test -race ./pkg/stack/imports/... ./pkg/downloader/...`, `go build ./...` and `GOOS=windows go vet

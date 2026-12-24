@@ -201,29 +201,41 @@ func (r *RemoteImporter) prepareGitSource(sourceURI string) string {
 
 // reuseOrFetchSourceDir returns the version of the source pinned by this run, or the current cached
 // version while its ttl is fresh, and fetches a new version otherwise. The returned version is pinned for
-// the rest of the run and marked as in use.
+// the rest of the run and leased by it, so no other process removes it while the run lasts.
 func (r *RemoteImporter) reuseOrFetchSourceDir(src cachedSource, ttl string) (string, error) {
 	r.sourceMu.Lock()
 	defer r.sourceMu.Unlock()
 
 	// Within-run dedup: already resolved this process -> reuse, ignoring TTL.
-	if dir, ok := r.sourceDirs[src.cacheURI]; ok && markSourceVersionInUse(dir) == nil {
-		return dir, nil
+	if dir, ok := r.sourceDirs[src.cacheURI]; ok {
+		if _, err := os.Stat(dir); err == nil {
+			return dir, nil
+		}
 	}
 
 	// Cross-run reuse: only when a TTL is configured and the current version is fresh.
 	versions := newSourceVersions(r.cache.BaseDir(), src.cacheURI)
-	if dir, ok := versions.reuseCurrent(ttl); ok {
-		r.sourceDirs[src.cacheURI] = dir
-		return dir, nil
-	}
-
-	dir, err := r.fetchSourceVersion(src, versions)
+	dir, lease, err := versions.acquireCurrent(ttl)
 	if err != nil {
 		return "", err
 	}
+	if dir == "" {
+		if dir, lease, err = r.fetchSourceVersion(src, versions); err != nil {
+			return "", err
+		}
+	}
 	r.sourceDirs[src.cacheURI] = dir
+	r.sourceLeases = append(r.sourceLeases, lease)
 	return dir, nil
+}
+
+// releaseSourceLeases removes the leases this importer holds, so other processes may remove the versions
+// it used. The caller holds sourceMu.
+func (r *RemoteImporter) releaseSourceLeases() {
+	for _, lease := range r.sourceLeases {
+		releaseSourceLease(lease)
+	}
+	r.sourceLeases = nil
 }
 
 // sourceCacheFresh reports whether a cached version at destDir may be reused across
