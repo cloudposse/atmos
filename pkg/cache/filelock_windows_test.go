@@ -5,9 +5,13 @@ package cache
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
+	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 func TestWindowsFileLockExecutesCallbacksWithoutNativeLocking(t *testing.T) {
@@ -64,4 +68,28 @@ func TestTryWithRLockWindowsPropagatesCallbackError(t *testing.T) {
 
 	require.ErrorIs(t, err, want)
 	require.True(t, acquired, "Windows locking is a no-op, so acquired is always true")
+}
+
+func TestNewNativeFileLockExcludesOtherHoldersOnWindows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.yaml")
+	held := flock.New(path + ".lock")
+	locked, err := held.TryLock()
+	require.NoError(t, err)
+	require.True(t, locked)
+	t.Cleanup(func() { _ = held.Unlock() })
+
+	lock := NewNativeFileLock(path)
+	err = lock.WithLock(func() error {
+		t.Error("callback must not run while the lock is held")
+		return nil
+	})
+	require.ErrorIs(t, err, errUtils.ErrCacheLocked)
+
+	require.NoError(t, held.Unlock())
+	called := false
+	require.NoError(t, lock.WithLock(func() error {
+		called = true
+		return nil
+	}))
+	require.True(t, called)
 }

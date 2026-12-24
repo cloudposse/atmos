@@ -55,7 +55,7 @@ func GetCacheFilePath() (string, error) {
 
 // getCacheFileLock returns a FileLock for the cache file.
 func getCacheFileLock(cacheFile string) cache.FileLock {
-	return cache.NewFileLock(cacheFile)
+	return cache.NewNativeFileLock(cacheFile)
 }
 
 // LoadCache loads the cache configuration from the cache file.
@@ -73,8 +73,7 @@ func LoadCache() (CacheConfig, error) {
 	}
 
 	var readErr error
-	lock := getCacheFileLock(cacheFile)
-	lockErr := lock.WithRLock(func() error {
+	read := func() error {
 		v := viper.New()
 		v.SetConfigFile(cacheFile)
 		if err := v.ReadInConfig(); err != nil {
@@ -91,16 +90,18 @@ func LoadCache() (CacheConfig, error) {
 			return nil
 		}
 		return nil
-	})
-
-	// Lock errors are non-critical for cache.
-	if lockErr != nil {
-		log.Trace("Failed to acquire cache lock (non-critical)", "error", lockErr, "file", cacheFile)
-		return cfg, nil
 	}
 
-	// On Windows, cache read errors are silently ignored because file locking
-	// is a no-op and corrupted cache files should not block normal operation.
+	// Lock errors are non-critical for cache. The lock file cannot be created in a
+	// read-only directory, so read the existing cache without it.
+	lock := getCacheFileLock(cacheFile)
+	if lockErr := lock.WithRLock(read); lockErr != nil {
+		log.Trace("Failed to acquire cache lock (non-critical)", "error", lockErr, "file", cacheFile)
+		_ = read()
+	}
+
+	// On Windows, cache read errors are silently ignored because corrupted
+	// cache files should not block normal operation.
 	if readErr != nil {
 		if runtime.GOOS == "windows" {
 			log.Trace("Cache read error ignored on Windows", "error", readErr, "file", cacheFile)
