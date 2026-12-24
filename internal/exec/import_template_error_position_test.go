@@ -463,6 +463,46 @@ vars:
 	assert.Equal(t, "blue", token(vars, "data"), "auth-shaped vars are ordinary data")
 }
 
+// TestImportContextAuthShapedSettingsAreRendered verifies that auth-shaped settings are ordinary data
+// when settings are rendered on their own, so a later vars template sees the value.
+func TestImportContextAuthShapedSettingsAreRendered(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+	template := `locals:
+  stage: dev
+settings:
+  auth:
+    identities:
+      data:
+        spec:
+          env:
+            TOKEN: '{{ .payload }}'
+vars:
+  label: '{{ .settings.auth.identities.data.spec.env.TOKEN | upper }}'
+`
+	res := loadImportedStack(t, atmosConfig, "      payload: '{{ .locals.stage }}'\n", template)
+	assert.Equal(t, "DEV", stackVars(t, res)["label"])
+}
+
+// TestImportContextDatasourceIsSharedWithManifest verifies that a datasource defined by a context
+// value stays available to the later actions of the manifest that uses the value.
+func TestImportContextDatasourceIsSharedWithManifest(t *testing.T) {
+	t.Setenv("IMPORT_CONTEXT_DATASOURCE", `{"name":"blue"}`)
+
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Gomplate.Enabled = true
+	template := `vars:
+  definition: '{{ .definition }}'
+  label: '{{ (datasource "cfg").name }}'
+`
+	importContext := `      definition: '{{ defineDatasource "cfg" "env:///IMPORT_CONTEXT_DATASOURCE?type=application/json" }}'
+`
+	res := loadImportedStack(t, atmosConfig, importContext, template)
+	assert.Equal(t, "blue", stackVars(t, res)["label"])
+}
+
 // TestSectionTemplatesUseManifestPathForPolicy verifies that settings are rendered with the
 // manifest's real path as their policy source. A path relative to the stacks directory does not
 // resolve from the working directory, so a rule on the source would deny the manifest's own calls.

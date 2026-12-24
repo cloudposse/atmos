@@ -347,11 +347,14 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	if err != nil {
 		return nil, err
 	}
-	processedSection, deferredPlaceholder, err := processStructuredTemplateRefs(atmosConfig, section, context, delims, filePath)
+	resolver := structuredTemplateRefResolver{atmosConfig: atmosConfig, context: context, delims: delims, filePath: filePath}
+	// The section arrives without its key. Its contents are data, even when they contain auth-shaped keys.
+	processedSection, err := resolver.process(section, notCredentials)
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
 	}
 	sectionMap := processedSection.(map[string]any)
+	deferredPlaceholder := resolver.placeholder
 
 	// Convert section to YAML for template processing.
 	yamlStr, err := u.ConvertToYAML(sectionMap)
@@ -532,7 +535,8 @@ func (r *structuredTemplateRefResolver) renderContextString(str string) (string,
 
 func (r *structuredTemplateRefResolver) resolveContextString(str string) (string, error) {
 	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
-	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) {
+	// So is a datasource definition, because only actions in the render that registers it can use it.
+	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) || strings.Contains(str, "defineDatasource") {
 		return str, nil
 	}
 	rendered, err := r.renderContextString(str)
