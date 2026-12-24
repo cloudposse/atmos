@@ -371,6 +371,19 @@ func TestBuildArgs_WithBudget(t *testing.T) {
 	assert.Contains(t, args, "2.50")
 }
 
+func TestBuildArgs_WithModel(t *testing.T) {
+	client := &Client{maxTurns: 5, model: "claude-sonnet-4-5"}
+	args := client.buildArgs("")
+	assert.Contains(t, args, "--model")
+	assert.Equal(t, "claude-sonnet-4-5", args[indexOf(args, "--model")+1])
+}
+
+func TestBuildArgs_ModelSameAsProvider(t *testing.T) {
+	client := &Client{maxTurns: 5, model: ProviderName}
+	args := client.buildArgs("")
+	assert.NotContains(t, args, "--model")
+}
+
 func TestBuildArgs_WithSystemPrompt(t *testing.T) {
 	client := &Client{maxTurns: 5}
 	args := client.buildArgs("You are an expert")
