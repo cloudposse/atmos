@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/retry"
 	"github.com/cloudposse/atmos/pkg/script"
 )
 
@@ -101,6 +102,22 @@ steps.parallel(tasks=[steps.task(name="release", function=reject, retry={"max_at
 `)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "after 2 attempts")
+	assert.Equal(t, []string{"fix it"}, cockroach.GetAllHints(err))
+	assert.Equal(t, 7, errUtils.GetExitCode(err))
+}
+
+func TestErrorBuilderRetryBudgetKeepsTimeoutReason(t *testing.T) {
+	t.Parallel()
+	_, err := runSource(t, `
+def reject():
+    errors.build("blocked").with_hint("fix it").with_exit_code(7).fail()
+steps.parallel(tasks=[steps.task(name="release", function=reject, retry={"max_attempts": 3, "initial_delay": "10s", "max_elapsed_time": "1s"})])
+`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "blocked")
+	assert.Contains(t, err.Error(), "retry timeout exceeded after 1s")
+	var budget retry.MaxElapsedTimeError
+	assert.ErrorAs(t, err, &budget)
 	assert.Equal(t, []string{"fix it"}, cockroach.GetAllHints(err))
 	assert.Equal(t, 7, errUtils.GetExitCode(err))
 }

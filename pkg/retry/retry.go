@@ -236,6 +236,7 @@ func (e *Executor) nextDelay(attempt int, startTime time.Time, err error) (time.
 		return delay, nil
 	}
 	remaining := *e.config.MaxElapsedTime - e.clock.Now().Sub(startTime)
+	// A saturated delay is effectively unbounded, so it never fits the budget.
 	if delay > remaining || (cooldown && delay == remaining) {
 		return 0, errors.Join(MaxElapsedTimeError{MaxElapsedTime: *e.config.MaxElapsedTime}, err)
 	}
@@ -243,6 +244,23 @@ func (e *Executor) nextDelay(attempt int, startTime time.Time, err error) (time.
 }
 
 const jitterFlipChance = 0.5
+
+// durationFromFloat converts a delay in nanoseconds to a time.Duration,
+// saturating at the largest Duration. Converting an out-of-range float to
+// an integer is implementation-defined in Go (on amd64 it yields a large
+// negative value), so long exponential backoffs must not overflow into a
+// negative delay that would retry immediately.
+func durationFromFloat(ns float64) time.Duration {
+	// A zero initial delay multiplied by an overflowed power is NaN, which
+	// also converts to a negative Duration; a zero delay means no backoff.
+	if math.IsNaN(ns) {
+		return 0
+	}
+	if ns >= math.MaxInt64 {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(ns)
+}
 
 // calculateDelay calculates the delay for the next retry attempt.
 func (e *Executor) calculateDelay(attempt int) time.Duration {
@@ -258,14 +276,14 @@ func (e *Executor) calculateDelay(attempt int) time.Duration {
 	case schema.BackoffConstant:
 		delay = initialDelay
 	case schema.BackoffLinear:
-		delay = time.Duration(float64(initialDelay) * float64(attempt))
+		delay = durationFromFloat(float64(initialDelay) * float64(attempt))
 	case schema.BackoffExponential:
 		// Get multiplier (nil = default 2.0)
 		multiplier := 2.0
 		if e.config.Multiplier != nil {
 			multiplier = *e.config.Multiplier
 		}
-		delay = time.Duration(float64(initialDelay) * math.Pow(multiplier, float64(attempt-1)))
+		delay = durationFromFloat(float64(initialDelay) * math.Pow(multiplier, float64(attempt-1)))
 	default:
 		delay = initialDelay
 	}
@@ -283,7 +301,7 @@ func (e *Executor) calculateDelay(attempt int) time.Duration {
 	if jitterFactor > 0 {
 		jitter := time.Duration(rand.Float64() * float64(delay) * jitterFactor)
 		if rand.Float64() < jitterFlipChance {
-			delay += jitter
+			delay = durationFromFloat(float64(delay) + float64(jitter))
 		} else {
 			delay -= jitter
 		}
@@ -291,6 +309,13 @@ func (e *Executor) calculateDelay(attempt int) time.Duration {
 		// Ensure delay is not negative
 		if delay < 0 {
 			delay = 0
+		}
+
+		// Jitter is applied after the cap, so adding jitter can push the
+		// delay past max_delay. Re-apply the cap so max_delay stays the
+		// maximum delay between retries.
+		if e.config.MaxDelay != nil && delay > *e.config.MaxDelay {
+			delay = *e.config.MaxDelay
 		}
 	}
 
