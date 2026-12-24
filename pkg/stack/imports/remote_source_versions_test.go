@@ -3,7 +3,6 @@ package imports
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -132,14 +131,6 @@ func releaseImporterLeases(importer *RemoteImporter) {
 	importer.sourceMu.Unlock()
 }
 
-// overrideLeaseHolderAlive replaces the check of lease holders for the test.
-func overrideLeaseHolderAlive(t *testing.T, alive func(pid int) bool) {
-	t.Helper()
-	previous := sourceLeaseHolderAlive
-	sourceLeaseHolderAlive = alive
-	t.Cleanup(func() { sourceLeaseHolderAlive = previous })
-}
-
 // setModTime sets the modification time of path to age in the past.
 func setModTime(t *testing.T, path string, age time.Duration) {
 	t.Helper()
@@ -245,9 +236,6 @@ func TestRemoteImporter_TTLReuseReadsCurrentVersion(t *testing.T) {
 }
 
 func TestSourceVersions_RetireUnused(t *testing.T) {
-	deadPID := os.Getpid() + 1
-	overrideLeaseHolderAlive(t, func(pid int) bool { return pid != deadPID })
-
 	versions := newSourceVersions(t.TempDir(), testSourceURI)
 	makeVersion := func(name string, complete bool) string {
 		path := filepath.Join(versions.dir, name)
@@ -259,27 +247,32 @@ func TestSourceVersions_RetireUnused(t *testing.T) {
 		setModTime(t, path, versionTestStaleAge)
 		return path
 	}
-	writeLease := func(version string, pid int) string {
+	// writeLease writes a lease last refreshed age ago.
+	leaseCount := 0
+	writeLease := func(version string, age time.Duration) string {
 		dir := versions.leaseDir(version)
 		require.NoError(t, os.MkdirAll(dir, testDirPerm))
-		path := filepath.Join(dir, fmt.Sprintf("%s-%d-lease", sourceLeaseNamespace(), pid))
+		leaseCount++
+		path := filepath.Join(dir, fmt.Sprintf("%s%d", sourceLeasePrefix, leaseCount))
 		require.NoError(t, os.WriteFile(path, nil, testFilePerm))
+		setModTime(t, path, age)
 		return path
 	}
+	const fresh, expired = time.Minute, sourceLeaseLifetime + time.Minute
 	current := makeVersion(sourceVersionPrefix+"current", true)
 	require.NoError(t, versions.publish(current))
-	deadOnCurrent := writeLease(filepath.Base(current), deadPID)
+	deadOnCurrent := writeLease(filepath.Base(current), expired)
 	leased := makeVersion(sourceVersionPrefix+"leased", true)
-	liveLease := writeLease(filepath.Base(leased), os.Getpid())
-	deadLease := writeLease(filepath.Base(leased), deadPID)
+	liveLease := writeLease(filepath.Base(leased), fresh)
+	deadLease := writeLease(filepath.Base(leased), expired)
 	unfinishedLeased := makeVersion(sourceVersionPrefix+"unfinished-leased", false)
-	writeLease(filepath.Base(unfinishedLeased), os.Getpid())
+	writeLease(filepath.Base(unfinishedLeased), fresh)
 	finished := makeVersion(sourceVersionPrefix+"finished", true)
-	finishedLease := writeLease(filepath.Base(finished), deadPID)
+	finishedLease := writeLease(filepath.Base(finished), expired)
 	unleased := makeVersion(sourceVersionPrefix+"unleased", true)
 	abandoned := makeVersion(sourceVersionPrefix+"abandoned", false)
 	unrelated := makeVersion("unrelated", false)
-	orphanLeases := filepath.Dir(writeLease(sourceVersionPrefix+"gone", os.Getpid()))
+	orphanLeases := filepath.Dir(writeLease(sourceVersionPrefix+"gone", fresh))
 	pointerTemp := filepath.Join(versions.dir, sourcePointerTempPrefix+"old.tmp")
 	require.NoError(t, os.WriteFile(pointerTemp, []byte("x"), testFilePerm))
 
@@ -294,8 +287,8 @@ func TestSourceVersions_RetireUnused(t *testing.T) {
 	}
 	assert.FileExists(t, versions.pointerPath())
 	assert.FileExists(t, liveLease)
-	assert.NoFileExists(t, deadLease, "the lease of an exited process must be removed")
-	assert.NoFileExists(t, deadOnCurrent, "the lease of an exited process on the current version must be removed")
+	assert.NoFileExists(t, deadLease, "an expired lease must be removed")
+	assert.NoFileExists(t, deadOnCurrent, "an expired lease on the current version must be removed")
 	assert.NoFileExists(t, finishedLease)
 	assert.NoFileExists(t, pointerTemp)
 	entries, err := os.ReadDir(versions.dir)
@@ -385,53 +378,6 @@ func TestRemoteImporter_ReleaseSourceLeases(t *testing.T) {
 	assert.Empty(t, importer.sourceLeases)
 }
 
-func TestParseLeaseName(t *testing.T) {
-	tests := []struct {
-		name          string
-		wantNamespace string
-		wantPID       int
-		wantOK        bool
-	}{
-		{name: "ns-123-abc", wantNamespace: "ns", wantPID: 123, wantOK: true},
-		{name: "ns-123-a-b", wantNamespace: "ns", wantPID: 123, wantOK: true},
-		{name: "ns-123"},
-		{name: "-123-abc"},
-		{name: "ns-abc-123"},
-		{name: "ns-0-abc"},
-		{name: "123-abc"},
-	}
-	for _, tt := range tests {
-		namespace, pid, ok := parseLeaseName(tt.name)
-		assert.Equal(t, tt.wantOK, ok, tt.name)
-		assert.Equal(t, tt.wantNamespace, namespace, tt.name)
-		assert.Equal(t, tt.wantPID, pid, tt.name)
-	}
-}
-
-func TestRemoteImporter_LeaseNamesCarryTheNamespace(t *testing.T) {
-	baseDir := t.TempDir()
-	var rev atomic.Int32
-	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
-	names := leaseNames(t, baseDir, filepath.Base(currentSourceVersionDir(t, baseDir, testSourceURI)))
-	require.Len(t, names, 1)
-
-	namespace, pid, ok := parseLeaseName(names[0])
-	require.True(t, ok)
-	assert.Equal(t, sourceLeaseNamespace(), namespace)
-	assert.Equal(t, os.Getpid(), pid)
-}
-
-func TestProcessAlive(t *testing.T) {
-	assert.True(t, processAlive(os.Getpid()))
-
-	// A process that has exited and been waited for is not running.
-	exe, err := os.Executable()
-	require.NoError(t, err)
-	cmd := exec.Command(exe, "-test.run=^$")
-	require.NoError(t, cmd.Run())
-	assert.False(t, processAlive(cmd.Process.Pid))
-}
-
 func TestRemoteImporter_KeepsLegacySourceDirWithoutCredentials(t *testing.T) {
 	baseDir := t.TempDir()
 	// An older Atmos run may still read the clone it cached under the URL without credentials.
@@ -446,18 +392,17 @@ func TestRemoteImporter_KeepsLegacySourceDirWithoutCredentials(t *testing.T) {
 	assert.Equal(t, revisionContent(1), readFileString(t, path))
 }
 
-func TestSourceVersions_LeaseOfAnotherNamespace(t *testing.T) {
-	// A process ID from another PID namespace is never checked against this one's processes.
-	overrideLeaseHolderAlive(t, func(int) bool { return false })
+func TestSourceVersions_LeaseHeldWhileRefreshed(t *testing.T) {
 	versions := newSourceVersions(t.TempDir(), testSourceURI)
 	version := sourceVersionPrefix + "1"
 	require.NoError(t, os.MkdirAll(versions.leaseDir(version), testDirPerm))
-	lease := filepath.Join(versions.leaseDir(version), fmt.Sprintf("other-%d-a", os.Getpid()))
+	// The lease of another process, possibly in another PID namespace or on another host.
+	lease := filepath.Join(versions.leaseDir(version), sourceLeasePrefix+"other")
 	require.NoError(t, os.WriteFile(lease, nil, testFilePerm))
 
-	assert.True(t, versions.hasLiveLease(version), "a recently refreshed lease of another namespace counts as held")
+	assert.True(t, versions.hasLiveLease(version), "a recently refreshed lease counts as held")
 
-	// A run that lasts longer than the lifetime keeps refreshing its lease, so it stays held.
+	// A run that lasts far longer than the lifetime keeps refreshing its lease, so it stays held.
 	setModTime(t, lease, 48*time.Hour)
 	keeper := &leaseKeeper{leases: map[string]struct{}{lease: {}}}
 	keeper.refresh()
@@ -467,7 +412,7 @@ func TestSourceVersions_LeaseOfAnotherNamespace(t *testing.T) {
 	// Once the run stops refreshing it, the lease expires and is removed.
 	keeper.remove(lease)
 	keeper.refresh()
-	setModTime(t, lease, foreignLeaseLifetime+time.Minute)
+	setModTime(t, lease, sourceLeaseLifetime+time.Minute)
 	assert.False(t, versions.hasLiveLease(version), "a lease no longer refreshed is not held")
 	assert.NoFileExists(t, lease)
 }
