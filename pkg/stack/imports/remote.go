@@ -49,12 +49,13 @@ type RemoteImporter struct {
 	cache       *cache.FileCache
 	memCache    map[string]string // In-memory cache for session.
 	matchCache  map[string][]RemoteImportMatch
-	// sessionFetched tracks source repos already fetched in this process so that a
-	// repo shared by many subdir imports is cloned at most once per invocation,
-	// regardless of TTL. Guarded by sourceMu.
-	sessionFetched map[string]bool
-	memMu          sync.RWMutex
-	sourceMu       sync.Mutex
+	// sourceDirs maps each source repo (its URL without credentials) resolved in this
+	// process to the cached version pinned for the run, so that a repo shared by many
+	// subdir imports is cloned at most once per invocation, regardless of TTL, and every
+	// import of it reads the same version. Guarded by sourceMu.
+	sourceDirs map[string]string
+	memMu      sync.RWMutex
+	sourceMu   sync.Mutex
 }
 
 // RemoteImporterOption is a functional option for configuring RemoteImporter.
@@ -92,12 +93,12 @@ func NewRemoteImporter(atmosConfig *schema.AtmosConfiguration, opts ...RemoteImp
 	fd := downloader.NewGoGetterDownloader(atmosConfig)
 
 	r := &RemoteImporter{
-		atmosConfig:    atmosConfig,
-		downloader:     fd,
-		cache:          fileCache,
-		memCache:       make(map[string]string),
-		matchCache:     make(map[string][]RemoteImportMatch),
-		sessionFetched: make(map[string]bool),
+		atmosConfig: atmosConfig,
+		downloader:  fd,
+		cache:       fileCache,
+		memCache:    make(map[string]string),
+		matchCache:  make(map[string][]RemoteImportMatch),
+		sourceDirs:  make(map[string]string),
 	}
 
 	// Apply options.
@@ -218,7 +219,7 @@ func (r *RemoteImporter) downloadUnguarded(uri string) (result string, resultErr
 			Err()
 	}
 
-	// Record freshness only when a real fetch just happened, matching fetchSourceDir's
+	// Record freshness only when a real fetch just happened, matching fetchSourceVersion's
 	// write-only-on-fetch semantics (not sliding expiration on every cache hit).
 	if fetched && ttl != "" {
 		r.writeDownloadMeta(uri)
@@ -587,7 +588,7 @@ func (r *RemoteImporter) ClearCache() error {
 	r.matchCache = make(map[string][]RemoteImportMatch)
 
 	r.sourceMu.Lock()
-	r.sessionFetched = make(map[string]bool)
+	r.sourceDirs = make(map[string]string)
 	r.sourceMu.Unlock()
 
 	// Clear persistent cache.

@@ -57,5 +57,5 @@ pull` fetches through their `origin`.
 
 ## Follow-ups
 
-- A process reading a cached clone is not coordinated with another Atmos process that refreshes the same source at
-  the same time. This was already the case for processes using the same token.
+- Runs reading a cached clone while another Atmos process refreshes it: handled by
+  [2026-12-23-remote-import-clone-readers.md](2026-12-23-remote-import-clone-readers.md).

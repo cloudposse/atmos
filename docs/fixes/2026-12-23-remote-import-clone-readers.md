@@ -1,0 +1,51 @@
+# Fix: A refresh of a cached remote import clone no longer removes files another run is reading
+
+**Date:** 2026-12-23
+
+## Summary
+
+Remote stack imports from a Git subdirectory or an `oci://` artifact share one cached copy of the source. When one
+Atmos process refreshed that copy, it removed the directory and moved the new clone into its place, even while
+another Atmos process was still reading files from it. Each refresh now writes a new version directory and leaves
+the versions other runs use in place.
+
+## Context
+
+The cache kept one directory per source, `<cache>/<name>.source`. Imports with `nested_imports: remote` return
+paths inside that directory, and Atmos reads them later in the same run. A refresh by another process (a run with
+no `ttl`, or one whose `ttl` expired) ran `RemoveAll` and `Rename` on it, so the first run could fail to read a file
+or read a newer revision than the rest of its imports. The file lock taken for the swap only kept two refreshes
+apart (and is a no-op on Windows); it did not cover readers.
+
+## Changes
+
+- `pkg/stack/imports/remote_source_versions.go` (new): each source has a directory `<cache>/<name>.clones/` with
+  one directory per refresh (`v-<unixnano>-<random>`) and a pointer file `current` that names the newest
+  published version.
+  - A refresh clones into a new version directory, removes credentials from the clone, writes the ready marker,
+    and only then publishes it: the pointer is written to a temp file and renamed over `current`. The rename is
+    retried briefly; if it still fails, the new version is used by this run only.
+  - A published version is never changed or moved, so no lock is needed.
+  - Using a version sets its directory modification time. After a refresh, versions that are not current, not
+    used by this run and not used within one hour are removed, best effort, and so are unfinished versions and
+    pointer temp files older than one hour. Only names with these prefixes are removed.
+  - The single `<name>.source` directory of earlier versions (named from the URL with and without credentials)
+    is removed after a refresh, best effort.
+- `pkg/stack/imports/remote_nested.go`, `remote.go`: a run resolves each source once and keeps that version for
+  the rest of the run (`sourceDirs` replaces `sessionFetched`). Cross-run reuse with a `ttl` reads the version
+  that `current` names and checks its ready marker. The swap and its file lock are removed.
+
+## Validation
+
+- New tests in `pkg/stack/imports/remote_source_versions_test.go`.
+  `TestRemoteImporter_PinnedVersionSurvivesRefreshByAnotherImporter` and `TestRemoteImporter_RemovesLegacySourceDir`
+  failed on the previous code and pass with the fix. The other tests cover the pointer, failed and unpublished
+  refreshes, `ttl` reuse and expiry, and cleanup.
+- Tests in `remote_credentials_test.go`, `remote_cache_test.go` and `remote_oci_test.go` use the new layout with
+  the same checks.
+- `go test -race ./pkg/stack/imports/... ./pkg/downloader/...`, `go build ./...` and `GOOS=windows go vet
+  ./pkg/stack/imports/` passed.
+
+## Follow-ups
+
+- None.

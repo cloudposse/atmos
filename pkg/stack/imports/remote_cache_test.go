@@ -137,7 +137,7 @@ func TestRemoteImporter_GitSubdir_TTLCrossRunReuse(t *testing.T) {
 	assert.Equal(t, int32(1), c3.Load(), "no TTL should refresh the clone each run")
 
 	// Run 4: backdate the persisted clone past the TTL -> refresh.
-	destDir := filepath.Join(baseDir, uriToTempName(testSourceURI)+".source")
+	destDir := currentSourceVersionDir(t, baseDir, testSourceURI)
 	backdateSourceMetadata(t, destDir, 2*time.Hour)
 	var c4 atomic.Int32
 	_, err = newImporterWithCache(t, baseDir, &c4).resolveNested(importURI, "", "1h")
