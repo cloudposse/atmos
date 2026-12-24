@@ -149,3 +149,18 @@ func TestValidateShellCommand_BraceListAcrossQuotedParts(t *testing.T) {
 	assertRefused(t, errUtils.ErrAICommandNotLiteral, `r{m,"m"} victim`, `r{m,'m'} victim`, `env r{m,"m"} victim`)
 	assertAllowed(t, `echo '{a,b}'`, `echo "{a,b}"`, `ls "{x}"`)
 }
+
+func TestValidateShellCommand_GlobAcrossQuotedParts(t *testing.T) {
+	t.Parallel()
+
+	assertRefused(t, errUtils.ErrAICommandNotLiteral, `env r["m"] victim`, `env r['m'] victim`, `find . -delet["e"]`)
+	// As a command name, r["m"] does not parse as bash (it reads as an array element).
+	assertRefused(t, errUtils.ErrAICommandParseFailed, `r["m"] victim`)
+	assertAllowed(t, `echo "[x]"`, `echo '*'`, `ls "a[1]"`)
+}
+
+func TestValidateShellCommand_EscapedPatternCharactersStayLiteral(t *testing.T) {
+	t.Parallel()
+
+	assertAllowed(t, `find . -name {a\,b"c"}`, `find . -name a\*b`, `echo \{a,b\}`)
+}

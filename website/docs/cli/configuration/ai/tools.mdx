@@ -326,7 +326,8 @@ Also refused: a command name built when the command runs (such as `$CMD`), a com
 not parse as both bash and POSIX `sh` (it runs with `sh -c`), a wrapper option Atmos does not know, an
 option, option value, or `find` argument that can split into several words (pass a run-time value
 quoted as a separate word: `env --unset "$X"`, `-name "$X"`; an attached value such as
-`--unset="$X"`, an `xargs -I` placeholder, and a `find` starting path must be written out), a command or script that `xargs` or `find -exec` would fill in from input, an alias that runs
+`--unset="$X"`, an `xargs -I` placeholder, an `env -S` value (plain words only), and a `find`
+starting path must be written out), a command or script that `xargs` or `find -exec` would fill in from input, an alias that runs
 a wrapper or shell or has no command of its own, and a shell that reads its script from standard input. The denylist is not configurable and applies in every mode,
 including `mode: yolo`; a refused command returns an error to the AI instead of running. It is a guard
 rail: a script file or another program can still change files.

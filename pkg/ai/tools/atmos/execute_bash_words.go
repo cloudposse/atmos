@@ -63,10 +63,10 @@ func commandName(word *syntax.Word) (string, bool) {
 	return literalWord(word)
 }
 
-// wordHasPattern reports whether a word has unquoted glob characters in one of its literal
-// parts, or a brace expansion. Braces are matched across the whole word, because a brace
-// list can span quoted or expanded parts (r{m,"m"}); those parts count as one plain
-// character, so quoted braces stay literal.
+// wordHasPattern reports whether a word has an unquoted glob or brace expansion. Both are
+// matched across the whole word, because a pattern can span quoted or expanded parts
+// (r["m"], r{m,"m"}). Those parts, and each escaped character, count as one plain
+// character, so quoted and escaped pattern characters stay literal.
 func wordHasPattern(word *syntax.Word) bool {
 	var shape strings.Builder
 	for _, part := range word.Parts {
@@ -75,12 +75,22 @@ func wordHasPattern(word *syntax.Word) bool {
 			shape.WriteByte('q')
 			continue
 		}
-		if hasGlobPattern(lit.Value) {
-			return true
-		}
-		shape.WriteString(lit.Value)
+		writePlainEscapes(&shape, lit.Value)
 	}
-	return hasBracePattern(shape.String())
+	return hasGlobPattern(shape.String()) || hasBracePattern(shape.String())
+}
+
+// writePlainEscapes writes an unquoted literal with each escaped character (a backslash
+// and the character after it) replaced by one plain character.
+func writePlainEscapes(sb *strings.Builder, raw string) {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '\\' {
+			sb.WriteByte('e')
+			i++
+			continue
+		}
+		sb.WriteByte(raw[i])
+	}
 }
 
 // literalWord returns the value of a word after quote removal. It fails when the word

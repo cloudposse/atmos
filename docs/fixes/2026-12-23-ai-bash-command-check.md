@@ -43,7 +43,7 @@ tool that needs approval.
   find the command; plain data arguments (`wc -l {}`) may contain it. An alias whose value ends in a
   blank or separator, runs a shell, wrapper, `find`, `eval`, `alias`, `trap`, or `time`, or has a
   command with no executable (only assignments or redirections), is refused, because the words used
-  after the alias are added to it. Brace lists are found also when nested (`r{m,{m}}`) or split across quoted parts (`r{m,"m"}`). Also refused: a command name built when the command runs (`$X`, `$(...)`, globs, braces),
+  after the alias are added to it. Brace lists are found also when nested (`r{m,{m}}`) or split across quoted parts (`r{m,"m"}`); bracket globs are found the same way (`-delet["e"]`), and escaped characters stay literal. Also refused: a command name built when the command runs (`$X`, `$(...)`, globs, braces),
   a shell that reads its script from standard input (`... | sh`, `sh -`), the `find -delete` action
   (not `-delete` as a test operand or inside an `-exec` command), a `find` argument outside a test
   operand that is not written out, a parse error in either dialect, and more than 8 levels of
@@ -92,7 +92,8 @@ Behavior change:
     `_ScriptMustPassBothShellGrammars`.
   - In `execute_bash_split_test.go`: `TestValidateShellCommand_FindOperandsMustBeOneArgument`,
     `_FindExecPlaceholder`, `_FindExecArgumentsMustBeOneArgument`, `_AliasesThatTakeLaterWords`, `_AliasesWithoutExecutable`,
-    `_NestedBraceListsInCommandName`, `TestHasBracePattern`, `_BraceListAcrossQuotedParts`,
+    `_NestedBraceListsInCommandName`, `TestHasBracePattern`, `_BraceListAcrossQuotedParts`, `_GlobAcrossQuotedParts`,
+    `_EscapedPatternCharactersStayLiteral`,
     `_EnvAssignmentOperands`, `_XargsPlaceholderInWrapperWords`, `_SkippedValuesMustBeOneArgument`.
   - `TestExecuteBashCommandTool_Interface`: `IsRestricted()` is `true`.
   - `TestInitializeAIComponents_BashToolNeedsAllowedList` (`cmd/mcp/server`).
