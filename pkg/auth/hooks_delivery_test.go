@@ -83,6 +83,14 @@ func TestCheckRequiredIdentityDelivery(t *testing.T) {
 			},
 		},
 		{
+			name:    "case-variant of the primary is skipped like additional authentication",
+			primary: "deploy",
+			identities: map[string]schema.Identity{
+				"deploy": {Kind: "aws/assume-role", Credentials: env},
+				"DEPLOY": {Kind: "aws/assume-role", Required: true},
+			},
+		},
+		{
 			name:    "invalid delivery is left to identity validation",
 			primary: "deploy",
 			identities: map[string]schema.Identity{

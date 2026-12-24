@@ -22,7 +22,9 @@ func checkRequiredIdentityDelivery(authManager types.AuthManager, primaryIdentit
 
 	var secondaries, envSecondaries []string
 	for name, identity := range identities {
-		if !identity.Required || (found && name == primaryName) {
+		// Same exclusion rule as authenticateAdditionalIdentities, so the check covers exactly the
+		// identities that would authenticate.
+		if !identity.Required || strings.EqualFold(name, primaryIdentity) {
 			continue
 		}
 		secondaries = append(secondaries, name)
