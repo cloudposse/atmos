@@ -33,7 +33,9 @@ apart (and is a no-op on Windows); it did not cover readers.
   lease of a running process are removed, together with the leases of exited processes. A version is never
   removed while a run uses it, however long the run takes. A lease holds no open file. Its name carries an ID
   of the host and PID namespace: a lease written in another namespace, such as a container that shares the
-  host's cache, cannot be checked against the running processes and counts as held for 24 hours.
+  host's cache, cannot be checked against the running processes. Every run refreshes the modification time of
+  its leases every minute, and a lease of another namespace counts as held while it was refreshed in the last
+  10 minutes, so it stays protected for the whole run too.
 - `pkg/stack/imports/process_alive_unix.go`, `process_alive_windows.go` (new): check whether a lease holder is
   still running.
 - `pkg/stack/imports/remote_nested.go`, `remote.go`: a run resolves each source once and keeps that version for

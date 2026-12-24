@@ -19,13 +19,65 @@ import (
 //
 // A process ID means something only in the PID namespace it comes from, and the cache can be shared with
 // another one, for example a container that mounts the host's cache. The namespace part of the name tells
-// them apart: a lease of the same namespace is checked against the running processes; a lease of another
-// namespace cannot be checked, so it counts as held for foreignLeaseLifetime after it was written. If a
+// them apart: a lease of the same namespace is checked against the running processes. A lease of another
+// namespace cannot be checked that way, so every process refreshes the modification time of its leases
+// every sourceLeaseRefreshInterval while it runs, and a lease of another namespace counts as held while it
+// was refreshed within foreignLeaseLifetime. Either way a version stays protected for the whole run. If a
 // process ID is reused by another process, the version is only kept longer.
 
-// foreignLeaseLifetime is how long a lease written in another PID namespace or on another host counts as
-// held. It is far longer than any run.
-const foreignLeaseLifetime = 24 * time.Hour
+// sourceLeaseRefreshInterval is how often a process refreshes its leases. Tests shorten it.
+var sourceLeaseRefreshInterval = time.Minute
+
+// foreignLeaseLifetime is how long after its last refresh a lease written in another PID namespace or on
+// another host counts as held. It is many refresh intervals long.
+const foreignLeaseLifetime = 10 * time.Minute
+
+// sourceLeaseKeeper refreshes the leases this process holds.
+var sourceLeaseKeeper = &leaseKeeper{leases: make(map[string]struct{})}
+
+// leaseKeeper refreshes the modification time of the lease files of this process until they are released.
+type leaseKeeper struct {
+	mu      sync.Mutex
+	leases  map[string]struct{}
+	started bool
+}
+
+// add starts refreshing the lease file at path, and starts the refresh loop on first use.
+func (k *leaseKeeper) add(path string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.leases[path] = struct{}{}
+	if !k.started {
+		k.started = true
+		go k.run(sourceLeaseRefreshInterval)
+	}
+}
+
+// remove stops refreshing the lease file at path.
+func (k *leaseKeeper) remove(path string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.leases, path)
+}
+
+// run refreshes the leases every interval for the life of the process.
+func (k *leaseKeeper) run(interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for range ticker.C {
+		k.refresh()
+	}
+}
+
+// refresh sets the modification time of every lease file of this process to now, best effort.
+func (k *leaseKeeper) refresh() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	now := time.Now()
+	for path := range k.leases {
+		_ = os.Chtimes(path, now, now)
+	}
+}
 
 // sourceLeaseHolderAlive reports whether the process with the ID pid, in this PID namespace, is running.
 // Tests replace it.
@@ -61,6 +113,7 @@ func (v sourceVersions) addLease(version string) (string, error) {
 		_ = os.Remove(file.Name())
 		return "", err
 	}
+	sourceLeaseKeeper.add(file.Name())
 	return file.Name(), nil
 }
 
@@ -84,7 +137,7 @@ func (v sourceVersions) hasLiveLease(version string) bool {
 }
 
 // leaseHeld reports whether the lease file entry is still held: by a running process of this PID
-// namespace, or, for another namespace, by a lease written less than foreignLeaseLifetime ago.
+// namespace, or, for another namespace, by a lease refreshed less than foreignLeaseLifetime ago.
 func leaseHeld(entry os.DirEntry) bool {
 	namespace, pid, ok := parseLeaseName(entry.Name())
 	if !ok {
@@ -131,9 +184,10 @@ func parseLeaseName(name string) (namespace string, pid int, ok bool) {
 	return parts[0], pid, true
 }
 
-// releaseSourceLease removes, best effort, the lease file at path.
+// releaseSourceLease stops refreshing the lease file at path and removes it, best effort.
 func releaseSourceLease(path string) {
 	if path != "" {
+		sourceLeaseKeeper.remove(path)
 		_ = os.Remove(path)
 	}
 }

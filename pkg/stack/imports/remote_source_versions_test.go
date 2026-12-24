@@ -452,15 +452,63 @@ func TestSourceVersions_LeaseOfAnotherNamespace(t *testing.T) {
 	versions := newSourceVersions(t.TempDir(), testSourceURI)
 	version := sourceVersionPrefix + "1"
 	require.NoError(t, os.MkdirAll(versions.leaseDir(version), testDirPerm))
-	fresh := filepath.Join(versions.leaseDir(version), fmt.Sprintf("other-%d-a", os.Getpid()))
-	require.NoError(t, os.WriteFile(fresh, nil, testFilePerm))
+	lease := filepath.Join(versions.leaseDir(version), fmt.Sprintf("other-%d-a", os.Getpid()))
+	require.NoError(t, os.WriteFile(lease, nil, testFilePerm))
 
-	assert.True(t, versions.hasLiveLease(version), "a recent lease of another namespace counts as held")
-	assert.FileExists(t, fresh)
+	assert.True(t, versions.hasLiveLease(version), "a recently refreshed lease of another namespace counts as held")
 
-	setModTime(t, fresh, foreignLeaseLifetime+time.Hour)
-	assert.False(t, versions.hasLiveLease(version), "an old lease of another namespace is not held")
-	assert.NoFileExists(t, fresh)
+	// A run that lasts longer than the lifetime keeps refreshing its lease, so it stays held.
+	setModTime(t, lease, 48*time.Hour)
+	keeper := &leaseKeeper{leases: map[string]struct{}{lease: {}}}
+	keeper.refresh()
+	assert.True(t, versions.hasLiveLease(version), "a long run's refreshed lease must stay held")
+	assert.FileExists(t, lease)
+
+	// Once the run stops refreshing it, the lease expires and is removed.
+	keeper.remove(lease)
+	keeper.refresh()
+	setModTime(t, lease, foreignLeaseLifetime+time.Minute)
+	assert.False(t, versions.hasLiveLease(version), "a lease no longer refreshed is not held")
+	assert.NoFileExists(t, lease)
+}
+
+func TestLeaseKeeper_RefreshesLeasesOfThisProcess(t *testing.T) {
+	sourceLeaseRefreshInterval = 10 * time.Millisecond
+	t.Cleanup(func() { sourceLeaseRefreshInterval = time.Minute })
+	keeper := &leaseKeeper{leases: make(map[string]struct{})}
+	lease := filepath.Join(t.TempDir(), "lease")
+	require.NoError(t, os.WriteFile(lease, nil, testFilePerm))
+	setModTime(t, lease, time.Hour)
+
+	keeper.add(lease)
+
+	assert.Eventually(t, func() bool {
+		info, err := os.Stat(lease)
+		return err == nil && time.Since(info.ModTime()) < time.Minute
+	}, 5*time.Second, 10*time.Millisecond, "the refresh loop must touch the lease")
+}
+
+func TestReleaseSourceLease_StopsRefreshing(t *testing.T) {
+	baseDir := t.TempDir()
+	var rev atomic.Int32
+	importer := newRevisionImporter(t, baseDir, &rev)
+	resolveRemoteMode(t, importer, "")
+	version := filepath.Base(currentSourceVersionDir(t, baseDir, testSourceURI))
+	names := leaseNames(t, baseDir, version)
+	require.Len(t, names, 1)
+	lease := filepath.Join(newSourceVersions(baseDir, testSourceURI).leaseDir(version), names[0])
+	sourceLeaseKeeper.mu.Lock()
+	_, kept := sourceLeaseKeeper.leases[lease]
+	sourceLeaseKeeper.mu.Unlock()
+	require.True(t, kept, "a new lease must be refreshed")
+
+	releaseImporterLeases(importer)
+
+	sourceLeaseKeeper.mu.Lock()
+	_, kept = sourceLeaseKeeper.leases[lease]
+	sourceLeaseKeeper.mu.Unlock()
+	assert.False(t, kept)
+	assert.NoFileExists(t, lease)
 }
 
 func TestRemoteImporter_PublishFailureKeepsVersionForRun(t *testing.T) {
