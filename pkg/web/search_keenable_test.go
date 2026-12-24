@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,9 +27,9 @@ func TestNewKeenableEngine(t *testing.T) {
 func TestKeenableEngine_Search_Success(t *testing.T) {
 	var gotMethod, gotAPIKey, gotContentType string
 	var gotPayload struct {
-		Query       string `json:"query"`
-		MaxResults  int    `json:"max_results"`
-		NumResults  int    `json:"num_results"`
+		Query      string `json:"query"`
+		MaxResults int    `json:"max_results"`
+		NumResults int    `json:"num_results"`
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +130,85 @@ func TestNewSearchEngine_GooglePrecedenceOverKeenable(t *testing.T) {
 
 	_, ok := NewSearchEngine(atmosConfig).(*GoogleEngine)
 	assert.True(t, ok, "Expected GoogleEngine to keep existing precedence when both are configured")
+}
+
+func TestNormalizeOrigin_IPv6ZoneCasePreserved(t *testing.T) {
+	// Host is set directly because url.Parse requires zone separators to be percent-encoded in URLs.
+	upperZone := &url.URL{Scheme: "https", Host: "[fe80::1%ETH0]:443"}
+	lowerZone := &url.URL{Scheme: "https", Host: "[fe80::1%eth0]:443"}
+	equivalent := &url.URL{Scheme: "HTTPS", Host: "[FE80::1%ETH0]:443"}
+
+	assert.NotEqual(t, normalizeOrigin(upperZone), normalizeOrigin(lowerZone))
+	assert.Equal(t, normalizeOrigin(upperZone), normalizeOrigin(equivalent))
+	assert.Equal(t, "https://[fe80::1%ETH0]", normalizeOrigin(upperZone))
+}
+
+func TestNormalizeHostnameForOrigin_ZoneCase(t *testing.T) {
+	assert.Equal(t, "fe80::1%ETH0", normalizeHostnameForOrigin("FE80::1%ETH0"))
+	assert.Equal(t, "fe80::1%eth0", normalizeHostnameForOrigin("FE80::1%eth0"))
+	assert.Equal(t, "example.com", normalizeHostnameForOrigin("EXAMPLE.COM"))
+}
+
+func TestKeenableEngine_Search_TrimsExcessResults(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var b strings.Builder
+		b.WriteString(`{"results":[`)
+		for i := 0; i < 5; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString(`{"title":"Result","url":"https://example.com","snippet":"desc"}`)
+		}
+		b.WriteString("]}")
+		_, _ = w.Write([]byte(b.String()))
+	}))
+	defer server.Close()
+
+	engine := NewKeenableEngine("kn_test_key", server.URL)
+	resp, err := engine.Search(context.Background(), "query", 2)
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	assert.Equal(t, 2, resp.Count)
+	require.Len(t, resp.Results, 2)
+}
+
+func TestKeenableEngine_Search_RejectsOversizeSuccessBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		padding := strings.Repeat("x", keenableMaxResponseBodyBytes+1)
+		_, _ = w.Write([]byte(`{"results":[{"title":"big","url":"https://example.com","snippet":"` + padding + `"}]}`))
+	}))
+	defer server.Close()
+
+	engine := NewKeenableEngine("kn_test_key", server.URL)
+	resp, err := engine.Search(context.Background(), "query", 3)
+	assert.Nil(t, resp)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, errUtils.ErrWebSearchParseFailed)
+}
+
+func TestSearchProviderDescription(t *testing.T) {
+	assert.Equal(t, "DuckDuckGo", SearchProviderDescription(nil))
+	assert.Equal(t, "DuckDuckGo", SearchProviderDescription(&schema.AtmosConfiguration{}))
+
+	google := &schema.AtmosConfiguration{
+		AI: schema.AISettings{
+			WebSearch: schema.AIWebSearchSettings{
+				GoogleAPIKey:   "key",
+				GoogleCSEID:    "cx",
+				KeenableAPIKey: "kn",
+			},
+		},
+	}
+	assert.Equal(t, "Google Custom Search", SearchProviderDescription(google))
+
+	keenable := &schema.AtmosConfiguration{
+		AI: schema.AISettings{
+			WebSearch: schema.AIWebSearchSettings{KeenableAPIKey: "kn"},
+		},
+	}
+	assert.Equal(t, "Keenable Web Search", SearchProviderDescription(keenable))
 }
 
 func TestKeenableCheckRedirect_NormalizedSameOrigin(t *testing.T) {

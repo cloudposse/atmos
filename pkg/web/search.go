@@ -37,6 +37,10 @@ const (
 	KeenableMaxResults = 20
 	// KeenableDefaultBaseURL is the Keenable Search API URL used when no base URL is configured.
 	KeenableDefaultBaseURL = "https://api.keenable.ai/v1/search"
+	// keenableMaxResponseBodyBytes limits Keenable success JSON payloads.
+	keenableMaxResponseBodyBytes = 4 << 20 // 4 MiB
+	// searchMaxErrorBodyBytes limits HTTP error bodies included in search error messages.
+	searchMaxErrorBodyBytes = 64 * 1024 // 64 KiB
 )
 
 // SearchResult represents a single search result.
@@ -407,7 +411,7 @@ func normalizeOrigin(u *url.URL) string {
 		return ""
 	}
 	scheme := strings.ToLower(u.Scheme)
-	host := strings.ToLower(u.Hostname())
+	host := normalizeHostnameForOrigin(u.Hostname())
 	port := u.Port()
 	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
 		port = ""
@@ -419,6 +423,18 @@ func normalizeOrigin(u *url.URL) string {
 		return scheme + "://[" + host + "]"
 	}
 	return scheme + "://" + host
+}
+
+// normalizeHostnameForOrigin lowercases hostnames for comparison but preserves IPv6 zone identifier case.
+func normalizeHostnameForOrigin(hostname string) string {
+	if hostname == "" {
+		return ""
+	}
+	zoneIdx := strings.LastIndex(hostname, "%")
+	if zoneIdx < 0 {
+		return strings.ToLower(hostname)
+	}
+	return strings.ToLower(hostname[:zoneIdx]) + hostname[zoneIdx:]
 }
 
 // keenableCheckRedirect validates redirect targets and rejects cross-origin redirects
@@ -490,8 +506,8 @@ func resolveKeenableBaseURL(baseURL string) (string, error) {
 
 func (e *KeenableEngine) fetchKeenableResults(ctx context.Context, baseURL, query string, maxResults int) ([]keenableResult, error) {
 	payload, err := json.Marshal(struct {
-		Query       string `json:"query"`
-		MaxResults  int    `json:"max_results"`
+		Query      string `json:"query"`
+		MaxResults int    `json:"max_results"`
 	}{
 		Query:      query,
 		MaxResults: maxResults,
@@ -514,17 +530,43 @@ func (e *KeenableEngine) fetchKeenableResults(ctx context.Context, baseURL, quer
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, err := readLimitedSearchBody(resp.Body, searchMaxErrorBodyBytes)
+		if err != nil {
+			return nil, wrapSearchError(errUtils.ErrWebSearchFailed, err)
+		}
 		return nil, fmt.Errorf("%w: HTTP %d: %s", errUtils.ErrWebSearchFailed, resp.StatusCode, string(body))
+	}
+
+	body, err := readLimitedSearchBody(resp.Body, keenableMaxResponseBodyBytes)
+	if err != nil {
+		return nil, wrapSearchError(errUtils.ErrWebSearchParseFailed, err)
 	}
 
 	var apiResp struct {
 		Results []keenableResult `json:"results"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
+	if err := json.Unmarshal(body, &apiResp); err != nil {
 		return nil, wrapSearchError(errUtils.ErrWebSearchParseFailed, err)
 	}
-	return apiResp.Results, nil
+	return trimKeenableResults(apiResp.Results, maxResults), nil
+}
+
+func trimKeenableResults(items []keenableResult, maxResults int) []keenableResult {
+	if len(items) <= maxResults {
+		return items
+	}
+	return items[:maxResults]
+}
+
+func readLimitedSearchBody(body io.Reader, limit int) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, int64(limit+1)))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("%w: response body exceeds %d bytes", errUtils.ErrWebSearchParseFailed, limit)
+	}
+	return data, nil
 }
 
 func convertKeenableResults(items []keenableResult) []SearchResult {
@@ -564,4 +606,17 @@ func NewSearchEngine(atmosConfig *schema.AtmosConfiguration) SearchEngine {
 
 	// Default to DuckDuckGo (no API key required).
 	return NewDuckDuckGoEngine()
+}
+
+// SearchProviderDescription returns the human-readable web search backend for the given configuration.
+func SearchProviderDescription(atmosConfig *schema.AtmosConfiguration) string {
+	if atmosConfig != nil &&
+		atmosConfig.AI.WebSearch.GoogleAPIKey != "" &&
+		atmosConfig.AI.WebSearch.GoogleCSEID != "" {
+		return "Google Custom Search"
+	}
+	if atmosConfig != nil && atmosConfig.AI.WebSearch.KeenableAPIKey != "" {
+		return "Keenable Web Search"
+	}
+	return "DuckDuckGo"
 }

@@ -43,6 +43,24 @@ func TestWebSearchTool_Description(t *testing.T) {
 	desc := tool.Description()
 	assert.NotEmpty(t, desc)
 	assert.Contains(t, desc, "Search the web")
+	assert.Contains(t, desc, "DuckDuckGo")
+}
+
+func TestWebSearchTool_Description_KeenableProvider(t *testing.T) {
+	t.Parallel()
+
+	atmosConfig := &schema.AtmosConfiguration{
+		AI: schema.AISettings{
+			WebSearch: schema.AIWebSearchSettings{
+				Enabled:        true,
+				KeenableAPIKey: "kn_test_key",
+			},
+		},
+	}
+
+	tool := NewWebSearchTool(atmosConfig)
+	assert.Contains(t, tool.Description(), "Keenable Web Search")
+	assert.NotContains(t, tool.Description(), "DuckDuckGo or Google")
 }
 
 func TestWebSearchTool_Parameters(t *testing.T) {
