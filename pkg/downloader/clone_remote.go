@@ -17,6 +17,7 @@ import (
 const (
 	gitDirName          = ".git"
 	gitConfigFileName   = "config"
+	gitHeadFileName     = "HEAD"
 	gitModulesDirName   = "modules"
 	gitRemoteSection    = "remote"
 	gitSubmoduleSection = "submodule"
@@ -51,25 +52,45 @@ func StripCloneRemoteCredentials(repoDir string) error {
 	return stripSubmoduleConfigCredentials(filepath.Join(gitDir, gitModulesDirName))
 }
 
-// stripSubmoduleConfigCredentials rewrites every git config file under modulesDir, where git keeps
-// the repositories of (nested) submodules.
+// stripSubmoduleConfigCredentials rewrites the git config file of every submodule repository under
+// modulesDir, where git keeps the repositories of (nested) submodules. Only a repository's own config file
+// is read: a branch or reflog named "config" under refs/ or logs/ is not git configuration.
 func stripSubmoduleConfigCredentials(modulesDir string) error {
-	err := filepath.WalkDir(modulesDir, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.Type().IsRegular() && d.Name() == gitConfigFileName {
-			return stripConfigFileCredentials(path)
-		}
-		return nil
-	})
+	entries, err := os.ReadDir(modulesDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err != nil && !errors.Is(err, errUtils.ErrGitRemoteCredentials) {
+	if err != nil {
 		return gitRemoteCredentialsError(err)
 	}
-	return err
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if err := stripSubmoduleDirCredentials(filepath.Join(modulesDir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stripSubmoduleDirCredentials rewrites the config file of the submodule repository at dir and of the
+// submodules nested in it. A directory that is not a repository is a level of a submodule name with "/"
+// (e.g. modules/libs/child), so the repositories below it are processed.
+func stripSubmoduleDirCredentials(dir string) error {
+	if !isGitRepositoryDir(dir) {
+		return stripSubmoduleConfigCredentials(dir)
+	}
+	if err := stripConfigFileCredentials(filepath.Join(dir, gitConfigFileName)); err != nil {
+		return err
+	}
+	return stripSubmoduleConfigCredentials(filepath.Join(dir, gitModulesDirName))
+}
+
+// isGitRepositoryDir reports whether dir is a git repository directory, which always holds a HEAD file.
+func isGitRepositoryDir(dir string) bool {
+	info, err := os.Stat(filepath.Join(dir, gitHeadFileName))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // stripConfigFileCredentials removes credentials from the URLs in the git config file at

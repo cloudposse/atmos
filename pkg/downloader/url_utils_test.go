@@ -90,6 +90,26 @@ func TestStripURLCredentials(t *testing.T) {
 			want: "ssh://git@github.com/acme/infra.git",
 		},
 		{
+			name: "git+ssh user name is kept",
+			in:   "git::git+ssh://alice@github.com/acme/infra.git//stacks/a.yaml?ref=main",
+			want: "git::git+ssh://alice@github.com/acme/infra.git//stacks/a.yaml?ref=main",
+		},
+		{
+			name: "ssh+git password is removed and user name kept",
+			in:   "ssh+git://bob:secret-value@github.com/acme/infra.git",
+			want: "ssh+git://bob@github.com/acme/infra.git",
+		},
+		{
+			name: "sshkey query parameter is removed",
+			in:   "git::ssh://git@github.com/acme/infra.git?ref=main&sshkey=c2VjcmV0LXZhbHVl",
+			want: "git::ssh://git@github.com/acme/infra.git?ref=main",
+		},
+		{
+			name: "sshkey is removed without userinfo",
+			in:   "git::https://github.com/acme/infra.git//stacks?sshkey=c2VjcmV0LXZhbHVl",
+			want: "git::https://github.com/acme/infra.git//stacks",
+		},
+		{
 			name: "scp-like source is unchanged",
 			in:   "git@github.com:acme/infra.git",
 			want: "git@github.com:acme/infra.git",

@@ -21,13 +21,15 @@ token to the clone URL, that URL, with the token, was stored in the cache:
 
 ## Changes
 
-- `pkg/downloader/url_utils.go`: new `StripURLCredentials`. It removes the userinfo from a URL and keeps a
-  `git::` prefix, the `//` subdirectory and the query string. For `ssh://` URLs it keeps the user name and removes
-  only a password. Values that are not URLs with userinfo, such as `git@github.com:org/repo`, are returned as is.
+- `pkg/downloader/url_utils.go`: new `StripURLCredentials`. It removes the userinfo and the go-getter `sshkey`
+  query parameter from a URL and keeps a `git::` prefix, the `//` subdirectory and the rest of the query string.
+  For `ssh://`, `git+ssh://` and `ssh+git://` URLs it keeps the user name and removes only a password. Values that
+  are not URLs, such as `git@github.com:org/repo`, are returned as is.
 - `pkg/downloader/clone_remote.go`: new `StripCloneRemoteCredentials`. It rewrites the `url` and `pushurl` of every
   remote in a clone's `.git/config` without credentials, using the go-git config parser (no `git` process). Other
   settings are kept, and the file is written only when a value changes. Submodule URLs are rewritten too
-  (`submodule.<name>.url` and the remotes of the repositories under `.git/modules/`).
+  (`submodule.<name>.url` and the remotes of the repositories under `.git/modules/`). Only each submodule
+  repository's own `config` file is read, not a branch or reflog named `config`.
 - `pkg/stack/imports/remote_nested.go`: the cache directory name, the in-process dedup key and the ready marker use
   the URL without credentials. After the clone, its remote URLs are rewritten. Each fetch clones into a new temp
   directory, and the git getter sets `origin` from the URL it is given, so a cached clone is never fetched through

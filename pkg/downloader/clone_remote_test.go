@@ -128,6 +128,7 @@ func TestStripCloneRemoteCredentials_Submodules(t *testing.T) {
 	nestedConfig := filepath.Join(dir, ".git", "modules", "child", "modules", "grandchild", "config")
 	for path, repo := range map[string]string{childConfig: "child", nestedConfig: "grandchild"} {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "HEAD"), []byte("ref: refs/heads/main\n"), 0o600))
 		content := "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = " + withToken(repo) +
 			"\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
@@ -147,6 +148,30 @@ func TestStripCloneRemoteCredentials_Submodules(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(nested), "url = https://github.com/acme/grandchild.git")
 	assert.Contains(t, string(nested), "bare = false")
+}
+
+// TestStripCloneRemoteCredentials_BranchNamedConfig checks that a submodule whose branch is named "config"
+// keeps working: refs/heads/config and logs/refs/heads/config are not git configuration.
+func TestStripCloneRemoteCredentials_BranchNamedConfig(t *testing.T) {
+	dir := initRepoWithRemote(t, "https://github.com/acme/infra.git")
+	child := filepath.Join(dir, ".git", "modules", "libs", "child")
+	for _, sub := range []string{filepath.Join("refs", "heads"), filepath.Join("logs", "refs", "heads")} {
+		require.NoError(t, os.MkdirAll(filepath.Join(child, sub), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(child, sub, "config"), []byte("0123456789abcdef0123456789abcdef01234567\n"), 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(child, "HEAD"), []byte("ref: refs/heads/config\n"), 0o600))
+	childConfig := filepath.Join(child, "config")
+	content := "[remote \"origin\"]\n\turl = https://x-access-token:" + cloneTestToken + "@github.com/acme/child.git\n"
+	require.NoError(t, os.WriteFile(childConfig, []byte(content), 0o600))
+
+	require.NoError(t, StripCloneRemoteCredentials(dir))
+
+	got, err := os.ReadFile(childConfig)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "url = https://github.com/acme/child.git", "a submodule under a name with / must be cleaned")
+	ref, err := os.ReadFile(filepath.Join(child, "refs", "heads", "config"))
+	require.NoError(t, err)
+	assert.Equal(t, "0123456789abcdef0123456789abcdef01234567\n", string(ref), "a ref named config must be left alone")
 }
 
 func TestStripCloneRemoteCredentials_ConfigThatIsNotAFileIsKept(t *testing.T) {
