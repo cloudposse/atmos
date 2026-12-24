@@ -40,9 +40,10 @@ const (
 
 // userIdentity implements AWS user identity (passthrough).
 type userIdentity struct {
-	name   string
-	config *schema.Identity
-	realm  string // Credential isolation realm set by auth manager.
+	delivery identityDelivery
+	name     string
+	config   *schema.Identity
+	realm    string // Credential isolation realm set by auth manager.
 	// credStore is the config-aware credential store injected by the auth
 	// manager via SetCredentialStore. When nil (e.g. identity constructed
 	// directly in tests), credentialStore() falls back to the default store.
@@ -424,6 +425,10 @@ func (i *userIdentity) resolveRegion() string {
 
 // writeAWSFiles writes credentials to AWS config files using "aws-user" as mock provider.
 func (i *userIdentity) writeAWSFiles(creds *types.AWSCredentials, region string) error {
+	mode, err := deliveryMode(i.name, i.config)
+	if err != nil || mode == awsCloud.DeliveryEnv {
+		return err
+	}
 	// User identity writes files with realm for credential isolation.
 	awsFileManager, err := awsCloud.NewAWSFileManager("", i.realm)
 	if err != nil {
@@ -843,12 +848,19 @@ func newMfaForm(longLivedCreds *types.AWSCredentials, mfaToken *string) *huh.For
 
 // Validate validates the identity configuration.
 func (i *userIdentity) Validate() error {
-	// User identities don't require additional validation beyond the provider.
+	if _, err := deliveryMode(i.name, i.config); err != nil {
+		return err
+	}
+
 	return nil
 }
 
 // Environment returns environment variables for this identity.
 func (i *userIdentity) Environment() (map[string]string, error) {
+	if env, err := i.delivery.environment(i.name, i.config, nil); err != nil || env != nil {
+		return env, err
+	}
+
 	env := make(map[string]string)
 
 	// Get AWS file environment variables using "aws-user" as mock provider.
@@ -891,6 +903,10 @@ func (i *userIdentity) Paths() ([]types.Path, error) {
 func (i *userIdentity) PrepareEnvironment(ctx context.Context, environ map[string]string) (map[string]string, error) {
 	defer perf.Track(nil, "aws.userIdentity.PrepareEnvironment")()
 
+	if env, err := i.delivery.environment(i.name, i.config, environ); err != nil || env != nil {
+		return env, err
+	}
+
 	// Uses realm for credential isolation between different repositories.
 	awsFileManager, err := awsCloud.NewAWSFileManager("", i.realm)
 	if err != nil {
@@ -905,7 +921,10 @@ func (i *userIdentity) PrepareEnvironment(ctx context.Context, environ map[strin
 	region := i.resolveRegion()
 
 	// Use shared AWS environment preparation helper.
-	return awsCloud.PrepareEnvironment(environ, i.name, credentialsFile, configFile, region), nil
+	return awsCloud.PrepareDeliveryEnvironment(environ, &awsCloud.DeliveryEnvironment{
+		Mode: awsCloud.DeliveryProfile, Profile: i.name,
+		CredentialsFile: credentialsFile, ConfigFile: configFile, Region: region,
+	})
 }
 
 // IsStandalone reports that aws/user identities authenticate without an upstream
@@ -945,14 +964,7 @@ func (i *userIdentity) PostAuthenticate(ctx context.Context, params *types.PostA
 	providerName := awsUserProviderName
 	identityName := i.name
 
-	// Setup AWS files using shared AWS cloud package.
-	// Use realm from params for credential isolation.
-	if err := awsCloud.SetupFiles(providerName, identityName, params.Credentials, "", params.Realm); err != nil {
-		return errors.Join(errUtils.ErrAwsAuth, err)
-	}
-
-	// Populate auth context (single source of truth for runtime credentials).
-	if err := awsCloud.SetAuthContext(&awsCloud.SetAuthContextParams{
+	return i.delivery.setup(i.config, &awsCloud.SetAuthContextParams{
 		AuthContext:  params.AuthContext,
 		StackInfo:    params.StackInfo,
 		ProviderName: providerName,
@@ -961,16 +973,7 @@ func (i *userIdentity) PostAuthenticate(ctx context.Context, params *types.PostA
 		BasePath:     "",
 		Manager:      params.Manager,
 		Realm:        params.Realm,
-	}); err != nil {
-		return errors.Join(errUtils.ErrAwsAuth, err)
-	}
-
-	// Derive environment variables from auth context for spawned processes.
-	if err := awsCloud.SetEnvironmentVariables(params.AuthContext, params.StackInfo); err != nil {
-		return errors.Join(errUtils.ErrAwsAuth, err)
-	}
-
-	return nil
+	})
 }
 
 // CredentialsExist checks if credentials exist for this identity.
@@ -1009,10 +1012,16 @@ func (i *userIdentity) CredentialsExist() (bool, error) {
 	return true, nil
 }
 
-// LoadCredentials loads AWS credentials from files using environment variables.
+// LoadCredentials reads the current session or loads profile credentials from files.
 // This is used with noop keyring to enable credential validation in whoami.
 func (i *userIdentity) LoadCredentials(ctx context.Context) (types.ICredentials, error) {
 	defer perf.Track(nil, "aws.userIdentity.LoadCredentials")()
+
+	if session, err := i.delivery.cachedSession(i.name, i.config); err != nil {
+		return nil, err
+	} else if session != nil {
+		return session, nil
+	}
 
 	// Get environment variables that specify where credentials are stored.
 	env, err := i.Environment()

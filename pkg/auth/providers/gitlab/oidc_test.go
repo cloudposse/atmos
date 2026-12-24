@@ -140,3 +140,12 @@ func TestOIDCProvider_PrepareEnvironmentIsolation(t *testing.T) {
 	environ["AWS_REGION"] = "eu-west-3"
 	assert.Equal(t, "eu-west-2", prepared["AWS_REGION"])
 }
+
+func TestGitLabCredentialContract(t *testing.T) {
+	provider, err := NewOIDCProvider("gitlab", &schema.Provider{})
+	require.NoError(t, err)
+	contract := provider.(interface {
+		CredentialContract() types.CredentialContract
+	})
+	assert.Equal(t, types.CredentialContract{Produces: []string{types.WorkloadJWTContract}}, contract.CredentialContract())
+}

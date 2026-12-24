@@ -104,6 +104,11 @@ func (i *Identity) GetProviderName() (string, error) {
 func (i *Identity) Validate() error {
 	defer perf.Track(nil, "emulator.Identity.Validate")()
 
+	if i.config != nil && i.config.Kind == "aws/emulator" {
+		if _, set := i.config.Credentials["delivery"]; set {
+			return fmt.Errorf("%w: identity %q (%s) does not support credentials.delivery", errUtils.ErrInvalidCredentialDelivery, i.name, i.config.Kind)
+		}
+	}
 	if i.config == nil {
 		return fmt.Errorf("%w: identity %q has nil config", errUtils.ErrInvalidIdentityConfig, i.Name())
 	}

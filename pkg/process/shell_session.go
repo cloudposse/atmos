@@ -36,8 +36,6 @@ type ShellSessionSpec struct {
 	// Interactive forwards host stdin to the session and suspends the Atmos
 	// SIGINT-exit handler so Ctrl-C is handled by the child process.
 	Interactive bool
-	// ForwardSignals forwards graceful shutdown to an attached session.
-	ForwardSignals bool
 	// DryRun logs the command without executing it.
 	DryRun bool
 	// Masker applies secret masking to PTY output. When nil, it defaults to
@@ -170,17 +168,13 @@ func runSessionAttached(ctx context.Context, cmd *exec.Cmd, spec *ShellSessionSp
 		cmd.Stdin = os.Stdin
 	}
 
-	group := prepareChildGroup(ctx, cmd, &TaskSpec{ForwardSignals: spec.ForwardSignals})
+	group := newChildGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf(errUtils.ErrWrapFormat, errUtils.ErrProcessStartFailed, err)
 	}
 	group.started(cancel)
 	err := group.tolerateWaitDelay(ctx, cmd.Wait())
 	group.finished()
-	// CommandContext can report cancellation when the child handled shutdown successfully.
-	if group.shutdownForwarded.Load() && errors.Is(err, context.Canceled) && cmd.ProcessState.Success() {
-		return nil
-	}
 	return err
 }
 

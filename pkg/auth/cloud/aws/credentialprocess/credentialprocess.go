@@ -91,7 +91,7 @@ func Produce(ctx context.Context, mgr types.AuthManager, identityName string, op
 		opt(&o)
 	}
 
-	ctx = auth.ContextForCredentialProcess(ctx)
+	ctx = auth.ContextWithSkipIntegrations(ctx)
 	// Identities that cache their own credentials (aws/user sessions, aws/credential-process helper
 	// output) must honor the requested minimum validity too, not only the cached check below.
 	ctx = types.WithMinCredentialValidity(ctx, o.minValidity)

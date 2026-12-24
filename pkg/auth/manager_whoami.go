@@ -24,9 +24,7 @@ func (m *manager) buildWhoamiInfo(identityName string, creds types.ICredentials)
 	// Callers (e.g. `atmos auth whoami`) rely on the environment surface
 	// even when Atmos is a pure passthrough (generic ambient kind).
 	if identity, exists := m.identities[identityName]; exists {
-		if env, err := identity.Environment(); err == nil {
-			info.Environment = env
-		}
+		info.Environment = m.whoamiEnvironment(identityName, identity)
 	}
 
 	// Generic ambient identities return nil credentials by design — they
@@ -114,9 +112,7 @@ func (m *manager) buildWhoamiInfoFromEnvironment(identityName string) *types.Who
 	log.Debug("Identity lookup", logKeyIdentity, identityName, "exists", exists)
 	if exists {
 		// Get environment variables.
-		if env, err := identity.Environment(); err == nil {
-			info.Environment = env
-		}
+		info.Environment = m.whoamiEnvironment(identityName, identity)
 
 		// Try to load credentials from identity-managed storage (files, etc.).
 		// This enables credential validation in whoami when using noop keyring.
@@ -146,4 +142,16 @@ func (m *manager) buildWhoamiInfoFromEnvironment(identityName string) *types.Who
 	}
 
 	return info
+}
+
+// whoamiEnvironment keeps raw session keys out of serializable identity metadata.
+func (m *manager) whoamiEnvironment(name string, identity types.Identity) map[string]string {
+	if m.usesAWSSessionEnvironment(name) {
+		return nil
+	}
+	env, err := identity.Environment()
+	if err != nil {
+		return nil
+	}
+	return env
 }

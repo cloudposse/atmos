@@ -4,22 +4,36 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/auth/credentials"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	log "github.com/cloudposse/atmos/pkg/logger"
 )
 
-// loadCredentialsWithFallback retrieves credentials with keyring → identity storage fallback.
-// This is the single source of truth for credential retrieval across all auth operations.
-// It ensures consistent behavior whether credentials are in keyring or identity storage.
-//
-// For AWS credentials, session tokens (with expiration) are stored in files but NOT in keyring.
-// Keyring stores long-lived IAM credentials for re-authentication. This method prefers
-// session credentials from files when they exist and are not expired, so users can see
-// accurate expiration times in whoami output.
+// usesAWSSessionEnvironment distinguishes session handoff from profile-backed identities.
+func (m *manager) usesAWSSessionEnvironment(name string) bool {
+	if m.config == nil {
+		return false
+	}
+	cfg := m.config.Identities[name]
+	if !strings.HasPrefix(cfg.Kind, "aws/") {
+		return false
+	}
+	mode, err := awsCloud.ResolveCredentialDelivery(name, cfg.Credentials)
+	return err == nil && mode == awsCloud.DeliveryEnv
+}
+
+// loadCredentialsWithFallback performs a passive lookup before a runner decides to authenticate.
+// A keyring hit may be long-lived IAM keys. Only the target's current session is ready for env delivery.
 func (m *manager) loadCredentialsWithFallback(ctx context.Context, identityName string) (types.ICredentials, error) {
+	if m.usesAWSSessionEnvironment(identityName) {
+		if identity, ok := m.identities[identityName]; ok {
+			return identity.LoadCredentials(ctx)
+		}
+	}
 	loaded, err := m.loadCredentialsWithSource(ctx, identityName)
 	return loaded.creds, err
 }
@@ -50,7 +64,7 @@ func (m *manager) loadCredentialsWithSource(ctx context.Context, identityName st
 	keyringErr := credentials.ErrCredentialsNotFound
 	var keyringCreds types.ICredentials
 	var keyringDigest string
-	if m.identityPersistsCredentials(identityName) && !m.usesScopedCredentialFiles(identityName) {
+	if m.identityPersistsCredentials(identityName) {
 		keyringCreds, keyringDigest, keyringErr = m.retrieveKeyringCredentials(identityName)
 	}
 	if keyringErr == nil {

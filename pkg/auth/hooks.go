@@ -209,10 +209,22 @@ func authenticateAndWriteEnv(ctx context.Context, authManager types.AuthManager,
 		}
 	}
 
-	if err := utils.PrintAsYAMLToFileDescriptor(atmosConfig, stackInfo.ComponentEnvSection); err != nil {
+	if err := utils.PrintAsYAMLToFileDescriptor(atmosConfig, diagnosticEnvironment(stackInfo.ComponentEnvSection)); err != nil {
 		return fmt.Errorf("failed to print component env section: %w", err)
 	}
 	return nil
+}
+
+// diagnosticEnvironment excludes session keys even when debug logs bypass terminal masking.
+func diagnosticEnvironment(section map[string]any) map[string]any {
+	diagnostic := maps.Clone(section)
+	for _, key := range []string{
+		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+		"AWS_SECURITY_TOKEN",
+	} {
+		delete(diagnostic, key)
+	}
+	return diagnostic
 }
 
 // terraformHandoffContext describes layers the launcher reapplies after
@@ -265,6 +277,7 @@ func isAuthManagedVar(key string) bool {
 		"AWS_ACCESS_KEY_ID",
 		"AWS_SECRET_ACCESS_KEY",
 		"AWS_SESSION_TOKEN",
+		"AWS_SECURITY_TOKEN",
 		// GCP emulator host vars (per-service; see pkg/emulator/target/gcp.go).
 		"STORAGE_EMULATOR_HOST",
 		"PUBSUB_EMULATOR_HOST",

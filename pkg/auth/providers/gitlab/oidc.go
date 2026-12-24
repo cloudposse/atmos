@@ -57,13 +57,8 @@ func (p *oidcProvider) PreAuthenticate(_ types.AuthManager) error {
 	return nil
 }
 
-// RequiresFreshAuthentication prevents reuse of a previous job's derived session.
-func (p *oidcProvider) RequiresFreshAuthentication() bool {
-	return true
-}
-
 // IsAmbient prevents the manager from persisting the token or credentials derived
-// from it in the keyring. GitLab chains also bypass the shared process credential cache.
+// from it in the keyring.
 func (p *oidcProvider) IsAmbient() bool {
 	return true
 }

@@ -188,9 +188,20 @@ is retried with exponential backoff, up to four attempts in total.
 
 ## GitLab CI/CD OIDC
 
-For GitLab CI/CD jobs that provide an OIDC ID token.
+Request a job ID token in `.gitlab-ci.yml`. Match its audience to the audience registered in AWS.
+Restrict the role's trust policy to the intended project and ref using [GitLab's AWS OIDC guide](https://docs.gitlab.com/ci/cloud_services/aws/).
 
-<File title="atmos.yaml">
+```yaml
+deploy:
+  id_tokens:
+    ATMOS_OIDC_TOKEN:
+      aud: sts.amazonaws.com
+  script:
+    - atmos auth exec --identity deploy -- aws sts get-caller-identity
+```
+
+Connect the provider to an AWS role in `atmos.yaml`. The provider reads the token and the identity exchanges it with AWS STS.
+
 ```yaml
 auth:
   providers:
@@ -198,71 +209,24 @@ auth:
       kind: gitlab/oidc
       spec:
         token_environment_variable: ATMOS_OIDC_TOKEN
+  identities:
+    deploy:
+      kind: aws/assume-role
+      via:
+        provider: gitlab
+      principal:
+        assume_role: arn:aws:iam::123456789012:role/GitLabDeploy
+        region: us-east-1
 ```
-</File>
 
 <dl>
-  <dt>`kind`</dt>
-  <dd>**Required.** Must be `gitlab/oidc`.</dd>
-
   <dt>`spec.token_environment_variable`</dt>
-  <dd>Optional. Name of the environment variable containing the job's ID token. Defaults to `ATMOS_OIDC_TOKEN`. The variable must contain a nonempty token when authenticating.</dd>
+  <dd>Defaults to `ATMOS_OIDC_TOKEN`. Set this to the variable name under `id_tokens` if your job uses another name.</dd>
 </dl>
 
-Use this provider with an [`aws/assume-role` identity](/cli/configuration/auth/identities).
-For job token and AWS trust configuration, follow [GitLab's AWS OIDC guide](https://docs.gitlab.com/ci/cloud_services/aws/).
-
-:::note Supported cloud identities
-The provider reads a cloud-neutral OIDC token. Currently, only AWS identities exchange that
-token for cloud credentials; GitLab-to-Azure and GitLab-to-GCP federation are not supported.
-The temporary file cleanup described below currently covers AWS credential and config files.
-:::
-
-:::info Credential persistence
-Atmos never caches the token or derived AWS credentials in the keyring or the process-level
-credential cache. Each authentication through an `aws/assume-role` identity reads the current
-job token and exchanges it with AWS STS through the identity chain. AWS credentials are written to
-managed credential files for external tools.
-
-Each `auth env --login` export points to a separate private set of AWS files so overlapping jobs
-cannot overwrite each other's profiles. A successful standalone export leaves these files available after Atmos
-exits. **Your job must clean them up.** If the export fails or is interrupted, Atmos removes the files
-itself. Use a job-specific temporary directory (`TMPDIR` on Unix,
-`TMP` or `TEMP` on Windows) and remove it after the last consumer exits. When you run the export
-inside `auth exec` or `auth shell` with private storage, the enclosing invocation removes the files.
-Running `auth env` without `--login` cannot reuse a previous job's AWS session.
-
-The credential-process helpers, `auth env --format credential-process` and
-[`atmos aws credential-process`](/cli/commands/aws/credential-process), print the session to the calling SDK and do not write
-AWS credential or config files. Inside `auth exec` or `auth shell` with private storage, they use the
-enclosing invocation's files instead.
-
-The [`atmos auth exec`](/cli/commands/auth/exec) and [`auth shell`](/cli/commands/auth/shell) commands use a private temporary directory for AWS
-credential and config files, separate from existing login profiles and overlapping invocations.
-They remove that directory when the child exits, including on errors.
-
-To validate AWS authentication and role trust, run `atmos auth login --identity=<aws-role-identity>`
-with an `aws/assume-role` identity. Provider-only login checks that the configured token variable
-is nonempty without contacting AWS. GitLab identity login uses a private temporary directory and
-removes its AWS files before returning, including on failure. Use `auth exec` to run external tools
-with credentials from the current job token.
-
-If directory removal fails, Atmos reports a cleanup error and unexpired credentials may remain.
-Resolve the error and remove the affected invocation's private directory and any remaining files.
-
-On Linux and macOS, `auth exec` and `auth shell` wait for the child to exit before removing private files.
-A foreground child handles terminal Ctrl-C and may continue running. To stop the session, send
-`SIGTERM` to Atmos. For `SIGTERM` or a forwarded non-interactive `SIGINT`, Atmos gives the direct child
-two seconds to exit. `auth exec` then sends `SIGKILL`. `auth shell` first sends `SIGHUP`, because an
-interactive shell ignores `SIGTERM`, and sends `SIGKILL` only if the shell is still running two seconds
-later. The child is responsible for stopping its descendants. To request a forced exit
-during shutdown, send another `SIGTERM` to Atmos. Registered exit handlers may still run,
-but Atmos can skip credential cleanup.
-Uncatchable termination (`SIGKILL`), a process crash, or loss of the runner can skip cleanup and leave
-unexpired credentials on disk. Later Atmos invocations do not discover the private files. Use a
-job-owned temporary directory (`TMPDIR` on Unix, `TMP` or `TEMP` on Windows) with independent
-cleanup on persistent runners, or disposable job filesystems.
-:::
+As with GitHub OIDC, the default writes credentials and config files under the runner's Atmos XDG configuration directory.
+On shared or persistent runners, including shell executors, set [credentials.delivery](/cli/configuration/auth/identities#aws-credential-delivery)
+to `env` on the target identity when the command needs only one session.
 
 </TabItem>
 <TabItem value="azure" label="Azure">

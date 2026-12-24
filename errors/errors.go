@@ -7,6 +7,8 @@ import (
 )
 
 var (
+	ErrInvalidCredentialDelivery             = errors.New("invalid AWS credentials.delivery")
+	ErrUnsupportedEnvDelivery                = errors.New("AWS env delivery does not support this operation yet")
 	ErrAISkillSourceInvalid                  = errors.New("invalid skill source")
 	ErrAISkillSourceDrift                    = errors.New("skill installation is not current")
 	ErrAISkillSourceOwnership                = errors.New("skill destination is not owned by this source")

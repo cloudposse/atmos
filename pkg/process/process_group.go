@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
@@ -56,10 +55,6 @@ type childGroup struct {
 	grouped bool
 	once    sync.Once
 	child   *childProc
-	// The escalation list is sent to a surviving direct child before SIGKILL.
-	escalation []os.Signal
-	// Cmd.Wait waits for the cancellation callback before this outcome is read.
-	shutdownForwarded atomic.Bool
 }
 
 // newChildGroup prepares cmd (before Start) so its process tree can be
@@ -77,20 +72,6 @@ func newChildGroup(cmd *exec.Cmd) *childGroup {
 		cmd.WaitDelay = childShutdownGrace
 	}
 	return g
-}
-
-// forwardCancellationSignal opts into the signal owner's graceful shutdown path.
-// Other cancellations retain the runner's existing behavior.
-func (g *childGroup) forwardCancellationSignal(ctx context.Context) {
-	fallback := g.cmd.Cancel
-	g.cmd.Cancel = func() error {
-		if sig := signals.CancellationSignal(ctx); sig != nil {
-			forwarded, err := g.cancelSignal(sig)
-			g.shutdownForwarded.Store(forwarded)
-			return err
-		}
-		return fallback()
-	}
 }
 
 // started registers the running child with the exit-cleanup registry.

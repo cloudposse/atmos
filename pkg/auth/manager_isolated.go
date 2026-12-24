@@ -137,6 +137,5 @@ func (m *manager) newIsolatedManager() (*manager, *schema.ConfigAndStacksInfo, e
 	if !ok {
 		return nil, nil, errUtils.ErrFailedToInitializeAuthManager
 	}
-	applyManagerOptions(isolated, WithCredentialFilesBasePath(m.credentialFilesBasePath))
 	return isolated, isolatedStackInfo, nil
 }

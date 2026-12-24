@@ -19,6 +19,41 @@ Identities represent the user accounts or roles available from provider credenti
 <Tabs>
 <TabItem value="aws" label="AWS" default>
 
+## AWS credential delivery
+
+Set `credentials.delivery` on the **target identity** for `aws/assume-role`, `aws/assume-root`, `aws/permission-set` or `aws/user`.
+An intermediate identity's setting has no effect on the target.
+
+```yaml
+auth:
+  identities:
+    deploy:
+      kind: aws/assume-role
+      via:
+        provider: gitlab
+      principal:
+        assume_role: arn:aws:iam::123456789012:role/GitLabDeploy
+      credentials:
+        delivery: env
+```
+
+<dl>
+  <dt>`profile` (default)</dt>
+  <dd>Atmos writes AWS profiles and passes `AWS_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`, `AWS_CONFIG_FILE` and `AWS_SDK_LOAD_CONFIG=1`. Use this for Terraform configurations that select multiple named profiles with [required identities](/cli/configuration/auth/required).</dd>
+  <dt>`env`</dt>
+  <dd>Atmos passes one session as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and its legacy alias `AWS_SECURITY_TOKEN`. It removes the four profile variables and writes no profile files for this handoff. This cannot supply multiple named profiles.</dd>
+</dl>
+
+Both modes disable instance metadata with `AWS_EC2_METADATA_DISABLED=true` and set `AWS_REGION` and `AWS_DEFAULT_REGION` when a region is available.
+
+Delivery controls the child process environment only. Use profile delivery for in-process AWS lookups, stores, CloudFormation, and Terraform state and output functions that depend on shared files.
+
+:::warning Explicit exports contain secrets
+For environment delivery, run `atmos auth env --login --identity deploy` to obtain a session in the same invocation.
+The output contains raw keys. Keep it out of logs. The GitHub format (`--format github`) writes them to `$GITHUB_ENV`.
+Register each value with GitHub Actions' `::add-mask::` before subsequent steps can print it.
+:::
+
 ## Permission Set
 
 For AWS SSO permission sets.

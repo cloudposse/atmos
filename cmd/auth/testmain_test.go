@@ -14,6 +14,9 @@ import (
 // package so tests that exercise printWhoamiJSON, printWhoamiHuman, list
 // renderers, etc. don't panic with "data.InitWriter() must be called".
 func TestMain(m *testing.M) {
+	if report := os.Getenv(oidcReport); report != "" {
+		os.Exit(runOIDCChild(report))
+	}
 	// Act as the child process of `auth exec` tests (see exec_child_process_test.go).
 	if os.Getenv(authExecChildEnv) == "1" {
 		os.Exit(runAuthExecChild())

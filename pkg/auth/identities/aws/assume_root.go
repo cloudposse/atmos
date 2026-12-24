@@ -43,6 +43,7 @@ var accountIDPattern = regexp.MustCompile(`^\d{12}$`)
 
 // assumeRootIdentity implements AWS assume root identity for centralized root access.
 type assumeRootIdentity struct {
+	delivery         identityDelivery
 	name             string
 	config           *schema.Identity
 	region           string
@@ -51,7 +52,6 @@ type assumeRootIdentity struct {
 	manager          types.AuthManager
 	rootProviderName string
 	realm            string // Credential isolation realm set by auth manager.
-	fileBasePath     string // Runtime directory for invocation-scoped AWS files.
 }
 
 // NewAssumeRootIdentity creates a new AWS assume root identity.
@@ -84,14 +84,13 @@ func (i *assumeRootIdentity) SetRealm(realm string) {
 	i.realm = realm
 }
 
-// SetCredentialFilesBasePath configures invocation-owned AWS file storage.
-func (i *assumeRootIdentity) SetCredentialFilesBasePath(basePath string) {
-	i.fileBasePath = basePath
-}
-
 // Validate validates the identity configuration.
 func (i *assumeRootIdentity) Validate() error {
 	defer perf.Track(nil, "aws.assumeRootIdentity.Validate")()
+
+	if _, err := deliveryMode(i.name, i.config); err != nil {
+		return err
+	}
 
 	if i.config.Principal == nil {
 		return i.missingPrincipalError()
@@ -301,6 +300,10 @@ func (i *assumeRootIdentity) toAWSCredentials(result *sts.AssumeRootOutput) (typ
 func (i *assumeRootIdentity) Environment() (map[string]string, error) {
 	defer perf.Track(nil, "aws.assumeRootIdentity.Environment")()
 
+	if env, err := i.delivery.environment(i.name, i.config, nil); err != nil || env != nil {
+		return env, err
+	}
+
 	env := make(map[string]string)
 
 	// Get root provider name for file storage.
@@ -311,7 +314,7 @@ func (i *assumeRootIdentity) Environment() (map[string]string, error) {
 
 	// Get AWS file environment variables.
 	// Uses realm for credential isolation between different repositories.
-	awsFileManager, err := awsCloud.NewAWSFileManager(scopedFilesBasePath(i.manager, i.name, i.fileBasePath), i.realm)
+	awsFileManager, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
 	if err != nil {
 		return nil, errors.Join(errUtils.ErrAuthAwsFileManagerFailed, err)
 	}
@@ -333,12 +336,6 @@ func (i *assumeRootIdentity) Environment() (map[string]string, error) {
 	for _, envVar := range i.config.Env {
 		env[envVar.Key] = envVar.Value
 	}
-	// Invocation-owned storage must not be redirected to a shared profile by identity env.
-	if i.fileBasePath != "" {
-		for _, envVar := range awsEnvVars {
-			env[envVar.Key] = envVar.Value
-		}
-	}
 
 	return env, nil
 }
@@ -353,6 +350,10 @@ func (i *assumeRootIdentity) Paths() ([]types.Path, error) {
 func (i *assumeRootIdentity) PrepareEnvironment(ctx context.Context, environ map[string]string) (map[string]string, error) {
 	defer perf.Track(nil, "aws.assumeRootIdentity.PrepareEnvironment")()
 
+	if env, err := i.delivery.environment(i.name, i.config, environ); err != nil || env != nil {
+		return env, err
+	}
+
 	// Get root provider name for file storage.
 	providerName, err := i.resolveRootProviderName()
 	if err != nil {
@@ -360,7 +361,7 @@ func (i *assumeRootIdentity) PrepareEnvironment(ctx context.Context, environ map
 	}
 
 	// Uses realm for credential isolation between different repositories.
-	awsFileManager, err := awsCloud.NewAWSFileManager(scopedFilesBasePath(i.manager, i.name, i.fileBasePath), i.realm)
+	awsFileManager, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
 	if err != nil {
 		return environ, fmt.Errorf("failed to create AWS file manager: %w", err)
 	}
@@ -372,7 +373,10 @@ func (i *assumeRootIdentity) PrepareEnvironment(ctx context.Context, environ map
 	region := i.resolveRegion()
 
 	// Use shared AWS environment preparation helper.
-	return awsCloud.PrepareEnvironment(environ, i.name, credentialsFile, configFile, region), nil
+	return awsCloud.PrepareDeliveryEnvironment(environ, &awsCloud.DeliveryEnvironment{
+		Mode: awsCloud.DeliveryProfile, Profile: i.name,
+		CredentialsFile: credentialsFile, ConfigFile: configFile, Region: region,
+	})
 }
 
 // GetProviderName extracts the provider name from the identity configuration.
@@ -467,32 +471,16 @@ func (i *assumeRootIdentity) PostAuthenticate(ctx context.Context, params *types
 	i.manager = params.Manager
 	i.rootProviderName = params.ProviderName
 
-	// Setup AWS files using shared AWS cloud package.
-	// Use realm from params for credential isolation.
-	if err := awsCloud.SetupFiles(params.ProviderName, params.IdentityName, params.Credentials, scopedFilesBasePath(params.Manager, params.IdentityName, i.fileBasePath), params.Realm); err != nil {
-		return errors.Join(errUtils.ErrAwsAuth, err)
-	}
-
-	// Populate auth context (single source of truth for runtime credentials).
-	if err := awsCloud.SetAuthContext(&awsCloud.SetAuthContextParams{
+	return i.delivery.setup(i.config, &awsCloud.SetAuthContextParams{
 		AuthContext:  params.AuthContext,
 		StackInfo:    params.StackInfo,
 		ProviderName: params.ProviderName,
 		IdentityName: params.IdentityName,
 		Credentials:  params.Credentials,
-		BasePath:     scopedFilesBasePath(params.Manager, params.IdentityName, i.fileBasePath),
+		BasePath:     filesBasePath(params.Manager, params.IdentityName),
 		Manager:      params.Manager,
 		Realm:        params.Realm,
-	}); err != nil {
-		return errors.Join(errUtils.ErrAwsAuth, err)
-	}
-
-	// Derive environment variables from auth context for spawned processes.
-	if err := awsCloud.SetEnvironmentVariables(params.AuthContext, params.StackInfo); err != nil {
-		return errors.Join(errUtils.ErrAwsAuth, err)
-	}
-
-	return nil
+	})
 }
 
 // CredentialsExist checks if credentials exist for this identity.
@@ -506,7 +494,7 @@ func (i *assumeRootIdentity) CredentialsExist() (bool, error) {
 	}
 
 	// Uses realm for credential isolation between different repositories.
-	mgr, err := awsCloud.NewAWSFileManager(scopedFilesBasePath(i.manager, i.name, i.fileBasePath), i.realm)
+	mgr, err := awsCloud.NewAWSFileManager(filesBasePath(i.manager, i.name), i.realm)
 	if err != nil {
 		return false, err
 	}
@@ -536,9 +524,15 @@ func (i *assumeRootIdentity) CredentialsExist() (bool, error) {
 	return true, nil
 }
 
-// LoadCredentials loads AWS credentials from files using environment variables.
+// LoadCredentials reads the current session or loads profile credentials from files.
 func (i *assumeRootIdentity) LoadCredentials(ctx context.Context) (types.ICredentials, error) {
 	defer perf.Track(nil, "aws.assumeRootIdentity.LoadCredentials")()
+
+	if session, err := i.delivery.cachedSession(i.name, i.config); err != nil {
+		return nil, err
+	} else if session != nil {
+		return session, nil
+	}
 
 	// Get environment variables that specify where credentials are stored.
 	env, err := i.Environment()
@@ -570,7 +564,7 @@ func (i *assumeRootIdentity) Logout(ctx context.Context) error {
 
 	// Use the root provider's spec.files.base_path, where PostAuthenticate wrote the files.
 	// Uses realm for credential isolation between different repositories.
-	basePath := scopedFilesBasePath(i.manager, i.name, i.fileBasePath)
+	basePath := filesBasePath(i.manager, i.name)
 	fileManager, err := awsCloud.NewAWSFileManager(basePath, i.realm)
 	if err != nil {
 		log.Debug("Failed to create file manager for logout", logKeyIdentity, i.name, "error", err)

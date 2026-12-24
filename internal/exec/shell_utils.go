@@ -784,13 +784,38 @@ func execTerraformShellCommand(
 	return nil
 }
 
+// kubeconfigEnvVar is the path list Kubernetes clients read their kubeconfig files from.
+const kubeconfigEnvVar = "KUBECONFIG"
+
+// authShellEnv builds the environment of an `atmos auth shell` session from the prepared
+// authentication environment, the shell-specific variables and the global `env` section of
+// atmos.yaml.
+//
+// The prepared KUBECONFIG is kept. It is a path list that already holds the paths of a global
+// `env.KUBECONFIG` next to the identity's kubeconfig files, so replacing it with the global value
+// would remove the identity's clusters from the shell.
+func authShellEnv(sanitizedEnv []string, identityName string, shellLevel int, globalEnv map[string]string) []string {
+	shellEnv := append([]string{}, sanitizedEnv...)
+	shellEnv = envpkg.UpdateEnvVar(shellEnv, "ATMOS_IDENTITY", identityName)
+	shellEnv = envpkg.UpdateEnvVar(shellEnv, shell.LevelEnvVar, strconv.Itoa(shellLevel))
+
+	// Append global env from atmos.yaml.
+	_, preparedKubeconfig := envpkg.SliceToMap(shellEnv)[kubeconfigEnvVar]
+	for k, v := range globalEnv {
+		if preparedKubeconfig && k == kubeconfigEnvVar {
+			continue
+		}
+		shellEnv = envpkg.UpdateEnvVar(shellEnv, k, v)
+	}
+	return shellEnv
+}
+
 // ExecAuthShellCommand starts a new interactive shell with the provided authentication environment variables.
 // It increments ATMOS_SHLVL for the session, sets ATMOS_IDENTITY plus the supplied auth env vars into the shell environment, prints enter/exit messages, and launches the resolved shell command; returns an error if no suitable shell is found or if the shell process fails.
 //
 // The sanitizedEnv parameter should be a complete, pre-sanitized environment from PrepareShellEnvironment.
 // It is used directly without re-reading os.Environ(), ensuring problematic vars (e.g., IRSA credentials)
 // that were removed during auth preparation are not reintroduced.
-// WithSessionContext retains the caller's shutdown ownership until the shell exits.
 func ExecAuthShellCommand(
 	atmosConfig *schema.AtmosConfiguration,
 	identityName string,
@@ -798,9 +823,22 @@ func ExecAuthShellCommand(
 	sanitizedEnv []string,
 	shellOverride string,
 	shellArgs []string,
-	opts ...shell.SessionOption,
-) (bool, error) {
+) error {
 	defer perf.Track(atmosConfig, "exec.ExecAuthShellCommand")()
+
+	atmosShellVal := shell.Level() + 1
+	if err := shell.SetLevel(atmosShellVal); err != nil {
+		return err
+	}
+
+	// Decrement the value after exiting the shell.
+	defer shell.DecrementLevel()
+
+	// Append shell-specific env vars to the sanitized environment.
+	// The sanitizedEnv already includes os.Environ() (sanitized) + auth vars.
+	// Use UpdateEnvVar to replace-or-append each key, because os.StartProcess
+	// does not deduplicate — the first occurrence wins if duplicates exist.
+	shellEnv := authShellEnv(sanitizedEnv, identityName, atmosShellVal, atmosConfig.Env)
 
 	log.Debug("Starting a new interactive shell with authentication environment variables (type 'exit' to go back)",
 		"identity", identityName)
@@ -816,13 +854,21 @@ func ExecAuthShellCommand(
 	// Print user-facing message about entering the shell.
 	printShellEnterMessage(identityName, providerName)
 
+	// Use the sanitized environment directly (no re-reading os.Environ()).
+	mergedEnv := shellEnv
+
 	// Determine shell command and args.
 	shellCommand, shellCommandArgs := shell.Determine(shellOverride, shellArgs)
 
 	log.Debug("Starting process", logFieldCommand, shellCommand, "args", shellCommandArgs)
 
-	defer printShellExitMessage(identityName, providerName)
-	return shell.RunSession(shellCommand, shellCommandArgs, identityName, sanitizedEnv, opts...)
+	// Execute the shell and wait for it to exit.
+	err := shell.StartInteractive(shellCommand, shellCommandArgs, mergedEnv)
+
+	// Print user-facing message about exiting the shell.
+	printShellExitMessage(identityName, providerName)
+
+	return err
 }
 
 // printShellEnterMessage prints a user-facing message when entering an Atmos-managed shell.

@@ -9,67 +9,47 @@ Using GitLab job ID tokens with Atmos has required pipeline scripts to exchange 
 
 <!--truncate-->
 
-## The Problem
+## Assume a role from a GitLab job
 
-GitLab CI/CD can issue a short-lived OIDC ID token for each job. Using that token outside the Atmos authentication model means maintaining separate credential setup in the pipeline, even when the project already defines its AWS roles and identity chains in Atmos.
+In your pipeline's `.gitlab-ci.yml`, request a token with the audience your AWS trust configuration expects.
 
-## The Fix
+```yaml
+deploy:
+  id_tokens:
+    ATMOS_OIDC_TOKEN:
+      aud: sts.amazonaws.com
+  script:
+    - atmos auth exec --identity deploy -- aws sts get-caller-identity
+```
 
-The new `gitlab/oidc` provider reads the job's ID token from an environment variable. It defaults to `ATMOS_OIDC_TOKEN`, with an optional `spec.token_environment_variable` setting for pipelines that use another name.
+In `atmos.yaml`, connect the job token to the AWS role. The identity exchanges the token for a temporary session.
 
-An [`aws/assume-role` identity](/cli/configuration/auth/identities#assume-role) exchanges the token for temporary AWS credentials through `AssumeRoleWithWebIdentity`. Existing [identity chains](/cli/configuration/auth/identities#identity-chaining) can then assume additional roles, including roles in other AWS accounts.
-
-The provider returns a cloud-neutral OIDC token, but the current integration supports AWS identities only. GitLab-to-Azure and GitLab-to-GCP federation are not supported yet, and temporary file cleanup currently covers AWS credential and config files.
-
-Configuration validation does not require a live job token. Authentication fails with a clear error if the configured environment variable is missing or empty.
-
-Atmos does not cache the GitLab token or derived AWS credentials in the keyring or the process-level credential cache. Each authentication through an `aws/assume-role` identity reads the current job token and exchanges it with AWS STS through the identity chain. AWS credentials are written to Atmos-managed credential files for external tools.
-
-The [`atmos auth exec`](/cli/commands/auth/exec) command writes AWS credential and config files to a private temporary directory for each invocation, preserving existing login profiles and allowing overlapping commands to run independently. It removes that directory when the command returns, including on errors.
-
-To validate AWS authentication and role trust, run `atmos auth login --identity=<aws-role-identity>` with an `aws/assume-role` identity. Provider-only login checks that the configured token variable is nonempty without contacting AWS. GitLab identity login uses a private temporary directory and removes its AWS files before returning, including on failure. Use `auth exec` to supply credentials to an external command with the current job token.
-
-If directory removal fails, Atmos reports a cleanup error and unexpired credentials may remain. Resolve the error and remove the affected invocation's private directory and any remaining files.
-
-Cleanup also runs on `SIGINT` or `SIGTERM`, after the child has stopped. Uncatchable termination (`SIGKILL`), a process crash, or loss of the runner can prevent cleanup and leave unexpired credentials on disk. Later Atmos invocations do not discover these private files. On persistent runners, use a job-owned temporary directory (`TMPDIR` on Unix, `TMP` or `TEMP` on Windows) with independent cleanup, or use disposable job filesystems.
-
-## How to Use It
-
-First, configure an AWS IAM OIDC provider for your GitLab instance and a role that trusts the intended project and branch or tag. Follow [GitLab's AWS OIDC guide](https://docs.gitlab.com/ci/cloud_services/aws/) for the provider, audience, and role trust policy. The Atmos provider consumes the job token; it does not create these AWS resources.
-
-Define the provider and an AWS identity:
-
-```yaml title="atmos.yaml"
+```yaml
 auth:
   providers:
     gitlab:
       kind: gitlab/oidc
-
+      spec:
+        token_environment_variable: ATMOS_OIDC_TOKEN
   identities:
     deploy:
       kind: aws/assume-role
       via:
         provider: gitlab
       principal:
-        assume_role: arn:aws:iam::123456789012:role/GitLabDeployRole
-        region: eu-west-1
+        assume_role: arn:aws:iam::123456789012:role/GitLabDeploy
+        region: us-east-1
 ```
 
-In a GitLab job with Atmos and the AWS CLI installed, request the token and run a command through [`atmos auth exec`](/cli/commands/auth/exec):
+## Choose how the command receives credentials
 
-```yaml title=".gitlab-ci.yml"
-verify-identity:
-  id_tokens:
-    ATMOS_OIDC_TOKEN:
-      aud: sts.amazonaws.com
-  script:
-    - atmos auth exec --identity=deploy -- aws sts get-caller-identity
+By default, Atmos writes a named AWS profile under the runner's Atmos XDG configuration directory, just as it does for GitHub Actions. This lets Terraform use multiple named profiles.
+
+On a persistent shell runner, a subsequent job could encounter those files. When a command only needs one session, add the following to the `deploy` identity to pass keys directly to the child without writing a profile.
+
+```yaml
+credentials:
+  delivery: env
 ```
 
-The `aud` value must match the audience configured in the AWS IAM OIDC provider. Replace the example account ID and role name with your own.
-
-If the job already exposes its token as `AWS_ID_TOKEN`, set `spec.token_environment_variable: AWS_ID_TOKEN` on the Atmos provider and use that same name under the job's `id_tokens` configuration.
-
-## Get Involved
-
-This feature addresses [#3207](https://github.com/cloudposse/atmos/issues/3207). See the [GitLab provider reference](/cli/configuration/auth/providers#gitlab-cicd-oidc) for configuration details, and [open an issue](https://github.com/cloudposse/atmos/issues) if your pipeline needs additional support.
+See [AWS credential delivery](/cli/configuration/auth/identities#aws-credential-delivery) for export precautions and operations that still require profiles.

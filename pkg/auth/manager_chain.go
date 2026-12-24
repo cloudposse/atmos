@@ -62,10 +62,8 @@ func (m *manager) authenticateChain(ctx context.Context, identityName string) (t
 	//
 	// The key includes a fingerprint of each step's effective configuration; a chain whose
 	// configuration cannot be fingerprinted (empty key) also bypasses the cache.
-	// Sources requiring fresh authentication also bypass the process cache.
 	cacheKey := m.chainCacheKey()
-	skipProcessCache := (len(m.chain) == 1 && m.chainRootIsStandalone()) ||
-		m.chainRootHasPrivateCache() || m.chainRootRequiresFreshAuthentication() || cacheKey == ""
+	skipProcessCache := (len(m.chain) == 1 && m.chainRootIsStandalone()) || m.chainRootHasPrivateCache() || cacheKey == ""
 	if !skipProcessCache {
 		if cached := m.cachedChainCredentials(cacheKey); cached != nil {
 			return cached, nil

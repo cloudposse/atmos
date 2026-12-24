@@ -1,4 +1,4 @@
-package shell
+package exec
 
 import (
 	"os"
@@ -60,18 +60,4 @@ func TestAuthShellEnvDoesNotMutateInput(t *testing.T) {
 
 	assert.Equal(t, []string{"HOME=/home/user", "TEAM=old"}, prepared)
 	assert.Equal(t, "platform", envpkg.SliceToMap(env)["TEAM"])
-}
-
-// TestRunSessionUsesPreparedEnvironment checks the child sees only the prepared session values.
-func TestRunSessionUsesPreparedEnvironment(t *testing.T) {
-	binary, err := os.Executable()
-	require.NoError(t, err)
-	t.Setenv(LevelEnvVar, "2")
-	prepared := []string{"_ATMOS_SHELL_TEST_EXIT_OK=1"}
-	globals := map[string]string{"_ATMOS_SHELL_TEST_EXIT_OK": "0", "_ATMOS_SHELL_TEST_EXIT_ONE": "1"}
-	handled, err := RunSession(binary, nil, "runner", prepared, WithSessionGlobals(globals), WithSessionContext(t.Context()))
-	require.NoError(t, err)
-	assert.False(t, handled)
-	assert.Equal(t, 2, Level())
-	assert.Equal(t, []string{"_ATMOS_SHELL_TEST_EXIT_OK=1"}, prepared)
 }

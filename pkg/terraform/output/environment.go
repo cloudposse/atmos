@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	envpkg "github.com/cloudposse/atmos/pkg/env"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -64,6 +65,9 @@ func setupOutputEnvironment(config *ComponentConfig, authContext *schema.AuthCon
 
 	// Add auth-based environment variables if authContext is provided.
 	if authContext != nil && authContext.AWS != nil {
+		if authContext.AWS.EnvDelivery {
+			return nil, fmt.Errorf("%w for identity %q", errUtils.ErrUnsupportedEnvDelivery, authContext.AWS.Profile)
+		}
 		log.Debug(
 			"Adding auth-based environment variables",
 			"profile", authContext.AWS.Profile,
