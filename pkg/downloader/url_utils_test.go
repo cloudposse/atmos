@@ -1,6 +1,7 @@
 package downloader
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -47,6 +48,9 @@ func TestMaskBasicAuth_InvalidURL(t *testing.T) {
 		t.Errorf("Expected error for invalid URL, but got none")
 	}
 }
+
+// fakeSSHKey is a fake go-getter sshkey value, built so it is not a key-like literal.
+var fakeSSHKey = strings.Repeat("ab", 8)
 
 func TestStripURLCredentials(t *testing.T) {
 	tests := []struct {
@@ -101,12 +105,12 @@ func TestStripURLCredentials(t *testing.T) {
 		},
 		{
 			name: "sshkey query parameter is removed",
-			in:   "git::ssh://git@github.com/acme/infra.git?ref=main&sshkey=c2VjcmV0LXZhbHVl",
+			in:   "git::ssh://git@github.com/acme/infra.git?ref=main&sshkey=" + fakeSSHKey,
 			want: "git::ssh://git@github.com/acme/infra.git?ref=main",
 		},
 		{
 			name: "sshkey is removed without userinfo",
-			in:   "git::https://github.com/acme/infra.git//stacks?sshkey=c2VjcmV0LXZhbHVl",
+			in:   "git::https://github.com/acme/infra.git//stacks?sshkey=" + fakeSSHKey,
 			want: "git::https://github.com/acme/infra.git//stacks",
 		},
 		{
