@@ -91,7 +91,7 @@ jobs:
             go-toolchain
             go-vanity
       - name: Check out code into the Go module directory
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Deliberately no `ref:` - workflow_run checks out the default branch,
           # never the triggering PR's head, so the classifier is always trusted.
