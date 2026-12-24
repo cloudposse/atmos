@@ -416,22 +416,29 @@ func resolveInTree(root string, cur, rest []string, hops *int) ([]string, bool) 
 	return cur, true
 }
 
-// isRootedLink reports whether a symlink target is absolute or rooted (or empty).
+// isRootedLink reports whether a symlink target is absolute or rooted (or empty), with the
+// path rules of the OS: on Windows "\\x" and "C:x" are rooted, while on POSIX only "/x" is,
+// and a backslash is an ordinary file name character.
 func isRootedLink(link string) bool {
 	return link == "" || filepath.IsAbs(link) || filepath.VolumeName(link) != "" ||
-		strings.HasPrefix(link, "/") || strings.HasPrefix(link, `\`)
+		os.IsPathSeparator(link[0])
 }
 
-// splitLinkPath splits a relative path into its components, dropping empty and "."
-// components. Both separators are accepted.
+// splitLinkPath splits a relative path into its components at the OS path separators ("/",
+// and also "\\" on Windows), dropping empty and "." components.
 func splitLinkPath(p string) []string {
 	var parts []string
-	for _, part := range strings.Split(strings.ReplaceAll(p, `\`, "/"), "/") {
-		if part != "" && part != "." {
+	for _, part := range strings.FieldsFunc(p, isLinkPathSeparator) {
+		if part != "." {
 			parts = append(parts, part)
 		}
 	}
 	return parts
+}
+
+// isLinkPathSeparator reports whether r separates path components on this OS.
+func isLinkPathSeparator(r rune) bool {
+	return r == '/' || r == filepath.Separator
 }
 
 // cleanupReadCloser wraps a reader with a Close that also runs cleanup (removing the

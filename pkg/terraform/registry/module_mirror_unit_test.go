@@ -298,3 +298,40 @@ func readGzTarRaw(t *testing.T, r io.Reader) (names []string, contents map[strin
 	}
 	return names, contents
 }
+
+func TestSymlinkInTree_BackslashIsAFileNameOnPOSIX(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip(`on Windows a leading "\" makes the target rooted`)
+	}
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, `\config.txt`), []byte("cfg"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, `a\b.txt`), []byte("ab"), 0o644))
+	require.NoError(t, os.Symlink(`\config.txt`, filepath.Join(root, "cfg")))
+	require.NoError(t, os.Symlink(`a\b.txt`, filepath.Join(root, "ab")))
+
+	assert.True(t, symlinkInTree(root, filepath.Join(root, "cfg"), `\config.txt`), `"\config.txt" is a file in the module on POSIX`)
+	assert.True(t, symlinkInTree(root, filepath.Join(root, "ab"), `a\b.txt`))
+}
+
+func TestIsRootedLink(t *testing.T) {
+	assert.True(t, isRootedLink(""))
+	assert.True(t, isRootedLink("/etc/passwd"))
+	assert.False(t, isRootedLink("a/b"))
+	assert.False(t, isRootedLink("../a"))
+	if runtime.GOOS == "windows" {
+		assert.True(t, isRootedLink(`\config.txt`))
+		assert.True(t, isRootedLink(`C:x`))
+		assert.True(t, isRootedLink(`C:\x`))
+	} else {
+		assert.False(t, isRootedLink(`\config.txt`))
+	}
+}
+
+func TestSplitLinkPath(t *testing.T) {
+	assert.Equal(t, []string{"a", "..", "b"}, splitLinkPath("a/./../b/"))
+	if runtime.GOOS == "windows" {
+		assert.Equal(t, []string{"a", "b"}, splitLinkPath(`a\b`))
+	} else {
+		assert.Equal(t, []string{`a\b`}, splitLinkPath(`a\b`))
+	}
+}
