@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -13,7 +12,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-// Blacklisted commands that are never allowed.
+// Blacklisted commands that are never allowed. Every command in the script is checked,
+// not only the first word (see validateShellCommand).
 var blacklistedCommands = map[string]bool{
 	"rm":       true,
 	"dd":       true,
@@ -64,60 +64,23 @@ func (t *ExecuteBashCommandTool) Parameters() []tools.Parameter {
 		},
 		{
 			Name:        "working_dir",
-			Description: "Optional working directory for command execution. If not specified, uses the Atmos base path. Can be relative to base path or absolute.",
+			Description: "Optional working directory for command execution. If not specified, uses the Atmos base path. Must be inside the Atmos base path; relative paths are resolved from it.",
 			Type:        tools.ParamTypeString,
 			Required:    false,
 		},
 	}
 }
 
-// validateCommand checks that the command is not blacklisted or dangerous.
-func validateCommand(args []string, command string) *tools.Result {
-	baseCommand := args[0]
-
-	if blacklistedCommands[baseCommand] {
-		log.Warnf("Blocked blacklisted command: %s", baseCommand)
-		return &tools.Result{
-			Success: false,
-			Error:   fmt.Errorf("%w: %s", errUtils.ErrAICommandBlacklisted, baseCommand),
-		}
+// resolveWorkingDir returns the directory to run the command in: the Atmos base path, or
+// working_dir resolved against it. The directory must stay inside the base path after
+// symlinks are followed.
+func (t *ExecuteBashCommandTool) resolveWorkingDir(params map[string]interface{}) (string, error) {
+	target, _ := params["working_dir"].(string)
+	resolved, ok := resolveWithinBasePath(t.atmosConfig.BasePath, target)
+	if !ok {
+		return "", fmt.Errorf("%w: %s", errUtils.ErrAIWorkingDirOutsideBasePath, target)
 	}
-
-	if strings.HasPrefix(baseCommand, "mkfs.") {
-		log.Warnf("Blocked mkfs variant command: %s", baseCommand)
-		return &tools.Result{
-			Success: false,
-			Error:   fmt.Errorf("%w: %s", errUtils.ErrAICommandBlacklisted, baseCommand),
-		}
-	}
-
-	if len(args) >= 2 && baseCommand == "rm" {
-		for _, arg := range args[1:] {
-			if strings.Contains(arg, "-rf") || strings.Contains(arg, "-fr") || arg == "-r" || arg == "-f" {
-				log.Warnf("Blocked dangerous rm command: %s", command)
-				return &tools.Result{
-					Success: false,
-					Error:   errUtils.ErrAICommandRmNotAllowed,
-				}
-			}
-		}
-	}
-
-	return nil
-}
-
-// resolveWorkingDir determines the working directory for command execution.
-func (t *ExecuteBashCommandTool) resolveWorkingDir(params map[string]interface{}) string {
-	workingDir := t.atmosConfig.BasePath
-	wd, ok := params["working_dir"].(string)
-	if !ok || wd == "" {
-		return workingDir
-	}
-
-	if !filepath.IsAbs(wd) {
-		return filepath.Join(t.atmosConfig.BasePath, wd)
-	}
-	return wd
+	return resolved, nil
 }
 
 // Execute runs the shell command and returns the output.
@@ -130,19 +93,22 @@ func (t *ExecuteBashCommandTool) Execute(ctx context.Context, params map[string]
 		}, nil
 	}
 
-	args := strings.Fields(command)
-	if len(args) == 0 {
+	if strings.TrimSpace(command) == "" {
 		return &tools.Result{
 			Success: false,
 			Error:   errUtils.ErrAICommandEmpty,
 		}, nil
 	}
 
-	if errResult := validateCommand(args, command); errResult != nil {
-		return errResult, nil
+	if err := validateShellCommand(command); err != nil {
+		log.Warnf("Blocked shell command: %v", err)
+		return failedResult(err), nil
 	}
 
-	workingDir := t.resolveWorkingDir(params)
+	workingDir, err := t.resolveWorkingDir(params)
+	if err != nil {
+		return failedResult(err), nil
+	}
 
 	log.Debugf("Executing shell command: %s (in %s)", command, workingDir)
 
@@ -151,7 +117,9 @@ func (t *ExecuteBashCommandTool) Execute(ctx context.Context, params map[string]
 
 	output, err := cmd.CombinedOutput()
 
-	exitCode := 0
+	// ProcessState is nil when the command did not start (for example, the working
+	// directory does not exist); -1 then says there is no exit code.
+	exitCode := -1
 	if cmd.ProcessState != nil {
 		exitCode = cmd.ProcessState.ExitCode()
 	}
@@ -167,10 +135,24 @@ func (t *ExecuteBashCommandTool) Execute(ctx context.Context, params map[string]
 	}
 
 	if err != nil {
-		result.Error = fmt.Errorf("command failed with exit code %d: %w", exitCode, err)
+		result.Error = commandError(cmd.ProcessState != nil, exitCode, err)
 	}
 
 	return result, nil
+}
+
+// commandError describes a command that failed, or that did not start and has no exit code.
+func commandError(started bool, exitCode int, err error) error {
+	if !started {
+		return fmt.Errorf("command did not start: %w", err)
+	}
+	return fmt.Errorf("command failed with exit code %d: %w", exitCode, err)
+}
+
+// failedResult reports a refused or invalid call. Tool errors go in Result.Error; the Go
+// error return is kept for failures of the tool itself.
+func failedResult(err error) *tools.Result {
+	return &tools.Result{Success: false, Error: err}
 }
 
 // RequiresPermission returns true if this tool needs permission.
@@ -178,7 +160,9 @@ func (t *ExecuteBashCommandTool) RequiresPermission() bool {
 	return true // All shell command execution requires user confirmation.
 }
 
-// IsRestricted returns true if this tool is always restricted.
+// IsRestricted returns true: a shell command can do anything the user can, so it always
+// needs confirmation. Callers that cannot ask (the MCP server) refuse it unless it is
+// listed in ai.tools.allowed.
 func (t *ExecuteBashCommandTool) IsRestricted() bool {
-	return false // Permission system will handle per-command restrictions.
+	return true
 }
