@@ -76,8 +76,12 @@ func PrepareDeliveryEnvironment(environ map[string]string, d *DeliveryEnvironmen
 		region = d.Session.Region
 	}
 	result := PrepareEnvironment(environ, "", "", "", region)
-	for _, key := range envDeliveryProfileKeys {
-		delete(result, key)
+	// Remove every case variant of the profile and session keys: on Windows an inherited
+	// aws_profile selects the same variable as AWS_PROFILE.
+	for key := range result {
+		if IsEnvDeliveryManagedKey(key) {
+			delete(result, key)
+		}
 	}
 	ExportSession(result, d.Session)
 	return result, nil

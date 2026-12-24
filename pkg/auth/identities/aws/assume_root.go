@@ -487,6 +487,10 @@ func (i *assumeRootIdentity) PostAuthenticate(ctx context.Context, params *types
 func (i *assumeRootIdentity) CredentialsExist() (bool, error) {
 	defer perf.Track(nil, "aws.assumeRootIdentity.CredentialsExist")()
 
+	if exists, handled, err := i.delivery.credentialsExist(i.name, i.config); handled {
+		return exists, err
+	}
+
 	// Get root provider name for file storage.
 	providerName, err := i.resolveRootProviderName()
 	if err != nil {
@@ -552,6 +556,9 @@ func (i *assumeRootIdentity) LoadCredentials(ctx context.Context) (types.ICreden
 // Logout removes identity-specific credential storage.
 func (i *assumeRootIdentity) Logout(ctx context.Context) error {
 	defer perf.Track(nil, "aws.assumeRootIdentity.Logout")()
+
+	// Clear the env-delivery session first so it is gone even if file cleanup fails.
+	i.delivery.clear()
 
 	// Resolve root provider name consistently with other methods.
 	providerName, err := i.resolveRootProviderName()

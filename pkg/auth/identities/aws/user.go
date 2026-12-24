@@ -980,6 +980,10 @@ func (i *userIdentity) PostAuthenticate(ctx context.Context, params *types.PostA
 func (i *userIdentity) CredentialsExist() (bool, error) {
 	defer perf.Track(nil, "aws.userIdentity.CredentialsExist")()
 
+	if exists, handled, err := i.delivery.credentialsExist(i.name, i.config); handled {
+		return exists, err
+	}
+
 	// Uses realm for credential isolation between different repositories.
 	mgr, err := awsCloud.NewAWSFileManager("", i.realm)
 	if err != nil {
@@ -1041,6 +1045,9 @@ func (i *userIdentity) LoadCredentials(ctx context.Context) (types.ICredentials,
 // Logout removes identity-specific credential storage.
 func (i *userIdentity) Logout(ctx context.Context) error {
 	defer perf.Track(nil, "aws.userIdentity.Logout")()
+
+	// Clear the env-delivery session first so it is gone even if file cleanup fails.
+	i.delivery.clear()
 
 	// AWS user identities use "aws-user" as their provider name.
 	// Clean up files under XDG config directory (e.g., ~/.config/atmos/{realm}/aws/aws-user/ on Linux).

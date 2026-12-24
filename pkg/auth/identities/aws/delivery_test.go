@@ -124,3 +124,45 @@ func TestEnvDeliveryIdentityEnvironment(t *testing.T) {
 		})
 	}
 }
+
+// TestEnvDeliveryLogoutAndCredentialsExist verifies that CredentialsExist reports the env-mode session
+// and that Logout discards it even when profile-file cleanup fails.
+func TestEnvDeliveryLogoutAndCredentialsExist(t *testing.T) {
+	for kind, newIdentity := range map[string]func(string, *schema.Identity) (types.Identity, error){
+		"aws/user": NewUserIdentity, "aws/permission-set": NewPermissionSetIdentity, "aws/assume-role": NewAssumeRoleIdentity, "aws/assume-root": NewAssumeRootIdentity,
+	} {
+		t.Run(kind, func(t *testing.T) {
+			home := t.TempDir()
+			for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "ATMOS_XDG_CONFIG_HOME"} {
+				t.Setenv(key, home)
+			}
+			config := &schema.Identity{Kind: kind, Via: &schema.IdentityVia{Provider: "provider"}, Credentials: map[string]any{"delivery": "env"}}
+			identity, err := newIdentity("target", config)
+			require.NoError(t, err)
+
+			exists, err := identity.CredentialsExist()
+			require.NoError(t, err)
+			assert.False(t, exists, "no session before authentication")
+
+			session := &types.AWSCredentials{AccessKeyID: "synthetic-target", SecretAccessKey: "synthetic-secret", SessionToken: "synthetic-session"}
+			p := &types.PostAuthenticateParams{IdentityName: "target", ProviderName: "provider", Credentials: session, AuthContext: &schema.AuthContext{}, StackInfo: &schema.ConfigAndStacksInfo{}}
+			require.NoError(t, identity.PostAuthenticate(t.Context(), p))
+			exists, err = identity.CredentialsExist()
+			require.NoError(t, err)
+			assert.True(t, exists, "env-mode session counts as existing credentials")
+
+			// The result is ignored on purpose: the session must be cleared whether or not file cleanup succeeds.
+			_ = identity.Logout(t.Context())
+
+			exists, err = identity.CredentialsExist()
+			require.NoError(t, err)
+			assert.False(t, exists)
+			_, err = identity.Environment()
+			require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+			_, err = identity.PrepareEnvironment(t.Context(), map[string]string{})
+			require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+			_, err = identity.LoadCredentials(t.Context())
+			require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+		})
+	}
+}

@@ -113,3 +113,27 @@ func TestIsEnvDeliveryManagedKey(t *testing.T) {
 		assert.False(t, IsEnvDeliveryManagedKey(key), key)
 	}
 }
+
+// TestPrepareDeliveryEnvironmentRemovesCaseVariants covers Windows, where variable names are
+// case-insensitive and an inherited aws_profile selects the same variable as AWS_PROFILE.
+func TestPrepareDeliveryEnvironmentRemovesCaseVariants(t *testing.T) {
+	input := map[string]string{
+		"aws_profile":                 "inherited",
+		"Aws_Config_File":             "inherited",
+		"aws_shared_credentials_file": "inherited",
+		"aws_access_key_id":           "inherited",
+		"aws_secret_access_key":       "inherited",
+		"aws_session_token":           "inherited",
+		"Aws_Security_Token":          "inherited",
+		"aws_region":                  "kept",
+		"Other":                       "kept",
+	}
+	session := &types.AWSCredentials{AccessKeyID: "synthetic-key", SecretAccessKey: "synthetic-secret", SessionToken: "synthetic-token"}
+	got, err := PrepareDeliveryEnvironment(input, &DeliveryEnvironment{Mode: DeliveryEnv, Profile: "deploy", Session: session})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"AWS_ACCESS_KEY_ID": session.AccessKeyID, "AWS_SECRET_ACCESS_KEY": session.SecretAccessKey,
+		"AWS_SESSION_TOKEN": session.SessionToken, "AWS_SECURITY_TOKEN": session.SessionToken,
+		"AWS_EC2_METADATA_DISABLED": "true", "aws_region": "kept", "Other": "kept",
+	}, got)
+}

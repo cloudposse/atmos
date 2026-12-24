@@ -54,15 +54,15 @@ func checkRequiredIdentityDelivery(authManager types.AuthManager, primaryIdentit
 	return nil
 }
 
-// lookupIdentity resolves an identity name case-insensitively, as authentication does.
+// lookupIdentity resolves an identity name with the manager's rules: the exact key first, then the
+// lowercased key, because configuration loading lowercases identity keys.
 func lookupIdentity(identities map[string]schema.Identity, name string) (string, schema.Identity, bool) {
 	if identity, ok := identities[name]; ok {
 		return name, identity, true
 	}
-	for candidate, identity := range identities {
-		if strings.EqualFold(candidate, name) {
-			return candidate, identity, true
-		}
+	lower := strings.ToLower(name)
+	if identity, ok := identities[lower]; ok {
+		return lower, identity, true
 	}
 	return "", schema.Identity{}, false
 }

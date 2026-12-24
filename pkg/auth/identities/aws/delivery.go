@@ -102,3 +102,25 @@ func (d *identityDelivery) cachedSession(name string, config *schema.Identity) (
 	snapshot := *d.session
 	return &snapshot, nil
 }
+
+// credentialsExist reports the env-mode session for CredentialsExist. handled is false for profile
+// delivery, whose callers keep checking the profile files.
+func (d *identityDelivery) credentialsExist(name string, config *schema.Identity) (exists, handled bool, err error) {
+	mode, err := deliveryMode(name, config)
+	if err != nil {
+		return false, true, err
+	}
+	if mode == awsCloud.DeliveryProfile {
+		return false, false, nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.session != nil, true, nil
+}
+
+// clear discards the env-mode session so a logged-out identity cannot hand it out again.
+func (d *identityDelivery) clear() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.session, d.region = nil, ""
+}

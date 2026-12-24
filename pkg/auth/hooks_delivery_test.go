@@ -91,6 +91,17 @@ func TestCheckRequiredIdentityDelivery(t *testing.T) {
 			},
 		},
 		{
+			// strings.EqualFold matches U+017F (long s) with "S"; the lookup must follow the manager,
+			// which lowercases, so the env-delivered variant is never mistaken for the primary.
+			name:    "Unicode fold variant is not resolved as the primary",
+			primary: "OPS-S",
+			identities: map[string]schema.Identity{
+				"ops-s":      {Kind: "aws/assume-role"},
+				"ops-\u017f": {Kind: "aws/assume-role", Credentials: env},
+				"network":    {Kind: "aws/assume-role", Required: true},
+			},
+		},
+		{
 			name:    "invalid delivery is left to identity validation",
 			primary: "deploy",
 			identities: map[string]schema.Identity{

@@ -617,6 +617,10 @@ func sanitizeRoleSessionNameLengthAndTrim(name string) string {
 func (i *assumeRoleIdentity) CredentialsExist() (bool, error) {
 	defer perf.Track(nil, "aws.assumeRoleIdentity.CredentialsExist")()
 
+	if exists, handled, err := i.delivery.credentialsExist(i.name, i.config); handled {
+		return exists, err
+	}
+
 	// Get root provider name for file storage.
 	providerName, err := i.resolveRootProviderName()
 	if err != nil {
@@ -683,6 +687,9 @@ func (i *assumeRoleIdentity) LoadCredentials(ctx context.Context) (types.ICreden
 // Logout removes identity-specific credential storage.
 func (i *assumeRoleIdentity) Logout(ctx context.Context) error {
 	defer perf.Track(nil, "aws.assumeRoleIdentity.Logout")()
+
+	// Clear the env-delivery session first so it is gone even if file cleanup fails.
+	i.delivery.clear()
 
 	log.Debug("Logout assume-role identity", "identity", i.name, "provider", i.rootProviderName)
 

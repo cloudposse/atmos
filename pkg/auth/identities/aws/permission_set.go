@@ -470,6 +470,10 @@ func (i *permissionSetIdentity) buildCredsFromRole(resp *sso.GetRoleCredentialsO
 func (i *permissionSetIdentity) CredentialsExist() (bool, error) {
 	defer perf.Track(nil, "aws.permissionSetIdentity.CredentialsExist")()
 
+	if exists, handled, err := i.delivery.credentialsExist(i.name, i.config); handled {
+		return exists, err
+	}
+
 	// Get root provider name for file storage.
 	// If we can't resolve it (e.g., before authentication), credentials don't exist yet.
 	providerName, err := i.resolveRootProviderName()
@@ -543,6 +547,9 @@ func (i *permissionSetIdentity) LoadCredentials(ctx context.Context) (types.ICre
 // Logout removes identity-specific credential storage.
 func (i *permissionSetIdentity) Logout(ctx context.Context) error {
 	defer perf.Track(nil, "aws.permissionSetIdentity.Logout")()
+
+	// Clear the env-delivery session first so it is gone even if file cleanup fails.
+	i.delivery.clear()
 
 	log.Debug("Logout permission-set identity", "identity", i.name, "provider", i.rootProviderName)
 
