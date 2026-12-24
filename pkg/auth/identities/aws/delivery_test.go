@@ -14,7 +14,10 @@ import (
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
-var _ = schema.Identity{Credentials: map[string]any{}}
+var (
+	_ = schema.Identity{Credentials: map[string]any{}, Env: []schema.EnvironmentVariable{}}
+	_ = schema.EnvironmentVariable{Key: "", Value: ""}
+)
 
 func TestAWSIdentityDelivery(t *testing.T) {
 	for kind, newIdentity := range map[string]func(string, *schema.Identity) (types.Identity, error){
@@ -63,6 +66,59 @@ func TestAWSIdentityDelivery(t *testing.T) {
 			assert.FileExists(t, p.AuthContext.AWS.ConfigFile)
 			assert.Equal(t, "target", p.StackInfo.ComponentEnvSection["AWS_PROFILE"])
 			assert.NotContains(t, p.StackInfo.ComponentEnvSection, "AWS_ACCESS_KEY_ID")
+		})
+	}
+}
+
+// TestEnvDeliveryIdentityEnvironment verifies that env-mode Environment() applies identity env settings
+// like profile mode, keeps the session authoritative, and leaves PrepareEnvironment unchanged.
+func TestEnvDeliveryIdentityEnvironment(t *testing.T) {
+	for kind, newIdentity := range map[string]func(string, *schema.Identity) (types.Identity, error){
+		"aws/user": NewUserIdentity, "aws/permission-set": NewPermissionSetIdentity, "aws/assume-role": NewAssumeRoleIdentity, "aws/assume-root": NewAssumeRootIdentity,
+	} {
+		t.Run(kind, func(t *testing.T) {
+			home := t.TempDir()
+			for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "ATMOS_XDG_CONFIG_HOME"} {
+				t.Setenv(key, home)
+			}
+			config := &schema.Identity{
+				Kind: kind, Via: &schema.IdentityVia{Provider: "provider"},
+				Credentials: map[string]any{"delivery": "env"},
+				Env: []schema.EnvironmentVariable{
+					{Key: "CUSTOM_SETTING", Value: "from-identity"},
+					{Key: "AWS_REGION", Value: "eu-central-1"},
+					{Key: "AWS_ACCESS_KEY_ID", Value: "identity-override"},
+					{Key: "AWS_SESSION_TOKEN", Value: "identity-override"},
+					{Key: "AWS_PROFILE", Value: "identity-profile"},
+					{Key: "aws_shared_credentials_file", Value: "identity-file"},
+				},
+			}
+			identity, err := newIdentity("target", config)
+			require.NoError(t, err)
+			session := &types.AWSCredentials{AccessKeyID: "synthetic-target", SecretAccessKey: "synthetic-secret", SessionToken: "synthetic-session", Region: "us-east-2"}
+			p := &types.PostAuthenticateParams{IdentityName: "target", ProviderName: "provider", Credentials: session, AuthContext: &schema.AuthContext{}, StackInfo: &schema.ConfigAndStacksInfo{}}
+			require.NoError(t, identity.PostAuthenticate(t.Context(), p))
+
+			env, err := identity.Environment()
+			require.NoError(t, err)
+			assert.Equal(t, "from-identity", env["CUSTOM_SETTING"])
+			assert.Equal(t, "eu-central-1", env["AWS_REGION"])
+			assert.Equal(t, session.AccessKeyID, env["AWS_ACCESS_KEY_ID"])
+			assert.Equal(t, session.SecretAccessKey, env["AWS_SECRET_ACCESS_KEY"])
+			assert.Equal(t, session.SessionToken, env["AWS_SESSION_TOKEN"])
+			assert.Equal(t, session.SessionToken, env["AWS_SECURITY_TOKEN"])
+			for _, key := range []string{"AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "aws_shared_credentials_file", "AWS_CONFIG_FILE"} {
+				assert.NotContains(t, env, key)
+			}
+
+			// PrepareEnvironment never applies identity env settings, in either mode.
+			child, err := identity.PrepareEnvironment(t.Context(), map[string]string{"OTHER": "inherited"})
+			require.NoError(t, err)
+			assert.NotContains(t, child, "CUSTOM_SETTING")
+			assert.Equal(t, "inherited", child["OTHER"])
+			assert.Equal(t, session.AccessKeyID, child["AWS_ACCESS_KEY_ID"])
+			assert.Equal(t, session.SessionToken, child["AWS_SESSION_TOKEN"])
+			assert.NotContains(t, child, "AWS_PROFILE")
 		})
 	}
 }

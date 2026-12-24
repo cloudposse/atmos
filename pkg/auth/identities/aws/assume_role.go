@@ -370,7 +370,7 @@ func (i *assumeRoleIdentity) Validate() error {
 
 // Environment returns environment variables for this identity.
 func (i *assumeRoleIdentity) Environment() (map[string]string, error) {
-	if env, err := i.delivery.environment(i.name, i.config, nil); err != nil || env != nil {
+	if env, err := i.delivery.identityEnvironment(i.name, i.config); err != nil || env != nil {
 		return env, err
 	}
 

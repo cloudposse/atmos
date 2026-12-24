@@ -2,6 +2,7 @@ package aws
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -75,11 +76,28 @@ func PrepareDeliveryEnvironment(environ map[string]string, d *DeliveryEnvironmen
 		region = d.Session.Region
 	}
 	result := PrepareEnvironment(environ, "", "", "", region)
-	for _, key := range []string{"AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "AWS_SDK_LOAD_CONFIG", "AWS_DEFAULT_PROFILE"} {
+	for _, key := range envDeliveryProfileKeys {
 		delete(result, key)
 	}
 	ExportSession(result, d.Session)
 	return result, nil
+}
+
+// envDeliveryProfileKeys select a shared profile and must not reach a child that receives a session.
+var envDeliveryProfileKeys = []string{"AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "AWS_SDK_LOAD_CONFIG", "AWS_DEFAULT_PROFILE"}
+
+// envDeliverySessionKeys carry the delivered session.
+var envDeliverySessionKeys = []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN"}
+
+// IsEnvDeliveryManagedKey reports whether env delivery owns a key: session keys always come from the
+// session and profile keys stay unset. The comparison ignores case because Windows names are case-insensitive.
+func IsEnvDeliveryManagedKey(key string) bool {
+	for _, managed := range append(slices.Clone(envDeliveryProfileKeys), envDeliverySessionKeys...) {
+		if strings.EqualFold(key, managed) {
+			return true
+		}
+	}
+	return false
 }
 
 // ExportSession registers AWS secrets for masking and exports the legacy token alias too.

@@ -300,7 +300,7 @@ func (i *assumeRootIdentity) toAWSCredentials(result *sts.AssumeRootOutput) (typ
 func (i *assumeRootIdentity) Environment() (map[string]string, error) {
 	defer perf.Track(nil, "aws.assumeRootIdentity.Environment")()
 
-	if env, err := i.delivery.environment(i.name, i.config, nil); err != nil || env != nil {
+	if env, err := i.delivery.identityEnvironment(i.name, i.config); err != nil || env != nil {
 		return env, err
 	}
 

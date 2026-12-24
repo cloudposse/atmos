@@ -100,3 +100,16 @@ func TestSetEnvironmentVariablesDelivery(t *testing.T) {
 		assert.NotContains(t, stack.ComponentEnvSection, key)
 	}
 }
+
+func TestIsEnvDeliveryManagedKey(t *testing.T) {
+	for _, key := range []string{
+		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN",
+		"AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "AWS_SDK_LOAD_CONFIG", "AWS_DEFAULT_PROFILE",
+		"aws_profile",
+	} {
+		assert.True(t, IsEnvDeliveryManagedKey(key), key)
+	}
+	for _, key := range []string{"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_ENDPOINT_URL", "KUBECONFIG", ""} {
+		assert.False(t, IsEnvDeliveryManagedKey(key), key)
+	}
+}

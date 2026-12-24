@@ -36,6 +36,22 @@ func (d *identityDelivery) environment(name string, config *schema.Identity, env
 	return awsCloud.PrepareDeliveryEnvironment(environ, &awsCloud.DeliveryEnvironment{Profile: name, Mode: mode, Session: session, Region: region})
 }
 
+// identityEnvironment is the env-mode result of Environment(). As in profile mode, the identity's env
+// settings apply last, but they cannot replace the session or reintroduce a shared profile.
+// PrepareEnvironment does not apply identity env settings in either mode, so it uses environment().
+func (d *identityDelivery) identityEnvironment(name string, config *schema.Identity) (map[string]string, error) {
+	env, err := d.environment(name, config, nil)
+	if err != nil || env == nil {
+		return env, err
+	}
+	for _, envVar := range config.Env {
+		if !awsCloud.IsEnvDeliveryManagedKey(envVar.Key) {
+			env[envVar.Key] = envVar.Value
+		}
+	}
+	return env, nil
+}
+
 func (d *identityDelivery) setup(config *schema.Identity, p *awsCloud.SetAuthContextParams) error {
 	mode, err := deliveryMode(p.IdentityName, config)
 	if err != nil {
