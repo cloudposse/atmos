@@ -422,6 +422,68 @@ func TestImportContextPartialRenderingPropagatesPolicyDenial(t *testing.T) {
 	assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
 }
 
+// TestImportContextCredentialTemplateIsNotRendered verifies that a context value used in auth identity
+// env stays a template for authentication, while the same value is rendered in ordinary sections.
+func TestImportContextCredentialTemplateIsNotRendered(t *testing.T) {
+	const payload = `{{ printf "%s" "blue" }}`
+	importContext := "      payload: '" + payload + "'\n      tokens:\n        TOKEN: '" + payload + "'\n"
+	template := `auth:
+  identities:
+    scalar:
+      kind: aws/assume-role
+      spec:
+        env:
+          TOKEN: '{{ .payload }}'
+    container:
+      kind: aws/assume-role
+      spec:
+        env: '{{ .tokens }}'
+vars:
+  label: '{{ .payload }}'
+  auth:
+    identities:
+      data:
+        spec:
+          env:
+            TOKEN: '{{ .payload }}'
+`
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	token := func(section map[string]any, identity string) any {
+		for _, key := range []string{"auth", "identities", identity, "spec", "env"} {
+			next, ok := section[key].(map[string]any)
+			require.True(t, ok, key)
+			section = next
+		}
+		return section["TOKEN"]
+	}
+	assert.Equal(t, payload, token(res.DeepMergedConfig, "scalar"))
+	assert.Equal(t, payload, token(res.DeepMergedConfig, "container"))
+	vars := stackVars(t, res)
+	assert.Equal(t, "blue", vars["label"])
+	assert.Equal(t, "blue", token(vars, "data"), "auth-shaped vars are ordinary data")
+}
+
+// TestSectionTemplatesUseManifestPathForPolicy verifies that settings are rendered with the
+// manifest's real path as their policy source. A path relative to the stacks directory does not
+// resolve from the working directory, so a rule on the source would deny the manifest's own calls.
+func TestSectionTemplatesUseManifestPathForPolicy(t *testing.T) {
+	templatePolicy(t, "function", "input.name == 'env' && input.provenance != 'local'", nil)
+	t.Setenv("SECTION_POLICY_LABEL", "blue")
+
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+	template := `locals:
+  stage: dev
+settings:
+  label: '{{ env "SECTION_POLICY_LABEL" }}'
+vars:
+  label: '{{ .settings.label | upper }}'
+`
+	res := loadImportedStack(t, atmosConfig, "      name: unused\n", template)
+	assert.Equal(t, "BLUE", stackVars(t, res)["label"])
+}
+
 // TestImportContextPartialRenderingPreservesVariableBindings verifies that a template string
 // declaring a Go template variable is preserved intact during partial context rendering so
 // dependent variable references keep their binding in the later component pass.

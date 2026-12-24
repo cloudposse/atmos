@@ -410,16 +410,40 @@ func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value
 		delims:      delims,
 		filePath:    filePath,
 	}
-	processed, err := resolver.process(value)
+	processed, err := resolver.process(value, 0)
 	return processed, resolver.placeholder, err
 }
 
-func (r *structuredTemplateRefResolver) process(value any) (any, error) {
+// credentialPath locates the templates only authentication may render (see templatesource.Protect).
+// The "*" stands for the identity name.
+var credentialPath = []string{cfg.AuthSectionName, "identities", "*", "spec", "env"}
+
+// notCredentials marks vars and settings, which are data even when they contain auth-shaped keys.
+const notCredentials = -1
+
+// credentialStep returns how many leading keys of credentialPath are matched after descending into
+// key from a parent that matched depth of them.
+func credentialStep(depth int, key string) int {
+	switch {
+	case depth == notCredentials || depth == len(credentialPath):
+		return depth
+	case depth > 0 && (credentialPath[depth] == "*" || credentialPath[depth] == key):
+		return depth + 1
+	case key == credentialPath[0]:
+		return 1
+	case key == cfg.VarsSectionName || key == cfg.SettingsSectionName:
+		return notCredentials
+	default:
+		return 0
+	}
+}
+
+func (r *structuredTemplateRefResolver) process(value any, depth int) (any, error) {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for k, v := range typed {
-			processed, err := r.process(v)
+			processed, err := r.process(v, credentialStep(depth, k))
 			if err != nil {
 				return nil, err
 			}
@@ -429,7 +453,7 @@ func (r *structuredTemplateRefResolver) process(value any) (any, error) {
 	case []any:
 		result := make([]any, len(typed))
 		for i, v := range typed {
-			processed, err := r.process(v)
+			processed, err := r.process(v, depth)
 			if err != nil {
 				return nil, err
 			}
@@ -442,7 +466,7 @@ func (r *structuredTemplateRefResolver) process(value any) (any, error) {
 			return typed, nil
 		}
 		if resolved, found := atmostmpl.LookupFieldPath(r.context, ref.Path); found {
-			return r.resolveContextValue(resolved)
+			return r.resolveContextValue(resolved, depth)
 		}
 		return typed, nil
 	default:
@@ -456,12 +480,13 @@ func (r *structuredTemplateRefResolver) process(value any) (any, error) {
 // settings value such as "{{ .locals.stage }}" stays available to a later vars template.
 // When it cannot be resolved, the template text is kept for the later full-context pass,
 // with the left delimiter neutralized so it is not executed here and YAML quoting survives an apostrophe.
-func (r *structuredTemplateRefResolver) resolveContextValue(resolved any) (any, error) {
+// Credential templates are always kept, because only authentication may render them.
+func (r *structuredTemplateRefResolver) resolveContextValue(resolved any, depth int) (any, error) {
 	switch typed := resolved.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, item := range typed {
-			val, err := r.resolveContextValue(item)
+			val, err := r.resolveContextValue(item, credentialStep(depth, key))
 			if err != nil {
 				return nil, err
 			}
@@ -471,7 +496,7 @@ func (r *structuredTemplateRefResolver) resolveContextValue(resolved any) (any, 
 	case []any:
 		result := make([]any, len(typed))
 		for i, item := range typed {
-			val, err := r.resolveContextValue(item)
+			val, err := r.resolveContextValue(item, depth)
 			if err != nil {
 				return nil, err
 			}
@@ -479,6 +504,9 @@ func (r *structuredTemplateRefResolver) resolveContextValue(resolved any) (any, 
 		}
 		return result, nil
 	case string:
+		if depth == len(credentialPath) {
+			return r.deferContextString(typed), nil
+		}
 		return r.resolveContextString(typed)
 	default:
 		return resolved, nil
@@ -524,13 +552,18 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string) (string
 			return "", err
 		}
 	}
-	if !r.delims.Contains(deferred) {
-		return deferred, nil
+	return r.deferContextString(deferred), nil
+}
+
+// deferContextString neutralizes the left delimiter of a string that is still a template.
+func (r *structuredTemplateRefResolver) deferContextString(str string) string {
+	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) {
+		return str
 	}
 	if r.placeholder == "" {
 		r.placeholder = newDeferredTemplatePlaceholder()
 	}
-	return r.delims.Protect(deferred, r.placeholder), nil
+	return r.delims.Protect(str, r.placeholder)
 }
 
 func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) (string, error) {
@@ -873,7 +906,7 @@ func extractAndAddLocalsToContext(
 
 	// Process templates in settings if it contains template expressions.
 	if extractResult.settings != nil {
-		processedSettings, err := processTemplatesInSection(atmosConfig, extractResult.settings, localsOnlyContext, relativeFilePath)
+		processedSettings, err := processTemplatesInSection(atmosConfig, extractResult.settings, localsOnlyContext, filePath)
 		if err != nil {
 			log.Debug("Failed to process templates in settings section", "file", relativeFilePath, "error", err)
 			// Fall back to raw settings on error.
@@ -891,7 +924,7 @@ func extractAndAddLocalsToContext(
 		if processedSettings, ok := context[cfg.SettingsSectionName].(map[string]any); ok {
 			varsContext[cfg.SettingsSectionName] = processedSettings
 		}
-		processedVars, err := processTemplatesInSection(atmosConfig, extractResult.vars, varsContext, relativeFilePath)
+		processedVars, err := processTemplatesInSection(atmosConfig, extractResult.vars, varsContext, filePath)
 		if err != nil {
 			log.Debug("Failed to process templates in vars section", "file", relativeFilePath, "error", err)
 			// Fall back to raw vars on error.
@@ -912,7 +945,7 @@ func extractAndAddLocalsToContext(
 		if processedVars, ok := context[cfg.VarsSectionName].(map[string]any); ok {
 			envContext[cfg.VarsSectionName] = processedVars
 		}
-		processedEnv, err := processTemplatesInSection(atmosConfig, extractResult.env, envContext, relativeFilePath)
+		processedEnv, err := processTemplatesInSection(atmosConfig, extractResult.env, envContext, filePath)
 		if err != nil {
 			log.Debug("Failed to process templates in env section", "file", relativeFilePath, "error", err)
 			// Fall back to raw env on error.
