@@ -88,12 +88,13 @@ func TestPrepareStepEnvironmentSerializesCredentialPreparation(t *testing.T) {
 // waits.
 func TestPrepareStepEnvironmentStopsWaitingWhenCanceled(t *testing.T) {
 	manager := authTypes.NewMockAuthManager(gomock.NewController(t))
-	stepCredentialSlot <- struct{}{} // Another step is preparing credentials.
-	t.Cleanup(func() { <-stepCredentialSlot })
+	release, err := credentialSlots.acquire(t.Context(), manager) // Another step is preparing credentials.
+	require.NoError(t, err)
+	t.Cleanup(release)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := prepareStepEnvironment(ctx, []string{"BASE=1"}, "prod", "deploy", manager, nil, nil, nil, true)
+	_, err = prepareStepEnvironment(ctx, []string{"BASE=1"}, "prod", "deploy", manager, nil, nil, nil, true)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.ErrorIs(t, err, errUtils.ErrAuthenticationFailed)
 
@@ -114,8 +115,41 @@ func TestPrepareStepEnvironmentStopsWhenCanceledWithAFreeSlot(t *testing.T) {
 	for range 20 {
 		_, err := prepareStepEnvironment(ctx, []string{"BASE=1"}, "prod", "deploy", manager, nil, nil, nil, true)
 		require.ErrorIs(t, err, context.Canceled)
-		require.Empty(t, stepCredentialSlot, "a canceled step must release the slot")
+		require.Zero(t, credentialSlots.inUse(), "a canceled step must release the slot")
 	}
+}
+
+// TestPrepareStepEnvironmentDoesNotWaitForAnotherManager checks that the credential slot is per
+// auth manager: a step on one manager (another workflow run, say) does not wait while a step on a
+// different manager is preparing credentials, and the slots are removed once no step uses them.
+func TestPrepareStepEnvironmentDoesNotWaitForAnotherManager(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	busy := authTypes.NewMockAuthManager(ctrl)
+	release, err := credentialSlots.acquire(t.Context(), busy) // A slow login on the other manager.
+	require.NoError(t, err)
+
+	cached := authTypes.NewMockAuthManager(ctrl)
+	cached.EXPECT().GetCachedCredentials(gomock.Any(), "prod").Return(&authTypes.WhoamiInfo{}, nil)
+	cached.EXPECT().PrepareShellEnvironment(gomock.Any(), "prod", gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ string, env []string) ([]string, error) {
+			return append(env, "IDENTITY=prod"), nil
+		})
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := prepareStepEnvironment(t.Context(), []string{"BASE=1"}, "prod", "rollback", cached, nil, nil, nil, true)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		release()
+		t.Fatal("a step on one auth manager must not wait for a step on another")
+	}
+
+	release()
+	assert.Zero(t, credentialSlots.inUse(), "a slot no step uses is removed")
 }
 
 // TestPrepareStepEnvironment tests the prepareStepEnvironment function.

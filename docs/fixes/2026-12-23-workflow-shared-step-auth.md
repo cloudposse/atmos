@@ -22,7 +22,8 @@ Three problems with how workflow steps share state:
   Sibling dependency workflows that run at the same time shared it too.
 
 Now each step's environment replaces the previous step's for subprocesses and templates, steps
-prepare credentials one at a time, and each workflow run has its own step executor.
+prepare credentials one at a time on each auth manager, and each workflow run has its own step
+executor.
 
 ## Context
 
@@ -38,13 +39,15 @@ exist on `main`.
 - `pkg/workflow/step_credentials.go` (moved from `internal/exec/workflow_utils.go`, which keeps a
   thin `prepareStepEnvironment` adapter): `PrepareStepEnvironment` builds the step environment.
   The cache check, login and environment preparation for an identity run for one step at a time
-  (`stepCredentialSlot`); a step waiting for the slot stops when its context ends. Steps without
-  an identity don't wait.
+  on each auth manager (`credentialSlots` in `credential_slots.go`), so steps on different
+  managers, such as separate workflow runs, never wait on each other. A step waiting for the slot
+  stops when its context ends. Steps without an identity don't wait.
 - `pkg/workflow/control_executor.go`: `ControlEnvironmentFunc` takes the child's context, and the
   workflow and custom command adapters prepare a `parallel` or matrix child's environment with it,
   so a fail-fast cancel of the group ends the child's wait for credentials. A child canceled that
-  way is reported canceled, not failed, and a step canceled while it waited for the slot stops
-  before logging in.
+  way counts as canceled in the group summary (`canceled: true` in its result); its stored
+  `status` stays `failed`, as for a child canceled while its command runs. A step canceled while
+  it waited for the slot stops before logging in.
 - `internal/exec/workflow_utils.go`:
   - Each step starts by resetting the run's environment to the base environment and persistent
     env-step values (`ResetEnv`, `stepEnvironmentMap`) before anything renders, so its freshness
@@ -69,8 +72,9 @@ exist on `main`.
 - `pkg/workflow/step_credentials_test.go`: concurrent steps each get the identity they logged in
   as from a manager that prepares the environment from its own login state, waiting up to a
   second for the other logins (fails when preparation runs outside the slot), a canceled step
-  stops before logging in whether or not the slot is free, and the moved environment precedence
-  tests. `control_executor_test.go` and `workflow_shared_auth_test.go`: a child's environment is
+  stops before logging in whether or not the slot is free, a step on one manager does not wait for
+  a step on another (fails with one shared slot), and the moved environment precedence tests.
+  `credential_slots_test.go`: each manager has its own slot key. `control_executor_test.go` and `workflow_shared_auth_test.go`: a child's environment is
   prepared with the child's context.
 - `pkg/runner/step/variables_replace_env_test.go`: `ReplaceEnv` and `ResetEnv` drop earlier
   values and keep template-only values (above the base for `ResetEnv`), isolated between a clone
