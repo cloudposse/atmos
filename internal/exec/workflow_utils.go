@@ -535,6 +535,12 @@ func ExecuteWorkflow(
 		// The step's env values, freshness patterns, and command all render with its own stack, so set
 		// it before anything renders; a stale stack from the previous step must never reach them.
 		workflowVars.SetFlag("stack", finalStack)
+		// Templates render against this step's environment only: drop the previous step's
+		// environment (an earlier identity's credentials, say) before anything renders (freshness
+		// declarations, env values, the command). The base environment and persistent env-step
+		// values stay, with values env steps published for templates above them; the command
+		// renderer below overlays this step's own environment, its credentials included.
+		stepExecutor.Variables().ResetEnv(stepEnvironmentMap(baseEnv, persistentEnv))
 		commandType := strings.TrimSpace(step.Type)
 		if commandType == "" {
 			commandType = "atmos"
@@ -664,11 +670,6 @@ func ExecuteWorkflow(
 		// is populated before it reaches the subprocess.
 		// Env values written with !literal are used exactly as written and never rendered.
 		renderStepEnv, literalStepEnv := step.SplitLiteralEnv(step.Env)
-		// Templates render against this step's environment only: drop the previous step's
-		// environment (an earlier identity's credentials, say) before anything renders. The base
-		// environment and persistent env-step values stay; the command renderer below overlays
-		// this step's own environment, its credentials included.
-		stepExecutor.Variables().ReplaceEnv(stepEnvironmentMap(baseEnv, persistentEnv))
 		resolvedWorkflowEnv, resolvedStepEnv, err := resolveWorkflowStepEnvs(stepExecutor, workflowDefinition.Env, renderStepEnv, baseEnv)
 		if err != nil {
 			if workflowErr == nil {

@@ -41,9 +41,9 @@ type Variables struct {
 	// It is intentionally distinct from Env: an env step with export: false
 	// updates templateEnv without changing the environment of later processes.
 	templateEnv map[string]string
-	// templateOnlyEnv marks templateEnv keys that SetTemplateEnv published (env steps) and no
-	// process environment has set since, so ReplaceEnv keeps them.
-	templateOnlyEnv map[string]bool
+	// templateOnlyEnv holds the values SetTemplateEnv published (env steps), so ReplaceEnv and
+	// ResetEnv keep them for templates across step environments.
+	templateOnlyEnv map[string]string
 	// Flags contains workflow command-line flags exposed to step templates.
 	Flags map[string]string
 	// OutputWriters routes subprocess output through component-scoped streams.
@@ -248,27 +248,41 @@ func (v *Variables) SetTemplateEnv(key, value string) {
 		v.templateEnv = make(map[string]string)
 	}
 	if v.templateOnlyEnv == nil {
-		v.templateOnlyEnv = make(map[string]bool)
+		v.templateOnlyEnv = make(map[string]string)
 	}
 	v.templateEnv[key] = value
-	v.templateOnlyEnv[key] = true
+	v.templateOnlyEnv[key] = value
 }
 
-// ReplaceEnv replaces the step environment with env, for both subprocesses and Go templates, so
-// no value a previous step's environment set remains (for example, an earlier identity's
-// credentials). Values env steps published with SetTemplateEnv stay available to templates unless
-// env sets the same key, which then wins.
+// ReplaceEnv sets a step's own environment, for both subprocesses and Go templates, so no value a
+// previous step's environment set remains (for example, an earlier identity's credentials).
+// Values env steps published with SetTemplateEnv stay available to templates; a key env sets wins
+// for this step only, and the next ResetEnv restores the published value.
 func (v *Variables) ReplaceEnv(env map[string]string) {
 	defer perf.Track(nil, "step.Variables.ReplaceEnv")()
 
+	v.setEnvironments(env, false)
+}
+
+// ResetEnv drops the previous step's environment before a new step renders anything: env (the
+// base environment and persistent env-step values) becomes the environment for subprocesses and
+// Go templates, with the values env steps published with SetTemplateEnv above it in templates.
+func (v *Variables) ResetEnv(env map[string]string) {
+	defer perf.Track(nil, "step.Variables.ResetEnv")()
+
+	v.setEnvironments(env, true)
+}
+
+// setEnvironments replaces Env and templateEnv with env and adds the published template-only
+// values to templateEnv: above env when publishedWin, otherwise only for keys env does not set.
+func (v *Variables) setEnvironments(env map[string]string, publishedWin bool) {
 	templateEnv := make(map[string]string, len(env)+len(v.templateOnlyEnv))
 	maps.Copy(templateEnv, env)
-	for key := range v.templateOnlyEnv {
-		if _, set := env[key]; set {
-			delete(v.templateOnlyEnv, key)
+	for key, value := range v.templateOnlyEnv {
+		if _, set := env[key]; set && !publishedWin {
 			continue
 		}
-		templateEnv[key] = v.templateEnv[key]
+		templateEnv[key] = value
 	}
 	v.Env = maps.Clone(env)
 	if v.Env == nil {

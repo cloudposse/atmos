@@ -29,8 +29,8 @@ func TestReplaceEnvDropsThePreviousStepEnvironment(t *testing.T) {
 }
 
 // TestReplaceEnvKeepsTemplateOnlyValues checks that a value an env step published only for
-// templates (export: false) survives the next step's environment, and that the step
-// environment wins when it sets the same key.
+// templates (export: false) survives the next step's environment, and that a step environment
+// setting the same key wins for that step only.
 func TestReplaceEnvKeepsTemplateOnlyValues(t *testing.T) {
 	vars := NewVariables()
 	vars.SetTemplateEnv("REGION", "use1")
@@ -41,9 +41,36 @@ func TestReplaceEnvKeepsTemplateOnlyValues(t *testing.T) {
 	assert.Equal(t, map[string]string{"BASE": "1", "MODE": "process"}, vars.Env, "a template-only value never reaches subprocesses")
 	assert.Equal(t, map[string]string{"BASE": "1", "REGION": "use1", "MODE": "process"}, templateEnvOf(t, vars))
 
-	// MODE now comes from the step environment, so the next step without it drops it.
+	// The next step's environment does not set MODE, so the published value is back.
 	vars.ReplaceEnv(map[string]string{"BASE": "1"})
-	assert.Equal(t, map[string]string{"BASE": "1", "REGION": "use1"}, templateEnvOf(t, vars))
+	assert.Equal(t, map[string]string{"BASE": "1", "REGION": "use1", "MODE": "template"}, templateEnvOf(t, vars))
+}
+
+// TestResetEnvKeepsTemplateOnlyValuesAboveTheBase checks that at step start a value an env step
+// published for templates wins over the same key in the base environment, the way it did when
+// the env step ran, and that the process environment keeps the base value.
+func TestResetEnvKeepsTemplateOnlyValuesAboveTheBase(t *testing.T) {
+	vars := NewVariables()
+	vars.ResetEnv(map[string]string{"BASE": "1", "REGION": "base"})
+	vars.SetTemplateEnv("REGION", "published")
+	require.Equal(t, "published", templateEnvOf(t, vars)["REGION"])
+
+	vars.ResetEnv(map[string]string{"BASE": "1", "REGION": "base"})
+
+	assert.Equal(t, map[string]string{"BASE": "1", "REGION": "published"}, templateEnvOf(t, vars))
+	assert.Equal(t, map[string]string{"BASE": "1", "REGION": "base"}, vars.Env, "a template-only value never reaches subprocesses")
+}
+
+// TestResetEnvDropsThePreviousStepEnvironment checks that ResetEnv, like ReplaceEnv, leaves no
+// value an earlier step's environment set.
+func TestResetEnvDropsThePreviousStepEnvironment(t *testing.T) {
+	vars := NewVariables()
+	vars.ReplaceEnv(map[string]string{"BASE": "1", "AWS_SECRET_ACCESS_KEY": "earlier"})
+
+	vars.ResetEnv(map[string]string{"BASE": "1"})
+
+	assert.Equal(t, map[string]string{"BASE": "1"}, vars.Env)
+	assert.Equal(t, map[string]string{"BASE": "1"}, templateEnvOf(t, vars))
 }
 
 // TestSetEnvEndsTemplateOnlyValue checks that a key the process environment set is no longer kept
