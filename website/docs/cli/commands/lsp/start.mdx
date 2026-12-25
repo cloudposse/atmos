@@ -13,7 +13,7 @@ import PrimaryCTA from '@site/src/components/PrimaryCTA'
 import Experimental from '@site/src/components/Experimental'
 
 <Intro>
-Use this command to start the Atmos Language Server Protocol (LSP) server for IDE integration. The LSP server provides syntax validation, auto-completion, and hover documentation for Atmos stack files.
+Use this command to start the Atmos Language Server Protocol (LSP) server for IDE integration. The LSP server provides syntax validation, keyword auto-completion, and hover documentation for Atmos stack files.
 </Intro>
 
 <Experimental />
@@ -32,9 +32,10 @@ Use this command to start the Atmos Language Server Protocol (LSP) server for ID
 The `atmos lsp start` command starts the Atmos LSP server, enabling IDE integration for Atmos stack files.
 
 The LSP server provides:
-- Syntax validation and diagnostics
+- YAML syntax diagnostics at the reported line and column
 - JSON Schema diagnostics for `atmos.yaml` (including `atmos.d` and profile fragments), using the same generated schema as [`atmos validate schema`](/cli/commands/validate/schema)
-- Auto-completion for Atmos keywords and components
+- Basic structural checks for stack files (for example, `import` must be a list and `components` a map), reported on the first line of the file
+- Auto-completion for Atmos keywords: top-level sections, component types, and common `vars` and `settings` keys (not component names or import paths)
 - Hover documentation for Atmos-specific syntax
 
 The server supports multiple transport protocols for different use cases:

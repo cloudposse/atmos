@@ -146,21 +146,23 @@ Set a specific workspace name:
 components:
   terraform:
     vpc:
-      terraform_workspace: production
+      metadata:
+        terraform_workspace: production
 ```
 
 ### Workspace Pattern
 
-Use a template for dynamic workspace names:
+Use a pattern for dynamic workspace names:
 
 ```yaml
 components:
   terraform:
     vpc:
-      terraform_workspace_pattern: "{{ .namespace }}-{{ .environment }}-{{ .stage }}"
+      metadata:
+        terraform_workspace_pattern: "{namespace}-{environment}-{stage}"
 ```
 
-Available template variables include all context variables (`namespace`, `tenant`, `environment`, `stage`, `component`).
+Available tokens include the context variables (`{namespace}`, `{tenant}`, `{environment}`, `{stage}`, `{component}`, `{base-component}`). To use Go template syntax instead (for example, `"{{ .vars.environment }}-{{ .vars.stage }}"`), set `metadata.terraform_workspace_template`.
 
 For detailed workspace configuration, see [Terraform Workspaces](/components/terraform/workspaces).
 
@@ -175,7 +177,7 @@ terraform:
   backend_type: s3
   backend:
     s3:
-      bucket: "{{ .namespace }}-terraform-state"
+      bucket: "{{ .vars.namespace }}-terraform-state"
       region: us-east-1
       use_lockfile: true
       encrypt: true
@@ -214,7 +216,7 @@ terraform:
     s3:
       bucket: acme-ue1-prod-tfstate
       region: us-east-1
-      key: "{{ .environment }}/{{ .stage }}/{{ .component }}/terraform.tfstate"
+      key: "{{ .vars.environment }}/{{ .vars.stage }}/{{ .component }}/terraform.tfstate"
       use_lockfile: true
       encrypt: true
   providers:
@@ -251,8 +253,6 @@ components:
       providers:
         aws:
           region: us-east-1
-        kubernetes:
-          host: "{{ .outputs.eks.cluster_endpoint }}"
 
     rds:
       metadata:

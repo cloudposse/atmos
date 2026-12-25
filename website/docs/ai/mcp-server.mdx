@@ -32,7 +32,7 @@ If you use [HTTP transport](#http-transport) for remote access, see [Security Co
 
 This walkthrough gets you from zero to querying stacks in Claude Desktop.
 
-**Prerequisites:** Atmos v1.63.0+ and [Claude Desktop](https://claude.ai/download) v0.7.0+.
+**Prerequisites:** Atmos v1.223.0+ and [Claude Desktop](https://claude.ai/download) v0.7.0+. (The MCP server itself shipped in v1.209.0; the `atmos mcp add` and `atmos mcp install` helpers used below need v1.223.0.)
 
 ### 1. Enable MCP in atmos.yaml
 
@@ -61,12 +61,23 @@ atmos mcp add self --install
 ```
 </Terminal>
 
-`atmos mcp add self --install` does steps 1 and 2 for supported clients (Claude Code, Cursor, VS
-Code, Codex, Gemini) in one command — see [`atmos mcp add`](/cli/commands/mcp/add). Claude
-Desktop isn't one of the auto-installable clients yet, so configure it manually below.
+`atmos mcp add self --install` does steps 1 and 2 in one command, but `--install` only writes
+project-scoped config for clients it detects in the project (Claude Code, Cursor, VS Code, Codex,
+Gemini, and so on) - see [`atmos mcp add`](/cli/commands/mcp/add). Claude Desktop has only a
+user-level config, so `--install` skips it. Install into Claude Desktop with
+[`atmos mcp install`](/cli/commands/mcp/install) instead:
 
-Create or edit the config file at `~/.config/claude/claude_desktop_config.json` (macOS/Linux)
-or `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
+<Terminal>
+```shell
+atmos mcp add self
+atmos mcp install atmos --client claude-desktop --scope user
+```
+</Terminal>
+
+Or configure it manually. Create or edit the config file at
+`~/Library/Application Support/Claude/claude_desktop_config.json` (macOS),
+`~/.config/Claude/claude_desktop_config.json` (Linux), or
+`%APPDATA%\Claude\claude_desktop_config.json` (Windows):
 
 <File title="claude_desktop_config.json">
 ```json
@@ -344,16 +355,14 @@ Or configure manually in `~/.gemini/settings.json`:
 </TabItem>
 <TabItem value="codex" label="OpenAI Codex">
 
-<File title="~/.codex/config.json">
-```json
-{
-  "mcpServers": {
-    "atmos": {
-      "command": "atmos",
-      "args": ["mcp", "start"]
-    }
-  }
-}
+Codex reads TOML, not JSON. Add an `mcp_servers` table to `~/.codex/config.toml` (or the
+project-level `.codex/config.toml`):
+
+<File title="~/.codex/config.toml">
+```toml
+[mcp_servers.atmos]
+command = "atmos"
+args = ["mcp", "start"]
 ```
 </File>
 
@@ -375,34 +384,34 @@ grok mcp add atmos --transport stdio --command "atmos" --args "mcp,start"
 ### Client Comparison
 
 <dl>
-  <dt>**Claude Desktop** — `~/.config/claude/claude_desktop_config.json`</dt>
+  <dt>**Claude Desktop** - `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)</dt>
   <dd>General infrastructure queries.</dd>
 
-  <dt>**VS Code Copilot** — `.vscode/mcp.json`</dt>
+  <dt>**VS Code Copilot** - `.vscode/mcp.json`</dt>
   <dd>Coding with infrastructure context.</dd>
 
-  <dt>**Cursor** — `~/.cursor/mcp.json`</dt>
+  <dt>**Cursor** - `~/.cursor/mcp.json`</dt>
   <dd>AI-first development.</dd>
 
-  <dt>**Cline** — GUI + `cline_mcp_settings.json`</dt>
+  <dt>**Cline** - GUI + `cline_mcp_settings.json`</dt>
   <dd>Autonomous coding.</dd>
 
-  <dt>**Continue.dev** — `.continue/mcpServers/atmos.yaml`</dt>
+  <dt>**Continue.dev** - `.continue/mcpServers/atmos.yaml`</dt>
   <dd>Multi-model workflows.</dd>
 
-  <dt>**Windsurf** — `~/.windsurf/mcp.json`</dt>
+  <dt>**Windsurf** - `~/.codeium/windsurf/mcp_config.json`</dt>
   <dd>AI-powered development.</dd>
 
-  <dt>**Claude Code** — `.mcp.json` or CLI</dt>
+  <dt>**Claude Code** - `.mcp.json` or CLI</dt>
   <dd>Terminal-based workflows.</dd>
 
-  <dt>**Gemini CLI** — `~/.gemini/settings.json`</dt>
+  <dt>**Gemini CLI** - `~/.gemini/settings.json`</dt>
   <dd>Google Cloud users.</dd>
 
-  <dt>**Codex CLI** — `~/.codex/config.json`</dt>
+  <dt>**Codex CLI** - `~/.codex/config.toml`</dt>
   <dd>OpenAI ecosystem.</dd>
 
-  <dt>**Grok CLI** — `.grok/settings.json`</dt>
+  <dt>**Grok CLI** - `.grok/settings.json`</dt>
   <dd>xAI users.</dd>
 </dl>
 
@@ -542,8 +551,11 @@ tool config. A tool that is blocked, restricted, or (with `mode: require_confirm
 with an error result. For a confirmation refusal, the result's hints say how to let it run; for a blocked
 tool there is no hint, so remove the matching `ai.tools.blocked` entry. See [Tool Permissions](#tool-permissions).
 
-**Slow responses** -- Increase `ai.timeout_seconds` (default varies by provider). For HTTP transport,
-check network latency. Monitor resource usage via `/health`.
+**Slow responses or tool timeouts** -- Each tool call made through the MCP server runs with a fixed
+30-second timeout. `ai.timeout_seconds` applies only to AI provider requests (`atmos ai` commands) and
+does not change the MCP tool timeout. Some clients also have their own per-server timeout (for example,
+`timeout` in the Gemini CLI settings). For HTTP transport, check network latency. Monitor resource usage
+via `/health`.
 
 ## Related Documentation
 

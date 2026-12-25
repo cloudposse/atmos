@@ -78,7 +78,7 @@ spec:
     <dl>
       <dt>`ref`</dt>
       <dd>
-        Pass the `ref` as a query string with either the tag, branch, or commit hash to download the correct version of the artifact. e.g. `?ref={{.Version}}` will pass the `version` attribute to the `ref` query string. Changing the resolved `ref` makes the next pull recognize the new source, even when local files match the previous lock receipt. With strict lock enforcement, pass `--refresh-lock` to accept the change.
+        Pass the `ref` as a query string with either the tag, branch, or commit hash to download the correct version of the artifact. e.g. `?ref={{.Version}}` will pass the `version` attribute to the `ref` query string. Changing the resolved `ref` makes the next pull recognize the new source, even when local files match the previous lock receipt. With strict lock enforcement, pass `--refresh-lock` to accept the change. The same applies to a source that has no `vendor.lock.yaml` entry yet (a newly added source, or the first pull of a project without a lock file): `strict` treats the missing entry as drift and refuses the pull until you run it once with `--refresh-lock`.
       </dd>
       <dt>`depth`</dt>
       <dd>
@@ -136,11 +136,11 @@ spec:
 
   - **HTTP, S3, Mercurial and OCI:** network errors, timeouts, interrupted transfers, and `408`, `429` and `5xx` responses (except `501`). Other `4xx` responses, rejected credentials and certificate errors are not retried by the policy. Each new attempt starts from a clean staging directory.
   - **Git:** the failed Git command is run again when its error output matches a known transient pattern, such as `timeout` or `tls`. A rejected credential is also retried when Atmos issued a fresh token for it, such as a GitHub App installation token.
-  - **OCI:** apart from the policy, the pull makes up to 3 attempts at each manifest and layer read after a network error, a certificate error included, whatever `max_attempts` says. When credentials are rejected, it tries once without them, which works for a public image.
+  - **OCI:** apart from the policy, the pull makes up to 3 attempts at reading the manifest and at opening each layer after a network error, a certificate error included, whatever `max_attempts` says. The built-in retry does not cover an error while extracting a layer. When credentials are rejected, it tries once without them, which works for a public image.
   - A cancelled command is never retried.
 
   :::note
-  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`, and fields set on the source override the matching global fields. With neither, the download runs once. When you set any field, also set `max_attempts`: without it, attempts are limited only by `max_elapsed_time` and the fetch timeout. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
+  A source without its own `retry` block uses the global [`vendor.retry`](/cli/configuration/vendor) from `atmos.yaml`, and fields set on the source override the matching global fields. With neither, the download runs once, except for built-in retries: OCI sources retry a failed registry connection, and a network error while opening a layer, up to 3 times, and each Git command retries transient errors and rejected credentials for up to 30 seconds when Atmos has brokered credentials in the current process. When you set any field, also set `max_attempts`: without it, attempts are limited only by `max_elapsed_time` and the fetch timeout. Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
   :::
 
   ```yaml
@@ -159,16 +159,16 @@ spec:
     <dd>Maximum number of attempts per request, including the first one. `1` turns off policy retries.</dd>
 
     <dt>`initial_delay`</dt>
-    <dd>Initial delay before the first retry (e.g., `1s`, `500ms`).</dd>
+    <dd>Base delay before the first retry (e.g., `1s`, `500ms`). `max_delay` caps each base delay, then `random_jitter` adjusts it.</dd>
 
     <dt>`max_delay`</dt>
     <dd>Maximum delay between retries, before `random_jitter` is applied (e.g., `30s`, `1m`).</dd>
 
     <dt>`backoff_strategy`</dt>
-    <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`.</dd>
+    <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`. When omitted, every retry uses `initial_delay` as its base delay.</dd>
 
     <dt>`multiplier`</dt>
-    <dd>Multiplier for exponential/linear backoff (e.g., `2.0`).</dd>
+    <dd>Multiplier for exponential backoff (e.g., `2.0`). Linear backoff uses `initial_delay` multiplied by the attempt number as the base delay.</dd>
 
     <dt>`random_jitter`</dt>
     <dd>Random jitter factor (0.0-1.0) to add randomness to delays.</dd>

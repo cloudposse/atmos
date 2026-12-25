@@ -47,7 +47,7 @@ checks share the test report and failure-only output policy.
   <dd>Required. Map of axis name to a list of string values. Atmos builds the Cartesian product of all axes and generates one set of child steps per combination.</dd>
 
   <dt>`steps`</dt>
-  <dd>Required. Child step template(s) instantiated for every matrix combination. Each child must be a `shell`, `atmos`, or `sleep` step.</dd>
+  <dd>Required. Child step template(s) instantiated for every matrix combination. Each child must be a `shell`, `atmos`, `script`, or `sleep` step.</dd>
 
   <dt>`max_concurrency`</dt>
   <dd>Maximum number of generated child steps to run at once. Applies across all combinations. Defaults to unbounded.</dd>

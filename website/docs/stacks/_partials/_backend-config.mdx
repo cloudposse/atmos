@@ -19,7 +19,7 @@ The most common backend for AWS environments. We recommend using `use_lockfile: 
         s3:
           bucket: acme-ue1-root-tfstate
           region: us-east-1
-          key: "{{ .environment }}/{{ .stage }}/{{ .component }}/terraform.tfstate"
+          key: "{{ .vars.environment }}/{{ .vars.stage }}/{{ .component }}/terraform.tfstate"
           encrypt: true
           use_lockfile: true  # Native S3 locking (Terraform 1.10+)
     ```
@@ -31,10 +31,11 @@ The most common backend for AWS environments. We recommend using `use_lockfile: 
         "backend": {
           "s3": {
             "bucket": "acme-ue1-root-tfstate",
-            "region": "us-east-1",
-            "key": "ue1/prod/vpc/terraform.tfstate",
             "encrypt": true,
-            "use_lockfile": true
+            "key": "ue1/prod/vpc/terraform.tfstate",
+            "region": "us-east-1",
+            "use_lockfile": true,
+            "workspace_key_prefix": "vpc"
           }
         }
       }
@@ -56,7 +57,7 @@ For cross-account access, configure the backend to assume a role:
         s3:
           bucket: acme-ue1-root-tfstate
           region: us-east-1
-          key: "{{ .environment }}/{{ .stage }}/{{ .component }}/terraform.tfstate"
+          key: "{{ .vars.environment }}/{{ .vars.stage }}/{{ .component }}/terraform.tfstate"
           encrypt: true
           use_lockfile: true
           assume_role:
@@ -99,7 +100,7 @@ terraform:
     s3:
       bucket: acme-ue1-root-tfstate
       region: us-east-1
-      key: "{{ .environment }}/{{ .stage }}/{{ .component }}/terraform.tfstate"
+      key: "{{ .vars.environment }}/{{ .vars.stage }}/{{ .component }}/terraform.tfstate"
       encrypt: true
       use_lockfile: true
       sse_customer_key: "base64-encoded-32-byte-key"
@@ -124,7 +125,7 @@ terraform:
     s3:
       bucket: acme-ue1-root-tfstate
       region: us-east-1
-      key: "{{ .environment }}/{{ .stage }}/{{ .component }}/terraform.tfstate"
+      key: "{{ .vars.environment }}/{{ .vars.stage }}/{{ .component }}/terraform.tfstate"
       dynamodb_table: acme-ue1-root-tfstate-lock
       encrypt: true
 ```
@@ -143,7 +144,7 @@ For Azure environments:
           resource_group_name: terraform-state-rg
           storage_account_name: tfstateaccount
           container_name: tfstate
-          key: "{{ .environment }}/{{ .stage }}/{{ .component }}/terraform.tfstate"
+          key: "{{ .vars.environment }}/{{ .vars.stage }}/{{ .component }}/terraform.tfstate"
     ```
   </TabItem>
   <TabItem value="json" label="Generated File">
@@ -176,7 +177,7 @@ For Google Cloud environments:
       backend:
         gcs:
           bucket: acme-terraform-state
-          prefix: "{{ .environment }}/{{ .stage }}/{{ .component }}"
+          prefix: "{{ .vars.environment }}/{{ .vars.stage }}/{{ .component }}"
     ```
   </TabItem>
   <TabItem value="json" label="Generated File">
@@ -209,7 +210,7 @@ For Terraform Cloud or Enterprise:
           hostname: app.terraform.io
           organization: acme
           workspaces:
-            name: "{{ .namespace }}-{{ .environment }}-{{ .stage }}-{{ .component }}"
+            name: "{{ .vars.namespace }}-{{ .vars.environment }}-{{ .vars.stage }}-{{ .component }}"
     ```
 
     Or using the newer `cloud` backend:
@@ -221,8 +222,26 @@ For Terraform Cloud or Enterprise:
         cloud:
           organization: acme
           workspaces:
-            name: "{{ .namespace }}-{{ .environment }}-{{ .stage }}-{{ .component }}"
+            name: "{{ .vars.namespace }}-{{ .vars.environment }}-{{ .vars.stage }}-{{ .component }}"
     ```
+
+    The `workspace` template value holds the component's Terraform workspace in the stack, the same value Atmos
+    selects with `terraform workspace`, including overrides from `metadata.terraform_workspace`. By default it is the
+    stack name, which components in the same stack share, so combine it with the component name to give each
+    component its own Terraform Cloud workspace:
+
+    ```yaml
+    terraform:
+      backend_type: cloud
+      backend:
+        cloud:
+          organization: acme
+          workspaces:
+            name: "{{ .component }}-{{ .workspace }}"
+    ```
+
+    The legacy `{terraform_workspace}` token still works in the `backend.cloud` section. Atmos replaces it only when
+    it generates the backend file, so `atmos describe component` shows the token instead of the workspace name.
   </TabItem>
   <TabItem value="json" label="Generated File">
     ```json title="components/terraform/vpc/backend.tf.json"
@@ -420,7 +439,7 @@ terraform:
     s3:
       bucket: acme-ue1-root-tfstate
       region: "{{ .vars.region }}"
-      key: "{{ .environment }}/{{ .stage }}/{{ .component }}/terraform.tfstate"
+      key: "{{ .vars.environment }}/{{ .vars.stage }}/{{ .component }}/terraform.tfstate"
       encrypt: true
       use_lockfile: true
 ```
@@ -498,8 +517,14 @@ terraform:
 components:
   terraform:
     vpc:
-      terraform_workspace: "{{ .environment }}-{{ .stage }}-vpc"
+      metadata:
+        terraform_workspace_pattern: "{environment}-{stage}-{component}"
 ```
+
+`terraform_workspace`, `terraform_workspace_pattern`, and `terraform_workspace_template` are read from the component's
+`metadata` section. `terraform_workspace_pattern` uses `{token}` placeholders (such as `{namespace}`, `{tenant}`,
+`{environment}`, `{stage}`, `{component}`, and `{base-component}`), while `terraform_workspace_template` uses Go
+template syntax (for example, `"{{ .vars.environment }}-{{ .vars.stage }}-vpc"`).
 
 See [Terraform Workspaces](/components/terraform/workspaces) for detailed workspace configuration.
 

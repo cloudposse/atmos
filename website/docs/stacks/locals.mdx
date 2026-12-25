@@ -29,7 +29,7 @@ single file and can reference each other with automatic dependency resolution.
 
 Locals are similar to [Terraform locals](https://developer.hashicorp.com/terraform/language/values/locals) and [Terragrunt locals](https://terragrunt.gruntwork.io/docs/reference/config-blocks-and-attributes/#locals):
 
-1. **File-Scoped:** Locals are only available within the file where they are defined. They do not inherit across imports.
+1. **File-Scoped:** Global and section-level locals are only available within the file where they are defined. They do not inherit across imports. Component-level locals are the exception: a component inherits the `locals` of its base components via `metadata.inherits`, even when the base component is defined in an imported file (see [Component-Level Locals](#component-level-locals)).
 2. **Dependency Resolution:** Locals can reference other locals using `{{ .locals.name }}` syntax. Atmos automatically determines the correct resolution order using topological sort.
 3. **Cycle Detection:** Circular references are detected and reported with clear error messages showing the dependency path (e.g., `a -> b -> c -> a`).
 4. **Template Support:** Locals support Go templates with [Sprig functions](http://masterminds.github.io/sprig/), [Gomplate functions](https://docs.gomplate.ca/), and [Atmos template functions](/functions/template).
@@ -84,7 +84,7 @@ components:
 
 ## File-Scoped Isolation
 
-Unlike `vars`, `settings`, and `env`, locals do **not** inherit across file imports. Each file has its own isolated locals scope.
+Unlike `vars`, `settings`, and `env`, global and section-level locals do **not** inherit across file imports. Each file has its own isolated locals scope. Component-level locals of a base component still reach components that inherit from it via `metadata.inherits`, regardless of which file defines the base component.
 
 <File title="stacks/catalog/defaults.yaml">
 ```yaml
@@ -314,7 +314,7 @@ vars:
 
 ## Component-Level Locals
 
-Components can define their own locals that inherit from global and section-level locals. They also support inheritance from base components via `metadata.inherits`:
+Components can define their own locals that inherit from global and section-level locals. They also support inheritance from base components via `metadata.inherits`, including base components defined in imported files (for example, an abstract component in a catalog file):
 
 ```yaml
 components:
@@ -403,11 +403,11 @@ locals:
 Error: map has no entry for key "settings"
 ```
 
-For optional values, use Go template conditionals:
+For optional values, use Go template conditionals. Look up both the section and the key with `index` so a missing `settings` section or a missing `region` key does not fail (a plain `.settings` or `.region` reference errors when the key is missing), and fall back when the lookup is empty:
 
 ```yaml
 locals:
-  safe_region: '{{ with .settings }}{{ .region }}{{ else }}us-west-2{{ end }}'
+  safe_region: '{{ with index . "settings" }}{{ with index . "region" }}{{ . }}{{ else }}us-west-2{{ end }}{{ else }}us-west-2{{ end }}'
 ```
 
 ## Best Practices

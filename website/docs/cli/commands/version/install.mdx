@@ -22,7 +22,7 @@ Execute the `version install` command like this:
 atmos version install <version>
 ```
 
-This command downloads and installs the specified version of Atmos to `~/.atmos/bin/cloudposse/atmos/<version>/`.
+This command downloads and installs the specified version of Atmos to `<install_path>/bin/cloudposse/atmos/<version>/`, where `install_path` is the [toolchain](/cli/configuration/toolchain) `toolchain.install_path` setting (default: `~/.cache/atmos/toolchain` on Linux and macOS).
 
 :::tip
 Use `atmos version list` to see available versions on GitHub before installing.
@@ -60,7 +60,7 @@ atmos toolchain install atmos@1.160.0
 Installed versions are stored in:
 
 ```
-~/.atmos/bin/cloudposse/atmos/<version>/atmos
+<install_path>/bin/cloudposse/atmos/<version>/atmos
 ```
 
 ## Use Cases
@@ -89,7 +89,7 @@ Install a new version before switching to it:
 atmos version install latest
 
 # Test it manually
-~/.atmos/bin/cloudposse/atmos/1.195.0/atmos version
+~/.cache/atmos/toolchain/bin/cloudposse/atmos/1.195.0/atmos version
 
 # Update your atmos.yaml to use it
 ```

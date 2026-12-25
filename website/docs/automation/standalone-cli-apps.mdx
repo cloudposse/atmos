@@ -143,9 +143,10 @@ Usage: release <service> [flags]
 💡 Run ./release.star --help for usage.
 ```
 
-A `validate` callback that returns `False` is also a usage error, with status 2. Errors your own code
-raises, such as `fail()` (including `fail()` inside `validate`, which exits with status 1 and shows its reason) or a
-runtime error, keep the Starlark presentation with a traceback.
+A `validate` callback that returns `False` is also a usage error, with status 2. A `fail()` your own code
+raises (including `fail()` inside `validate`) exits with status 1 and prints its message once, without a Starlark
+traceback; set `ATMOS_LOGS_LEVEL=Debug` to log the traceback. Runtime errors, such as a missing dictionary key or
+division by zero, keep the Starlark presentation with a traceback. See [script errors](/steps/type/script#errors).
 Tracebacks show paths relative to the working directory when the script is under
 it, and log fields use the script's file name, such as `step=release.star`.
 

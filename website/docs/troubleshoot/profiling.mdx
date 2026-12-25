@@ -93,20 +93,20 @@ Avg: avg self-time | Max: max self-time | P95: 95th percentile self-time
 <Terminal title="Performance heatmap output">
     ```
     === Atmos Performance Summary ===
-    Elapsed: 54.16ms | CPU Time: 37.21ms | Parallelism: ~0.7x
-    Functions: 42 | Total Calls: 5980
+    Elapsed: 583.283834ms  Functions: 255  Calls: 4266
+    Function                                            Count      Total        Avg        Max      P95
+    config.InitCliConfigWithContext                         3  101.415ms   33.805ms   37.745ms 37.759ms
+    exec.ValidateStacks                                     1   57.236ms   57.236ms   57.236ms 57.247ms
+    guard.FileOrigin                                      380   32.788ms       86µs    1.033ms    150µs
+    exec.processYAMLConfigFilesWithOptions                  1   12.392ms   12.392ms   12.392ms 12.399ms
+    exec.extractAndAddLocalsToContext                      19   10.009ms      526µs    4.904ms  4.563ms
+    exec.deriveStackName                                    6    9.613ms    1.602ms    4.243ms  4.243ms
+    guard.RememberValue                                   357    9.265ms       25µs       72µs     35µs
+    render.GomplateFuncs                                   18    8.588ms      477µs    2.675ms  2.675ms
+    exec.extractLocalsFromRawYAML                          19    7.936ms      417µs    3.836ms  3.421ms
+    render.Engine.Render                                   18    6.007ms      333µs    3.127ms    522µs
 
-    Function                                            Count    CPU Time        Avg        Max        P95
-    exec.ProcessYAMLConfigFileWithContext                  52     7.488ms      144µs      760µs      662µs
-    exec.Execute                                            1     6.233ms    6.233ms    6.233ms    6.233ms
-    exec.ValidateStacks                                     1     5.499ms    5.499ms    5.499ms    5.499ms
-    merge.MergeWithOptions                                746     4.561ms        6µs      654µs       21µs
-    utils.processCustomTags                              1024      4.27ms        4µs      146µs       15µs
-    utils.GetHighlightedYAML                                1      3.86ms     3.86ms     3.86ms     3.86ms
-    merge.MergeWithContext                                356     3.123ms        8µs      655µs       29µs
-    utils.ConvertToYAML                                   177       2.5ms       14µs      309µs       56µs
-    exec.ProcessStackConfig                                12     1.926ms      160µs      367µs      186µs
-    utils.GetGlobMatches                                   48     1.859ms       38µs      418µs      226µs
+    ⚠️  No TTY available for interactive visualization. Summary displayed above.
     ```
 </Terminal>
 
@@ -159,15 +159,13 @@ atmos describe stacks --heatmap --heatmap-mode=table
 **Performance Summary:**
 ```
 === Atmos Performance Summary ===
-Elapsed: 234.56ms | CPU Time: 185.32ms | Parallelism: ~0.8x
-Functions: 12 | Total Calls: 156
+Elapsed: 583.283834ms  Functions: 255  Calls: 4266
 ```
 
 - **Elapsed**: Total wall-clock execution time for the command
-- **CPU Time**: Sum of all self-times (actual CPU work done, excludes time spent in child functions)
-- **Parallelism**: CPU Time ÷ Elapsed time ratio (greater than 1.0 = parallel execution, less than 1.0 = single-threaded)
 - **Functions**: Number of unique functions tracked
-- **Total Calls**: Total number of function calls tracked
+- **Calls**: Total number of function calls tracked
+- **CPU Time** and **Parallelism** (CPU Time ÷ Elapsed; greater than 1.0 = parallel execution, less than 1.0 = single-threaded) appear only in the interactive TUI legend, not in the plain-text summary
 
 **Function Metrics:**
 
@@ -179,7 +177,7 @@ Functions: 12 | Total Calls: 156
     <dd>Number of times the function was called (includes all recursive calls)</dd>
 
     <dt>`CPU Time`</dt>
-    <dd>Sum of self-time across all calls - total CPU work done by the function itself, excluding time spent in child function calls. This avoids double-counting in nested/recursive calls and accurately represents the total CPU time spent executing the function's own code.</dd>
+    <dd>Shown as `Total` in the plain-text summary. Sum of self-time across all calls - total CPU work done by the function itself, excluding time spent in child function calls. This avoids double-counting in nested/recursive calls and accurately represents the total CPU time spent executing the function's own code.</dd>
 
     <dt>`Avg`</dt>
     <dd>Average self-time per call - actual work done in the function, excluding time spent in child function calls (SelfTime ÷ Count). This metric accurately represents the function's own execution time and is the best indicator for optimization opportunities.</dd>

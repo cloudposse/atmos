@@ -149,13 +149,15 @@ vpc/defaults:
     type: abstract
     name: vpc  # Convention: top-level folder
 
-# WRONG - Manual workspace_key_prefix (error-prone, not inherited)
-settings:
-  workspace_key_prefix: "vpc"
+# WRONG - Manual workspace_key_prefix (error-prone)
+backend:
+  s3:
+    workspace_key_prefix: "vpc"
 
 # WRONG - Including version in workspace key
-settings:
-  workspace_key_prefix: "prod/vpc/v1.12.3"
+backend:
+  s3:
+    workspace_key_prefix: "prod/vpc/v1.12.3"
 ```
 :::
 

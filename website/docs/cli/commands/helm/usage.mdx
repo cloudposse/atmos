@@ -135,7 +135,7 @@ The `chart` field accepts three kinds of references:
   <dd>A path relative to the component directory (e.g. `chart: .` or `chart: ./charts/app`), or an absolute path.</dd>
 
   <dt>Remote repository chart</dt>
-  <dd>Either `repository: https://...` plus `chart: <name>`, or a `repo/name` reference resolved against merged global and component `repositories:` entries. Declarative repositories are added/updated in Helm's local repository config before chart operations.</dd>
+  <dd>Either `repository: https://...` plus `chart: <name>`, or a `repo/name` reference resolved against merged global and component `repositories:` entries. Declarative repositories are added/updated before chart operations in an Atmos-managed repository config (`<XDG config home>/atmos/helm/repositories.yaml`), not in your global Helm config. When `HELM_REPOSITORY_CONFIG` is set, Atmos uses that file instead.</dd>
 
   <dt>OCI chart</dt>
   <dd>An `oci://` reference (e.g. `chart: oci://ghcr.io/acme/charts/app`).</dd>

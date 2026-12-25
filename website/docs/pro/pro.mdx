@@ -351,11 +351,19 @@ tracks who holds the lock and when it was acquired.
 
 <Terminal title="shell">
 ```bash
-atmos pro lock vpc -s prod-use1
-atmos terraform apply vpc -s prod-use1
-atmos pro unlock vpc -s prod-use1
+(
+  atmos pro lock --component vpc -s prod-use1 --ttl 1800 || exit
+  apply_status=0
+  atmos terraform apply vpc -s prod-use1 || apply_status=$?
+  unlock_status=0
+  atmos pro unlock --component vpc -s prod-use1 || unlock_status=$?
+  [ "$apply_status" -ne 0 ] && exit "$apply_status"
+  exit "$unlock_status"
+)
 ```
 </Terminal>
+
+The lock expires after its time to live, which defaults to 30 seconds and is set in seconds with `--ttl`. Atmos does not renew it during the apply, so pass a `--ttl` that covers your longest expected apply. After the lock expires, another lock request on the stack can succeed. The lock is a record held in Atmos Pro: `atmos terraform apply` does not check it itself, so it blocks other runs only where those runs consult Atmos Pro.
 
 ### Drift Detection
 

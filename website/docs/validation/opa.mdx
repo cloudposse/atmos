@@ -103,7 +103,8 @@ You also need to specify the `module_paths` attribute in the component's `settin
 The `module_paths` attribute is an array of filesystem paths (folders or individual files) to the additional modules for schema validation.
 Each path can be an absolute path or a path relative to `schemas.opa.base_path` defined in `atmos.yaml`.
 If a folder is specified in `module_paths`, Atmos will recursively process the folder and all its sub-folders and load all Rego files into the OPA
-engine.
+engine. Files whose names end in `_test.rego` are skipped, so OPA unit tests can live next to the policies without
+being loaded as modules.
 
 This allows you to separate the common OPA modules, constants and helper functions into a catalog of reusable Rego modules,
 and to structure your OPA policies to make them DRY.
@@ -200,6 +201,12 @@ When Atmos runs a command, it supplies an input object to OPA policies that cont
 - `env_tf_cli_vars`: a map of variables with proper type conversion from the [`TF_CLI_ARGS`](https://developer.hashicorp.com/terraform/cli/config/environment-variables#tf_cli_args-and-tf_cli_args_name) environment variable
 - `vars`: a map of variables passed to the command, either via the stack config files or [CLI flags](/validation/terraform-variables)
 - other contextual attributes that are returned from the [`atmos describe component`](/cli/commands/describe/component) command for a component in a stack
+
+These command-line fields are populated from the command that runs the policy. When no command-line arguments are
+available, such as with [`atmos validate component`](/cli/commands/validate/component), `cli_args` is `null` and
+`tf_cli_vars` is an empty map, and `env_tf_cli_args` and `env_tf_cli_vars` are omitted when `TF_CLI_ARGS` is not set.
+Write policies that read these fields defensively, for example `count(object.get(input, "cli_args", [])) > 0`, or
+`input.cli_args[0] == "terraform"` (which is undefined, not an error, when `cli_args` is `null`).
 
 ### Policy Execution Context Example
 

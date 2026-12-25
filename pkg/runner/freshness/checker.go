@@ -192,6 +192,16 @@ func MentionsAnyFreshnessFact(when schema.Condition) bool {
 	return false
 }
 
+// MayRunBeforeFacts reports whether when can be true in ctx before the step's freshness facts are
+// computed. The facts are treated as unknown, so the answer is false only when when is false
+// whatever they turn out to be, such as `status == "failure" && checksum.changed` on the success
+// path.
+func MayRunBeforeFacts(when schema.Condition, ctx *schema.ConditionContext) (bool, error) {
+	defer perf.Track(nil, "freshness.MayRunBeforeFacts")()
+
+	return when.MayHoldWithUnknownsE(*ctx, freshnessFactIdentifiers...)
+}
+
 // RenderTiming says when a step's freshness declarations render relative to its `when:` check.
 type RenderTiming int
 

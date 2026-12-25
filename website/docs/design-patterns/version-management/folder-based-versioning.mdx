@@ -110,10 +110,8 @@ components:
   terraform:
     vpc:
       metadata:
+        name: vpc          # CRITICAL: stable workspace_key_prefix "vpc" (no version)
         component: vpc/v2  # Reference v2 folder for development
-      settings:
-        # CRITICAL: Don't include version in workspace key
-        workspace_key_prefix: "vpc"
       vars:
         name: "dev-use1-vpc"
         cidr_block: "10.0.0.0/16"
@@ -128,10 +126,8 @@ components:
   terraform:
     vpc:
       metadata:
+        name: vpc          # Same workspace_key_prefix as dev - enables migration
         component: vpc/v1  # Production still on stable v1
-      settings:
-        # Same workspace key as dev - enables migration
-        workspace_key_prefix: "prod/vpc"
       vars:
         name: "prod-use1-vpc"
         cidr_block: "10.2.0.0/16"
@@ -291,10 +287,9 @@ components:
   terraform:
     vpc:
       metadata:
+        name: vpc  # Keep stable! (workspace_key_prefix stays "vpc")
         # Rollback from v2 to v1
         component: vpc/v1  # Was: vpc/v2
-      settings:
-        workspace_key_prefix: "prod/vpc"  # Keep stable!
 ```
 
 ### Validate and Apply

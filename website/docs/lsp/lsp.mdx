@@ -12,15 +12,18 @@ import Experimental from '@site/src/components/Experimental'
 
 <Experimental />
 
-Atmos provides a Language Server Protocol (LSP) server for seamless IDE integration, enabling real-time validation, intelligent autocomplete, and enhanced developer experience when working with Atmos configurations.
+Atmos provides a Language Server Protocol (LSP) server for seamless IDE integration, enabling real-time validation, keyword autocomplete, and hover documentation when working with Atmos configurations.
 
 ## Features
 
 The **Atmos LSP Server** enables IDE and editor integration for Atmos stack files. Your IDE connects to Atmos to get:
 
-- **Real-time validation** - Syntax and schema errors as you type
-- **Intelligent autocomplete** - Component names, variables, imports
-- **Hover documentation** - Inline docs for configuration options
+- **Real-time validation** - YAML syntax errors at their line (and column, when the parser reports one), JSON Schema errors for `atmos.yaml`, and
+  basic structural checks for stack files (for example, `import` must be a list and `components` a map). Structural
+  stack errors are reported on the first line of the file, not on the offending key.
+- **Keyword autocomplete** - Top-level stack sections (`import`, `components`, `vars`, ...), component types, and
+  common `vars` and `settings` keys. Component names and import paths are not completed.
+- **Hover documentation** - Inline docs for Atmos keywords
 
 ## Supported Editors
 

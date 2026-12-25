@@ -243,7 +243,7 @@ components:
 
 - **Secrets exposure**: Using `!terraform.state` with sensitive outputs can expose data in commands like `atmos describe component`
 - **Permissions**: You need read access to the state backend for all referenced components
-- **Cold starts**: If the source component hasn't been provisioned, the function returns `null` unless you specify a default value
+- **Cold starts**: If the source component hasn't been provisioned, the function fails with a "terraform state not provisioned" error unless you specify a YQ default value (`//`). Commands that accept `--error-mode` (such as `atmos describe component`, `atmos describe stacks` and `atmos list stacks`) show the value as `(computed)` with a warning by default (`warn`) and fail with `strict`, when they evaluate it. Other commands, such as `atmos list vars`, fail
 - **Cross-region DR**: Be mindful of disaster recovery implications when reading state across regions
 
 ## Migration from !terraform.output
