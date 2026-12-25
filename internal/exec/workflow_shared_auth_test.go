@@ -1,6 +1,9 @@
 package exec
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,6 +11,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -32,4 +36,52 @@ func TestPrepareExtendedStepExecutorReplacesStepEnv(t *testing.T) {
 	require.True(t, ok)
 	assert.NotContains(t, templateEnv, "AWS_SECRET_ACCESS_KEY", "templates must not render another step's credentials either")
 	assert.Equal(t, "1", templateEnv["BASE"])
+}
+
+// TestExecuteWorkflowRendersStepsWithoutThePreviousStepEnv checks that a step's env values and
+// command render against the step's own environment. The first step's environment (standing in
+// for an identity's credentials) must not reach the next step's rendered env value or command,
+// while a value an env step published for later steps still does.
+func TestExecuteWorkflowRendersStepsWithoutThePreviousStepEnv(t *testing.T) {
+	stacksPath := "../../tests/fixtures/scenarios/workflows"
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
+	t.Setenv("ATMOS_BASE_PATH", stacksPath)
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+	require.NoError(t, err)
+	tmpDir := t.TempDir()
+	atmosConfig.BasePath = tmpDir
+	atmosConfig.Workflows.BasePath = ""
+	logPath := filepath.ToSlash(filepath.Join(tmpDir, "rendered.txt"))
+
+	manifest := `
+workflows:
+  render:
+    steps:
+      - name: publish
+        type: env
+        vars:
+          REGION: use1
+      - name: recovery
+        type: linebreak
+        env:
+          ATMOS_TEST_EARLIER_SECRET: earlier-secret
+      - name: script
+        type: shell
+        env:
+          COPIED: 'copied=[{{ index .env "ATMOS_TEST_EARLIER_SECRET" }}]'
+        command: echo "$COPIED command=[{{ index .env "ATMOS_TEST_EARLIER_SECRET" }}] region=[{{ .env.REGION }}]" >> ` + logPath + `
+`
+	workflowPath := filepath.Join(tmpDir, "render.yaml")
+	require.NoError(t, os.WriteFile(workflowPath, []byte(manifest), 0o644))
+	workflowConfig, err := LoadWorkflowConfig(&schema.AtmosConfiguration{}, workflowPath)
+	require.NoError(t, err)
+	def := workflowConfig["render"]
+
+	require.NoError(t, ExecuteWorkflow(atmosConfig, "render", workflowPath, &def, false, "", "", ""))
+
+	content, err := os.ReadFile(filepath.Join(tmpDir, "rendered.txt"))
+	require.NoError(t, err)
+	line := strings.TrimSpace(string(content))
+	assert.NotContains(t, line, "earlier-secret", "a later step must not render the previous step's environment")
+	assert.Contains(t, line, "region=[use1]", "an env step's value stays available to later templates")
 }

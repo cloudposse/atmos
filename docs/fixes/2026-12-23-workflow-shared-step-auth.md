@@ -9,7 +9,8 @@ Three problems with how workflow steps share state:
 - A step with an `identity` wrote its credential environment into the step executor's shared
   variables, for subprocesses and for templates (`.env`). A later step without an identity only
   added its own values on top, so it kept the earlier step's credential variables. A script step
-  could launch with them, and any step could render them through `.env`.
+  could launch with them, and any step could render them through `.env` into its env values or
+  command, which render before the step's own environment is prepared.
 - Children of a `parallel` or matrix step prepare their credentials at the same time on one
   shared auth manager. The manager keeps the chain it is authenticating as its own state, so two
   children logging in with different identities could switch that chain under each other. The
@@ -39,6 +40,10 @@ exist on `main`.
   (`stepCredentialSlot`); a step waiting for the slot stops when its context ends. Steps without
   an identity don't wait.
 - `internal/exec/workflow_utils.go`:
+  - Each step starts by resetting the run's environment to the base environment and persistent
+    env-step values (`stepEnvironmentMap`), so its env values and command render without the
+    previous step's environment. The command renderer still overlays the step's own environment,
+    its identity's credentials included.
   - `prepareExtendedStepExecutor` always replaces the executor's environment with the step's own
     (`ReplaceEnv`). `prepareStepEnvironment` already returns a complete environment for every step
     (base, workflow, persistent env-step and step values, plus the step identity's credentials).
@@ -50,10 +55,12 @@ exist on `main`.
 - `internal/exec/workflow_control_adapter.go`: `parallel` and matrix children read and store
   results through the run's executor (`workflowControlContext.stepExecutor`).
 - `internal/exec/workflow_shared_auth_test.go`: an identity-free step after an identity step does
-  not keep its credentials in the process or template environment. Fails without the fix.
+  not keep its credentials in the process or template environment, and a workflow whose earlier
+  step set a value renders the next step's env value and command without it while an env step's
+  value stays available. Both fail without the fix.
 - `pkg/workflow/step_credentials_test.go`: concurrent steps each get the identity they logged in
-  as from a manager that prepares the environment from its own login state (fails when
-  preparation runs outside the slot), a canceled wait returns, and the moved environment
+  as from a manager that prepares the environment from its own login state, waiting up to a
+  second for the other logins (fails when preparation runs outside the slot), a canceled wait returns, and the moved environment
   precedence tests.
 - `pkg/runner/step/variables_replace_env_test.go`: `ReplaceEnv` drops earlier values, keeps
   template-only values, and keeps them isolated in a cloned branch.

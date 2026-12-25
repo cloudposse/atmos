@@ -664,6 +664,11 @@ func ExecuteWorkflow(
 		// is populated before it reaches the subprocess.
 		// Env values written with !literal are used exactly as written and never rendered.
 		renderStepEnv, literalStepEnv := step.SplitLiteralEnv(step.Env)
+		// Templates render against this step's environment only: drop the previous step's
+		// environment (an earlier identity's credentials, say) before anything renders. The base
+		// environment and persistent env-step values stay; the command renderer below overlays
+		// this step's own environment, its credentials included.
+		stepExecutor.Variables().ReplaceEnv(stepEnvironmentMap(baseEnv, persistentEnv))
 		resolvedWorkflowEnv, resolvedStepEnv, err := resolveWorkflowStepEnvs(stepExecutor, workflowDefinition.Env, renderStepEnv, baseEnv)
 		if err != nil {
 			if workflowErr == nil {
@@ -1315,21 +1320,27 @@ func prepareExtendedStepExecutor(workflow *schema.WorkflowDefinition, envVars []
 	// plus its identity's credentials), so it replaces the previous step's, for subprocesses and
 	// templates alike: a step must never inherit credential variables an earlier step's identity
 	// prepared.
-	stepEnv := envpkg.SliceToMap(envVars)
-	if stepEnv == nil {
-		stepEnv = make(map[string]string, len(envVars))
-	}
-	// Raw keys stay addressable too, as before (on Windows, `Path` as well as canonical `PATH`).
-	for _, entry := range envVars {
-		if key, value, ok := strings.Cut(entry, "="); ok {
-			stepEnv[key] = value
-		}
-	}
-	executor.Variables().ReplaceEnv(stepEnv)
+	executor.Variables().ReplaceEnv(stepEnvironmentMap(envVars, nil))
 	// Always set (or clear) the stack flag so a stackless step does not
 	// inherit a stale value from a prior step in the same workflow.
 	executor.SetFlag("stack", opts.FinalStack)
 	return executor.Variables()
+}
+
+// stepEnvironmentMap returns envVars ("KEY=value" entries, later entries winning) as a map, with
+// overlay on top. Raw keys stay addressable too (on Windows, `Path` as well as canonical `PATH`).
+func stepEnvironmentMap(envVars []string, overlay map[string]string) map[string]string {
+	env := envpkg.SliceToMap(envVars)
+	if env == nil {
+		env = make(map[string]string, len(envVars)+len(overlay))
+	}
+	for _, entry := range envVars {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			env[key] = value
+		}
+	}
+	maps.Copy(env, overlay)
+	return env
 }
 
 func configureStepScannerContext(vars *stepPkg.Variables, atmosConfig *schema.AtmosConfiguration, toolchainPATH string, authManager auth.AuthManager) {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,25 +38,33 @@ func prepareStepEnvironment(ctx context.Context, baseEnv []string, identity, ste
 // between another step's login and environment preparation would hand that step the wrong identity.
 func TestPrepareStepEnvironmentSerializesCredentialPreparation(t *testing.T) {
 	manager := authTypes.NewMockAuthManager(gomock.NewController(t))
+	identities := []string{"dev", "staging", "prod", "audit"}
 	var mu sync.Mutex
 	authenticated := ""
+	var logins atomic.Int32
 	manager.EXPECT().GetCachedCredentials(gomock.Any(), gomock.Any()).Return(nil, errNoCachedCredentials).AnyTimes()
 	manager.EXPECT().Authenticate(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, identity string) (*authTypes.WhoamiInfo, error) {
 		mu.Lock()
 		authenticated = identity
 		mu.Unlock()
+		logins.Add(1)
 		return &authTypes.WhoamiInfo{}, nil
 	}).AnyTimes()
 	manager.EXPECT().PrepareShellEnvironment(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, _ string, env []string) ([]string, error) {
-			// Give a concurrent login the chance to change the manager's state first.
-			time.Sleep(10 * time.Millisecond)
+			// Wait until every step has logged in, or for a second: an implementation that let
+			// the other logins run before this preparation would change the manager's state
+			// here. A serialized one makes each step wait out the second, so the test is slower
+			// but still passes.
+			deadline := time.Now().Add(time.Second)
+			for logins.Load() < int32(len(identities)) && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			return append(env, "IDENTITY="+authenticated), nil
 		}).AnyTimes()
 
-	identities := []string{"dev", "staging", "prod", "audit"}
 	envs := make([][]string, len(identities))
 	errs := make([]error, len(identities))
 	var wg sync.WaitGroup
