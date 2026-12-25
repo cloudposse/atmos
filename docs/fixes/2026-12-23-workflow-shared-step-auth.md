@@ -40,7 +40,8 @@ exist on `main`.
   thin `prepareStepEnvironment` adapter): `PrepareStepEnvironment` builds the step environment.
   The cache check, login and environment preparation for an identity run for one step at a time
   on each auth manager (`credentialSlots` in `credential_slots.go`), so steps on different
-  managers, such as separate workflow runs, never wait on each other. A step waiting for the slot
+  managers, such as separate workflow runs, never wait on each other. Auth managers are pointers;
+  a manager that is not one shares a fallback slot with any other such manager. A step waiting for the slot
   stops when its context ends. Steps without an identity don't wait.
 - `pkg/workflow/control_executor.go`: `ControlEnvironmentFunc` takes the child's context, and the
   workflow and custom command adapters prepare a `parallel` or matrix child's environment with it,
@@ -74,7 +75,8 @@ exist on `main`.
   second for the other logins (fails when preparation runs outside the slot), a canceled step
   stops before logging in whether or not the slot is free, a step on one manager does not wait for
   a step on another (fails with one shared slot), and the moved environment precedence tests.
-  `credential_slots_test.go`: each manager has its own slot key. `control_executor_test.go` and `workflow_shared_auth_test.go`: a child's environment is
+  `credential_slots_test.go`: each pointer manager has its own slot key, and other managers share
+  the fallback slot without panicking. `control_executor_test.go` and `workflow_shared_auth_test.go`: a child's environment is
   prepared with the child's context.
 - `pkg/runner/step/variables_replace_env_test.go`: `ReplaceEnv` and `ResetEnv` drop earlier
   values and keep template-only values (above the base for `ResetEnv`), isolated between a clone

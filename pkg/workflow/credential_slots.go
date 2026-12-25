@@ -9,8 +9,8 @@ import (
 )
 
 // credentialSlots lets one step at a time prepare identity credentials on each auth manager; see
-// PrepareStepEnvironment. Steps on different managers (separate workflow runs, say) never wait on
-// each other.
+// PrepareStepEnvironment. Steps on different pointer managers (separate workflow runs, say) never
+// wait on each other; managers that are not pointers share one fallback slot.
 var credentialSlots = &managerSlots{slots: make(map[any]*managerSlot)}
 
 // managerSlots holds one slot per auth manager while steps use or wait for it.
@@ -26,7 +26,7 @@ type managerSlot struct {
 	users int
 }
 
-// sharedSlotKey is the slot for a manager that cannot be a map key.
+// sharedSlotKey is the slot for managers that are not pointers.
 type sharedSlotKey struct{}
 
 // acquire waits until manager's slot is free or ctx ends. On success the caller must call the
@@ -69,10 +69,11 @@ func (s *managerSlots) inUse() int {
 	return len(s.slots)
 }
 
-// slotKey returns the map key for manager: the manager itself when it is comparable (managers are
-// pointers), otherwise one shared key.
+// slotKey returns the map key for manager: the manager itself when it is a pointer (auth managers
+// are), which is always a valid map key, otherwise one shared key. A comparable struct can still
+// panic as a key when it holds an unhashable interface value, so only pointers get their own slot.
 func slotKey(manager authTypes.AuthManager) any {
-	if manager != nil && reflect.TypeOf(manager).Comparable() {
+	if manager != nil && reflect.TypeOf(manager).Kind() == reflect.Pointer {
 		return manager
 	}
 	return sharedSlotKey{}
