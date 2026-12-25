@@ -29,6 +29,7 @@ import (
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/function/literalsource"
 	"github.com/cloudposse/atmos/pkg/function/starlarksource"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -365,7 +366,9 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	// Deferred context values keep their '{{' behind a placeholder, so restore it
 	// when this section has nothing left for the template pass to execute.
 	if !delims.Contains(yamlStr) && resolver.inPlace.empty() {
-		return restoreDeferredTemplateValue(sectionMap, delims, deferredPlaceholder).(map[string]any), nil
+		restored := restoreDeferredTemplateValue(sectionMap, delims, deferredPlaceholder).(map[string]any)
+		rememberSectionSources(restored)
+		return restored, nil
 	}
 
 	// Process templates in the YAML string.
@@ -383,6 +386,7 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	if err := yaml.Unmarshal([]byte(processed), &result); err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to parse processed section YAML: %w", err))
 	}
+	rememberSectionSources(result)
 
 	return result, nil
 }
@@ -554,6 +558,10 @@ func (r *structuredTemplateRefResolver) runsInPlace(depth int) bool {
 func (r *structuredTemplateRefResolver) leaveInPlace(str string, depth int) string {
 	if !r.runsInPlace(depth) {
 		return str
+	}
+	// Decoding a processed section drops native tags, so a function in a section stays encoded.
+	if source, ok := yamlsource.Decode(str); ok && !r.section {
+		return r.inPlace.addSource(source)
 	}
 	return r.inPlace.add(str)
 }
