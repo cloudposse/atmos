@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"mvdan.cc/sh/v3/syntax"
 
 	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
 	cfg "github.com/cloudposse/atmos/pkg/config"
@@ -91,7 +92,8 @@ func TestExecuteWorkflowKeepsEnvStepValuesAboveTheBaseEnv(t *testing.T) {
 	tmpDir := t.TempDir()
 	atmosConfig.BasePath = tmpDir
 	atmosConfig.Workflows.BasePath = ""
-	logPath := filepath.ToSlash(filepath.Join(tmpDir, "rendered.txt"))
+	logPath, err := syntax.Quote(filepath.ToSlash(filepath.Join(tmpDir, "rendered.txt")), syntax.LangBash)
+	require.NoError(t, err)
 
 	manifest := `
 workflows:
@@ -134,7 +136,8 @@ func TestExecuteWorkflowRendersStepsWithoutThePreviousStepEnv(t *testing.T) {
 	tmpDir := t.TempDir()
 	atmosConfig.BasePath = tmpDir
 	atmosConfig.Workflows.BasePath = ""
-	logPath := filepath.ToSlash(filepath.Join(tmpDir, "rendered.txt"))
+	logPath, err := syntax.Quote(filepath.ToSlash(filepath.Join(tmpDir, "rendered.txt")), syntax.LangBash)
+	require.NoError(t, err)
 
 	manifest := `
 workflows:
