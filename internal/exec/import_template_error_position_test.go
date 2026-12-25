@@ -866,6 +866,35 @@ func TestImportContextPolicyWithCustomDelimiters(t *testing.T) {
 	}
 }
 
+// TestImportContextEnvNamespaceKeepsSourcePolicy verifies that a rule for a method of the Gomplate env
+// namespace, which is only available without Sprig, applies to a deferred value that holds the namespace
+// in a variable.
+func TestImportContextEnvNamespaceKeepsSourcePolicy(t *testing.T) {
+	t.Setenv("IMPORT_CONTEXT_PROBE", "blue")
+	atmosConfig := customDelimitersConfig()
+	atmosConfig.Templates.Settings.Sprig.Enabled = false
+	const manifest = "vars:\n  value: '[[ .payload ]]'\n"
+	const deferred = `[[ $e := env ]][[ $e.Getenv .vars.name ]]`
+
+	t.Run("resolved", func(t *testing.T) {
+		res := loadImportedStack(t, atmosConfig, "      payload: '[[ $e := env ]][[ $e.Getenv \"IMPORT_CONTEXT_PROBE\" ]]'\n", manifest)
+		assert.Equal(t, "blue", stackVars(t, res)["value"])
+	})
+	for function, denied := range map[string]bool{"env.Getenv": true, "env.ExpandEnv": true, "file.Read": false} {
+		t.Run(function, func(t *testing.T) {
+			templatePolicy(t, "function", "input.name == '"+function+"' && input.source_file.endsWith('tmpl.yaml.tmpl')", nil)
+			res, err := loadImportedStackErr(t, atmosConfig, "      payload: '"+deferred+"'\n", manifest)
+			if denied {
+				require.Error(t, err)
+				assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, deferred, stackVars(t, res)["value"])
+		})
+	}
+}
+
 // TestImportContextSyntaxErrorRunsNothing verifies that no action of a context value runs when a later
 // part of the value has a syntax error.
 func TestImportContextSyntaxErrorRunsNothing(t *testing.T) {
