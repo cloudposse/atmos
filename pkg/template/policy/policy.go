@@ -102,18 +102,27 @@ func AdmitFunctions(calls []string, file string) error {
 		return err
 	}
 	for _, call := range calls {
-		name, _, hasMethod := strings.Cut(call, ".")
-		if slices.Contains(builtinFunctions, name) {
-			continue
+		if err := admitDeferredCall(call, file, functionRules, sourceRules); err != nil {
+			return err
 		}
-		if (functionRules && !hasMethod && slices.Contains(methodNamespaces, name)) ||
-			(sourceRules && slices.Contains(addressFunctions, name)) {
-			return fmt.Errorf("%w: template function %q cannot be checked before it runs", errUtils.ErrPolicyInputUnavailable, call)
-		}
-		for _, admitted := range slices.Compact([]string{name, call}) {
-			if err := guard.Function(context.Background(), admitted, Engine, guard.FileOrigin(file)); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+// admitDeferredCall applies the function rules to one call that will run later, and refuses it when an
+// enabled rule needs something only the running call knows.
+func admitDeferredCall(call, file string, functionRules, sourceRules bool) error {
+	name, _, hasMethod := strings.Cut(call, ".")
+	if slices.Contains(builtinFunctions, name) {
+		return nil
+	}
+	if (functionRules && !hasMethod && slices.Contains(methodNamespaces, name)) ||
+		(sourceRules && slices.Contains(addressFunctions, name)) {
+		return fmt.Errorf("%w: template function %q cannot be checked before it runs", errUtils.ErrPolicyInputUnavailable, call)
+	}
+	for _, admitted := range slices.Compact([]string{name, call}) {
+		if err := guard.Function(context.Background(), admitted, Engine, guard.FileOrigin(file)); err != nil {
+			return err
 		}
 	}
 	return nil
