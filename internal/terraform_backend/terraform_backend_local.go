@@ -10,6 +10,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	componentpath "github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	provSource "github.com/cloudposse/atmos/pkg/provisioner/source"
@@ -155,11 +156,13 @@ func resolveLocalBackendComponentPath(
 				"base_path", atmosConfig.BasePath, "error", err)
 		}
 	}
-	// Default: static components/terraform/<component> path.
-	return filepath.Join(
-		atmosConfig.TerraformDirAbsolutePath,
-		GetTerraformComponent(sections),
-	)
+	// Default: static components/terraform/<component> path, under the stack's track folder when
+	// the stack sets `components.terraform.base_path`.
+	component := GetTerraformComponent(sections)
+	if tracked, err := basepath.Folder(atmosConfig, *sections, component); err == nil {
+		component = tracked
+	}
+	return filepath.Join(atmosConfig.TerraformDirAbsolutePath, component)
 }
 
 func getAtmosStackFromSections(sections *map[string]any) string {

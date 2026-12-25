@@ -612,8 +612,25 @@
         {
           "type": "object",
           "patternProperties": {
-            "^[/a-zA-Z0-9-_{}. ]+$": {
+            "^(?:[ \\--9A-Z_a-{}]{1,8}|[ \\--9A-Z_a-{}]{10,}|[ \\--9A-Z_ac-{}][ \\--9A-Z_a-{}]{8}|b[ \\--9A-Z_b-{}][ \\--9A-Z_a-{}]{7}|ba[ \\--9A-Z_a-rt-{}][ \\--9A-Z_a-{}]{6}|bas[ \\--9A-Z_a-df-{}][ \\--9A-Z_a-{}]{5}|base[ \\--9A-Za-{}][ \\--9A-Z_a-{}]{4}|base_[ \\--9A-Z_a-oq-{}][ \\--9A-Z_a-{}]{3}|base_p[ \\--9A-Z_b-{}][ \\--9A-Z_a-{}]{2}|base_pa[ \\--9A-Z_a-su-{}][ \\--9A-Z_a-{}]{1}|base_pat[ \\--9A-Z_a-gi-{}])$": {
               "$ref": "#/definitions/terraform_component_manifest"
+            }
+          },
+          "properties": {
+            "base_path": {
+              "description": "Directory that holds the stack's Terraform components, relative to the project base path (for example `components/terraform/prod`). Selects a release track for the stack. A map value is a component named `base_path`.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "not": {
+                    "pattern": "^!include"
+                  }
+                },
+                {
+                  "$ref": "#/definitions/terraform_component_manifest"
+                }
+              ]
             }
           },
           "additionalProperties": false

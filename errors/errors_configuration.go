@@ -394,6 +394,7 @@ var (
 	ErrInvalidComponentsHelmfile  = errors.New("invalid components.helmfile section")
 	ErrInvalidComponentsPacker    = errors.New("invalid components.packer section")
 	ErrInvalidComponentsAnsible   = errors.New("invalid components.ansible section")
+	ErrInvalidComponentsBasePath  = errors.New("invalid components.terraform.base_path in stack manifest")
 
 	// Specific component configuration errors.
 	ErrInvalidSpecificTerraformComponent = errors.New("invalid terraform component configuration")

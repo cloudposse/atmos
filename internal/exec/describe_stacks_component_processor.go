@@ -494,7 +494,7 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	info.ComponentType = typeName
 	info.StackFile = stackFileName
 	info.StackLocalsSection = stackLocalsForComponent(p.rawStackConfigs, stackFileName, typeName)
-	info.EvaluationPaths = deferred.ExpandEvaluationPaths(componentSection, p.evalPaths, p.atmosConfig.Templates.Settings.Delimiters...)
+	info.EvaluationPaths = deferred.ExpandEvaluationPaths(componentSection, deferred.IncludeComponentPathFields(p.evalPaths), p.atmosConfig.Templates.Settings.Delimiters...)
 
 	// Ensure the component key is present in the info's ComponentSection.
 	if comp, ok := info.ComponentSection[cfg.ComponentSectionName].(string); !ok || comp == "" {
@@ -673,6 +673,11 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 	componentSection = literalsource.RestoreMap(componentSection)
 	if hasSources {
 		componentSection[sourcesSectionName] = restoreConfigSourceLiterals(sources)
+	}
+	// A templated `metadata.component` is rendered by the steps above, so rebuild component_info
+	// from the rendered `component` instead of the raw template string.
+	if p.processTemplates {
+		componentSection[componentInfoKey] = buildComponentInfo(p.atmosConfig, componentSection, typeName)
 	}
 	info.ComponentSection = componentSection
 

@@ -19,7 +19,10 @@ func ProcessStacksForClean(atmosConfig *schema.AtmosConfiguration, info schema.C
 
 	// shouldCheckStack = only require stack if explicitly provided (matching main's behavior).
 	shouldCheckStack := info.Stack != ""
-	return ProcessStacks(atmosConfig, info, shouldCheckStack, false, false, nil, nil)
+	// Clean asks for static-only rendering to resolve a templated component folder; the
+	// evaluation paths it sets limit rendering to the folder fields.
+	processTemplates := info.StaticTemplatesOnly
+	return ProcessStacks(atmosConfig, info, shouldCheckStack, processTemplates, false, nil, nil)
 }
 
 // ExecuteDescribeStacksForClean wraps ExecuteDescribeStacks with the simplified signature for clean.
