@@ -41,6 +41,9 @@ type Variables struct {
 	// It is intentionally distinct from Env: an env step with export: false
 	// updates templateEnv without changing the environment of later processes.
 	templateEnv map[string]string
+	// templateOnlyEnv marks templateEnv keys that SetTemplateEnv published (env steps) and no
+	// process environment has set since, so ReplaceEnv keeps them.
+	templateOnlyEnv map[string]bool
 	// Flags contains workflow command-line flags exposed to step templates.
 	Flags map[string]string
 	// OutputWriters routes subprocess output through component-scoped streams.
@@ -233,6 +236,7 @@ func (v *Variables) SetEnv(key, value string) {
 	}
 	v.Env[key] = value
 	v.templateEnv[key] = value
+	delete(v.templateOnlyEnv, key)
 }
 
 // SetTemplateEnv stores an environment variable only for Go template
@@ -243,7 +247,34 @@ func (v *Variables) SetTemplateEnv(key, value string) {
 	if v.templateEnv == nil {
 		v.templateEnv = make(map[string]string)
 	}
+	if v.templateOnlyEnv == nil {
+		v.templateOnlyEnv = make(map[string]bool)
+	}
 	v.templateEnv[key] = value
+	v.templateOnlyEnv[key] = true
+}
+
+// ReplaceEnv replaces the step environment with env, for both subprocesses and Go templates, so
+// no value a previous step's environment set remains (for example, an earlier identity's
+// credentials). Values env steps published with SetTemplateEnv stay available to templates unless
+// env sets the same key, which then wins.
+func (v *Variables) ReplaceEnv(env map[string]string) {
+	defer perf.Track(nil, "step.Variables.ReplaceEnv")()
+
+	templateEnv := make(map[string]string, len(env)+len(v.templateOnlyEnv))
+	maps.Copy(templateEnv, env)
+	for key := range v.templateOnlyEnv {
+		if _, set := env[key]; set {
+			delete(v.templateOnlyEnv, key)
+			continue
+		}
+		templateEnv[key] = v.templateEnv[key]
+	}
+	v.Env = maps.Clone(env)
+	if v.Env == nil {
+		v.Env = make(map[string]string)
+	}
+	v.templateEnv = templateEnv
 }
 
 // SetProcessEnv stores an environment variable only for subprocess execution.
