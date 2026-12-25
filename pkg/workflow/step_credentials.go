@@ -109,34 +109,42 @@ func prepareIdentityEnvironment(ctx context.Context, request *StepEnvironmentReq
 	}
 	defer func() { <-stepCredentialSlot }()
 
-	authManager := request.AuthManager
-	// Try to use cached credentials first (passive check, no prompts).
-	// Only authenticate if cached credentials are not available or expired.
-	if _, err := authManager.GetCachedCredentials(ctx, request.Identity); err != nil {
-		if guard.IsCredentialPolicyFailure(err) {
-			return nil, err
-		}
-		log.Debug("No valid cached credentials found, authenticating", "identity", request.Identity, "error", err)
-		// No valid cached credentials - perform full authentication.
-		if _, err = authManager.Authenticate(ctx, request.Identity); err != nil {
-			// Check for user cancellation - return clean error without wrapping.
-			if errors.Is(err, errUtils.ErrUserAborted) {
-				return nil, errUtils.ErrUserAborted
-			}
-			// Scope with the identity first so it is never lost (the manager's own scope is deduplicated).
-			return nil, errUtils.WrapAuthenticationFailed(errUtils.WrapAuthenticationFailed(err, "identity %q", request.Identity), "step %q", request.StepName)
-		}
+	if err := authenticateIfNeeded(ctx, request); err != nil {
+		return nil, err
 	}
 
 	// Prepare shell environment with authentication credentials.
 	// Pass stepEnv (system + global + toolchain + workflow + step) to let auth configure credentials.
-	authEnv, authErr := authManager.PrepareShellEnvironment(ctx, request.Identity, stepEnv)
+	authEnv, authErr := request.AuthManager.PrepareShellEnvironment(ctx, request.Identity, stepEnv)
 	if authErr != nil {
 		return nil, fmt.Errorf("%w: failed to prepare shell environment for identity %q in step %q: %w", errUtils.ErrAuthenticationFailed, request.Identity, request.StepName, authErr)
 	}
 
 	log.Debug("Prepared environment with identity", "identity", request.Identity, logKeyStep, request.StepName)
 	return authEnv, nil
+}
+
+// authenticateIfNeeded uses the identity's cached credentials when they are valid (a passive
+// check, no prompts) and authenticates only when they are missing or expired.
+func authenticateIfNeeded(ctx context.Context, request *StepEnvironmentRequest) error {
+	_, err := request.AuthManager.GetCachedCredentials(ctx, request.Identity)
+	if err == nil {
+		return nil
+	}
+	if guard.IsCredentialPolicyFailure(err) {
+		return err
+	}
+	log.Debug("No valid cached credentials found, authenticating", "identity", request.Identity, "error", err)
+	// No valid cached credentials - perform full authentication.
+	if _, err = request.AuthManager.Authenticate(ctx, request.Identity); err == nil {
+		return nil
+	}
+	// Check for user cancellation - return clean error without wrapping.
+	if errors.Is(err, errUtils.ErrUserAborted) {
+		return errUtils.ErrUserAborted
+	}
+	// Scope with the identity first so it is never lost (the manager's own scope is deduplicated).
+	return errUtils.WrapAuthenticationFailed(errUtils.WrapAuthenticationFailed(err, "identity %q", request.Identity), "step %q", request.StepName)
 }
 
 // LastEnvironmentValue returns the effective value for key in env, where later
