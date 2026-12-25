@@ -57,12 +57,11 @@ func scriptChildParent(interpreter string) *schema.WorkflowStep {
 func TestExecuteWorkflowControlStepDryRunSkipsEmbeddedScriptChild(t *testing.T) {
 	engine := &countingScriptEngine{}
 	script.Register("counting-workflow-dryrun", engine)
-	t.Cleanup(func() { stepExecutorState = nil })
-	stepExecutorState = nil
 
 	run := func(dryRun bool) {
 		t.Helper()
 		err := executeWorkflowControlStep(context.Background(), &workflowControlContext{
+			stepExecutor:       stepPkg.NewStepExecutor(),
 			workflowDefinition: &schema.WorkflowDefinition{},
 			dryRun:             dryRun,
 			baseEnv:            []string{"BASE=1"},
@@ -79,15 +78,13 @@ func TestExecuteWorkflowControlStepDryRunSkipsEmbeddedScriptChild(t *testing.T) 
 }
 
 func TestWorkflowControlVariablesInstallsComponentResolution(t *testing.T) {
-	t.Cleanup(func() { stepExecutorState = nil })
-	stepExecutorState = nil
-
+	executor := stepPkg.NewStepExecutor()
 	atmosConfig := schema.AtmosConfiguration{BasePath: t.TempDir()}
-	vars := workflowControlVariables(&workflowControlContext{atmosConfig: atmosConfig})
+	vars := workflowControlVariables(&workflowControlContext{stepExecutor: executor, atmosConfig: atmosConfig})
 
 	require.NotNil(t, vars)
 	require.NotNil(t, vars.AtmosConfig)
-	assert.Same(t, stepExecutorState.Variables(), vars)
+	assert.Same(t, executor.Variables(), vars)
 
 	// With a resolver installed a canceled context surfaces as cancellation; without one the
 	// resolver would report that component resolution is unavailable instead.
@@ -100,12 +97,11 @@ func TestWorkflowControlVariablesInstallsComponentResolution(t *testing.T) {
 }
 
 func TestWorkflowControlVariablesKeepsExistingAtmosConfig(t *testing.T) {
-	t.Cleanup(func() { stepExecutorState = nil })
-	stepExecutorState = stepPkg.NewStepExecutor()
+	executor := stepPkg.NewStepExecutor()
 	existing := &schema.AtmosConfiguration{BasePath: "existing"}
-	stepExecutorState.Variables().SetAtmosConfig(existing)
+	executor.Variables().SetAtmosConfig(existing)
 
-	vars := workflowControlVariables(&workflowControlContext{atmosConfig: schema.AtmosConfiguration{BasePath: "other"}})
+	vars := workflowControlVariables(&workflowControlContext{stepExecutor: executor, atmosConfig: schema.AtmosConfiguration{BasePath: "other"}})
 
 	assert.Same(t, existing, vars.AtmosConfig)
 }

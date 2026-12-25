@@ -79,8 +79,7 @@ func TestExecuteWorkflowStepTemplatesHonorConfiguredDelimiters(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ResetStepExecutorState()
-			t.Cleanup(ResetStepExecutorState)
+			captureStepExecutor(t)
 
 			exePath, err := os.Executable()
 			require.NoError(t, err)
@@ -108,11 +107,11 @@ func TestExecuteWorkflowStepTemplatesHonorConfiguredDelimiters(t *testing.T) {
 			err = ExecuteWorkflow(atmosConfig, "delimiters", filepath.Join(atmosConfig.BasePath, "workflow.yaml"), workflowDef, false, "", "", "")
 			require.NoError(t, err)
 
-			rendered, ok := stepExecutorState.GetResult("render")
+			rendered, ok := capturedStepExecutor.GetResult("render")
 			require.True(t, ok)
 			assert.Equal(t, tt.want, rendered.Value)
 
-			echoed, ok := stepExecutorState.GetResult("echo-env")
+			echoed, ok := capturedStepExecutor.GetResult("echo-env")
 			require.True(t, ok)
 			assert.Equal(t, tt.wantEnv, echoed.Value)
 		})
@@ -120,8 +119,7 @@ func TestExecuteWorkflowStepTemplatesHonorConfiguredDelimiters(t *testing.T) {
 }
 
 func TestExecuteWorkflowRejectsInvalidStepDelimiterConfig(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	workflowDef := &schema.WorkflowDefinition{Steps: []schema.WorkflowStep{{Name: "render", Type: "markdown", Content: "x"}}}
 	atmosConfig := schema.AtmosConfiguration{BasePath: t.TempDir()}

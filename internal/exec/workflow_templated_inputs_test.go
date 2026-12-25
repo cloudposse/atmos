@@ -406,10 +406,10 @@ func TestExecuteWorkflow_TemplatedInputsEnvUsesStepStack(t *testing.T) {
 	assert.Equal(t, 4, countLines(t, webLog), "the web step has no inputs and runs every time")
 }
 
-// renderWorkflowFreshnessDeclarations renders declared the way ExecuteWorkflow does, with the shared
-// executor's variables and the step environment prepareStepEnvironment assembles.
+// renderWorkflowFreshnessDeclarations renders declared the way ExecuteWorkflow does, with the run
+// executor's variables (capturedStepExecutor) and the step environment prepareStepEnvironment assembles.
 func renderWorkflowFreshnessDeclarations(step *schema.WorkflowStep, env *workflowPkg.WorkflowFreshnessEnv, authManager authTypes.AuthManager, declared freshness.StepDeclarations) (freshness.StepDeclarations, error) {
-	return workflowPkg.RenderWorkflowFreshness(stepExecutorVariables(), step, workflowStepFreshnessEnv(context.Background(), step.Type, step, authManager, env), declared)
+	return workflowPkg.RenderWorkflowFreshness(capturedStepExecutor.Variables(), step, workflowStepFreshnessEnv(context.Background(), step.Type, step, authManager, env), declared)
 }
 
 // TestRenderWorkflowFreshnessDeclarations_IdentityEnv verifies that a step with an identity renders
@@ -417,9 +417,8 @@ func renderWorkflowFreshnessDeclarations(step *schema.WorkflowStep, env *workflo
 // AWS_PROFILE exactly as it does when the step runs, and that a step whose patterns read no env
 // value never prepares the identity.
 func TestRenderWorkflowFreshnessDeclarations_IdentityEnv(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
-	initStepExecutorWithStages(&schema.WorkflowDefinition{})
+	captureStepExecutor(t)
+	capturedStepExecutor = newWorkflowStepExecutor(&schema.WorkflowDefinition{})
 	step := &schema.WorkflowStep{Name: "build", Type: "shell"}
 	baseEnv := []string{"AWS_PROFILE=old"}
 
@@ -479,8 +478,7 @@ func TestExecuteWorkflow_TemplatedInputsAfterDependencyWorkflow(t *testing.T) {
 	if !t.Run("subprocess prerequisite", requireWorkflowOutputHelper) {
 		return
 	}
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	stacksPath := "../../tests/fixtures/scenarios/workflows"
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)

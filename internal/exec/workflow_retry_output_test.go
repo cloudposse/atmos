@@ -40,8 +40,7 @@ func TestWorkflowRetryConditionsMatchFailedOutput(t *testing.T) {
 
 func checkWorkflowRetryOutput(t *testing.T, stepType, stepName string, conditions []string, expectedAttempts string) {
 	t.Helper()
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	tmpDir := t.TempDir()
 	attemptsFile := filepath.Join(tmpDir, "attempts.txt")
@@ -73,7 +72,7 @@ func checkWorkflowRetryOutput(t *testing.T, stepType, stepName string, condition
 	assert.Equal(t, expectedAttempts, string(attempts))
 
 	// Unnamed workflow steps receive a generated name before command execution.
-	result, stored := stepExecutorState.GetResult(workflowDef.Steps[0].Name)
+	result, stored := capturedStepExecutor.GetResult(workflowDef.Steps[0].Name)
 	if expectedAttempts == "1" {
 		assert.False(t, stored, "failed attempts must not be published as step results")
 		return

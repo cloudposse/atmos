@@ -22,6 +22,7 @@ func (v *Variables) Clone() *Variables {
 	c.Steps = maps.Clone(v.Steps)
 	c.Env = maps.Clone(v.Env)
 	c.templateEnv = maps.Clone(v.templateEnv)
+	c.templateOnlyEnv = maps.Clone(v.templateOnlyEnv)
 	c.Flags = maps.Clone(v.Flags)
 	c.templateRoots = maps.Clone(v.templateRoots)
 	c.protectedRoots = maps.Clone(v.protectedRoots)
