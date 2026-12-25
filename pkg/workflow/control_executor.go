@@ -29,7 +29,7 @@ import (
 	_ "github.com/cloudposse/atmos/pkg/script/starlark" // Register the embedded interpreter.
 )
 
-// ControlEnvironmentFunc prepares a parallel or matrix child's environment. ctx is the child's
+// ControlEnvironmentFunc prepares a parallel or matrix child's environment. Its context is the child's
 // context, so waiting for credentials stops when the group cancels the child (fail-fast).
 type ControlEnvironmentFunc func(ctx context.Context, baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error)
 
@@ -119,7 +119,8 @@ func (executor *ControlCommandExecutor) Execute(ctx context.Context, child *Cont
 	case schema.TaskTypeShell, schema.TaskTypeAtmos, schema.TaskTypeScript:
 		stepEnv, err := executor.stepEnv(ctx, &step)
 		if err != nil {
-			return &ControlChildResult{}, err
+			// A child canceled while it waited for credentials is canceled, not failed.
+			return &ControlChildResult{Canceled: errors.Is(err, context.Canceled)}, err
 		}
 		if stepType == schema.TaskTypeShell {
 			return executor.executeShell(ctx, &step, stepEnv, output)

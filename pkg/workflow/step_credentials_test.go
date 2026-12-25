@@ -103,7 +103,9 @@ func TestPrepareStepEnvironmentStopsWaitingWhenCanceled(t *testing.T) {
 }
 
 // TestPrepareStepEnvironmentStopsWhenCanceledWithAFreeSlot checks that an ended context stops a
-// step before it logs in even when the credential slot is free (a select would pick either case).
+// step before it logs in even when the credential slot is free. The select then picks either case,
+// the same as when a cancel and a slot release race, so each run covers the check after the slot
+// is taken; the slot is released either way.
 func TestPrepareStepEnvironmentStopsWhenCanceledWithAFreeSlot(t *testing.T) {
 	manager := authTypes.NewMockAuthManager(gomock.NewController(t)) // Any login call fails the test.
 	ctx, cancel := context.WithCancel(t.Context())
@@ -112,6 +114,7 @@ func TestPrepareStepEnvironmentStopsWhenCanceledWithAFreeSlot(t *testing.T) {
 	for range 20 {
 		_, err := prepareStepEnvironment(ctx, []string{"BASE=1"}, "prod", "deploy", manager, nil, nil, nil, true)
 		require.ErrorIs(t, err, context.Canceled)
+		require.Empty(t, stepCredentialSlot, "a canceled step must release the slot")
 	}
 }
 
