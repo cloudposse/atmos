@@ -867,19 +867,14 @@ func TestImportContextPolicyWithCustomDelimiters(t *testing.T) {
 }
 
 // TestImportContextEnvNamespaceKeepsSourcePolicy verifies that a rule for a method of the Gomplate env
-// namespace, which is only available without Sprig, applies to a deferred value that holds the namespace
-// in a variable.
+// namespace applies to a deferred value that holds the namespace in a variable. Only the component pass
+// without Sprig has that namespace: "env" is always Sprig's function when the manifest loads.
 func TestImportContextEnvNamespaceKeepsSourcePolicy(t *testing.T) {
-	t.Setenv("IMPORT_CONTEXT_PROBE", "blue")
 	atmosConfig := customDelimitersConfig()
 	atmosConfig.Templates.Settings.Sprig.Enabled = false
 	const manifest = "vars:\n  value: '[[ .payload ]]'\n"
 	const deferred = `[[ $e := env ]][[ $e.Getenv .vars.name ]]`
 
-	t.Run("resolved", func(t *testing.T) {
-		res := loadImportedStack(t, atmosConfig, "      payload: '[[ $e := env ]][[ $e.Getenv \"IMPORT_CONTEXT_PROBE\" ]]'\n", manifest)
-		assert.Equal(t, "blue", stackVars(t, res)["value"])
-	})
 	for function, denied := range map[string]bool{"env.Getenv": true, "env.ExpandEnv": true, "file.Read": false} {
 		t.Run(function, func(t *testing.T) {
 			templatePolicy(t, "function", "input.name == '"+function+"' && input.source_file.endsWith('tmpl.yaml.tmpl')", nil)
