@@ -17,11 +17,6 @@ import (
 
 const logKeyStep = "step"
 
-// stepCredentialSlot lets one step at a time prepare identity credentials; see
-// PrepareStepEnvironment. It is a one-slot channel rather than a mutex so a step waiting for it
-// can stop when its context ends.
-var stepCredentialSlot = make(chan struct{}, 1)
-
 // StepEnvironmentRequest describes the environment one workflow or custom command step runs with.
 type StepEnvironmentRequest struct {
 	// BaseEnv is the system environment plus the global env and the toolchain PATH.
@@ -99,25 +94,24 @@ func PrepareStepEnvironment(ctx context.Context, request *StepEnvironmentRequest
 // credentials and returns stepEnv with the identity's credentials. Steps of a parallel or matrix
 // group prepare credentials concurrently on one shared auth manager, which keeps the chain it is
 // authenticating as manager state, so the whole sequence (cache check, login and environment
-// preparation) runs for one step at a time.
+// preparation) runs for one step at a time on each manager (credentialSlots).
 func prepareIdentityEnvironment(ctx context.Context, request *StepEnvironmentRequest, stepEnv []string) ([]string, error) {
 	canceled := func() error {
 		return fmt.Errorf("%w: waiting to prepare credentials for identity %q in step %q: %w",
 			errUtils.ErrAuthenticationFailed, request.Identity, request.StepName, ctx.Err())
 	}
-	select {
-	case stepCredentialSlot <- struct{}{}:
-	case <-ctx.Done():
+	release, err := credentialSlots.acquire(ctx, request.AuthManager)
+	if err != nil {
 		return nil, canceled()
 	}
-	defer func() { <-stepCredentialSlot }()
+	defer release()
 	// A select with a free slot and an ended context picks either case, so a step canceled while
 	// it waited can still get the slot: stop it here, before any login work.
 	if ctx.Err() != nil {
 		return nil, canceled()
 	}
 
-	if err := authenticateIfNeeded(ctx, request); err != nil {
+	if err = authenticateIfNeeded(ctx, request); err != nil {
 		return nil, err
 	}
 
