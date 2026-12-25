@@ -13,25 +13,25 @@ import (
 	"go.uber.org/mock/gomock"
 
 	authtypes "github.com/cloudposse/atmos/pkg/auth/types"
+	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 var errNoCachedCredentials = errors.New("no cached credentials")
 
 // TestPrepareExtendedStepExecutorReplacesStepEnv checks that a step without an identity does not
-// inherit credential variables an earlier step's identity prepared in the shared executor.
+// inherit credential variables an earlier step's identity prepared in the run's executor.
 func TestPrepareExtendedStepExecutorReplacesStepEnv(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	executor := stepPkg.NewStepExecutor()
 	manager := authtypes.NewMockAuthManager(gomock.NewController(t))
 	workflow := &schema.WorkflowDefinition{}
 
 	recovery := prepareExtendedStepExecutor(workflow, []string{"BASE=1", "AWS_SECRET_ACCESS_KEY=recovery"}, extendedStepOptions{
-		AuthManager: manager, Identity: "prod", EnvironmentIdentity: "prod",
+		Executor: executor, AuthManager: manager, Identity: "prod", EnvironmentIdentity: "prod",
 	})
 	require.Equal(t, "recovery", recovery.Env["AWS_SECRET_ACCESS_KEY"], "the identity step runs with its credentials")
 
-	script := prepareExtendedStepExecutor(workflow, []string{"BASE=1"}, extendedStepOptions{AuthManager: manager})
+	script := prepareExtendedStepExecutor(workflow, []string{"BASE=1"}, extendedStepOptions{Executor: executor, AuthManager: manager})
 
 	assert.NotContains(t, script.Env, "AWS_SECRET_ACCESS_KEY", "a later identity-free step must not keep another step's credentials")
 	assert.Equal(t, "1", script.Env["BASE"])

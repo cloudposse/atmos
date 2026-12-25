@@ -81,8 +81,7 @@ workflows:
 }
 
 func TestWorkflowWritesOneOrderedArtifactReport(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 	f := wiretest.New(t)
 	distinctOperationIDs(t)
 	config, definition, path := artifactWorkflow(t, twoPublications(f, "2.0.0"))
@@ -108,8 +107,7 @@ func TestWorkflowWritesOneOrderedArtifactReport(t *testing.T) {
 }
 
 func TestWorkflowFailureStillWritesTheArtifactReport(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 	f := wiretest.New(t)
 	broken := errors.New("repository unavailable")
 	f.Recorder.FailPublications(1, broken)
@@ -125,8 +123,7 @@ func TestWorkflowFailureStillWritesTheArtifactReport(t *testing.T) {
 }
 
 func TestWorkflowRetryReportsTheFinalAttemptOnce(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 	f := wiretest.New(t)
 	f.Recorder.FailPublications(2, errors.New("temporary registry failure"))
 	config, definition, path := artifactWorkflow(t, `
@@ -156,8 +153,7 @@ workflows:
 }
 
 func TestWorkflowReportingIsOffWhenCIIsDisabled(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 	f := wiretest.New(t)
 	config, definition, path := artifactWorkflow(t, twoPublications(f, "2.0.0"))
 	summary, outputs := workflowReportFiles(t, config)

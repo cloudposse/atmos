@@ -144,9 +144,8 @@ func TestIsKnownWorkflowError(t *testing.T) {
 	}
 }
 
-func TestExecuteExtendedStepInitializesExecutorAndLoadsEnv(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+func TestExecuteExtendedStepLoadsEnvIntoTheRunExecutor(t *testing.T) {
+	executor := stepPkg.NewStepExecutor()
 
 	step := &schema.WorkflowStep{
 		Name:  "blank",
@@ -159,15 +158,15 @@ func TestExecuteExtendedStepInitializesExecutorAndLoadsEnv(t *testing.T) {
 		&schema.WorkflowDefinition{Output: "none"},
 		[]string{"ATMOS_TEST_EXTENDED_ENV=loaded", "malformed"},
 		extendedStepOptions{
+			Executor:   executor,
 			DryRun:     true,
 			FinalStack: "plat-ue2-dev",
 		},
 	)
 	require.NoError(t, err)
-	require.NotNil(t, stepExecutorState)
-	assert.Equal(t, "loaded", stepExecutorState.Variables().Env["ATMOS_TEST_EXTENDED_ENV"])
-	assert.Equal(t, "plat-ue2-dev", stepExecutorState.Variables().Flags["stack"])
-	_, ok := stepExecutorState.GetResult("blank")
+	assert.Equal(t, "loaded", executor.Variables().Env["ATMOS_TEST_EXTENDED_ENV"])
+	assert.Equal(t, "plat-ue2-dev", executor.Variables().Flags["stack"])
+	_, ok := executor.GetResult("blank")
 	assert.True(t, ok)
 }
 
@@ -837,6 +836,7 @@ func TestExecuteWorkflowControlStepUsesResolvedIdentityFallback(t *testing.T) {
 	}
 
 	err := executeWorkflowControlStep(context.Background(), &workflowControlContext{
+		stepExecutor:        stepPkg.NewStepExecutor(),
 		workflowDefinition:  &schema.WorkflowDefinition{},
 		dryRun:              true,
 		commandLineIdentity: "parent-id",
@@ -1261,6 +1261,7 @@ func TestExecuteWorkflow_SkipsStepWhenConditionIsFalse(t *testing.T) {
 }
 
 func TestExecuteWorkflowContinuesWithFailureConditionAfterStepError(t *testing.T) {
+	captureStepExecutor(t)
 	stacksPath := "../../tests/fixtures/scenarios/workflows"
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
 	t.Setenv("ATMOS_BASE_PATH", stacksPath)
@@ -1305,7 +1306,7 @@ func TestExecuteWorkflowContinuesWithFailureConditionAfterStepError(t *testing.T
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrWorkflowStepFailed)
 	assert.Equal(t, 7, errUtils.GetExitCode(err))
-	_, stored := stepExecutorState.GetResult("fail-step")
+	_, stored := capturedStepExecutor.GetResult("fail-step")
 	assert.False(t, stored)
 	formattedErr := errUtils.Format(err, errUtils.DefaultFormatterConfig())
 	assert.Contains(t, strings.ReplaceAll(formattedErr, "\n", ""), "fail-step")
@@ -1736,6 +1737,7 @@ func TestExecuteWorkflow_WithStepStack(t *testing.T) {
 
 // TestExecuteWorkflow_DryRunShell tests ExecuteWorkflow with dry run for shell commands.
 func TestExecuteWorkflow_DryRunShell(t *testing.T) {
+	captureStepExecutor(t)
 	stacksPath := "../../tests/fixtures/scenarios/workflows"
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
 	t.Setenv("ATMOS_BASE_PATH", stacksPath)
@@ -1758,7 +1760,7 @@ func TestExecuteWorkflow_DryRunShell(t *testing.T) {
 	// Dry run should not execute the command.
 	err = ExecuteWorkflow(atmosConfig, "test-dryrun", "/path/to/workflow.yaml", workflowDef, true, "", "", "")
 	require.NoError(t, err)
-	result, stored := stepExecutorState.GetResult("step1")
+	result, stored := capturedStepExecutor.GetResult("step1")
 	require.True(t, stored)
 	assert.Empty(t, result.Value)
 	assert.Equal(t, "", result.Metadata["stdout"])
@@ -2240,8 +2242,7 @@ func TestExecuteWorkflow_MultipleStepsWithMixedTypes(t *testing.T) {
 // pkg/runner/step's resolver) and silently ignored the workflow-level
 // default, falling back to the process cwd instead.
 func TestExecuteWorkflow_WorkflowLevelWorkingDirectoryAppliesToExtendedStepTypes(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	basePath := t.TempDir()
 	subDir := filepath.Join(basePath, "sub")
@@ -2292,8 +2293,7 @@ func TestExecuteWorkflow_WorkflowLevelWorkingDirectoryAppliesToExtendedStepTypes
 // own accumulation of exported `type: env` values (persistentEnv) reaches a
 // later step's subprocess, not just the step that declared the vars.
 func TestExecuteWorkflow_EnvStepPersistsToLaterSteps(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	stacksPath := "../../tests/fixtures/scenarios/workflows"
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
@@ -2334,8 +2334,7 @@ func TestExecuteWorkflow_EnvStepPersistsToLaterSteps(t *testing.T) {
 // process environment (it stays template-only), so the accumulation gate at
 // ExecuteWorkflow's env-step handling must not fire.
 func TestExecuteWorkflow_EnvStepExportFalseDoesNotPersistToProcess(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	stacksPath := "../../tests/fixtures/scenarios/workflows"
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
