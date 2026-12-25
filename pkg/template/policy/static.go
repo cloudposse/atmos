@@ -2,6 +2,7 @@ package policy
 
 import (
 	"net"
+	"slices"
 	"text/template"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -26,6 +27,32 @@ var liveFunctionNames = []string{
 	"ec2tag",
 	"ec2tags",
 	"ec2region",
+}
+
+// manifestFunctionNames are the other functions and namespaces that depend on where a template runs:
+// they read the environment, use the datasources registered so far, evaluate another template, or
+// have methods that policy admission checks one by one.
+var manifestFunctionNames = []string{
+	"datasourceExists",
+	"listDatasources",
+	"env",
+	"getenv",
+	"expandenv",
+	"file",
+	netNamespace,
+	"data",
+	"tmpl",
+	"tpl",
+	"atmos",
+}
+
+// IsLiveFunction reports whether a function, or any method of a namespace, reads or changes something
+// outside the stack configuration, or gives a different result or policy decision when it does not run
+// in the manifest that calls it.
+func IsLiveFunction(name string) bool {
+	defer perf.Track(nil, "policy.IsLiveFunction")()
+
+	return slices.Contains(liveFunctionNames, name) || slices.Contains(manifestFunctionNames, name)
 }
 
 // StaticFuncs returns a copy of funcs in which every function that reads live data fails

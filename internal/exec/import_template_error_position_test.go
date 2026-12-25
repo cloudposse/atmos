@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -408,7 +409,7 @@ func TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring(t *tes
 // TestImportContextPartialRenderingPropagatesPolicyDenial verifies that a policy denial during
 // partial context rendering is returned immediately instead of being deferred as raw template text.
 func TestImportContextPartialRenderingPropagatesPolicyDenial(t *testing.T) {
-	templatePolicy(t, "function", "input.name == 'env'", nil)
+	templatePolicy(t, "function", "input.name == 'upper'", nil)
 
 	atmosConfig := &schema.AtmosConfiguration{}
 	atmosConfig.Templates.Settings.Enabled = true
@@ -416,7 +417,7 @@ func TestImportContextPartialRenderingPropagatesPolicyDenial(t *testing.T) {
 	template := `vars:
   secret: '{{ .payload }}'
 `
-	importContext := "      payload: '{{ .vars.domain }}-{{ env \"TOKEN\" }}'\n"
+	importContext := "      payload: '{{ .vars.domain }}-{{ upper \"token\" }}'\n"
 	_, err := loadImportedStackErr(t, atmosConfig, importContext, template)
 	require.Error(t, err)
 	assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
@@ -578,9 +579,11 @@ func TestImportContextDatasourceCheckSeesManifestDefinition(t *testing.T) {
 	assert.Equal(t, "true", stackVars(t, res)["exists"])
 }
 
-// TestImportContextDatasourceCheckWithMissingFieldFails verifies that a datasource check which also
-// needs a field the manifest does not have reports that field instead of a wrong answer.
+// TestImportContextDatasourceCheckWithMissingFieldFails verifies that a datasource check or read which
+// also needs a field the manifest does not have reports that field instead of a wrong answer.
 func TestImportContextDatasourceCheckWithMissingFieldFails(t *testing.T) {
+	t.Setenv("IMPORT_CONTEXT_DATASOURCE", `{"name":"blue"}`)
+
 	atmosConfig := &schema.AtmosConfiguration{}
 	atmosConfig.Templates.Settings.Enabled = true
 	atmosConfig.Templates.Settings.Gomplate.Enabled = true
@@ -591,6 +594,7 @@ func TestImportContextDatasourceCheckWithMissingFieldFails(t *testing.T) {
 	for name, check := range map[string]string{
 		"separate actions": `{{ datasourceExists .alias }}-{{ .vars.domain }}`,
 		"control":          `{{ if datasourceExists .alias }}{{ .vars.domain }}{{ end }}`,
+		"reader":           `{{ (datasource .alias).name }}-{{ .vars.domain }}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			importContext := "      alias: cfg\n      check: '" + check + "'\n"
@@ -711,4 +715,91 @@ func TestImportContextPolicyDenialPrecedesLaterAction(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
 	assert.NoFileExists(t, "out.txt")
+}
+
+// TestImportContextLiveCallFollowsManifestBranch verifies that a context value that changes something
+// outside the stack configuration does not run when the manifest skips the branch that uses it.
+func TestImportContextLiveCallFollowsManifestBranch(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Gomplate.Enabled = true
+	template := `vars:
+  a: '{{ if .enabled }}'
+  b: '{{ .payload }}'
+  c: '{{ end }}'
+`
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			// file.Write only writes below the working directory.
+			t.Chdir(t.TempDir())
+			importContext := fmt.Sprintf("      enabled: %t\n      names: [out.txt]\n", enabled) +
+				"      payload: '{{ file.Write (index .names 0) \"x\" }}'\n"
+			loadImportedStack(t, atmosConfig, importContext, template)
+			if enabled {
+				assert.FileExists(t, "out.txt")
+			} else {
+				assert.NoFileExists(t, "out.txt")
+			}
+		})
+	}
+}
+
+// TestImportContextDatasourceReaderUsesManifestAlias verifies that a context value reads the datasource
+// the manifest defined for its alias, even when the alias is itself a valid datasource URL.
+func TestImportContextDatasourceReaderUsesManifestAlias(t *testing.T) {
+	t.Setenv("IMPORT_CONTEXT_ALIAS", `{"name":"alias"}`)
+	t.Setenv("IMPORT_CONTEXT_TARGET", `{"name":"target"}`)
+
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Gomplate.Enabled = true
+	template := `vars:
+  a_definition: '{{ defineDatasource "env:///IMPORT_CONTEXT_ALIAS?type=application/json" "env:///IMPORT_CONTEXT_TARGET?type=application/json" }}'
+  name: '{{ .payload }}'
+`
+	importContext := `      aliases: ["env:///IMPORT_CONTEXT_ALIAS?type=application/json"]
+      payload: '{{ (datasource (index .aliases 0)).name }}'
+`
+	res := loadImportedStack(t, atmosConfig, importContext, template)
+	assert.Equal(t, "target", stackVars(t, res)["name"])
+}
+
+// TestImportContextDeferredCallKeepsSourcePolicy verifies that a policy rule scoped to the child
+// manifest applies to a context value whose fields only a component provides. The component pass has no
+// single source file, so the rule would not match there.
+func TestImportContextDeferredCallKeepsSourcePolicy(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+	template := `vars:
+  value: '{{ .payload }}'
+`
+	load := func(t *testing.T, payload string) (*schema.StackManifestProcessingResult, error) {
+		t.Helper()
+		return loadImportedStackErr(t, atmosConfig, "      payload: '"+payload+"'\n", template)
+	}
+
+	t.Run("live call is not deferred", func(t *testing.T) {
+		templatePolicy(t, "function", "input.name == 'env' && input.source_file.endsWith('tmpl.yaml.tmpl')", nil)
+		_, err := load(t, `{{ env .vars.secret_name }}`)
+		require.ErrorContains(t, err, `map has no entry for key "vars"`)
+	})
+	for name, payload := range map[string]string{
+		"action":  `{{ upper .vars.name }}`,
+		"control": `{{ if .vars.name }}{{ upper .vars.name }}{{ end }}`,
+	} {
+		t.Run("denied "+name, func(t *testing.T) {
+			templatePolicy(t, "function", "input.name == 'upper' && input.source_file.endsWith('tmpl.yaml.tmpl')", nil)
+			_, err := load(t, payload)
+			require.Error(t, err)
+			assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
+		})
+	}
+	t.Run("allowed call and builtin are deferred", func(t *testing.T) {
+		templatePolicy(t, "function", "input.name != 'upper'", nil)
+		payload := `{{ index .vars "name" | upper }}`
+		res, err := load(t, payload)
+		require.NoError(t, err)
+		assert.Equal(t, payload, stackVars(t, res)["value"])
+	})
 }

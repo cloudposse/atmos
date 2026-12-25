@@ -39,6 +39,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	atmostmpl "github.com/cloudposse/atmos/pkg/template"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
+	templatepolicy "github.com/cloudposse/atmos/pkg/template/policy"
 	"github.com/cloudposse/atmos/pkg/template/position"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version/manager"
@@ -573,7 +574,7 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string, depth i
 	}
 	// A value with nothing to defer is left there too, so its actions run in document order, with the
 	// manifest's datasources and policy decisions.
-	if r.usesManifestDatasources(str) || (r.runsInPlace(depth) && r.fieldsResolve(str)) {
+	if r.runsOnlyInManifest(str) || (r.runsInPlace(depth) && r.fieldsResolve(str)) {
 		return r.leaveInPlace(str, depth), nil
 	}
 	// Render either the whole string or its separate actions, never both, so no action runs twice here.
@@ -583,11 +584,11 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string, depth i
 	rendered, err := r.renderContextString(str)
 	switch {
 	case err == nil:
-		return r.deferContextString(rendered), nil
+		return r.deferToComponents(rendered)
 	case guard.IsPolicyError(err):
 		return "", err
 	case contextTemplateUnresolved(err):
-		return r.deferContextString(str), nil
+		return r.deferToComponents(str)
 	default:
 		// The manifest pass reports the error.
 		return r.leaveInPlace(str, depth), nil
@@ -608,22 +609,15 @@ func (r *structuredTemplateRefResolver) fieldsResolve(str string) bool {
 	})
 }
 
-// usesManifestDatasources reports whether str has to stay in the manifest because it calls a function
-// that registers datasources, or that inspects the ones registered so far. Datasources belong to the
-// render that defines them, so rendering such a value on its own, or deferring it to a later render,
-// would lose the definition or give a wrong answer. If the value also needs a field the manifest does
-// not have, the manifest pass reports it.
-func (r *structuredTemplateRefResolver) usesManifestDatasources(str string) bool {
+// runsOnlyInManifest reports whether str has to stay in the manifest because it calls a function that
+// reads or changes something outside the stack configuration, or uses the datasources registered so
+// far. Rendering such a value on its own would run the call even in a branch the manifest skips, and
+// without the manifest's datasources. Deferring it would run the call without this manifest as its
+// policy source. If the value also needs a field the manifest does not have, the manifest pass reports it.
+func (r *structuredTemplateRefResolver) runsOnlyInManifest(str string) bool {
 	left, right := r.delimiterPair()
 	names, ok := atmostmpl.StaticFunctionNames(str, left, right)
-	return ok && slices.ContainsFunc(names, func(name string) bool {
-		switch name {
-		case "defineDatasource", "datasourceExists", "datasourceReachable", "listDatasources":
-			return true
-		default:
-			return false
-		}
-	})
+	return ok && slices.ContainsFunc(names, templatepolicy.IsLiveFunction)
 }
 
 func (r *structuredTemplateRefResolver) delimiterPair() (string, string) {
@@ -635,6 +629,18 @@ func (r *structuredTemplateRefResolver) delimiterPair() (string, string) {
 		right = delimiters.DefaultRight
 	}
 	return left, right
+}
+
+// deferToComponents keeps str for the component pass. That pass renders configuration merged from
+// several manifests, so a policy rule that matches a source file is applied here, to this manifest.
+func (r *structuredTemplateRefResolver) deferToComponents(str string) (string, error) {
+	left, right := r.delimiterPair()
+	if names, ok := atmostmpl.StaticFunctionNames(str, left, right); ok {
+		if err := templatepolicy.AdmitFunctions(names, r.filePath); err != nil {
+			return "", err
+		}
+	}
+	return r.deferContextString(str), nil
 }
 
 // deferContextString neutralizes the left delimiter of a string that is still a template.
@@ -709,11 +715,15 @@ func (r *structuredTemplateRefResolver) resolveContextActions(actions []contextA
 			for _, next := range actions[i+1:] {
 				rest += next.literal + next.action
 			}
-			return r.leaveInPlace(r.deferContextString(out.String())+rest+tail, depth), nil
+			deferred, err := r.deferToComponents(out.String())
+			if err != nil {
+				return "", err
+			}
+			return r.leaveInPlace(deferred+rest+tail, depth), nil
 		}
 	}
 	out.WriteString(tail)
-	return r.deferContextString(out.String()), nil
+	return r.deferToComponents(out.String())
 }
 
 // templateTrimSpace is the whitespace Go template trim markers remove.

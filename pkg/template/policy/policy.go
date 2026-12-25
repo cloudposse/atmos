@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"text/template"
 
 	"github.com/hairyhenderson/gomplate/v5/tmpl"
@@ -67,6 +68,29 @@ func FuncsWrapper(file string) render.FuncsWrapper {
 	return func(funcs template.FuncMap, sources *render.Data) (template.FuncMap, error) {
 		return TemplateFuncs(funcs, file, sources)
 	}
+}
+
+// builtinFunctions are the text/template functions that neither Sprig nor Gomplate replaces. The engine
+// does not wrap them, so no rule applies to them.
+var builtinFunctions = []string{
+	"and", "call", "eq", "ge", "gt", "html", "index", "js", "le", "len", "lt", "ne", "not", "or",
+	"print", "printf", "println", "urlquery",
+}
+
+// AdmitFunctions applies the function rules to calls made by file that will run later, in a render that
+// no longer knows their source file.
+func AdmitFunctions(names []string, file string) error {
+	defer perf.Track(nil, "policy.AdmitFunctions")()
+
+	for _, name := range names {
+		if slices.Contains(builtinFunctions, name) {
+			continue
+		}
+		if err := guard.Function(context.Background(), name, Engine, guard.FileOrigin(file)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func wrapTemplateFunction(name string, fn any, file string) any {
