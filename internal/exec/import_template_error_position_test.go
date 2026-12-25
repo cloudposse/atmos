@@ -540,3 +540,67 @@ func TestImportContextPartialRenderingPreservesVariableBindings(t *testing.T) {
 		})
 	}
 }
+
+// TestImportContextDatasourceNameInTextIsDeferred verifies that a context value which only mentions
+// defineDatasource, without calling it, is still resolved and deferred like any other value.
+func TestImportContextDatasourceNameInTextIsDeferred(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	template := `vars:
+  fqdn: '{{ .payload }}'
+`
+	for name, tc := range map[string]struct{ payload, expected string }{
+		"literal": {`{{ .prefix }}-defineDatasource-{{ .vars.domain }}`, `blue-defineDatasource-{{ .vars.domain }}`},
+		"comment": {`{{ .prefix }}{{/* defineDatasource */}}-{{ .vars.domain }}`, `blue-{{ .vars.domain }}`},
+		"string":  {`{{ printf "%s-defineDatasource" .prefix }}-{{ .vars.domain }}`, `blue-defineDatasource-{{ .vars.domain }}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := loadImportedStack(t, atmosConfig, "      prefix: blue\n      payload: '"+tc.payload+"'\n", template)
+			assert.Equal(t, tc.expected, stackVars(t, res)["fqdn"])
+		})
+	}
+}
+
+// TestImportContextDatasourceCheckSeesManifestDefinition verifies that a context value which checks
+// for a datasource is evaluated with the datasources the manifest has defined before it.
+func TestImportContextDatasourceCheckSeesManifestDefinition(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Gomplate.Enabled = true
+	template := `vars:
+  a_definition: '{{ defineDatasource "cfg" "env:///IMPORT_CONTEXT_DATASOURCE?type=application/json" }}'
+  exists: '{{ .check }}'
+`
+	importContext := `      alias: cfg
+      check: '{{ datasourceExists .alias }}'
+`
+	res := loadImportedStack(t, atmosConfig, importContext, template)
+	assert.Equal(t, "true", stackVars(t, res)["exists"])
+}
+
+// TestImportContextActionsRunOnce verifies that resolving a context value which has to be deferred
+// does not run the actions around the unresolved reference more than once.
+func TestImportContextActionsRunOnce(t *testing.T) {
+	delims, err := delimiters.Parse(nil)
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct{ payload, expected string }{
+		"field":   {`{{ call .run }}-{{ .vars.domain }}`, `ran-{{ .vars.domain }}`},
+		"index":   {`{{ call .run }}-{{ index . "vars" "domain" }}`, `ran-{{ index . "vars" "domain" }}`},
+		"control": {`{{ call .run }}-{{ if .vars.domain }}x{{ end }}`, `{{ call .run }}-{{ if .vars.domain }}x{{ end }}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runs := 0
+			context := map[string]any{"payload": tc.payload, "run": func() string {
+				runs++
+				return "ran"
+			}}
+			atmosConfig := &schema.AtmosConfiguration{}
+			atmosConfig.Templates.Settings.Enabled = true
+			value, placeholder, err := processStructuredTemplateRefs(atmosConfig, "{{ .payload }}", context, delims, "")
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, restoreDeferredTemplateValue(value, delims, placeholder))
+			assert.Equal(t, 1, runs)
+		})
+	}
+}

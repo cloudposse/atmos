@@ -535,28 +535,74 @@ func (r *structuredTemplateRefResolver) renderContextString(str string) (string,
 
 func (r *structuredTemplateRefResolver) resolveContextString(str string) (string, error) {
 	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
-	// So is a datasource definition, because only actions in the render that registers it can use it.
-	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) || strings.Contains(str, "defineDatasource") {
+	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) || r.usesManifestDatasources(str) {
 		return str, nil
 	}
-	rendered, err := r.renderContextString(str)
-	if err == nil && !r.delims.Contains(rendered) {
-		return rendered, nil
-	}
-	if err != nil && guard.IsPolicyError(err) {
-		return "", err
-	}
-	if err != nil && !contextTemplateUnresolved(err) {
-		return str, nil
-	}
-	deferred := rendered
-	if err != nil {
-		deferred, err = r.resolvePartialContextString(str)
-		if err != nil {
-			return "", err
+	// Render either the whole string or its separate actions, never both, so no action runs twice here.
+	if !r.fieldsResolve(str) {
+		if actions, tail, ok := r.splitContextActions(str); ok {
+			return r.resolveContextActions(str, actions, tail)
 		}
 	}
-	return r.deferContextString(deferred), nil
+	rendered, err := r.renderContextString(str)
+	switch {
+	case err == nil:
+		return r.deferContextString(rendered), nil
+	case guard.IsPolicyError(err):
+		return "", err
+	case contextTemplateUnresolved(err):
+		return r.deferContextString(str), nil
+	default:
+		// The manifest pass reports the error at its position.
+		return str, nil
+	}
+}
+
+// fieldsResolve reports whether every field str references is known to exist in this context.
+func (r *structuredTemplateRefResolver) fieldsResolve(str string) bool {
+	left, right := r.delimiterPair()
+	refs, static := atmostmpl.StaticFieldRefs(str, left, right)
+	return static && !r.missesField(refs)
+}
+
+func (r *structuredTemplateRefResolver) missesField(refs []atmostmpl.FieldRef) bool {
+	return slices.ContainsFunc(refs, func(ref atmostmpl.FieldRef) bool {
+		_, found := atmostmpl.LookupFieldPath(r.context, ref.Path)
+		return !found
+	})
+}
+
+// usesManifestDatasources reports whether str has to stay in the manifest because it calls a function
+// that registers datasources, or that inspects the ones registered so far. Datasources belong to the
+// render that defines them, so rendering such a value on its own would lose the definition or give a
+// wrong answer. An inspection that also needs a field missing from this context is deferred instead.
+func (r *structuredTemplateRefResolver) usesManifestDatasources(str string) bool {
+	left, right := r.delimiterPair()
+	names, ok := atmostmpl.StaticFunctionNames(str, left, right)
+	if !ok {
+		return false
+	}
+	if slices.Contains(names, "defineDatasource") {
+		return true
+	}
+	if !slices.ContainsFunc(names, func(name string) bool {
+		return name == "datasourceExists" || name == "datasourceReachable" || name == "listDatasources"
+	}) {
+		return false
+	}
+	refs, static := atmostmpl.StaticFieldRefs(str, left, right)
+	return !static || !r.missesField(refs)
+}
+
+func (r *structuredTemplateRefResolver) delimiterPair() (string, string) {
+	left, right := r.delims.Left, r.delims.Right
+	if left == "" {
+		left = delimiters.DefaultLeft
+	}
+	if right == "" {
+		right = delimiters.DefaultRight
+	}
+	return left, right
 }
 
 // deferContextString neutralizes the left delimiter of a string that is still a template.
@@ -570,31 +616,31 @@ func (r *structuredTemplateRefResolver) deferContextString(str string) string {
 	return r.delims.Protect(str, r.placeholder)
 }
 
-func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) (string, error) {
-	left, right := r.delims.Left, r.delims.Right
-	if left == "" {
-		left = delimiters.DefaultLeft
-	}
-	if right == "" {
-		right = delimiters.DefaultRight
-	}
-	var out strings.Builder
+// contextAction is one template action and the literal text before it.
+type contextAction struct {
+	literal string
+	action  string
+}
+
+// splitContextActions splits a template into its actions and the text after the last one. It reports
+// false when the actions cannot be rendered separately: control structures, variables and syntax errors.
+func (r *structuredTemplateRefResolver) splitContextActions(str string) ([]contextAction, string, bool) {
+	left, right := r.delimiterPair()
+	var actions []contextAction
 	pos := 0
-	for pos < len(str) {
+	for {
 		rel := strings.Index(str[pos:], left)
 		if rel < 0 {
-			out.WriteString(str[pos:])
-			break
+			return actions, str[pos:], true
 		}
 		start := pos + rel
 		end := findTemplateActionEnd(str, start+len(left), right)
 		if end < 0 {
-			out.WriteString(str[pos:])
-			break
+			return nil, "", false
 		}
 		body := str[start+len(left) : end]
 		if isTemplateControlAction(strings.TrimSpace(body)) {
-			return str, nil
+			return nil, "", false
 		}
 		// Trim markers apply to the literal text only, so apply them now: a marker left on a
 		// deferred action would later also trim the output of a rendered neighbor.
@@ -603,21 +649,38 @@ func (r *structuredTemplateRefResolver) resolvePartialContextString(str string) 
 		if trimBefore {
 			literal = strings.TrimRight(literal, templateTrimSpace)
 		}
-		out.WriteString(literal)
-		action := left + body + right
-		if rendered, err := r.renderContextString(action); err == nil {
-			out.WriteString(rendered)
-		} else if guard.IsPolicyError(err) {
-			return "", err
-		} else {
-			out.WriteString(action)
-		}
+		actions = append(actions, contextAction{literal: literal, action: left + body + right})
 		pos = end + len(right)
 		if trimAfter {
 			pos = len(str) - len(strings.TrimLeft(str[pos:], templateTrimSpace))
 		}
 	}
-	return out.String(), nil
+}
+
+// resolveContextActions renders each action once and defers the ones this context cannot resolve.
+// When none is unresolved but one fails, str is returned so the manifest pass reports the error.
+func (r *structuredTemplateRefResolver) resolveContextActions(str string, actions []contextAction, tail string) (string, error) {
+	var out strings.Builder
+	failed, unresolved := false, false
+	for _, item := range actions {
+		out.WriteString(item.literal)
+		rendered, err := r.renderContextString(item.action)
+		if err == nil {
+			out.WriteString(rendered)
+			continue
+		}
+		if guard.IsPolicyError(err) {
+			return "", err
+		}
+		failed = true
+		unresolved = unresolved || contextTemplateUnresolved(err)
+		out.WriteString(item.action)
+	}
+	if failed && !unresolved {
+		return str, nil
+	}
+	out.WriteString(tail)
+	return r.deferContextString(out.String()), nil
 }
 
 // templateTrimSpace is the whitespace Go template trim markers remove.
