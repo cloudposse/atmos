@@ -50,6 +50,8 @@ func TestStaticFunctionNames(t *testing.T) {
 		{`{{ env "HOME" }}`, []string{"env"}, true},
 		{`{{ atmos.Resolve "!aws.account_id" }}`, []string{"atmos"}, true},
 		{`{{ if eq .vars.stage "dev" }}d{{ end }}`, []string{"eq"}, true},
+		{`{{ define "b" }}{{ env "B" }}{{ end }}{{ define "a" }}{{ lower "A" }}{{ end }}{{ template "b" . }}{{ upper "x" }}`, []string{"upper", "lower", "env"}, true},
+		{`{{ block "b" . }}{{ env "B" }}{{ end }}`, []string{"env"}, true},
 		{`{{ broken`, nil, false},
 	} {
 		t.Run(tc.input, func(t *testing.T) {

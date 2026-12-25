@@ -626,3 +626,87 @@ func TestImportContextActionsRunOnce(t *testing.T) {
 		})
 	}
 }
+
+// TestImportContextIndexOfMissingKeyIsDeferredSeparately verifies that an index lookup that fails on an
+// existing field is deferred without also deferring the import-only references next to it.
+func TestImportContextIndexOfMissingKeyIsDeferredSeparately(t *testing.T) {
+	template := `vars:
+  fqdn: '{{ .payload }}'
+`
+	importContext := "      prefix: blue\n      vars: {}\n" +
+		"      payload: '{{ .prefix }}-{{ index .vars \"domain\" \"suffix\" }}'\n"
+	res := loadImportedStack(t, &schema.AtmosConfiguration{}, importContext, template)
+	assert.Equal(t, `blue-{{ index .vars "domain" "suffix" }}`, stackVars(t, res)["fqdn"])
+}
+
+// TestImportContextFailureIsReportedByManifest verifies that an action that fails for a reason other
+// than a missing field is reported while loading, even when another action has to be deferred.
+func TestImportContextFailureIsReportedByManifest(t *testing.T) {
+	template := `vars:
+  fqdn: '{{ .payload }}'
+`
+	for _, payload := range []string{
+		`{{ index "x" 99 }}-{{ .vars.domain }}`,
+		`{{ .prefix }}-{{ index "x" 99 }}-{{ .vars.domain }}`,
+	} {
+		_, err := loadImportedStackErr(t, &schema.AtmosConfiguration{}, "      prefix: blue\n      payload: '"+payload+"'\n", template)
+		require.ErrorContains(t, err, "index out of range: 99", payload)
+	}
+}
+
+// TestImportContextNamedTemplateDatasourceIsSharedWithManifest verifies that a datasource defined
+// inside a named template of a context value stays available to the manifest.
+func TestImportContextNamedTemplateDatasourceIsSharedWithManifest(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Gomplate.Enabled = true
+	template := `vars:
+  definition: '{{ .definition }}'
+  exists: '{{ datasourceExists "cfg" }}'
+`
+	importContext := `      definition: '{{ define "setup" }}{{ defineDatasource "cfg" "env:///CONFIG" }}{{ end }}{{ template "setup" . }}'
+`
+	res := loadImportedStack(t, atmosConfig, importContext, template)
+	assert.Equal(t, "true", stackVars(t, res)["exists"])
+}
+
+// TestImportContextResolvableValueStaysInManifest verifies that a context value whose fields are all
+// known is not run ahead of the manifest: it is rendered in place, after the actions that precede it.
+func TestImportContextResolvableValueStaysInManifest(t *testing.T) {
+	delims, err := delimiters.Parse(nil)
+	require.NoError(t, err)
+
+	runs := 0
+	payload := `{{ call .run }}-{{ .prefix }}`
+	context := map[string]any{"payload": payload, "prefix": "blue", "run": func() string {
+		runs++
+		return "ran"
+	}}
+	value, placeholder, err := processStructuredTemplateRefs(&schema.AtmosConfiguration{}, "{{ .payload }}", context, delims, "")
+	require.NoError(t, err)
+	assert.Equal(t, payload, value)
+	assert.Empty(t, placeholder)
+	assert.Zero(t, runs)
+}
+
+// TestImportContextPolicyDenialPrecedesLaterAction verifies that a denied action of the manifest stops
+// the load before a context value used after it can write a file.
+func TestImportContextPolicyDenialPrecedesLaterAction(t *testing.T) {
+	templatePolicy(t, "function", "input.name == 'env'", nil)
+
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+	atmosConfig.Templates.Settings.Gomplate.Enabled = true
+	template := `vars:
+  a_denied: '{{ env "TOKEN" }}'
+  b_write: '{{ .payload }}'
+`
+	// file.Write only writes below the working directory.
+	t.Chdir(t.TempDir())
+	importContext := "      out: out.txt\n      payload: '{{ file.Write .out \"x\" }}'\n"
+	_, err := loadImportedStackErr(t, atmosConfig, importContext, template)
+	require.Error(t, err)
+	assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
+	assert.NoFileExists(t, "out.txt")
+}

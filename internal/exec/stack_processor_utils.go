@@ -347,9 +347,8 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	if err != nil {
 		return nil, err
 	}
-	resolver := structuredTemplateRefResolver{atmosConfig: atmosConfig, context: context, delims: delims, filePath: filePath}
-	// The section arrives without its key. Its contents are data, even when they contain auth-shaped keys.
-	processedSection, err := resolver.process(section, notCredentials)
+	resolver := structuredTemplateRefResolver{atmosConfig: atmosConfig, context: context, delims: delims, filePath: filePath, section: true}
+	processedSection, err := resolver.process(section, 0)
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
 	}
@@ -404,6 +403,9 @@ type structuredTemplateRefResolver struct {
 	delims      delimiters.Delimiters
 	filePath    string
 	placeholder string
+	// section is set for the contents of settings, vars or env, which arrive without their key. They are
+	// data, even when they contain auth-shaped keys.
+	section bool
 }
 
 func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string) (any, string, error) {
@@ -507,10 +509,10 @@ func (r *structuredTemplateRefResolver) resolveContextValue(resolved any, depth 
 		}
 		return result, nil
 	case string:
-		if depth == len(credentialPath) {
+		if depth == len(credentialPath) && !r.section {
 			return r.deferContextString(typed), nil
 		}
-		return r.resolveContextString(typed)
+		return r.resolveContextString(typed, depth)
 	default:
 		return resolved, nil
 	}
@@ -533,16 +535,29 @@ func (r *structuredTemplateRefResolver) renderContextString(str string) (string,
 	})
 }
 
-func (r *structuredTemplateRefResolver) resolveContextString(str string) (string, error) {
+// runsInPlace reports whether the pass that follows executes a template left at this depth. That pass
+// skips auth-shaped values, and for a whole manifest it only knows the default delimiters.
+func (r *structuredTemplateRefResolver) runsInPlace(depth int) bool {
+	if r.section {
+		return depth != len(credentialPath)
+	}
+	left, right := r.delimiterPair()
+	return left == delimiters.DefaultLeft && right == delimiters.DefaultRight
+}
+
+func (r *structuredTemplateRefResolver) resolveContextString(str string, depth int) (string, error) {
 	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
 	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) || r.usesManifestDatasources(str) {
 		return str, nil
 	}
+	// A value with nothing to defer is left there too, so its actions run in document order, with the
+	// manifest's datasources and policy decisions.
+	if r.runsInPlace(depth) && r.fieldsResolve(str) {
+		return str, nil
+	}
 	// Render either the whole string or its separate actions, never both, so no action runs twice here.
-	if !r.fieldsResolve(str) {
-		if actions, tail, ok := r.splitContextActions(str); ok {
-			return r.resolveContextActions(str, actions, tail)
-		}
+	if actions, tail, ok := r.splitContextActions(str); ok {
+		return r.resolveContextActions(str, actions, tail)
 	}
 	rendered, err := r.renderContextString(str)
 	switch {
@@ -559,9 +574,13 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string) (string
 }
 
 // fieldsResolve reports whether every field str references is known to exist in this context.
+// The keys of an index call are not field references, so a template that uses one is not known to resolve.
 func (r *structuredTemplateRefResolver) fieldsResolve(str string) bool {
 	left, right := r.delimiterPair()
 	refs, static := atmostmpl.StaticFieldRefs(str, left, right)
+	if names, ok := atmostmpl.StaticFunctionNames(str, left, right); !ok || slices.Contains(names, "index") {
+		return false
+	}
 	return static && !slices.ContainsFunc(refs, func(ref atmostmpl.FieldRef) bool {
 		_, found := atmostmpl.LookupFieldPath(r.context, ref.Path)
 		return !found
@@ -650,26 +669,22 @@ func (r *structuredTemplateRefResolver) splitContextActions(str string) ([]conte
 }
 
 // resolveContextActions renders each action once and defers the ones this context cannot resolve.
-// When none is unresolved but one fails, str is returned so the manifest pass reports the error.
+// When one fails for another reason, str is returned so the manifest pass reports the error.
 func (r *structuredTemplateRefResolver) resolveContextActions(str string, actions []contextAction, tail string) (string, error) {
 	var out strings.Builder
-	failed, unresolved := false, false
 	for _, item := range actions {
 		out.WriteString(item.literal)
 		rendered, err := r.renderContextString(item.action)
-		if err == nil {
+		switch {
+		case err == nil:
 			out.WriteString(rendered)
-			continue
-		}
-		if guard.IsPolicyError(err) {
+		case guard.IsPolicyError(err):
 			return "", err
+		case contextTemplateUnresolved(err):
+			out.WriteString(item.action)
+		default:
+			return str, nil
 		}
-		failed = true
-		unresolved = unresolved || contextTemplateUnresolved(err)
-		out.WriteString(item.action)
-	}
-	if failed && !unresolved {
-		return str, nil
 	}
 	out.WriteString(tail)
 	return r.deferContextString(out.String()), nil
