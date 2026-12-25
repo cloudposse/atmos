@@ -40,6 +40,9 @@ exist on `main`.
   The cache check, login and environment preparation for an identity run for one step at a time
   (`stepCredentialSlot`); a step waiting for the slot stops when its context ends. Steps without
   an identity don't wait.
+- `pkg/workflow/control_executor.go`: `ControlEnvironmentFunc` takes the child's context, and the
+  workflow and custom command adapters prepare a `parallel` or matrix child's environment with it,
+  so a fail-fast cancel of the group ends the child's wait for credentials.
 - `internal/exec/workflow_utils.go`:
   - Each step starts by resetting the run's environment to the base environment and persistent
     env-step values (`ResetEnv`, `stepEnvironmentMap`) before anything renders, so its freshness
@@ -63,11 +66,13 @@ exist on `main`.
   without the fix.
 - `pkg/workflow/step_credentials_test.go`: concurrent steps each get the identity they logged in
   as from a manager that prepares the environment from its own login state, waiting up to a
-  second for the other logins (fails when preparation runs outside the slot), a canceled wait returns, and the moved environment
-  precedence tests.
+  second for the other logins (fails when preparation runs outside the slot), a canceled step
+  stops before logging in whether or not the slot is free, and the moved environment precedence
+  tests. `control_executor_test.go` and `workflow_shared_auth_test.go`: a child's environment is
+  prepared with the child's context.
 - `pkg/runner/step/variables_replace_env_test.go`: `ReplaceEnv` and `ResetEnv` drop earlier
-  values and keep template-only values (above the base for `ResetEnv`), isolated in a cloned
-  branch.
+  values and keep template-only values (above the base for `ResetEnv`), isolated between a clone
+  and its parent in both directions.
 - `internal/exec/workflow_dependency_adapter_test.go`: a dependent and its dependency both define
   step `first`; the dependent's next step renders its own value, and the two runs have separate
   executors. Fails without the fix (renders `from-build`).

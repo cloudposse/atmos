@@ -102,6 +102,19 @@ func TestPrepareStepEnvironmentStopsWaitingWhenCanceled(t *testing.T) {
 	assert.Equal(t, []string{"BASE=1"}, env)
 }
 
+// TestPrepareStepEnvironmentStopsWhenCanceledWithAFreeSlot checks that an ended context stops a
+// step before it logs in even when the credential slot is free (a select would pick either case).
+func TestPrepareStepEnvironmentStopsWhenCanceledWithAFreeSlot(t *testing.T) {
+	manager := authTypes.NewMockAuthManager(gomock.NewController(t)) // Any login call fails the test.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	for range 20 {
+		_, err := prepareStepEnvironment(ctx, []string{"BASE=1"}, "prod", "deploy", manager, nil, nil, nil, true)
+		require.ErrorIs(t, err, context.Canceled)
+	}
+}
+
 // TestPrepareStepEnvironment tests the prepareStepEnvironment function.
 func TestPrepareStepEnvironment_NoIdentity(t *testing.T) {
 	// When no identity is specified, should return base environment with workflow/step env merged.

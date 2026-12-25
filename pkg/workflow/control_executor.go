@@ -29,7 +29,9 @@ import (
 	_ "github.com/cloudposse/atmos/pkg/script/starlark" // Register the embedded interpreter.
 )
 
-type ControlEnvironmentFunc func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error)
+// ControlEnvironmentFunc prepares a parallel or matrix child's environment. ctx is the child's
+// context, so waiting for credentials stops when the group cancels the child (fail-fast).
+type ControlEnvironmentFunc func(ctx context.Context, baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error)
 
 type ControlCommandRequest struct {
 	// DryRun asks the runner to report the command without executing it.
@@ -115,7 +117,7 @@ func (executor *ControlCommandExecutor) Execute(ctx context.Context, child *Cont
 
 	switch stepType {
 	case schema.TaskTypeShell, schema.TaskTypeAtmos, schema.TaskTypeScript:
-		stepEnv, err := executor.stepEnv(&step)
+		stepEnv, err := executor.stepEnv(ctx, &step)
 		if err != nil {
 			return &ControlChildResult{}, err
 		}
@@ -143,7 +145,7 @@ func (executor *ControlCommandExecutor) rejectEmbeddedContainer(step *schema.Wor
 	return nil
 }
 
-func (executor *ControlCommandExecutor) stepEnv(step *schema.WorkflowStep) ([]string, error) {
+func (executor *ControlCommandExecutor) stepEnv(ctx context.Context, step *schema.WorkflowStep) ([]string, error) {
 	if executor.PrepareEnv == nil {
 		return executor.BaseEnv, nil
 	}
@@ -155,7 +157,7 @@ func (executor *ControlCommandExecutor) stepEnv(step *schema.WorkflowStep) ([]st
 	if executor.WorkflowDefinition != nil {
 		workflowEnv = executor.WorkflowDefinition.Env
 	}
-	return executor.PrepareEnv(executor.BaseEnv, stepIdentity, step.Name, workflowEnv, step.Env)
+	return executor.PrepareEnv(ctx, executor.BaseEnv, stepIdentity, step.Name, workflowEnv, step.Env)
 }
 
 func (executor *ControlCommandExecutor) executeScript(ctx context.Context, step *schema.WorkflowStep, stepEnv []string, output ControlChildOutput) (*ControlChildResult, error) {

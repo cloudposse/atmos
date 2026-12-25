@@ -98,3 +98,19 @@ func TestCloneKeepsTemplateOnlyValuesIsolated(t *testing.T) {
 	assert.Equal(t, "use1", templateEnvOf(t, vars)["REGION"], "the branch must not change the parent's template-only values")
 	assert.NotContains(t, templateEnvOf(t, branch), "REGION")
 }
+
+// TestCloneKeepsTemplateOnlyValuesFromTheParent checks the other direction: a value the parent
+// publishes after Clone does not reach the clone.
+func TestCloneKeepsTemplateOnlyValuesFromTheParent(t *testing.T) {
+	vars := NewVariables()
+	vars.SetTemplateEnv("REGION", "use1")
+	branch := vars.Clone()
+	vars.SetTemplateEnv("REGION", "parent")
+	vars.SetTemplateEnv("ZONE", "a")
+
+	vars.ReplaceEnv(map[string]string{"BASE": "1"})
+	branch.ReplaceEnv(map[string]string{"BASE": "1"})
+
+	assert.Equal(t, map[string]string{"BASE": "1", "REGION": "use1"}, templateEnvOf(t, branch), "the parent must not change the clone's template-only values")
+	assert.Equal(t, map[string]string{"BASE": "1", "REGION": "parent", "ZONE": "a"}, templateEnvOf(t, vars))
+}

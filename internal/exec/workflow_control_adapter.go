@@ -46,8 +46,9 @@ func executeWorkflowControlStep(ctx context.Context, control *workflowControlCon
 		CommandLineTags:     control.commandLineTags,
 		CommandLineLabels:   control.commandLineLabels,
 		CommandLineIdentity: control.commandLineIdentity,
-		PrepareEnv: func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
-			envCtx := auth.WithCredentialEnvironmentDefaults(ctx, control.atmosConfig.Env)
+		PrepareEnv: func(childCtx context.Context, baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
+			// The child's context, so a fail-fast cancel of the group ends a credential wait.
+			envCtx := auth.WithCredentialEnvironmentDefaults(childCtx, control.atmosConfig.Env)
 			return prepareStepEnvironment(envCtx, baseEnv, identity, stepName, control.authManager, workflowEnv, control.persistentEnv, stepEnv, true)
 		},
 		RunCommand: func(request *workflow.ControlCommandRequest) error {
