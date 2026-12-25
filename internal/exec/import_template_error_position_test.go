@@ -803,3 +803,86 @@ func TestImportContextDeferredCallKeepsSourcePolicy(t *testing.T) {
 		assert.Equal(t, payload, stackVars(t, res)["value"])
 	})
 }
+
+// customDelimitersConfig returns a configuration whose templates use "[[" and "]]", which the pass over
+// the whole manifest does not execute.
+func customDelimitersConfig() *schema.AtmosConfiguration {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Sprig.Enabled = true
+	atmosConfig.Templates.Settings.Gomplate.Enabled = true
+	atmosConfig.Templates.Settings.Delimiters = []string{"[[", "]]"}
+	return atmosConfig
+}
+
+// TestImportContextLiveCallWithCustomDelimiters verifies that a live call is resolved with the import
+// context, or deferred when only a component can run it, instead of being left for a manifest pass that
+// does not know the delimiters.
+func TestImportContextLiveCallWithCustomDelimiters(t *testing.T) {
+	t.Setenv("IMPORT_CONTEXT_PROBE", "blue")
+
+	for name, tc := range map[string]struct{ locals, payload, want string }{
+		"resolved":             {payload: `[[ env .name ]]`, want: "blue"},
+		"resolved with locals": {locals: "locals:\n  stage: dev\n", payload: `[[ env .name ]]`, want: "blue"},
+		"component field":      {payload: `[[ env .vars.name ]]`, want: `[[ env .vars.name ]]`},
+		"component function":   {payload: `[[ (atmos.Component "vpc" "dev").vars.id ]]`, want: `[[ (atmos.Component "vpc" "dev").vars.id ]]`},
+		"datasource check":     {payload: `[[ datasourceExists "cfg" ]]`, want: `[[ datasourceExists "cfg" ]]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			importContext := "      name: IMPORT_CONTEXT_PROBE\n      payload: '" + tc.payload + "'\n"
+			res := loadImportedStack(t, customDelimitersConfig(), importContext, tc.locals+"vars:\n  value: '[[ .payload ]]'\n")
+			assert.Equal(t, tc.want, stackVars(t, res)["value"])
+		})
+	}
+}
+
+// TestImportContextPolicyWithCustomDelimiters verifies that rules scoped to the child manifest apply to
+// its context values before they are deferred to a render that has no source file.
+func TestImportContextPolicyWithCustomDelimiters(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind, rule, locals, payload string
+		denied                      bool
+	}{
+		"resolved call":       {"function", "input.name == 'env'", "", `[[ env "TOKEN" ]]`, true},
+		"with locals":         {"function", "input.name == 'env'", "locals:\n  stage: dev\n", `[[ env "TOKEN" ]]`, true},
+		"deferred call":       {"function", "input.name == 'env'", "", `[[ env .vars.name ]]`, true},
+		"deferred method":     {"function", "input.name == 'file.Read'", "", `[[ file.Read .vars.path ]]`, true},
+		"namespace variable":  {"function", "input.name == 'file.Read'", "", `[[ $f := file ]][[ $f.Read .vars.path ]]`, true},
+		"datasource registry": {"function", "input.name == 'datasourceExists'", "", `[[ datasourceExists "cfg" ]]`, true},
+		"deferred address":    {"source", "input.scheme == 'file'", "", `[[ (datasource .vars.alias).name ]]`, true},
+		"other method":        {"function", "input.name == 'file.Read'", "", `[[ file.Exists .vars.path ]]`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			templatePolicy(t, tc.kind, tc.rule+" && input.source_file.endsWith('tmpl.yaml.tmpl')", nil)
+			res, err := loadImportedStackErr(t, customDelimitersConfig(), "      payload: '"+tc.payload+"'\n", tc.locals+"vars:\n  value: '[[ .payload ]]'\n")
+			if tc.denied {
+				require.Error(t, err)
+				assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.payload, stackVars(t, res)["value"])
+		})
+	}
+}
+
+// TestImportContextSyntaxErrorRunsNothing verifies that no action of a context value runs when a later
+// part of the value has a syntax error.
+func TestImportContextSyntaxErrorRunsNothing(t *testing.T) {
+	t.Run("default delimiters", func(t *testing.T) {
+		// file.Write only writes below the working directory.
+		t.Chdir(t.TempDir())
+		atmosConfig := customDelimitersConfig()
+		atmosConfig.Templates.Settings.Delimiters = nil
+		_, err := loadImportedStackErr(t, atmosConfig, "      payload: '{{ file.Write \"out.txt\" \"x\" }}{{ ) }}'\n", "vars:\n  value: '{{ .payload }}'\n")
+		require.ErrorContains(t, err, "unexpected right paren")
+		assert.NoFileExists(t, "out.txt")
+	})
+	t.Run("custom delimiters", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		payload := `[[ file.Write "out.txt" "x" ]][[ ) ]]`
+		res := loadImportedStack(t, customDelimitersConfig(), "      payload: '"+payload+"'\n", "vars:\n  value: '[[ .payload ]]'\n")
+		assert.Equal(t, payload, stackVars(t, res)["value"])
+		assert.NoFileExists(t, "out.txt")
+	})
+}

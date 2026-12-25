@@ -55,6 +55,19 @@ func IsLiveFunction(name string) bool {
 	return slices.Contains(liveFunctionNames, name) || slices.Contains(manifestFunctionNames, name)
 }
 
+// IsDatasourceRegistryFunction reports whether a function defines or inspects the datasources of the
+// render that calls it.
+func IsDatasourceRegistryFunction(name string) bool {
+	defer perf.Track(nil, "policy.IsDatasourceRegistryFunction")()
+
+	switch name {
+	case "defineDatasource", "datasourceExists", "datasourceReachable", "listDatasources":
+		return true
+	default:
+		return false
+	}
+}
+
 // StaticFuncs returns a copy of funcs in which every function that reads live data fails
 // with ErrLiveTemplateFunctionStatic, leaving local interpolation untouched.
 func StaticFuncs(funcs template.FuncMap) template.FuncMap {

@@ -3,6 +3,7 @@ package template
 import (
 	"maps"
 	"slices"
+	"strings"
 	"text/template/parse"
 
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -40,14 +41,47 @@ func StaticFieldRefs(input string, delimiters ...string) ([]FieldRef, bool) {
 func StaticFunctionNames(input string, delimiters ...string) ([]string, bool) {
 	defer perf.Track(nil, "template.StaticFunctionNames")()
 
+	calls, ok := StaticCallNames(input, delimiters...)
+	if !ok {
+		return nil, false
+	}
+	var names []string
+	for _, call := range calls {
+		if name, _, _ := strings.Cut(call, "."); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, true
+}
+
+// StaticCallNames is StaticFunctionNames that also names the method called on a function's result, as in
+// "file.Read". A namespace used in another way, such as `$f := file`, is returned without a method.
+func StaticCallNames(input string, delimiters ...string) ([]string, bool) {
+	defer perf.Track(nil, "template.StaticCallNames")()
+
 	tree, defined, ok := parseRequirements(input, delimiters)
 	if !ok {
 		return nil, false
 	}
 	var names []string
+	add := func(name string) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	// walkAST visits a chain right before the function it starts with.
+	var chained *parse.IdentifierNode
 	collect := func(node parse.Node) {
-		if identifier, isFunction := node.(*parse.IdentifierNode); isFunction && !slices.Contains(names, identifier.Ident) {
-			names = append(names, identifier.Ident)
+		switch n := node.(type) {
+		case *parse.ChainNode:
+			if identifier, isFunction := n.Node.(*parse.IdentifierNode); isFunction && len(n.Field) > 0 {
+				chained = identifier
+				add(identifier.Ident + "." + n.Field[0])
+			}
+		case *parse.IdentifierNode:
+			if n != chained {
+				add(n.Ident)
+			}
 		}
 	}
 	walkAST(tree.Root, collect)

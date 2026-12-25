@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"text/template"
 
 	"github.com/hairyhenderson/gomplate/v5/tmpl"
@@ -77,17 +78,42 @@ var builtinFunctions = []string{
 	"print", "printf", "println", "urlquery",
 }
 
+// methodNamespaces are the namespaces whose methods policyNamespace admits one by one.
+var methodNamespaces = []string{"atmos", "data", "file", netNamespace, "tmpl"}
+
+// addressFunctions are the functions and namespaces whose arguments the source rules check.
+var addressFunctions = []string{
+	"datasource", "ds", "include", "defineDatasource", "datasourceReachable", "getHostByName", "file", netNamespace,
+}
+
 // AdmitFunctions applies the function rules to calls made by file that will run later, in a render that
-// no longer knows their source file.
-func AdmitFunctions(names []string, file string) error {
+// no longer knows their source file. A call is a function name, or a namespace and its method as in
+// "file.Read". It fails closed when a rule needs something only the running call knows: the method of a
+// namespace held in a variable, or the address a source rule checks.
+func AdmitFunctions(calls []string, file string) error {
 	defer perf.Track(nil, "policy.AdmitFunctions")()
 
-	for _, name := range names {
+	functionRules, err := guard.Enabled("function")
+	if err != nil {
+		return err
+	}
+	sourceRules, err := guard.Enabled("source")
+	if err != nil {
+		return err
+	}
+	for _, call := range calls {
+		name, _, hasMethod := strings.Cut(call, ".")
 		if slices.Contains(builtinFunctions, name) {
 			continue
 		}
-		if err := guard.Function(context.Background(), name, Engine, guard.FileOrigin(file)); err != nil {
-			return err
+		if (functionRules && !hasMethod && slices.Contains(methodNamespaces, name)) ||
+			(sourceRules && slices.Contains(addressFunctions, name)) {
+			return fmt.Errorf("%w: template function %q cannot be checked before it runs", errUtils.ErrPolicyInputUnavailable, call)
+		}
+		for _, admitted := range slices.Compact([]string{name, call}) {
+			if err := guard.Function(context.Background(), admitted, Engine, guard.FileOrigin(file)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

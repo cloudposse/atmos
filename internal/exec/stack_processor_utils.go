@@ -555,16 +555,17 @@ func (r *structuredTemplateRefResolver) runsInPlace(depth int) bool {
 	return left == delimiters.DefaultLeft && right == delimiters.DefaultRight
 }
 
-// leaveInPlace leaves str for the pass that follows, which runs it in document order.
-func (r *structuredTemplateRefResolver) leaveInPlace(str string, depth int) string {
+// leaveInPlace leaves str for the pass that follows, which runs it in document order. If that pass
+// does not execute templates left at this depth, str is deferred to the components.
+func (r *structuredTemplateRefResolver) leaveInPlace(str string, depth int) (string, error) {
 	if !r.runsInPlace(depth) {
-		return str
+		return r.deferToComponents(str)
 	}
 	// Decoding a processed section drops native tags, so a function in a section stays encoded.
 	if source, ok := yamlsource.Decode(str); ok && !r.section {
-		return r.inPlace.addSource(source)
+		return r.inPlace.addSource(source), nil
 	}
-	return r.inPlace.add(str)
+	return r.inPlace.add(str), nil
 }
 
 func (r *structuredTemplateRefResolver) resolveContextString(str string, depth int) (string, error) {
@@ -574,8 +575,8 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string, depth i
 	}
 	// A value with nothing to defer is left there too, so its actions run in document order, with the
 	// manifest's datasources and policy decisions.
-	if r.runsOnlyInManifest(str) || (r.runsInPlace(depth) && r.fieldsResolve(str)) {
-		return r.leaveInPlace(str, depth), nil
+	if r.notRenderedAlone(str, depth) || (r.runsInPlace(depth) && r.fieldsResolve(str)) {
+		return r.leaveInPlace(str, depth)
 	}
 	// Render either the whole string or its separate actions, never both, so no action runs twice here.
 	if actions, tail, ok := r.splitContextActions(str); ok {
@@ -590,8 +591,8 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string, depth i
 	case contextTemplateUnresolved(err):
 		return r.deferToComponents(str)
 	default:
-		// The manifest pass reports the error.
-		return r.leaveInPlace(str, depth), nil
+		// The pass that executes the value reports the error.
+		return r.leaveInPlace(str, depth)
 	}
 }
 
@@ -609,15 +610,30 @@ func (r *structuredTemplateRefResolver) fieldsResolve(str string) bool {
 	})
 }
 
-// runsOnlyInManifest reports whether str has to stay in the manifest because it calls a function that
-// reads or changes something outside the stack configuration, or uses the datasources registered so
-// far. Rendering such a value on its own would run the call even in a branch the manifest skips, and
-// without the manifest's datasources. Deferring it would run the call without this manifest as its
-// policy source. If the value also needs a field the manifest does not have, the manifest pass reports it.
-func (r *structuredTemplateRefResolver) runsOnlyInManifest(str string) bool {
+// notRenderedAlone reports whether str has to be left whole for a later pass. One reason is a syntax
+// error, which that pass reports before any action runs. The other is a call that reads or changes
+// something outside the stack configuration, or uses the datasources registered so far. Rendering such a
+// value on its own would run the call even in a branch the manifest skips, and without the manifest's
+// datasources. If the value also needs a field the manifest does not have, the manifest pass reports it.
+//
+// When the pass that follows does not execute the value, only two kinds of calls are left. Those that
+// define or inspect datasources would lose the definition or give a wrong answer. An atmos.Component
+// call is deferred with the default delimiters, so with others the component pass would not execute it.
+func (r *structuredTemplateRefResolver) notRenderedAlone(str string, depth int) bool {
 	left, right := r.delimiterPair()
 	names, ok := atmostmpl.StaticFunctionNames(str, left, right)
-	return ok && slices.ContainsFunc(names, templatepolicy.IsLiveFunction)
+	if !ok {
+		return true
+	}
+	if r.runsInPlace(depth) {
+		return slices.ContainsFunc(names, templatepolicy.IsLiveFunction)
+	}
+	if slices.ContainsFunc(names, templatepolicy.IsDatasourceRegistryFunction) {
+		return true
+	}
+	calls, _ := atmostmpl.StaticCallNames(str, left, right)
+	customDelims := left != delimiters.DefaultLeft || right != delimiters.DefaultRight
+	return customDelims && slices.Contains(calls, "atmos.Component")
 }
 
 func (r *structuredTemplateRefResolver) delimiterPair() (string, string) {
@@ -635,8 +651,8 @@ func (r *structuredTemplateRefResolver) delimiterPair() (string, string) {
 // several manifests, so a policy rule that matches a source file is applied here, to this manifest.
 func (r *structuredTemplateRefResolver) deferToComponents(str string) (string, error) {
 	left, right := r.delimiterPair()
-	if names, ok := atmostmpl.StaticFunctionNames(str, left, right); ok {
-		if err := templatepolicy.AdmitFunctions(names, r.filePath); err != nil {
+	if calls, ok := atmostmpl.StaticCallNames(str, left, right); ok {
+		if err := templatepolicy.AdmitFunctions(calls, r.filePath); err != nil {
 			return "", err
 		}
 	}
@@ -719,7 +735,7 @@ func (r *structuredTemplateRefResolver) resolveContextActions(actions []contextA
 			if err != nil {
 				return "", err
 			}
-			return r.leaveInPlace(deferred+rest+tail, depth), nil
+			return r.leaveInPlace(deferred+rest+tail, depth)
 		}
 	}
 	out.WriteString(tail)

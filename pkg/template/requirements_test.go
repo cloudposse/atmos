@@ -69,3 +69,11 @@ func TestStaticFunctionNamesCustomDelimiters(t *testing.T) {
 	_, ok = StaticFunctionNames(`<% upper %>`, "<%")
 	assert.False(t, ok)
 }
+
+func TestStaticCallNames(t *testing.T) {
+	calls, ok := StaticCallNames(`{{ (file.Read .path).x | upper }}{{ file.Read "b" }}{{ $f := file }}{{ $f.Write "a" "b" }}`)
+	assert.True(t, ok)
+	assert.Equal(t, []string{"file.Read", "upper", "file"}, calls)
+	_, ok = StaticCallNames(`{{ broken`)
+	assert.False(t, ok)
+}

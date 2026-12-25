@@ -127,3 +127,8 @@ func TestIsLiveFunction(t *testing.T) {
 		assert.False(t, IsLiveFunction(name), name)
 	}
 }
+
+func TestIsDatasourceRegistryFunction(t *testing.T) {
+	assert.True(t, IsDatasourceRegistryFunction("datasourceExists"))
+	assert.False(t, IsDatasourceRegistryFunction("datasource"))
+}
