@@ -31,17 +31,21 @@ type getCall struct {
 // the secret command handlers without constructing real config/auth/backends.
 type fakeSecretService struct {
 	// Configurable return values.
-	declarations   []secrets.Declaration
-	statuses       []secrets.Status
-	statusVerify   bool // records the verify arg passed to the last Status call.
-	validation     secrets.ValidationResult
-	declared       map[string]bool
-	getValues      map[string]any
-	getErrs        map[string]error
-	missingVaults  []secrets.GenerableVault
-	keygenResults  map[string]*providers.KeygenResult
-	scopes         map[string]secrets.Scope
-	deleteAllCount int
+	declarations  []secrets.Declaration
+	statuses      []secrets.Status
+	statusVerify  bool     // records the verify arg passed to the last Status call.
+	statusSkipped []string // names Status left out because a skip option matched.
+	validation    secrets.ValidationResult
+	declared      map[string]bool
+	getValues     map[string]any
+	getErrs       map[string]error
+	prefetchCalls [][]string
+	// getsBeforePrefetch records how many Get calls had run when each Prefetch was made.
+	getsBeforePrefetch []int
+	missingVaults      []secrets.GenerableVault
+	keygenResults      map[string]*providers.KeygenResult
+	scopes             map[string]secrets.Scope
+	deleteAllCount     int
 
 	// Configurable errors.
 	setErr       error
@@ -72,6 +76,11 @@ func newFakeSecretService() *fakeSecretService {
 }
 
 func (f *fakeSecretService) Declarations() []secrets.Declaration { return f.declarations }
+
+func (f *fakeSecretService) Prefetch(names []string) {
+	f.prefetchCalls = append(f.prefetchCalls, append([]string(nil), names...))
+	f.getsBeforePrefetch = append(f.getsBeforePrefetch, len(f.getCalls))
+}
 
 func (f *fakeSecretService) Set(name string, value any) error {
 	f.setCalls = append(f.setCalls, setCall{name: name, value: value})
@@ -104,9 +113,21 @@ func (f *fakeSecretService) ImportFromStore(name string, src secrets.ImportSourc
 	return f.importErr
 }
 
-func (f *fakeSecretService) Status(verify bool) []secrets.Status {
+func (f *fakeSecretService) Status(verify bool, opts ...secrets.StatusOption) []secrets.Status {
 	f.statusVerify = verify
-	return f.statuses
+	o := secrets.ApplyStatusOptions(opts...)
+	if o.Skip == nil {
+		return f.statuses
+	}
+	kept := make([]secrets.Status, 0, len(f.statuses))
+	for i := range f.statuses {
+		if o.Skip(&f.statuses[i].Declaration) {
+			f.statusSkipped = append(f.statusSkipped, f.statuses[i].Declaration.Name)
+			continue
+		}
+		kept = append(kept, f.statuses[i])
+	}
+	return kept
 }
 
 func (f *fakeSecretService) IsDeclared(name string) bool { return f.declared[name] }

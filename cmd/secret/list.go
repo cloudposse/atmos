@@ -135,6 +135,11 @@ func enumeratedSecretRows(facet secretScope, verify bool) ([]map[string]any, err
 	seenShared := make(map[string]bool)
 	for index, entry := range entries {
 		var statuses []secrets.Status
+		// A shared secret already listed is stored once, so it is not checked again.
+		skipListed := secrets.WithStatusSkip(func(d *secrets.Declaration) bool {
+			key := sharedSecretKey(entry.Stack, d)
+			return key != "" && seenShared[key]
+		})
 		if verify {
 			progress.Update(fmt.Sprintf("Verifying %s/%s (%d/%d)", entry.Stack, entry.Component, index+1, len(entries)))
 			// Each component can select a distinct identity or store configuration, so load it
@@ -150,29 +155,23 @@ func enumeratedSecretRows(facet secretScope, verify bool) ([]map[string]any, err
 				progress.Error(fmt.Sprintf("Secret verification failed for %s/%s", entry.Stack, entry.Component))
 				return nil, loadErr
 			}
-			statuses = svc.Status(true)
+			statuses = svc.Status(true, skipListed)
 		} else {
 			svc := secrets.NewService(atmosConfig, entry.Stack, entry.Component, entry.Section)
 			// Credential-free enumeration reports remote stores as unknown; local backends
 			// (e.g. SOPS) can still answer their status without authentication.
-			statuses = svc.Status(false)
+			statuses = svc.Status(false, skipListed)
 		}
 		for i := range statuses {
 			st := &statuses[i]
+			// Status already left out shared secrets listed earlier.
+			if key := sharedSecretKey(entry.Stack, &st.Declaration); key != "" {
+				seenShared[key] = true
+			}
 			switch st.Declaration.Scope {
 			case secrets.ScopeGlobal:
-				key := "global\x00" + st.Declaration.Name
-				if seenShared[key] {
-					continue
-				}
-				seenShared[key] = true
 				rows = append(rows, statusRow("*", "*", st))
 			case secrets.ScopeStack:
-				key := entry.Stack + "\x00" + st.Declaration.Name
-				if seenShared[key] {
-					continue
-				}
-				seenShared[key] = true
 				rows = append(rows, statusRow(entry.Stack, "*", st))
 			default:
 				rows = append(rows, statusRow(entry.Stack, entry.Component, st))
@@ -183,6 +182,20 @@ func enumeratedSecretRows(facet secretScope, verify bool) ([]map[string]any, err
 		progress.Success(fmt.Sprintf("Verified secret status for %d component instance(s)", len(entries)))
 	}
 	return rows, nil
+}
+
+// sharedSecretKey returns the key that identifies a shared secret's single storage location:
+// one per secret for global scope, one per (stack, secret) for stack scope. It is empty for an
+// instance-scoped secret, which is listed for each instance.
+func sharedSecretKey(stack string, decl *secrets.Declaration) string {
+	switch decl.Scope {
+	case secrets.ScopeGlobal:
+		return "global\x00" + decl.Name
+	case secrets.ScopeStack:
+		return stack + "\x00" + decl.Name
+	default:
+		return ""
+	}
 }
 
 // emptyListMessage returns the "nothing found" message scoped to the active facets.

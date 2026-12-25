@@ -152,6 +152,12 @@ func processNodesWithContext(
 	if err != nil {
 		return nil, err
 	}
+	// Load this section's `!secret` values in one request per store that can batch (1Password
+	// service accounts), so the per-value lookups below are served from the store's cache.
+	// It does nothing on inspection commands, which mask secrets without retrieving them.
+	if !skipFunc(skip, u.AtmosYamlFuncSecret) {
+		secrets.Prefetch(atmosConfig, data, currentStack, stackInfo, secretPrefetchFilter(strict, skip))
+	}
 	if containsStarlark(data) {
 		resolver := newConfigurationResolver(atmosConfig, data, withConfigurationContext(currentStack, stackInfo), withConfigurationFunctions(skip, resolutionCtx))
 		resolver.warning = onWarning

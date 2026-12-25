@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	connect "github.com/1Password/connect-sdk-go/connect"
 	connectop "github.com/1Password/connect-sdk-go/onepassword"
@@ -45,9 +46,16 @@ type onePasswordClient interface {
 // real client's nested API (Secrets/Vaults/Items).
 type opSDKAPI interface {
 	Resolve(ctx context.Context, reference string) (string, error)
+	// ResolveAll resolves every reference in one SDK request. It returns the values that
+	// resolved, a per-reference error for each that did not, and an error when the whole
+	// request failed.
+	ResolveAll(ctx context.Context, references []string) (map[string]string, map[string]error, error)
 	ListVaults(ctx context.Context) ([]onepassword.VaultOverview, error)
 	ListItems(ctx context.Context, vaultID string) ([]onepassword.ItemOverview, error)
 	GetItem(ctx context.Context, vaultID, itemID string) (onepassword.Item, error)
+	// GetItems fetches many items of one vault in one SDK request, keyed by item ID. An item that
+	// could not be fetched is absent from the result.
+	GetItems(ctx context.Context, vaultID string, itemIDs []string) (map[string]onepassword.Item, error)
 	PutItem(ctx context.Context, item *onepassword.Item) error
 	CreateItem(ctx context.Context, params *onepassword.ItemCreateParams) error
 	DeleteItem(ctx context.Context, vaultID, itemID string) error
@@ -62,6 +70,49 @@ func (a sdkAPIAdapter) Resolve(ctx context.Context, reference string) (string, e
 	return a.client.Secrets().Resolve(ctx, reference)
 }
 
+func (a sdkAPIAdapter) ResolveAll(ctx context.Context, references []string) (map[string]string, map[string]error, error) {
+	resp, err := a.client.Secrets().ResolveAll(ctx, references)
+	if err != nil {
+		return nil, nil, err
+	}
+	values, errs := splitResolveAllResponses(resp.IndividualResponses)
+	return values, errs, nil
+}
+
+// splitResolveAllResponses separates the SDK's per-reference responses into resolved values and
+// per-reference errors. Missing vaults, items, sections and fields map to
+// store.ErrOnePasswordNotFound, the same error a single Resolve returns for them.
+func splitResolveAllResponses(
+	responses map[string]onepassword.Response[onepassword.ResolvedReference, onepassword.ResolveReferenceError],
+) (map[string]string, map[string]error) {
+	values := make(map[string]string, len(responses))
+	errs := map[string]error{}
+	for ref, resp := range responses {
+		switch {
+		case resp.Error != nil:
+			errs[ref] = resolveReferenceError(resp.Error.Type)
+		case resp.Content != nil:
+			values[ref] = resp.Content.Secret
+		default:
+			errs[ref] = fmt.Errorf("%w: empty response", store.ErrOnePasswordBatchReference)
+		}
+	}
+	return values, errs
+}
+
+// resolveReferenceError maps an SDK batch error type to the error Atmos reports for it.
+func resolveReferenceError(kind onepassword.ResolveReferenceErrorTypes) error {
+	switch kind {
+	case onepassword.ResolveReferenceErrorTypeVariantFieldNotFound,
+		onepassword.ResolveReferenceErrorTypeVariantItemNotFound,
+		onepassword.ResolveReferenceErrorTypeVariantVaultNotFound,
+		onepassword.ResolveReferenceErrorTypeVariantNoMatchingSections:
+		return store.ErrOnePasswordNotFound
+	default:
+		return fmt.Errorf("%w: %s", store.ErrOnePasswordBatchReference, kind)
+	}
+}
+
 func (a sdkAPIAdapter) ListVaults(ctx context.Context) ([]onepassword.VaultOverview, error) {
 	return a.client.Vaults().List(ctx)
 }
@@ -72,6 +123,20 @@ func (a sdkAPIAdapter) ListItems(ctx context.Context, vaultID string) ([]onepass
 
 func (a sdkAPIAdapter) GetItem(ctx context.Context, vaultID, itemID string) (onepassword.Item, error) {
 	return a.client.Items().Get(ctx, vaultID, itemID)
+}
+
+func (a sdkAPIAdapter) GetItems(ctx context.Context, vaultID string, itemIDs []string) (map[string]onepassword.Item, error) {
+	resp, err := a.client.Items().GetAll(ctx, vaultID, itemIDs)
+	if err != nil {
+		return nil, err
+	}
+	items := make(map[string]onepassword.Item, len(resp.IndividualResponses))
+	for _, r := range resp.IndividualResponses {
+		if r.Content != nil {
+			items[r.Content.ID] = *r.Content
+		}
+	}
+	return items, nil
 }
 
 func (a sdkAPIAdapter) PutItem(ctx context.Context, item *onepassword.Item) error {
@@ -91,12 +156,31 @@ func (a sdkAPIAdapter) DeleteItem(ctx context.Context, vaultID, itemID string) e
 // sdkClient resolves references via the native 1Password SDK using a service-account token.
 // The underlying client embeds a WASM core that is expensive to initialize, so it is built
 // lazily on first use. Tests pre-seed api to bypass the WASM build entirely.
+//
+// Resolved values and not-found results are cached per reference for the life of the process,
+// so each reference costs at most one SDK request. Prefetch fills the cache for many references
+// with a single ResolveAll request, and a single lookup is sent as a one-reference ResolveAll,
+// which costs half the quota of Secrets().Resolve. Vault, item and field lookups are cached in
+// lookups. One client is shared per token across the process (see opClientPool).
 type sdkClient struct {
 	token string
 
 	once    sync.Once
 	api     opSDKAPI
 	initErr error
+	// failed is set when initialization fails, so opClientPool replaces this client.
+	failed atomic.Bool
+
+	cacheMu sync.Mutex
+	cache   map[string]opResolved
+
+	lookups opLookupCache
+}
+
+// opResolved is a cached Resolve result: a value, or store.ErrOnePasswordNotFound.
+type opResolved struct {
+	value string
+	err   error
 }
 
 func newSDKClient(token string) *sdkClient {
@@ -116,6 +200,7 @@ func (c *sdkClient) get(ctx context.Context) (opSDKAPI, error) {
 		)
 		if err != nil {
 			c.initErr = err
+			c.failed.Store(true)
 			return
 		}
 		c.api = sdkAPIAdapter{client: client}
@@ -126,7 +211,18 @@ func (c *sdkClient) get(ctx context.Context) (opSDKAPI, error) {
 	return c.api, nil
 }
 
+// Resolve returns the value the reference points to. A cache miss is sent as a one-reference
+// ResolveAll; when that does not settle it (an error other than not-found), the reference is
+// resolved with Secrets().Resolve so the error is the same as before batching.
 func (c *sdkClient) Resolve(ctx context.Context, reference string) (string, error) {
+	if cached, ok := c.cached(reference); ok {
+		return cached.value, cached.err
+	}
+	if c.Prefetch(ctx, []string{reference}) == nil {
+		if cached, ok := c.cached(reference); ok {
+			return cached.value, cached.err
+		}
+	}
 	api, err := c.get(ctx)
 	if err != nil {
 		return "", err
@@ -134,46 +230,18 @@ func (c *sdkClient) Resolve(ctx context.Context, reference string) (string, erro
 	value, err := api.Resolve(ctx, reference)
 	if err != nil {
 		if isOPNotFound(err.Error()) {
+			c.remember(reference, opResolved{err: store.ErrOnePasswordNotFound})
 			return "", store.ErrOnePasswordNotFound
 		}
 		return "", err
 	}
+	c.remember(reference, opResolved{value: value})
 	return value, nil
 }
 
-// Exists reports whether the field the reference points to exists, WITHOUT returning its value.
-// It walks vault → item → field using the same listing/get helpers as Set/Delete and matches the
-// field by title/ID only; the concealed value is never read. A missing vault, item, or field
-// reports (false, nil). This satisfies onePasswordExistenceChecker so Has can probe existence
-// without resolving (revealing) the secret.
-//
-// Note: the SDK has no value-less describe API, so GetItem still transports the item over the
-// wire; the guarantee is that the plaintext value is never returned to the caller.
-func (c *sdkClient) Exists(ctx context.Context, reference string) (bool, error) {
-	api, err := c.get(ctx)
-	if err != nil {
-		return false, err
-	}
-	ref, err := parseOPReference(reference)
-	if err != nil {
-		return false, err
-	}
-	vaultID, found, err := c.resolveVaultID(ctx, api, ref.vault)
-	if err != nil || !found {
-		return false, err
-	}
-	itemID, found, err := c.resolveItemID(ctx, api, vaultID, ref.item)
-	if err != nil || !found {
-		return false, err
-	}
-	item, err := api.GetItem(ctx, vaultID, itemID)
-	if err != nil {
-		return false, err
-	}
-	return indexOfSDKField(item.Fields, ref.field) >= 0, nil
-}
-
 func (c *sdkClient) Set(ctx context.Context, reference, value string) error {
+	defer c.forgetValues()
+	defer c.lookups.reset()
 	api, err := c.get(ctx)
 	if err != nil {
 		return err
@@ -233,6 +301,8 @@ func (c *sdkClient) updateField(ctx context.Context, api opSDKAPI, loc opItemLoc
 }
 
 func (c *sdkClient) Delete(ctx context.Context, reference string) error {
+	defer c.forgetValues()
+	defer c.lookups.reset()
 	api, err := c.get(ctx)
 	if err != nil {
 		return err
@@ -267,34 +337,6 @@ func (c *sdkClient) deleteItemField(ctx context.Context, api opSDKAPI, loc opIte
 		return api.DeleteItem(ctx, loc.vaultID, loc.itemID)
 	}
 	return api.PutItem(ctx, &item)
-}
-
-// resolveVaultID finds a vault's ID by title (case-insensitive) or ID.
-func (c *sdkClient) resolveVaultID(ctx context.Context, api opSDKAPI, vaultQuery string) (string, bool, error) {
-	vaults, err := api.ListVaults(ctx)
-	if err != nil {
-		return "", false, err
-	}
-	for i := range vaults {
-		if strings.EqualFold(vaults[i].Title, vaultQuery) || vaults[i].ID == vaultQuery {
-			return vaults[i].ID, true, nil
-		}
-	}
-	return "", false, nil
-}
-
-// resolveItemID finds an item's ID within a vault by title (case-insensitive) or ID.
-func (c *sdkClient) resolveItemID(ctx context.Context, api opSDKAPI, vaultID, itemQuery string) (string, bool, error) {
-	items, err := api.ListItems(ctx, vaultID)
-	if err != nil {
-		return "", false, err
-	}
-	for i := range items {
-		if strings.EqualFold(items[i].Title, itemQuery) || items[i].ID == itemQuery {
-			return items[i].ID, true, nil
-		}
-	}
-	return "", false, nil
 }
 
 // opItemLoc identifies a resolved 1Password item by vault and item ID.

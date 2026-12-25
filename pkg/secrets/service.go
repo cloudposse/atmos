@@ -44,14 +44,19 @@ func NewService(atmosConfig *schema.AtmosConfiguration, stack, component string,
 // provider resolves the backend provider for a declaration, lazily evaluating any backend selector
 // for that declaration only.
 func (s *Service) provider(decl *Declaration) (providers.Provider, error) {
-	req := providerRequest{
+	req := s.request()
+	return req.provider(decl)
+}
+
+// request returns the provider request for the service's scope.
+func (s *Service) request() providerRequest {
+	return providerRequest{
 		atmosConfig: s.atmosConfig,
 		section:     s.componentSection,
 		stack:       s.stack,
 		component:   s.component,
 		evaluator:   s.evaluator,
 	}
-	return req.provider(decl)
 }
 
 // Declarations returns the declared secrets for the service's scope, sorted by name.
@@ -287,10 +292,11 @@ func (s *Service) Reset() (bool, error) {
 // is reported as Unknown so that `atmos secret list` needs no authenticated identity. Callers
 // that require an authoritative answer for remote backends (e.g. `secret validate`, or
 // `secret list --verify`) pass verify=true and must have wired the store auth resolver.
-func (s *Service) Status(verify bool) []Status {
+func (s *Service) Status(verify bool, opts ...StatusOption) []Status {
 	defer perf.Track(s.atmosConfig, "secrets.Service.Status")()
 
-	decls := s.Declarations()
+	decls := ApplyStatusOptions(opts...).Filter(s.Declarations())
+	s.prefetchStatus(decls, verify)
 	out := make([]Status, 0, len(decls))
 	for _, decl := range decls {
 		st := Status{

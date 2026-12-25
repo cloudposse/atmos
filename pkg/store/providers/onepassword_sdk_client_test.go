@@ -33,6 +33,20 @@ type fakeOPSDK struct {
 	createErr     error
 	deleteErr     error
 
+	// resolveAllErr fails a whole ResolveAll request; resolveAllRefErr adds per-reference errors.
+	resolveAllErr    error
+	resolveAllRefErr map[string]error
+
+	// Call counters, so tests can assert how many SDK requests were made.
+	resolveCalls    int
+	resolveAllCalls int
+	lastResolveAll  []string
+	listVaultsCalls int
+	listItemsCalls  int
+	getCalls        int
+	getItemsCalls   int
+	lastGetItems    []string
+
 	lastCreated *onepassword.ItemCreateParams
 	lastPut     *onepassword.Item
 	lastDeleted string
@@ -49,6 +63,7 @@ func newFakeOPSDK() *fakeOPSDK {
 func (f *fakeOPSDK) key(vaultID, itemID string) string { return vaultID + "/" + itemID }
 
 func (f *fakeOPSDK) Resolve(_ context.Context, reference string) (string, error) {
+	f.resolveCalls++
 	if f.resolveErr != nil {
 		return "", f.resolveErr
 	}
@@ -59,7 +74,34 @@ func (f *fakeOPSDK) Resolve(_ context.Context, reference string) (string, error)
 	return v, nil
 }
 
+func (f *fakeOPSDK) ResolveAll(_ context.Context, references []string) (map[string]string, map[string]error, error) {
+	f.resolveAllCalls++
+	f.lastResolveAll = append([]string(nil), references...)
+	if f.resolveAllErr != nil {
+		return nil, nil, f.resolveAllErr
+	}
+	// A transport failure fails the whole request, as it does for a single Resolve.
+	if f.resolveErr != nil {
+		return nil, nil, f.resolveErr
+	}
+	values := map[string]string{}
+	errs := map[string]error{}
+	for _, ref := range references {
+		if refErr, ok := f.resolveAllRefErr[ref]; ok {
+			errs[ref] = refErr
+			continue
+		}
+		if v, ok := f.resolveVal[ref]; ok {
+			values[ref] = v
+			continue
+		}
+		errs[ref] = store.ErrOnePasswordNotFound
+	}
+	return values, errs, nil
+}
+
 func (f *fakeOPSDK) ListVaults(_ context.Context) ([]onepassword.VaultOverview, error) {
+	f.listVaultsCalls++
 	if f.listVaultsErr != nil {
 		return nil, f.listVaultsErr
 	}
@@ -67,6 +109,7 @@ func (f *fakeOPSDK) ListVaults(_ context.Context) ([]onepassword.VaultOverview, 
 }
 
 func (f *fakeOPSDK) ListItems(_ context.Context, vaultID string) ([]onepassword.ItemOverview, error) {
+	f.listItemsCalls++
 	if f.listItemsErr != nil {
 		return nil, f.listItemsErr
 	}
@@ -74,6 +117,7 @@ func (f *fakeOPSDK) ListItems(_ context.Context, vaultID string) ([]onepassword.
 }
 
 func (f *fakeOPSDK) GetItem(_ context.Context, vaultID, itemID string) (onepassword.Item, error) {
+	f.getCalls++
 	if f.getErr != nil {
 		return onepassword.Item{}, f.getErr
 	}
@@ -82,6 +126,21 @@ func (f *fakeOPSDK) GetItem(_ context.Context, vaultID, itemID string) (onepassw
 		return onepassword.Item{}, errors.New("item not found")
 	}
 	return it, nil
+}
+
+func (f *fakeOPSDK) GetItems(_ context.Context, vaultID string, itemIDs []string) (map[string]onepassword.Item, error) {
+	f.getItemsCalls++
+	f.lastGetItems = append([]string(nil), itemIDs...)
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
+	items := map[string]onepassword.Item{}
+	for _, id := range itemIDs {
+		if it, ok := f.store[f.key(vaultID, id)]; ok {
+			items[id] = it
+		}
+	}
+	return items, nil
 }
 
 func (f *fakeOPSDK) PutItem(_ context.Context, item *onepassword.Item) error {

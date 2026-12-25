@@ -14,10 +14,11 @@ type secretService interface {
 	Declarations() []secrets.Declaration
 	Set(name string, value any) error
 	Get(name string, opts secrets.ResolveOptions) (any, error)
+	Prefetch(names []string)
 	Delete(name string) error
 	DeleteAll() (int, error)
 	ImportFromStore(name string, src secrets.ImportSource, dryRun bool) error
-	Status(verify bool) []secrets.Status
+	Status(verify bool, opts ...secrets.StatusOption) []secrets.Status
 	IsDeclared(name string) bool
 	ScopeOf(name string) (secrets.Scope, bool)
 	Validate() secrets.ValidationResult

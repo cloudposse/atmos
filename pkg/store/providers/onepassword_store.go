@@ -65,9 +65,11 @@ type OnePasswordStore struct {
 
 // Ensure OnePasswordStore implements the expected interfaces.
 var (
-	_ store.Store          = (*OnePasswordStore)(nil)
-	_ store.StatusStore    = (*OnePasswordStore)(nil)
-	_ store.DeletableStore = (*OnePasswordStore)(nil)
+	_ store.Store            = (*OnePasswordStore)(nil)
+	_ store.StatusStore      = (*OnePasswordStore)(nil)
+	_ store.DeletableStore   = (*OnePasswordStore)(nil)
+	_ store.BatchResolver    = (*OnePasswordStore)(nil)
+	_ store.BatchStatusStore = (*OnePasswordStore)(nil)
 )
 
 // NewOnePasswordStore initializes a 1Password store. Credential selection is deferred until the
@@ -129,7 +131,7 @@ func (c opCredentials) autoClient() (onePasswordClient, error) {
 		return newConnectClient(c.connectHost, c.connectToken), nil
 	}
 	if c.saToken != "" {
-		return newSDKClient(c.saToken), nil
+		return sdkClientPool.client(c.saToken), nil
 	}
 	return nil, store.ErrOnePasswordNoAuth
 }
@@ -154,7 +156,7 @@ func newOnePasswordClient(options *OnePasswordStoreOptions) (onePasswordClient, 
 		if creds.saToken == "" {
 			return nil, store.ErrOnePasswordNoAuth
 		}
-		return newSDKClient(creds.saToken), nil
+		return sdkClientPool.client(creds.saToken), nil
 	case opModeAuto:
 		return creds.autoClient()
 	default:
@@ -278,6 +280,75 @@ func (s *OnePasswordStore) Has(stack string, component string, key string) (bool
 		return false, err
 	}
 	return true, nil
+}
+
+// onePasswordBatchClient is an optional capability of a onePasswordClient: resolving many
+// references in one request and caching the results for Resolve. Only the native SDK client
+// (service-account mode) implements it; Connect resolves one reference at a time.
+type onePasswordBatchClient interface {
+	Prefetch(ctx context.Context, references []string) error
+}
+
+// onePasswordBatchStatusClient is an optional capability of a onePasswordClient: preparing many
+// existence checks at once without resolving values. Only the native SDK client implements it.
+type onePasswordBatchStatusClient interface {
+	PrefetchExists(ctx context.Context, references []string) error
+}
+
+// PrefetchStatus prepares Has for refs with as few requests as the client allows, without
+// resolving any value. With a client that cannot batch it does nothing.
+func (s *OnePasswordStore) PrefetchStatus(refs []store.KeyRef) error {
+	client, err := s.getClient()
+	if err != nil {
+		return err
+	}
+	batch, ok := client.(onePasswordBatchStatusClient)
+	if !ok {
+		return nil
+	}
+	references := s.renderReferences(refs)
+	if len(references) == 0 {
+		return nil
+	}
+	if err := batch.PrefetchExists(context.TODO(), references); err != nil {
+		return fmt.Errorf("%w: %w", store.ErrOnePasswordResolve, err)
+	}
+	return nil
+}
+
+// renderReferences renders the reference for each ref, skipping any that fail to render.
+func (s *OnePasswordStore) renderReferences(refs []store.KeyRef) []string {
+	references := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		reference, err := s.referenceFor(ref.Key, ref.Stack, ref.Component)
+		if err != nil {
+			continue
+		}
+		references = append(references, reference)
+	}
+	return references
+}
+
+// Prefetch resolves the references for refs in one batch request when the client supports it,
+// so the following Get calls are served from the client's cache. With a client that cannot
+// batch it does nothing. A ref whose reference cannot be rendered is skipped; Get reports it.
+func (s *OnePasswordStore) Prefetch(refs []store.KeyRef) error {
+	client, err := s.getClient()
+	if err != nil {
+		return err
+	}
+	batch, ok := client.(onePasswordBatchClient)
+	if !ok {
+		return nil
+	}
+	references := s.renderReferences(refs)
+	if len(references) == 0 {
+		return nil
+	}
+	if err := batch.Prefetch(context.TODO(), references); err != nil {
+		return fmt.Errorf("%w: %w", store.ErrOnePasswordResolve, err)
+	}
+	return nil
 }
 
 // referenceFor renders the templated reference for a stack/component scope into a full `op://`
