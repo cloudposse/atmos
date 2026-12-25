@@ -7,8 +7,9 @@
 Three problems with how workflow steps share state:
 
 - A step with an `identity` wrote its credential environment into the step executor's shared
-  variables. A later step without an identity only added its own values on top, so it kept the
-  earlier step's credential variables. A script step could launch with them.
+  variables, for subprocesses and for templates (`.env`). A later step without an identity only
+  added its own values on top, so it kept the earlier step's credential variables. A script step
+  could launch with them, and any step could render them through `.env`.
 - Children of a `parallel` or matrix step prepare their credentials at the same time on one
   shared auth manager. The manager keeps the chain it is authenticating as its own state, so two
   children logging in with different identities could switch that chain under each other. The
@@ -19,8 +20,8 @@ Three problems with how workflow steps share state:
   dependency's `first` step, and its step environment came from the dependency's last step.
   Sibling dependency workflows that run at the same time shared it too.
 
-Now each step's environment replaces the previous step's, steps prepare credentials one at a
-time, and each workflow run has its own step executor.
+Now each step's environment replaces the previous step's for subprocesses and templates, steps
+prepare credentials one at a time, and each workflow run has its own step executor.
 
 ## Context
 
@@ -29,13 +30,18 @@ exist on `main`.
 
 ## Changes
 
+- `pkg/runner/step/variables.go`: new `Variables.ReplaceEnv` replaces the process and template
+  environments together. Values an env step published only for templates (`export: false`) stay
+  unless the new environment sets the same key.
+- `pkg/workflow/step_credentials.go` (moved from `internal/exec/workflow_utils.go`, which keeps a
+  thin `prepareStepEnvironment` adapter): `PrepareStepEnvironment` builds the step environment.
+  The cache check, login and environment preparation for an identity run for one step at a time
+  (`stepCredentialSlot`); a step waiting for the slot stops when its context ends. Steps without
+  an identity don't wait.
 - `internal/exec/workflow_utils.go`:
-  - `prepareExtendedStepExecutor` always replaces the executor's environment with the step's own.
-    `prepareStepEnvironment` already returns a complete environment for every step (base,
-    workflow, persistent env-step and step values, plus the step identity's credentials).
-  - `prepareStepEnvironment` holds `stepCredentialMu` while it checks cached credentials,
-    authenticates and prepares the identity's environment. Steps without an identity don't take
-    the lock.
+  - `prepareExtendedStepExecutor` always replaces the executor's environment with the step's own
+    (`ReplaceEnv`). `prepareStepEnvironment` already returns a complete environment for every step
+    (base, workflow, persistent env-step and step values, plus the step identity's credentials).
   - The package-level `stepExecutorState` and `ResetStepExecutorState` are gone. `ExecuteWorkflow`
     creates its executor with `newWorkflowStepExecutor` and passes it to `executeExtendedStep` and
     `prepareExtendedStepExecutor` (`extendedStepOptions.Executor`).
@@ -44,8 +50,13 @@ exist on `main`.
 - `internal/exec/workflow_control_adapter.go`: `parallel` and matrix children read and store
   results through the run's executor (`workflowControlContext.stepExecutor`).
 - `internal/exec/workflow_shared_auth_test.go`: an identity-free step after an identity step does
-  not keep its credentials, and concurrent credential preparation never overlaps. Both tests fail
-  without the fix.
+  not keep its credentials in the process or template environment. Fails without the fix.
+- `pkg/workflow/step_credentials_test.go`: concurrent steps each get the identity they logged in
+  as from a manager that prepares the environment from its own login state (fails when
+  preparation runs outside the slot), a canceled wait returns, and the moved environment
+  precedence tests.
+- `pkg/runner/step/variables_replace_env_test.go`: `ReplaceEnv` drops earlier values, keeps
+  template-only values, and keeps them isolated in a cloned branch.
 - `internal/exec/workflow_dependency_adapter_test.go`: a dependent and its dependency both define
   step `first`; the dependent's next step renders its own value, and the two runs have separate
   executors. Fails without the fix (renders `from-build`).
@@ -55,9 +66,9 @@ exist on `main`.
 ## Validation
 
 - `go build ./...` passed.
-- `go test -short ./internal/exec/ ./pkg/workflow/... ./pkg/runner/...` passed.
-- `go test -race -short ./internal/exec/` for the dependency, control, shared-auth and extended
-  step tests passed.
+- `go test -short ./internal/exec/ ./pkg/workflow/... ./pkg/runner/... ./pkg/env/` passed.
+- `go test -race -short` passed for the dependency, control, shared-auth and extended step tests
+  in `internal/exec` and the credential tests in `pkg/workflow`.
 
 ## Follow-ups
 

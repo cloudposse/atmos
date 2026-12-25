@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/huh"
@@ -171,14 +170,10 @@ func withFailedStepExplanation(builder *errUtils.ErrorBuilder, failedCmd string,
 	}
 }
 
-// Step credential preparation runs one step at a time; see prepareStepEnvironment.
-var stepCredentialMu sync.Mutex
-
 // prepareStepEnvironment prepares environment variables for a workflow step.
 // baseEnv should already contain system env + global env + toolchain PATH.
-// This function merges workflow env, persistent env-step values, and step env on
-// top, then handles auth if needed.
-// Returns the environment variables to use for the step.
+// It adapts workflowPkg.PrepareStepEnvironment, which merges workflow env, persistent env-step
+// values, and step env on top, and adds the step identity's credentials.
 func prepareStepEnvironment(
 	ctx context.Context,
 	baseEnv []string,
@@ -190,128 +185,16 @@ func prepareStepEnvironment(
 	stepEnvMap map[string]string,
 	deliversEnvironment bool,
 ) ([]string, error) {
-	// Make a copy of baseEnv to avoid modifying the caller's slice.
-	stepEnv := make([]string, len(baseEnv))
-	copy(stepEnv, baseEnv)
-
-	// Merge workflow, persistent env-step, and step env vars into a single map.
-	// Later layers take precedence, so a current step's env can override a value
-	// established by an earlier env step.
-	// This ensures duplicate keys are resolved before adding to the environment.
-	mergedEnv := make(map[string]string, len(workflowEnvMap))
-	for k, v := range workflowEnvMap {
-		mergedEnv[k] = v
-	}
-	for k, v := range persistentEnvMap {
-		mergedEnv[k] = v
-	}
-	for k, v := range stepEnvMap {
-		mergedEnv[k] = v
-	}
-	if pathOverride, ok := mergedEnv["PATH"]; ok {
-		// Workflow templates commonly extend PATH with the process PATH, for example
-		// `PATH: /workspace/.context/bin:{{ env "PATH" }}`. At this point baseEnv
-		// has already added the workflow toolchain directories, so replacing PATH
-		// would otherwise make declared tools unavailable to the step.
-		mergedEnv["PATH"] = mergeWorkflowPath(pathOverride, lastEnvironmentValue(baseEnv, "PATH"))
-	}
-	if len(mergedEnv) > 0 {
-		stepEnv = append(stepEnv, envpkg.ConvertMapToSlice(mergedEnv)...)
-	}
-
-	// No identity specified, use base environment (system + global + toolchain + workflow + persistent + step env).
-	if stepIdentity == "" {
-		if deliversEnvironment {
-			return stepEnv, guard.UnmanagedEnvironment(ctx)
-		}
-		return stepEnv, nil
-	}
-
-	if authManager == nil {
-		return nil, errUtils.Build(errUtils.ErrAuthManager).
-			WithExplanation("auth manager is not initialized").
-			WithContext("identity", stepIdentity).
-			WithContext(logKeyStep, stepName).
-			Err()
-	}
-
-	// Steps of a parallel or matrix group prepare credentials concurrently on one shared auth
-	// manager, which keeps the chain it is authenticating as manager state. Preparing one step's
-	// credentials at a time keeps an overlapping login from switching that chain mid-operation.
-	stepCredentialMu.Lock()
-	defer stepCredentialMu.Unlock()
-
-	// Try to use cached credentials first (passive check, no prompts).
-	// Only authenticate if cached credentials are not available or expired.
-	if _, err := authManager.GetCachedCredentials(ctx, stepIdentity); err != nil {
-		if guard.IsCredentialPolicyFailure(err) {
-			return nil, err
-		}
-		log.Debug("No valid cached credentials found, authenticating", "identity", stepIdentity, "error", err)
-		// No valid cached credentials - perform full authentication.
-		if _, err = authManager.Authenticate(ctx, stepIdentity); err != nil {
-			// Check for user cancellation - return clean error without wrapping.
-			if errors.Is(err, errUtils.ErrUserAborted) {
-				return nil, errUtils.ErrUserAborted
-			}
-			// Scope with the identity first so it is never lost (the manager's own scope is deduplicated).
-			return nil, errUtils.WrapAuthenticationFailed(errUtils.WrapAuthenticationFailed(err, "identity %q", stepIdentity), "step %q", stepName)
-		}
-	}
-
-	// Prepare shell environment with authentication credentials.
-	// Pass stepEnv (system + global + toolchain + workflow + step) to let auth configure credentials.
-	authEnv, authErr := authManager.PrepareShellEnvironment(ctx, stepIdentity, stepEnv)
-	if authErr != nil {
-		return nil, fmt.Errorf("%w: failed to prepare shell environment for identity %q in step %q: %w", errUtils.ErrAuthenticationFailed, stepIdentity, stepName, authErr)
-	}
-	stepEnv = authEnv
-
-	log.Debug("Prepared environment with identity", "identity", stepIdentity, logKeyStep, stepName)
-	return stepEnv, nil
-}
-
-// lastEnvironmentValue returns the effective value for key in env, where later
-// entries take precedence. This matches the environment semantics used for
-// subprocesses and lets a toolchain PATH override the inherited system PATH.
-func lastEnvironmentValue(env []string, key string) string {
-	var value string
-	for _, entry := range env {
-		entryKey, entryValue, ok := strings.Cut(entry, "=")
-		if ok && strings.EqualFold(entryKey, key) {
-			value = entryValue
-		}
-	}
-	return value
-}
-
-// mergeWorkflowPath combines a workflow PATH override with the already
-// toolchain-augmented PATH. When both values share a suffix, that suffix is
-// retained once and toolchain directories are placed after the custom prefix.
-func mergeWorkflowPath(overridePath string, toolchainPath string) string {
-	if overridePath == "" || toolchainPath == "" {
-		return overridePath
-	}
-
-	separator := string(os.PathListSeparator)
-	overrideEntries := strings.Split(overridePath, separator)
-	toolchainEntries := strings.Split(toolchainPath, separator)
-
-	commonSuffix := 0
-	for commonSuffix < len(overrideEntries) && commonSuffix < len(toolchainEntries) {
-		overrideEntry := overrideEntries[len(overrideEntries)-1-commonSuffix]
-		toolchainEntry := toolchainEntries[len(toolchainEntries)-1-commonSuffix]
-		if overrideEntry != toolchainEntry {
-			break
-		}
-		commonSuffix++
-	}
-
-	merged := make([]string, 0, len(overrideEntries))
-	merged = append(merged, overrideEntries[:len(overrideEntries)-commonSuffix]...)
-	merged = append(merged, toolchainEntries[:len(toolchainEntries)-commonSuffix]...)
-	merged = append(merged, overrideEntries[len(overrideEntries)-commonSuffix:]...)
-	return strings.Join(merged, separator)
+	return workflowPkg.PrepareStepEnvironment(ctx, &workflowPkg.StepEnvironmentRequest{
+		BaseEnv:             baseEnv,
+		Identity:            stepIdentity,
+		StepName:            stepName,
+		AuthManager:         authManager,
+		WorkflowEnv:         workflowEnvMap,
+		PersistentEnv:       persistentEnvMap,
+		StepEnv:             stepEnvMap,
+		DeliversEnvironment: deliversEnvironment,
+	})
 }
 
 // IsKnownWorkflowError returns true if the error matches any known workflow error.
@@ -1429,17 +1312,20 @@ func prepareExtendedStepExecutor(workflow *schema.WorkflowDefinition, envVars []
 	configureStepScannerContext(executor.Variables(), opts.AtmosConfig, opts.ToolchainPATH, opts.ComponentAuthManager)
 
 	// Each step's environment is complete (base, workflow, persistent env-step and step values,
-	// plus its identity's credentials), so it replaces the previous step's: a step must never
-	// inherit credential variables an earlier step's identity prepared.
-	executor.Variables().Env = envpkg.SliceToMap(envVars)
-
-	// Add environment variables to the executor.
-	for _, env := range envVars {
-		parts := strings.SplitN(env, "=", 2)
-		if len(parts) == 2 {
-			executor.SetEnv(parts[0], parts[1])
+	// plus its identity's credentials), so it replaces the previous step's, for subprocesses and
+	// templates alike: a step must never inherit credential variables an earlier step's identity
+	// prepared.
+	stepEnv := envpkg.SliceToMap(envVars)
+	if stepEnv == nil {
+		stepEnv = make(map[string]string, len(envVars))
+	}
+	// Raw keys stay addressable too, as before (on Windows, `Path` as well as canonical `PATH`).
+	for _, entry := range envVars {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			stepEnv[key] = value
 		}
 	}
+	executor.Variables().ReplaceEnv(stepEnv)
 	// Always set (or clear) the stack flag so a stackless step does not
 	// inherit a stale value from a prior step in the same workflow.
 	executor.SetFlag("stack", opts.FinalStack)
