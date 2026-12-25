@@ -68,12 +68,14 @@ module.exports = {
         {
             type: 'category',
             label: 'Migration Guides',
+            link: {type: 'doc', id: 'migration/index'},
             description: 'Bring existing infrastructure and tooling into Atmos.',
             className: 'sidebar-title',
             collapsible: true,
             collapsed: true,
             items: [
                 'migration/native-terraform',
+                'migration/hcp-terraform',
                 'migration/terragrunt',
                 'migration/terraform-workspaces',
                 'migration/terramate',

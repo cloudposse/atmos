@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/ai/tools"
@@ -13,8 +12,6 @@ import (
 	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/spinner"
 )
-
-const registrationTimeout = 60 * time.Second
 
 // RegisterMCPTools starts configured MCP servers and registers their tools
 // in the Atmos AI tool registry. Returns the Manager so the caller can stop
@@ -68,9 +65,10 @@ func buildStartOptions(authProvider AuthEnvProvider, toolchain ToolchainResolver
 
 // startAndRegisterTools starts all sessions and registers their bridged tools.
 // When suppressStderr is true, MCP server subprocess output is not forwarded to os.Stderr.
+// Each server's start is limited by its own `timeout` setting (see Session.Start), so a
+// slow server neither blocks registration indefinitely nor shortens another server's budget.
 func startAndRegisterTools(mgr *Manager, registry *tools.Registry, startOpts []StartOption, suppressStderr ...bool) int {
-	ctx, cancel := context.WithTimeout(context.Background(), registrationTimeout)
-	defer cancel()
+	ctx := context.Background()
 
 	suppress := len(suppressStderr) > 0 && suppressStderr[0]
 

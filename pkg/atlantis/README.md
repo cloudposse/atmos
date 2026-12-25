@@ -13,6 +13,24 @@ atmos terraform generate varfiles --file-template=varfiles/{tenant}-{environment
 atmos atlantis generate repo-config --config-template config-1 --project-template project-1
 ```
 
+When generating with `--project-template`, Atmos adds
+`ATMOS_ATLANTIS_PROJECT_TEMPLATE` to the generated workflow's plan and apply stages.
+For workflows defined only on the Atlantis server, set that environment variable
+in both stages to the same template name used at generation. Leave it unset for
+workflows that use component or default template selection.
+An interactive default choice uses `ATMOS_ATLANTIS_DEFAULT_PROJECT_TEMPLATE`
+instead. Server-defined workflows can set it in the same stages. Component
+templates still take precedence over this default.
+
+
+Scoped generation (for example, by stack, component, tags, or affected changes)
+uses generated workflows to carry the manifest selection into plan and apply.
+If you use a custom workflow, define it in `workflow_templates` rather than
+only on the Atlantis server. Large
+selections receive a separate workflow per project to keep the scope below
+environment size limits.
+
+
 __NOTE:__ All paths, `--file-template` in the `atmos terraform generate varfiles` command, and in the `atlantis` config in `atmos.yaml`,
 should be relative to the root of the repo.
 
@@ -80,6 +98,7 @@ integrations:
         workspace: "{workspace}"
         dir: "{component-path}"
         terraform_version: v1.2
+        workflow: workflow-1
         delete_source_branch_on_merge: true
         autoplan:
           enabled: true

@@ -54,6 +54,8 @@ import (
 	_ "github.com/cloudposse/atmos/cmd/list"
 	_ "github.com/cloudposse/atmos/cmd/lsp"
 	_ "github.com/cloudposse/atmos/cmd/mcp"
+	migratecmd "github.com/cloudposse/atmos/cmd/migrate"
+	migrateterraform "github.com/cloudposse/atmos/cmd/migrate/terraform"
 	policycmd "github.com/cloudposse/atmos/cmd/policy"
 	_ "github.com/cloudposse/atmos/cmd/profile"
 	sbomcmd "github.com/cloudposse/atmos/cmd/sbom"
@@ -465,6 +467,13 @@ var RootCmd = &cobra.Command{
 				errUtils.CheckErrorPrintAndExit(pluginErr, "", "")
 				return
 			}
+		}
+
+		// Assessment reads declarations only. Avoid automatic plugin restore, auth
+		// initialization and project tools before the selected source is known.
+		if cmd.Parent() != nil && cmd.Parent().Parent() == cmd.Root() && cmd.Parent().Name() == "migrate" {
+			atmosConfig = tmpConfig
+			return
 		}
 
 		// Reuse the fully resolved configuration for init's defaults and source fetch.
@@ -1963,7 +1972,7 @@ func Execute() error {
 	// End-of-invocation aggregate local resource-usage summary: atmos's own
 	// usage combined with every subprocess spawned during the whole run (e.g.
 	// every component plan in a multi-component --affected run). Gated by
-	// settings.metrics.enabled (default true); no-ops when no subprocess ran.
+	// settings.metrics.enabled (default false); no-ops when no subprocess ran.
 	metricsprocess.DisplayFinalSummary(&atmosConfig)
 
 	// Run AI analysis on captured output unless this is an "atmos ai" subcommand.
@@ -2330,6 +2339,7 @@ func init() {
 	// This must happen AFTER persistent flags are registered so commands inherit them.
 	// Commands register themselves via init() functions when their packages
 	// are imported with blank imports (e.g., _ "github.com/cloudposse/atmos/cmd/about").
+	RootCmd.AddCommand(migratecmd.NewCommand(&atmosConfig, migrateterraform.Adapter()))
 	if err := internal.RegisterAll(RootCmd); err != nil {
 		log.Error("Failed to register built-in commands", "error", err)
 	}

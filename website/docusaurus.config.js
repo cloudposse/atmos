@@ -63,6 +63,7 @@ const config = {
         [
             '@docusaurus/plugin-client-redirects', {
                 redirects: [
+                    {from: '/examples/demo-atlantis', to: '/examples/atlantis'},
                     // Policy guides belong in Reference, not the command list.
                     {from: '/cli/commands/terraform/plan-policies', to: '/policies/terraform-plan'},
                     {
@@ -722,6 +723,11 @@ const config = {
                         docId: 'learn/index',
                         position: 'left',
                         label: 'Learn',
+                    },
+                    {
+                        to: '/migrate',
+                        position: 'left',
+                        label: 'Migrate',
                     },
                     {
                         type: 'docSidebar',

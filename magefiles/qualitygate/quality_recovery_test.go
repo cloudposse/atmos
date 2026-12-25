@@ -11,7 +11,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/cloudposse/atmos/magefiles/bench"
 	"github.com/cloudposse/atmos/magefiles/internal/githubapi"
 	"github.com/cloudposse/atmos/magefiles/internal/githubtest"
 	"github.com/stretchr/testify/require"
@@ -244,4 +246,238 @@ func TestQualityReportFailurePersistsUntilRecovery(t *testing.T) {
 	require.True(t, qualityReported(&githubapi.Comment{Body: recovered.body}, &pr, &run))
 	missing := q.render(&pr, nil, "Comparison unavailable: no historical baselines", nil)
 	require.True(t, missing.ready, "missing history must not block readiness")
+}
+
+// TestQualityBenchmarkTimeoutStillPublishes verifies a benchmark report that uses up its time leaves enough of the
+// PR's deadline to publish the other gates, so a stale CI snapshot and its label do not stay on the PR. A report that
+// another reporter published for the same run in the meantime is kept.
+func TestQualityBenchmarkTimeoutStillPublishes(t *testing.T) {
+	const (
+		reported     = "Compared with ten snapshots"
+		benchmarkPRs = "/pulls?per_page=100&page=1"
+	)
+	run := githubtest.Run()
+	run.Event = "pull_request"
+	otherAttempt := run
+	otherAttempt.Attempt--
+	cases := []struct {
+		name      string
+		published *githubapi.Run // Run of the successful report published while this one is running.
+		want      string
+		wantNot   string
+		wantReady bool
+		// stallPublish hangs the first label write of a finished report instead of the report itself.
+		stallPublish bool
+		// stallRelease also hangs the shared release data, which the fallback needs for one of its gates.
+		stallRelease bool
+	}{
+		{name: "release data stalls too", stallRelease: true, want: qualityBenchmarkTimeout + "\n" + qualityBenchmarkError, wantNot: reported},
+		{name: "publishing the report stalls", stallPublish: true, want: qualityBenchmarkTimeout + "\n" + qualityBenchmarkError, wantNot: "benchmark execution failure"},
+		{name: "no report yet", want: qualityBenchmarkTimeout + "\n" + qualityBenchmarkError, wantNot: reported},
+		{name: "same run was reported", published: &run, want: reported, wantNot: qualityBenchmarkError, wantReady: true},
+		{name: "only an older attempt was reported", published: &otherAttempt, want: qualityBenchmarkError, wantNot: reported},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			run := run
+			pr := githubtest.PR(run)
+			count, reads := 20, 0
+			pr.ChangedFiles = &count
+			getter := qualityPublishGetter(t, "create", &pr, &run, &reads)
+			fake := &githubtest.FakeAPI{T: t}
+			client := &runAPI{qualityGraphAPI: &qualityGraphAPI{FakeAPI: fake, t: t, scenario: "valid"}}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			q := qualityClient{ctx: ctx, api: client, repo: githubtest.Repo, prTimeout: 2 * time.Second}
+			lookups, existing := 0, ""
+			fake.Get = func(path string, response any) error {
+				switch {
+				case strings.Contains(path, "actions/workflows/"):
+					return githubtest.Respond(map[string]any{"workflow_runs": []githubapi.Run{run}}, response)
+				case strings.HasSuffix(path, benchmarkPRs):
+					return githubtest.Respond([]githubapi.PR{pr}, response)
+				case strings.Contains(path, "/comments?"):
+					// The first read decides that a benchmark report is due. Later ones are the fallback's.
+					lookups++
+					if lookups > 1 && existing != "" {
+						return githubtest.Respond([]map[string]any{{"id": 17, "body": existing, "user": map[string]string{"login": "github-actions[bot]", "type": "Bot"}}}, response)
+					}
+					return githubtest.Respond([]map[string]any{}, response)
+				}
+				return getter(path, response)
+			}
+			if tc.published != nil {
+				// The stale CI line proves that the other gates are refreshed.
+				existing = q.render(&pr, nil, reported, tc.published).body + "\nstale\n"
+			}
+			var published string
+			var labels []string
+			fake.Write = func(_, path string, body io.Reader) error {
+				var payload struct {
+					Body   string   `json:"body"`
+					Labels []string `json:"labels"`
+				}
+				require.NoError(t, json.NewDecoder(body).Decode(&payload))
+				if strings.Contains(path, "comments") {
+					published = payload.Body
+				} else {
+					labels = payload.Labels
+				}
+				return nil
+			}
+			t.Setenv("GITHUB_STEP_SUMMARY", "")
+			// The PR lookup of the benchmark report never answers. The fallback does not use it.
+			client.slow = benchmarkPRs
+			if tc.stallRelease {
+				released := releaseEvidencePR()
+				pr.Labels, pr.Milestone = released.Labels, released.Milestone
+				client.stall = func(_, path string) bool { return strings.Contains(path, "/milestones?") }
+			}
+			if tc.stallPublish {
+				// A benchmark that did not succeed is reported without a history search.
+				run.Conclusion = "failure"
+				client.slow = ""
+				stalled := false
+				client.stall = func(method, path string) bool {
+					first := !stalled && method == http.MethodPost && strings.HasSuffix(path, "/issues/42/labels")
+					stalled = stalled || first
+					return first
+				}
+			}
+
+			err := q.reconcileAll([]int{42})
+			require.ErrorIs(t, err, context.DeadlineExceeded, "the benchmark failure must still surface")
+			require.Equal(t, 1, strings.Count(err.Error(), "deadline exceeded"), "the fallback must not run on an expired deadline: %v", err)
+			require.Contains(t, published, "CodeRabbit approval (current head)")
+			require.Contains(t, published, tc.want)
+			require.NotContains(t, published, tc.wantNot)
+			require.NotContains(t, published, "stale")
+			wantLabel := qualityNotReady
+			if tc.wantReady {
+				wantLabel = qualityReady
+			}
+			require.Equal(t, []string{wantLabel}, labels)
+			require.Equal(t, tc.wantReady, qualityReported(&githubapi.Comment{Body: published}, &pr, &run), "only a failed report is retried")
+		})
+	}
+}
+
+// TestQualityPartialReportKeepsFullerOne verifies that a report whose history search stopped early does not replace the
+// report of a complete search for the same run and attempt, and that a complete one replaces a partial one.
+func TestQualityPartialReportKeepsFullerOne(t *testing.T) {
+	const full = "Compared with ten snapshots"
+	partial := bench.SearchStopped + " with 1 of 10 compatible snapshots."
+	run := githubtest.Run()
+	run.Event = "pull_request"
+	older := run
+	older.Attempt--
+	cases := []struct {
+		name          string
+		published     string
+		publishedRun  *githubapi.Run
+		performance   string
+		want, wantNot string
+	}{
+		{name: "partial after full", published: full, publishedRun: &run, performance: partial, want: full, wantNot: partial},
+		{name: "full after partial", published: partial, publishedRun: &run, performance: full, want: full, wantNot: partial},
+		{name: "partial after a full report of an older attempt", published: full, publishedRun: &older, performance: partial, want: partial, wantNot: full},
+		{name: "partial after a failed report", published: qualityBenchmarkError, publishedRun: &run, performance: partial, want: partial, wantNot: qualityBenchmarkError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := githubtest.PR(run)
+			count, reads := 20, 0
+			pr.ChangedFiles = &count
+			getter := qualityPublishGetter(t, "create", &pr, &run, &reads)
+			fake := &githubtest.FakeAPI{T: t}
+			q := qualityClient{ctx: context.Background(), api: &qualityGraphAPI{FakeAPI: fake, t: t, scenario: "valid"}, repo: githubtest.Repo}
+			existing := ""
+			fake.Get = func(path string, response any) error {
+				if strings.Contains(path, "/comments?") {
+					return githubtest.Respond([]map[string]any{{"id": 17, "body": existing, "user": map[string]string{"login": "github-actions[bot]", "type": "Bot"}}}, response)
+				}
+				return getter(path, response)
+			}
+			// The stale line proves that the other gates are refreshed.
+			existing = q.render(&pr, nil, tc.published, tc.publishedRun).body + "\nstale\n"
+			var published string
+			fake.Write = func(_, path string, body io.Reader) error {
+				var payload struct {
+					Body string `json:"body"`
+				}
+				require.NoError(t, json.NewDecoder(body).Decode(&payload))
+				if strings.Contains(path, "comments") {
+					published = payload.Body
+				}
+				return nil
+			}
+			t.Setenv("GITHUB_STEP_SUMMARY", "")
+
+			require.NoError(t, q.refresh(42, tc.performance, &run))
+			require.Contains(t, published, tc.want)
+			require.NotContains(t, published, tc.wantNot)
+			require.NotContains(t, published, "stale")
+			require.True(t, qualityReported(&githubapi.Comment{Body: published}, &pr, &run))
+		})
+	}
+}
+
+// TestQualityNewerReportKeepsItsLabel verifies that a reporter which changed the label, and then finds that a newer
+// attempt was reported, puts back the label of that report. A report for another revision does not decide the label.
+func TestQualityNewerReportKeepsItsLabel(t *testing.T) {
+	run := githubtest.Run()
+	run.Event = "pull_request"
+	newer := run
+	newer.Attempt++
+	cases := []struct {
+		name        string
+		performance string
+		base        string
+		deleted     bool // The old report is deleted instead of replaced by a newer one.
+		want        string
+	}{
+		{name: "newer report is ready", performance: "Compared with ten snapshots", want: qualityReady},
+		{name: "newer report is not ready", performance: qualityBenchmarkError, want: qualityNotReady},
+		{name: "newer report is for another base", performance: "Compared with ten snapshots", base: githubtest.SHA, want: qualityNotReady},
+		{name: "report was deleted", deleted: true, want: qualityNotReady},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			state := &stateFixture{labels: []string{qualityReady}}
+			q := state.client(t)
+			pr := state.pr()
+			published := pr
+			if tc.base != "" {
+				published.Base.SHA = tc.base
+			}
+			body := q.render(&published, nil, tc.performance, &newer).body
+			if tc.deleted {
+				state.comment, body = q.render(&pr, nil, tc.performance, nil).body, ""
+			}
+			fake := q.api.(*qualityGraphAPI).FakeAPI
+			write := fake.Write
+			fake.Write = func(method, path string, payload io.Reader) error {
+				switch {
+				case method == http.MethodDelete:
+					state.labels = nil
+				case strings.HasSuffix(path, "/issues/42/labels"):
+					var added struct {
+						Labels []string `json:"labels"`
+					}
+					require.NoError(t, json.NewDecoder(payload).Decode(&added))
+					state.labels = append(state.labels, added.Labels...)
+					state.comment = body // The newer report lands after this reporter's last check.
+				}
+				return write(method, path, payload)
+			}
+
+			require.NoError(t, q.refresh(42, qualityBenchmarkError, &run))
+			require.Equal(t, []string{tc.want}, state.labels)
+			if tc.deleted {
+				require.Len(t, state.comments, 1, "a deleted report is published again")
+				return
+			}
+			require.Empty(t, state.comments, "an older attempt must not replace a newer report")
+		})
+	}
 }

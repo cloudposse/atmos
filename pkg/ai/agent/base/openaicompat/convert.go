@@ -35,7 +35,12 @@ func ConvertMessagesToOpenAIFormat(messages []types.Message) []openai.ChatComple
 
 // ConvertToolsToOpenAIFormat converts Tool interface slice to OpenAI's tool format.
 // This is shared by OpenAI, Grok, Ollama, and Azure OpenAI providers.
+// It returns nil when there are no tools, so that the request has no tools field instead of an empty list.
 func ConvertToolsToOpenAIFormat(availableTools []tools.Tool) []openai.ChatCompletionToolParam {
+	if len(availableTools) == 0 {
+		return nil
+	}
+
 	result := make([]openai.ChatCompletionToolParam, 0, len(availableTools))
 
 	for _, tool := range availableTools {

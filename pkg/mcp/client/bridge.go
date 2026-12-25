@@ -2,8 +2,10 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -210,9 +212,15 @@ func listHasSchemaRef(list []any) bool {
 func (t *BridgedTool) Execute(ctx context.Context, params map[string]interface{}) (*tools.Result, error) {
 	result, err := t.session.CallTool(ctx, t.mcpTool.Name, params)
 	if err != nil {
+		// An unknown result is not reported as a failure, so the model does not just repeat a call
+		// that may have changed something.
+		outcome := "execution failed"
+		if errors.Is(err, errUtils.ErrMCPToolResultUnknown) {
+			outcome = "outcome is unknown"
+		}
 		return &tools.Result{
 			Success: false,
-			Output:  fmt.Sprintf("MCP tool %q execution failed: %v", t.Name(), err),
+			Output:  fmt.Sprintf("MCP tool %q %s: %v", t.Name(), outcome, err),
 			Error:   err,
 		}, nil
 	}
@@ -247,6 +255,15 @@ func (t *BridgedTool) IsRestricted() bool {
 // ServerName returns the server name.
 func (t *BridgedTool) ServerName() string {
 	return t.serverName
+}
+
+// Timeout returns the server's configured request timeout, so the AI tool executor allows a
+// tool call as long as the server's own `timeout` setting does.
+func (t *BridgedTool) Timeout() time.Duration {
+	if t.session == nil {
+		return 0
+	}
+	return t.session.requestTimeout()
 }
 
 // OriginalName returns the tool name without the server prefix.

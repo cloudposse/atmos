@@ -119,11 +119,15 @@ func TestNewClient_MCPServers_Captured_WhenConfigured(t *testing.T) {
 	}
 	client, err := NewClient(atmosConfig)
 	require.NoError(t, err)
-	defer client.restoreSettings()
 	assert.Len(t, client.mcpServers, 1)
 
-	// Verify settings.json was created in cwd.
+	// A client that never sends a prompt leaves the settings alone.
 	settingsFile := filepath.Join(tmpDir, ".gemini", "settings.json")
+	assert.NoFileExists(t, settingsFile)
+
+	// Verify settings.json is created in cwd for a call.
+	require.NoError(t, client.installMCPSettings())
+	defer client.restoreSettings()
 	data, err := os.ReadFile(settingsFile)
 	require.NoError(t, err)
 
@@ -487,4 +491,18 @@ func TestMCPConfig_FailedReinstallStaysPending(t *testing.T) {
 	require.Error(t, write())
 
 	assert.True(t, client.settingsRestored, "the next call must try to install the config again")
+}
+
+// TestInstallMCPSettings_FailedWrite verifies Gemini runs without the MCP servers when they cannot be
+// written before the first call, and that a failure before a later call is returned.
+func TestInstallMCPSettings_FailedWrite(t *testing.T) {
+	client, path, _ := newFailureClient(t)
+	blockPath(t, path)
+	require.NoError(t, client.installMCPSettings())
+
+	client, path, _ = newFailureClient(t)
+	require.NoError(t, client.installMCPSettings())
+	client.restoreSettings()
+	blockPath(t, path)
+	require.ErrorIs(t, client.installMCPSettings(), errUtils.ErrMCPConfigWriteFailed)
 }

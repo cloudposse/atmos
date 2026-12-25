@@ -92,15 +92,11 @@ func NewClient(atmosConfig *schema.AtmosConfiguration) (*Client, error) {
 	// Capture MCP servers for pass-through (only if configured).
 	// Write .gemini/settings.json in the current working directory (not a temp dir)
 	// because Gemini CLI's Trusted Folders feature blocks MCP in untrusted directories.
+	// The file is written for each call and restored after it (see installMCPSettings).
 	if len(atmosConfig.MCP.Servers) > 0 {
 		client.mcpServers = atmosConfig.MCP.Servers
 		client.toolchainPATH = base.ResolveToolchainPATH(atmosConfig)
-		settingsFile, err := client.writeMCPSettingsInCwd()
-		if err != nil {
-			log.Debug("Failed to generate Gemini MCP settings", "error", err)
-		} else {
-			ui.Info(fmt.Sprintf("MCP servers configured: %d (settings: %s)", len(client.mcpServers), settingsFile))
-		}
+		ui.Info(fmt.Sprintf("MCP servers configured: %d (settings: %s)", len(client.mcpServers), filepath.Join(".gemini", "settings.json")))
 	}
 
 	return client, nil
@@ -133,11 +129,8 @@ func (c *Client) buildArgs(message string) []string {
 func (c *Client) SendMessage(ctx context.Context, message string) (string, error) {
 	defer perf.Track(nil, "geminicli.Client.SendMessage")()
 
-	// The settings are restored after every call, so a later turn must write them again.
-	if c.settingsRestored && len(c.mcpServers) > 0 {
-		if _, err := c.writeMCPSettingsInCwd(); err != nil {
-			return "", err
-		}
+	if err := c.installMCPSettings(); err != nil {
+		return "", err
 	}
 
 	args := c.buildArgs(message)
@@ -249,6 +242,23 @@ func parseResponse(output []byte) (string, error) {
 // geminiSettings is the .gemini/settings.json format for MCP server configuration.
 type geminiSettings struct {
 	MCPServers map[string]mcpclient.MCPJSONServer `json:"mcpServers"`
+}
+
+// installMCPSettings writes the MCP servers to .gemini/settings.json for one call. The file is
+// restored after every call, and it is not written before the first one, because a client that
+// never sends a prompt, such as one that the chat replaces, would leave the servers in the user's
+// settings. When the first write fails, Gemini runs without the MCP servers.
+func (c *Client) installMCPSettings() error {
+	if len(c.mcpServers) == 0 {
+		return nil
+	}
+	firstCall := !c.settingsRestored
+	_, err := c.writeMCPSettingsInCwd()
+	if err != nil && firstCall {
+		log.Debug("Failed to generate Gemini MCP settings", "error", err)
+		return nil
+	}
+	return err
 }
 
 // writeMCPSettingsInCwd writes .gemini/settings.json in the current working directory.

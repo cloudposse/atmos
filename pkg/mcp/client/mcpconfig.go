@@ -7,9 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	envpkg "github.com/cloudposse/atmos/pkg/env"
+	iolib "github.com/cloudposse/atmos/pkg/io"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -27,12 +32,23 @@ type MCPJSONServer struct {
 	Env     map[string]string `json:"env,omitempty" toml:"env,omitempty"`
 	Headers map[string]string `json:"headers,omitempty" toml:"http_headers,omitempty"`
 	Cwd     string            `json:"cwd,omitempty" toml:"cwd,omitempty"`
+
+	// Names of the values that YAML functions produced (see schema.MCPServerConfig). Not exported.
+	resolvedEnv     map[string]bool
+	resolvedHeaders map[string]bool
 }
 
 // BuildMCPJSONEntry creates a .mcp.json entry for a server.
 // Servers with identity are wrapped with 'atmos auth exec' for credential injection.
 // If toolchainPATH is non-empty, it is prepended to the server's PATH env var.
 func BuildMCPJSONEntry(serverCfg *schema.MCPServerConfig, toolchainPATH string) MCPJSONServer {
+	entry := buildMCPJSONEntry(serverCfg, toolchainPATH)
+	entry.resolvedEnv = serverCfg.ResolvedEnv
+	entry.resolvedHeaders = serverCfg.ResolvedHeaders
+	return entry
+}
+
+func buildMCPJSONEntry(serverCfg *schema.MCPServerConfig, toolchainPATH string) MCPJSONServer {
 	if serverCfg.TransportType() == schema.MCPTransportHTTP {
 		return MCPJSONServer{
 			Type:    schema.MCPTransportHTTP,
@@ -136,21 +152,28 @@ func WriteMCPConfigToTempFile(servers map[string]schema.MCPServerConfig, toolcha
 	return tmpPath, nil
 }
 
-// copyEnv returns a copy of the env map with keys uppercased.
-// Viper lowercases all YAML map keys, but env vars are conventionally UPPERCASE.
-// This restores the expected casing (e.g., aws_region → AWS_REGION).
-func copyEnv(env map[string]string) map[string]string {
-	return copyStringMapWithKeyFunc(env, strings.ToUpper)
+// copyEnv returns a copy of the env map with keys as written. Config loading
+// keeps the spelling of mcp.servers.<name>.env keys, so names that differ only
+// in case (TOKEN and token) are distinct variables and both are kept. The one
+// exception is PATH on Windows, where the OS treats it case-insensitively: a
+// configured "Path" is stored as "PATH" so injectToolchainPATH extends it instead
+// of adding a second spelling. When both spellings are set, "PATH" wins.
+func copyEnv(envMap map[string]string) map[string]string {
+	result := make(map[string]string, len(envMap))
+	for k, v := range envMap {
+		key := envpkg.CanonicalEnvKey(k)
+		if _, taken := result[key]; taken && k != key {
+			continue
+		}
+		result[key] = v
+	}
+	return result
 }
 
 func copyStringMap(m map[string]string) map[string]string {
-	return copyStringMapWithKeyFunc(m, func(k string) string { return k })
-}
-
-func copyStringMapWithKeyFunc(m map[string]string, keyFunc func(string) string) map[string]string {
 	result := make(map[string]string, len(m))
 	for k, v := range m {
-		result[keyFunc(k)] = v
+		result[k] = v
 	}
 	return result
 }
@@ -186,4 +209,72 @@ func deduplicatePATH(pathStr string) string {
 		}
 	}
 	return strings.Join(unique, string(os.PathListSeparator))
+}
+
+// envReferencePattern matches a value that only references an environment variable, such as
+// `${GITHUB_TOKEN}` or `$GITHUB_TOKEN`, optionally after an auth scheme such as `Bearer`.
+// Such a value carries no secret itself, so it is not reported, unless a YAML function produced it:
+// a password such as `$hunter` only has the form of a reference.
+var envReferencePattern = regexp.MustCompile(`^\s*(?:[A-Za-z]+\s+)?(?:\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})\s*$`)
+
+// sensitiveNameParts are substrings of env var and header names that usually hold credentials.
+var sensitiveNameParts = []string{
+	"TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "API-KEY",
+	"PRIVATE_KEY", "ACCESS_KEY", "CREDENTIAL", "AUTHORIZATION", "COOKIE",
+}
+
+// ClearTextSecrets lists the env and header values in config that look like secrets
+// written in clear text, as "<server> env KEY" or "<server> header Name", sorted.
+// A value looks like a secret when it matches a registered secret or a known secret
+// pattern, or when its name suggests a credential (for example API_KEY or Authorization).
+// Empty values and plain environment variable references are not reported.
+func ClearTextSecrets(config *MCPJSONConfig) []string {
+	defer perf.Track(nil, "mcp.client.ClearTextSecrets")()
+
+	if config == nil {
+		return nil
+	}
+	var found []string
+	for name, server := range config.MCPServers {
+		found = append(found, secretEntries(name, "env", server.Env, server.resolvedEnv)...)
+		found = append(found, secretEntries(name, "header", server.Headers, server.resolvedHeaders)...)
+	}
+	sort.Strings(found)
+	return found
+}
+
+// secretEntries returns the entries of values that look like clear-text secrets.
+func secretEntries(server, kind string, values map[string]string, resolved map[string]bool) []string {
+	var found []string
+	for key, value := range values {
+		if looksLikeClearTextSecret(key, value, resolved[key]) {
+			found = append(found, fmt.Sprintf("%s %s %s", server, kind, key))
+		}
+	}
+	return found
+}
+
+// looksLikeClearTextSecret reports whether value, stored under key, looks like a secret. Resolved
+// reports that a YAML function produced the value, so it is not a reference.
+func looksLikeClearTextSecret(key, value string, resolved bool) bool {
+	if strings.TrimSpace(value) == "" || (!resolved && envReferencePattern.MatchString(value)) {
+		return false
+	}
+	// MatchesSecret ignores --mask=false: display masking being off must not hide a secret
+	// that is about to be written to a client config file.
+	if iolib.MatchesSecret(value) {
+		return true
+	}
+	return hasSensitiveName(key)
+}
+
+// hasSensitiveName reports whether an env var or header name suggests a credential.
+func hasSensitiveName(key string) bool {
+	upper := strings.ToUpper(key)
+	for _, part := range sensitiveNameParts {
+		if strings.Contains(upper, part) {
+			return true
+		}
+	}
+	return false
 }

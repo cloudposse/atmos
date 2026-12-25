@@ -27,7 +27,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           # lychee hits every external URL referenced in whatever markdown changed
           # (87+ distinct domains observed in a single run, a different set each
@@ -86,7 +86,7 @@ jobs:
       # Save successful responses even when another link fails, so reruns can reuse them.
       - name: Save Lychee cache
         if: always() && !cancelled()
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .lycheecache
           key: lychee-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}

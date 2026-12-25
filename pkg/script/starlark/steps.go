@@ -70,7 +70,8 @@ func (s *session) callStep(t *starlark.Thread, name string, kwargs []starlark.Tu
 		return nil, err
 	}
 	result, err := library.Run(threadContext(t), &api.StepCall{
-		Type: name, Configuration: parameters, WorkingDirectory: s.executionScope(t).dir,
+		SpinnerActive: t.Local(activeSpinnerKey) != nil,
+		Type:          name, Configuration: parameters, WorkingDirectory: s.executionScope(t).dir,
 		ProcessEnv: s.tools.Environment(s.osEnvironment(t, s.executionScope(t).env)),
 		Stdout:     s.writer(t, stdoutStream), Stderr: s.stepStderr(t, name), Parallel: s.spec.Parallel || t.Local(outputKey) != nil,
 	})
@@ -97,7 +98,7 @@ func (s *session) stepStderr(t *starlark.Thread, name string) io.Writer {
 
 // ownsTerminal excludes parallel and captured output from interactive renderers.
 func (s *session) ownsTerminal(t *starlark.Thread) bool {
-	return !s.spec.Parallel && threadOutput(t) == nil && (s.spec.OwnsTerminal || s.spec.Stderr == iolib.GetContext().UI())
+	return t.Local(activeSpinnerKey) == nil && !s.spec.Parallel && threadOutput(t) == nil && (s.spec.OwnsTerminal || s.spec.Stderr == iolib.GetContext().UI())
 }
 
 func stepFields(kwargs []starlark.Tuple) (*starlark.Dict, error) {

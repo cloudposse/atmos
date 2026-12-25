@@ -29,9 +29,10 @@ type ParsedConfig struct {
 	Type        string
 	URL         string
 	Headers     map[string]string
-	AutoStart   bool
-	Timeout     time.Duration
-	Identity    string
+	// AutoStart is deprecated and has no effect; see schema.MCPServerConfig.AutoStart.
+	AutoStart bool
+	Timeout   time.Duration
+	Identity  string
 	// Optional marks a server that is skipped with a warning (instead of erroring) when its
 	// Identity cannot be resolved in the active auth context. See schema.MCPServerConfig.Optional.
 	Optional bool

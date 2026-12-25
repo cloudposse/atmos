@@ -30,6 +30,9 @@ func (w sessionWriter) Write(p []byte) (int, error) {
 
 	w.s.mu.Lock()
 	defer w.s.mu.Unlock()
+	if len(p) > 0 && w.s.stopSpinner != nil {
+		w.s.stopSpinner()
+	}
 	return w.writer.Write(p)
 }
 
@@ -117,10 +120,11 @@ func (s *session) writer(t *starlark.Thread, stream outputStream) io.Writer {
 		}
 		return out.stdout
 	}
+	dst := s.spec.Stdout
 	if stream == stderrStream {
-		return sessionWriter{s: s, writer: s.spec.Stderr}
+		dst = s.spec.Stderr
 	}
-	return sessionWriter{s: s, writer: s.spec.Stdout}
+	return sessionWriter{s: s, writer: dst}
 }
 
 // threadPrefix returns the line prefix of the task running on a thread, if any.

@@ -185,6 +185,23 @@ func TestListProviders_MultipleProviders_Sorted(t *testing.T) {
 	assert.Equal(t, "anthropic, gemini, openai", result)
 }
 
+func TestNames_Sorted(t *testing.T) {
+	clearRegistry()
+
+	assert.Empty(t, Names())
+
+	Register("openai", createTestFactory("gpt-4", 4096))
+	Register("anthropic", createTestFactory("claude", 4096))
+	Register("claude-code", createTestFactory("claude-code", 0))
+
+	names := Names()
+	assert.Equal(t, []string{"anthropic", "claude-code", "openai"}, names)
+
+	// The result is a copy: changing it does not change the registry.
+	names[0] = "changed"
+	assert.Equal(t, []string{"anthropic", "claude-code", "openai"}, Names())
+}
+
 func TestListProviders_AllBuiltInProviders(t *testing.T) {
 	clearRegistry()
 

@@ -115,9 +115,6 @@ commands:
         name: demo-ansible-playbook
         command: atmos casts generate examples demo-ansible playbook
       - type: shell
-        name: demo-atlantis-repo-config
-        command: atmos casts generate examples demo-atlantis repo-config
-      - type: shell
         name: starlark-stacks-factory
         command: atmos casts generate examples starlark-stacks factory
       - type: shell
@@ -337,8 +334,8 @@ commands:
         name: demo-ansible-playbook
         command: atmos casts validate examples demo-ansible playbook
       - type: shell
-        name: demo-atlantis-repo-config
-        command: atmos casts validate examples demo-atlantis repo-config
+        name: atlantis-repo-config
+        command: atmos casts validate examples atlantis repo-config
       - type: shell
         name: starlark-stacks-factory
         command: atmos casts validate examples starlark-stacks factory

@@ -67,7 +67,7 @@ func TestLoadAndValidate_SingleValid(t *testing.T) {
 
 func TestLoadAndValidate_InvalidSkill(t *testing.T) {
 	cfg := configWithSkills(map[string]*schema.AISkillConfig{
-		"real-skill": {DisplayName: "Real", Description: "Exists"},
+		"real-skill": {DisplayName: "Real", Description: "Exists", SystemPrompt: "Prompt"},
 	})
 
 	_, err := LoadAndValidate(cfg, []string{"nonexistent"}, nil)
@@ -79,7 +79,7 @@ func TestLoadAndValidate_InvalidSkill(t *testing.T) {
 
 func TestLoadAndValidate_MixedValidAndInvalid(t *testing.T) {
 	cfg := configWithSkills(map[string]*schema.AISkillConfig{
-		"valid": {DisplayName: "Valid", Description: "Exists"},
+		"valid": {DisplayName: "Valid", Description: "Exists", SystemPrompt: "Prompt"},
 	})
 
 	_, err := LoadAndValidate(cfg, []string{"valid", "invalid-a", "invalid-b"}, nil)
@@ -92,8 +92,8 @@ func TestLoadAndValidate_MixedValidAndInvalid(t *testing.T) {
 
 func TestLoadAndValidate_InvalidSkillShowsAvailable(t *testing.T) {
 	cfg := configWithSkills(map[string]*schema.AISkillConfig{
-		"alpha": {DisplayName: "Alpha", Description: "Available"},
-		"beta":  {DisplayName: "Beta", Description: "Available"},
+		"alpha": {DisplayName: "Alpha", Description: "Available", SystemPrompt: "Prompt"},
+		"beta":  {DisplayName: "Beta", Description: "Available", SystemPrompt: "Prompt"},
 	})
 
 	_, err := LoadAndValidate(cfg, []string{"gamma"}, nil)
@@ -128,7 +128,7 @@ func TestLoadAndValidate_WithMarketplaceLoader(t *testing.T) {
 
 func TestLoadAndValidate_EmptySkillNames(t *testing.T) {
 	cfg := configWithSkills(map[string]*schema.AISkillConfig{
-		"skill": {DisplayName: "Skill", Description: "Test"},
+		"skill": {DisplayName: "Skill", Description: "Test", SystemPrompt: "Prompt"},
 	})
 
 	result, err := LoadAndValidate(cfg, []string{}, nil)

@@ -54,8 +54,10 @@ Each provider in the `providers` map supports the following settings:
   <dd>Custom API endpoint. Required for Grok (`https://api.x.ai/v1`) and Azure OpenAI (`https://<resource>.openai.azure.com`). For Bedrock, set to the AWS region (e.g., `us-east-1`). Ollama defaults to `http://localhost:11434/v1`.</dd>
 
   <dt>`api_version`</dt>
-  <dd>API version string. **Required** for Azure OpenAI (e.g., `2025-04-01-preview`).</dd>
+  <dd>Azure OpenAI REST API version (e.g., `2025-04-01-preview`), sent as the `api-version` query parameter. Used only by `azureopenai`. When omitted, Atmos uses `2024-02-15-preview`; set it to the version your deployment supports.</dd>
 </dl>
+
+Providers have no timeout setting of their own. The request timeout is the global `ai.timeout_seconds`.
 
 ## Supported Providers
 
@@ -214,6 +216,7 @@ ai:
   providers:
     claude-code:
       max_turns: 10
+      # model: "sonnet"  # passed as --model; omit to use Claude Code's default
       # max_budget_usd: 1.00
       # allowed_tools: ["Read", "Glob", "Grep"]
 
@@ -536,7 +539,7 @@ Global inference profiles are not available in the AWS GovCloud regions (`us-gov
 #### Azure OpenAI
 
 :::warning Azure-Specific Configuration
-The `model` field must be your **deployment name** from Azure Portal, not the OpenAI model name. Both `base_url` (your resource endpoint) and `api_version` are required. See [Azure OpenAI Documentation](https://learn.microsoft.com/en-us/azure/ai-services/openai/) for available API versions.
+The `model` field must be your **deployment name** from Azure Portal, not the OpenAI model name. `base_url` (your resource endpoint) is required. Set `api_version` to the API version your deployment supports (default `2024-02-15-preview`). See [Azure OpenAI Documentation](https://learn.microsoft.com/en-us/azure/ai-services/openai/) for available API versions.
 :::
 
 </TabItem>
@@ -637,7 +640,7 @@ ai:
   <dd>Cache the skill system prompt across messages (default: `true`).</dd>
 
   <dt>`cache.cache_project_instructions`</dt>
-  <dd>Cache the ATMOS.md project instructions content (default: `true`).</dd>
+  <dd>Cache the ATMOS.md project instructions content (default: `true`). The two settings are independent: setting one leaves the other at its default.</dd>
 </dl>
 
 For Anthropic and Bedrock (Claude), these settings control where cache markers go. A marker caches everything up to and including the block it is on, so a marker on ATMOS.md also caches the system prompt before it, even when `cache_system_prompt` is `false`.

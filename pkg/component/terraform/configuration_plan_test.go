@@ -2909,3 +2909,23 @@ func TestStalePlanBackupIsCreatedThroughTheSecuredPath(t *testing.T) {
 		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
 }
+
+func TestSnapshotPlanRecord(t *testing.T) {
+	config, info, execCtx, _, path := planFixture(t)
+	observeFixturePlan(t, config, info, execCtx, path)
+	require.NoError(t, recordConfigurationPlan(t.Context(), config, info, execCtx, []string{"plan", "-out", filepath.Base(path)}))
+	snapshot := filepath.Join(t.TempDir(), "reviewed.tfplan")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(snapshot, []byte("replacement"), 0o600))
+	require.ErrorIs(t, SnapshotPlanRecord(path, snapshot, info), errUtils.ErrPlanVerificationFailed)
+	require.NoFileExists(t, snapshot+configurationPlanSuffix)
+
+	require.NoError(t, os.WriteFile(snapshot, data, 0o600))
+	require.NoError(t, SnapshotPlanRecord(path, snapshot, info))
+	info.SubCommand = "apply"
+	info.UseTerraformPlan = true
+	info.PlanFile = snapshot
+	_, err = restoreConfigurationPlan(t.Context(), config, info)
+	require.NoError(t, err)
+}

@@ -1,0 +1,158 @@
+commands:
+  - name: test
+    description: Generate the example Atlantis projects
+    steps:
+      - name: repo-config
+        title: Atlantis project generation
+        type: test
+        fail: {mode: fail_fast}
+        steps:
+          - name: generate
+            title: Generate the repository configuration
+            type: atmos
+            command: atlantis generate repo-config
+          - name: projects
+            title: Check the demo and QA projects
+            <<: &starlark {type: script, interpreter: starlark}
+            script: module.load("scripts/atlantis.star").check_projects(".")
+  - name: atlantis
+    description: Manage Atlantis, Gitea and Floci on the local stack
+    commands:
+      - name: setup
+        description: Refresh demo images before the first start or after reset (no saved demo)
+        steps:
+          - <<: *starlark
+            viewport: &build_viewport
+              height: 8
+              padding: 1
+            script: module.load("scripts/docker.star").setup()
+      - name: up
+        description: Start or resume Gitea, Floci and Atlantis
+        flags:
+          - name: dev
+            type: bool
+            default: false
+            description: Use Atmos built from this checkout for the Linux runner
+          - name: reset
+            type: bool
+            default: false
+            description: Delete the local demo and its data before starting fresh
+        steps:
+          - <<: *starlark
+            viewport: *build_viewport
+            script: module.load("scripts/atlantis.star").up(reset = ctx.flags["reset"], dev = ctx.flags["dev"])
+      - name: open
+        description: Open Gitea and Atlantis in your browser
+        flags:
+          - name: headless
+            type: bool
+            default: false
+            description: Print the local URLs without launching a browser
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").open_browser(ctx.flags["headless"])
+      - name: shell
+        description: Open a shell in the running Atlantis container
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").check_shell()
+          - type: shell
+            interactive: true
+            tty: true
+            command: atmos container exec atlantis -s local -- /bin/sh
+      - name: validate
+        description: Open the demo PR and verify the saved plan
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").validate()
+      - name: approve
+        description: Review and apply the saved demo plan at a specific commit
+        flags: &reviewed_revision
+          - name: revision
+            type: string
+            default: ""
+            description: Full reviewed PR head SHA
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").approve(ctx.flags["revision"])
+      - name: down
+        description: Stop the local stack and keep its data
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").down()
+      - name: reset
+        description: Remove the local stack, repository, plans and Terraform state
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").reset()
+      - name: status
+        description: Discover the three native services
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").status()
+      - name: logs
+        description: Show sanitized webhook and project events
+        flags:
+          - name: follow
+            shorthand: f
+            type: bool
+            default: false
+            description: Stream new Atlantis events until Ctrl-C
+        steps:
+          - <<: *starlark
+            script: module.load("scripts/atlantis.star").logs(ctx.flags["follow"])
+
+      - name: test
+        internal: true
+        description: Run the Atlantis example checks
+        commands:
+          - name: lifecycle
+            internal: true
+            description: Exercise overlapping teardowns without Docker
+            steps:
+              - name: lifecycle-checks
+                type: test
+                steps:
+                  - name: restart-and-cleanup
+                    title: Interrupted startup, cleanup and stale approvals
+                    type: script
+                    source: tests/lifecycle.star
+          - name: repository
+            internal: true
+            description: Verify offline repository generation and private S3 backends
+            steps:
+              - name: repository-checks
+                type: test
+                steps:
+                  - name: generated-stacks
+                    title: Separate demo and QA backends and reviewed apply
+                    type: script
+                    source: tests/repository.star
+          - name: floci
+            internal: true
+            description: Check private S3 state at one stage of the running demo
+            flags:
+              - name: phase
+                type: string
+                default: ""
+                description: "Expected state: empty, planned or applied"
+            steps:
+              - name: floci-checks
+                type: test
+                steps:
+                  - name: private-state
+                    title: Verify demo and QA buckets in Floci
+                    type: script
+                    source: tests/floci.star
+          - name: approval
+            internal: true
+            description: Race two approvals of the reviewed SHA and verify exactly one apply
+            flags: *reviewed_revision
+            steps:
+              - name: approval-checks
+                type: test
+                steps:
+                  - name: one-apply
+                    title: Exactly one apply for the reviewed revision
+                    type: script
+                    source: tests/approval.star

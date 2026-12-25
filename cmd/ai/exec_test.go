@@ -8,12 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,9 +25,14 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/ai/agent/ollama"
 	"github.com/cloudposse/atmos/pkg/ai/formatter"
+	airegistry "github.com/cloudposse/atmos/pkg/ai/registry"
+	"github.com/cloudposse/atmos/pkg/ai/session"
+	atmosTools "github.com/cloudposse/atmos/pkg/ai/tools/atmos"
 	"github.com/cloudposse/atmos/pkg/ansi"
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -508,7 +517,8 @@ func TestExecCommand_Examples(t *testing.T) {
 	t.Run("long description explains exit codes", func(t *testing.T) {
 		assert.Contains(t, execCmd.Long, "0: Success")
 		assert.Contains(t, execCmd.Long, "1: AI error")
-		assert.Contains(t, execCmd.Long, "2: Tool execution error")
+		assert.Contains(t, execCmd.Long, "2: Tool error")
+		assert.Contains(t, execCmd.Long, "A failed tool call does not end the run.")
 	})
 }
 
@@ -1496,7 +1506,7 @@ func TestExecCommand_LongDescription(t *testing.T) {
 		"Exit codes",
 		"0: Success",
 		"1: AI error",
-		"2: Tool execution error",
+		"2: Tool error",
 	}
 
 	for _, content := range requiredContent {
@@ -1681,6 +1691,19 @@ func TestFormatterServer(t *testing.T) {
 
 // TestResultErrorHandling tests error handling based on result state.
 func TestResultErrorHandling(t *testing.T) {
+	// The process exit code comes from errUtils.GetExitCode, as in main.go.
+	t.Run("process exit code follows the error type", func(t *testing.T) {
+		toolErr := exitWithError(2, "tool_error", fmt.Errorf("%w: test tool error", errUtils.ErrAIToolExecutionFailed))
+		assert.Equal(t, 2, errUtils.GetExitCode(toolErr))
+		assert.ErrorIs(t, toolErr, errUtils.ErrAIToolExecutionFailed)
+		assert.Equal(t, "AI tool execution failed: test tool error", toolErr.Error())
+
+		aiErr := exitWithError(1, "ai_error", fmt.Errorf("%w: test ai error", errUtils.ErrAIExecutionFailed))
+		assert.Equal(t, 1, errUtils.GetExitCode(aiErr))
+		assert.ErrorIs(t, aiErr, errUtils.ErrAIExecutionFailed)
+		assert.NotErrorIs(t, aiErr, errUtils.ErrAIToolExecutionFailed)
+	})
+
 	t.Run("tool_error type returns exit code 2", func(t *testing.T) {
 		err := exitWithError(2, "tool_error", fmt.Errorf("%w: test tool error", errUtils.ErrAIToolExecutionFailed))
 
@@ -3153,6 +3176,152 @@ ai:
 	assert.Equal(t, "Second answer", messages[3].Content)
 }
 
+// TestNewChatClient_UsesSessionProvider verifies a resumed chat session continues with its own
+// provider instead of the configured one, and that the configured provider is used for a new
+// session and when the session's provider is not available.
+func TestNewChatClient_UsesSessionProvider(t *testing.T) {
+	tests := []struct {
+		name string
+		sess *session.Session
+		want string
+	}{
+		{"new session", nil, "ollama"},
+		{"same provider", &session.Session{Name: "s", Provider: "ollama"}, "ollama"},
+		{"no provider", &session.Session{Name: "s"}, "ollama"},
+		{"other provider", &session.Session{Name: "s", Provider: "openai"}, "openai"},
+		{"not configured", &session.Session{Name: "s", Provider: "grok"}, "ollama"},
+		{"unknown", &session.Session{Name: "s", Provider: "no-such-provider"}, "ollama"},
+	}
+	t.Setenv("XAI_API_KEY", "")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			atmosConfig := &schema.AtmosConfiguration{AI: schema.AISettings{
+				Enabled:         true,
+				DefaultProvider: "ollama",
+				Providers: map[string]*schema.AIProviderConfig{
+					"ollama":           {Model: "ollama-model", BaseURL: "http://localhost:1"},
+					"openai":           {Model: "openai-model", ApiKey: "test"},
+					"no-such-provider": {},
+				},
+			}}
+
+			client, err := newChatClient(atmosConfig, tt.sess, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want+"-model", client.GetModel())
+			assert.Equal(t, tt.want, atmosConfig.AI.DefaultProvider, "tools are set up for the same provider")
+		})
+	}
+}
+
+// TestNewChatClient_SessionProviderWithoutSettings verifies a session continues with a provider that
+// works without settings, such as an auto-detected one, also when atmos.yaml does not list it.
+func TestNewChatClient_SessionProviderWithoutSettings(t *testing.T) {
+	for _, providers := range []map[string]*schema.AIProviderConfig{nil, {"openai": {ApiKey: "test"}}} {
+		atmosConfig := &schema.AtmosConfiguration{AI: schema.AISettings{
+			Enabled: true, DefaultProvider: "openai", Providers: providers,
+		}}
+
+		client, err := newChatClient(atmosConfig, &session.Session{Name: "s", Provider: "ollama"}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "ollama", atmosConfig.AI.DefaultProvider)
+		assert.IsType(t, (*ollama.Client)(nil), client)
+	}
+}
+
+// TestChatSessions_FindAndCreate verifies a named chat session is created once and resumed
+// afterwards, and that a chat without a name gets an anonymous session.
+func TestChatSessions_FindAndCreate(t *testing.T) {
+	storage, err := session.NewSQLiteStorage(filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	manager := session.NewManager(storage, t.TempDir(), 10, nil)
+	ctx := context.Background()
+
+	assert.Nil(t, findChatSession(ctx, manager, ""))
+	assert.Nil(t, findChatSession(ctx, manager, "named"))
+	created, err := createChatSession(ctx, manager, "named", "m", "openai")
+	require.NoError(t, err)
+	found := findChatSession(ctx, manager, "named")
+	require.NotNil(t, found)
+	assert.Equal(t, created.ID, found.ID)
+	assert.Equal(t, "openai", found.Provider)
+
+	anonymous, err := createChatSession(ctx, manager, "", "m", "openai")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(anonymous.Name, "session-"))
+
+	require.NoError(t, storage.Close())
+	_, err = createChatSession(ctx, manager, "closed", "m", "openai")
+	require.Error(t, err)
+}
+
+// TestPrepareSession_SummaryPrecedesRecentMessages verifies the history atmos ai ask and exec send
+// for a compacted session starts with the summary of its oldest messages, followed by the recent
+// messages.
+func TestPrepareSession_SummaryPrecedesRecentMessages(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{BasePath: t.TempDir(), AI: schema.AISettings{
+		MaxHistoryMessages: 10,
+		Sessions: schema.AISessionSettings{
+			Enabled: true,
+			Path:    "sessions.db",
+			AutoCompact: schema.AIAutoCompactConfig{
+				Enabled:          true,
+				TriggerThreshold: 0.5,
+				CompactRatio:     0.5,
+				PreserveRecent:   2,
+				UseAISummary:     false, // Never call a provider to summarize.
+			},
+		},
+	}}
+	ctx := context.Background()
+
+	first, err := prepareSession(ctx, atmosConfig, "compacted", "test-model")
+	require.NoError(t, err)
+	for i := 1; i <= 4; i++ {
+		first.recordTurn(ctx, fmt.Sprintf("question %d", i), fmt.Sprintf("answer %d", i))
+	}
+	require.NoError(t, first.Close())
+
+	resumed, err := prepareSession(ctx, atmosConfig, "compacted", "test-model")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resumed.Close() })
+	var contents []string
+	for _, msg := range resumed.History() {
+		contents = append(contents, msg.Content)
+	}
+	require.Len(t, contents, 5, "a summary and the four messages the compaction kept")
+	assert.Contains(t, contents[0], "question 1")
+	assert.Equal(t, "user", resumed.History()[0].Role, "Anthropic rejects a conversation that starts with an assistant message")
+	assert.Equal(t, []string{"question 3", "answer 3", "question 4", "answer 4"}, contents[1:])
+}
+
+// TestPrepareSession_TurnsKeepTheirProvider verifies ask and exec store each turn with the provider
+// of the command, also when it is not the session's, and still send the whole session.
+func TestPrepareSession_TurnsKeepTheirProvider(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{BasePath: t.TempDir(), AI: schema.AISettings{
+		Sessions: schema.AISessionSettings{Enabled: true, Path: "sessions.db"},
+	}}
+	ctx := context.Background()
+	for _, provider := range []string{"anthropic", "openai"} {
+		atmosConfig.AI.DefaultProvider = provider
+		sess, err := prepareSession(ctx, atmosConfig, "shared", "test-model")
+		require.NoError(t, err)
+		sess.recordTurn(ctx, provider+" question", provider+" answer")
+		require.NoError(t, sess.Close())
+	}
+
+	resumed, err := prepareSession(ctx, atmosConfig, "shared", "test-model")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resumed.Close() })
+	assert.Equal(t, "anthropic", resumed.session.Provider)
+	assert.Len(t, resumed.History(), 4, "the commands continue the whole session")
+	messages, err := resumed.manager.GetMessages(ctx, resumed.session.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, messages, 4)
+	for i, want := range []string{"anthropic", "anthropic", "openai", "openai"} {
+		assert.Equal(t, want, messages[i].Provider, messages[i].Content)
+	}
+}
+
 // TestExecCommand_SessionFlagWarnsWhenSessionsDisabled is a regression test:
 // passing --session while ai.sessions.enabled is false (the default) must
 // warn, not silently no-op. Before this fix, prepareSession returned (nil,
@@ -3715,4 +3884,160 @@ func TestExecCommand_StandardParserServer(t *testing.T) {
 
 		assert.True(t, v.GetBool("context"), "context should be true from ATMOS_AI_CONTEXT env var")
 	})
+}
+
+func TestExitWithError_ExitCodeAndUnwrap(t *testing.T) {
+	tests := []struct {
+		name string
+		code int
+	}{
+		{name: "tool error exits with 2", code: 2},
+		{name: "other errors exit with 1", code: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := exitWithError(tt.code, "tool_error", fmt.Errorf("%w: boom", errUtils.ErrAIToolExecutionFailed))
+
+			assert.Equal(t, tt.code, errUtils.GetExitCode(result))
+			assert.ErrorIs(t, result, errUtils.ErrAIToolExecutionFailed)
+
+			var execErr *execError
+			require.ErrorAs(t, result, &execErr)
+			assert.Equal(t, tt.code, execErr.ExitCode())
+		})
+	}
+}
+
+// TestChatClientFactory_KeepsMCPSelection verifies every client created for a chat started with
+// --mcp gets only the selected MCP servers, also the one for another provider after a switch.
+func TestChatClientFactory_KeepsMCPSelection(t *testing.T) {
+	const provider = "claude-code"
+	original, err := airegistry.GetFactory(provider)
+	require.NoError(t, err)
+	t.Cleanup(func() { airegistry.Register(provider, original) })
+	var got map[string]schema.MCPServerConfig
+	airegistry.Register(provider, func(_ context.Context, atmosConfig *schema.AtmosConfiguration) (airegistry.Client, error) {
+		got = atmosConfig.MCP.Servers
+		return airegistry.NewMockClient(gomock.NewController(t)), nil
+	})
+	atmosConfig := &schema.AtmosConfiguration{
+		AI:  schema.AISettings{Enabled: true, DefaultProvider: provider},
+		MCP: schema.MCPSettings{Servers: map[string]schema.MCPServerConfig{"aws": {Command: "a"}, "github": {Command: "g"}}},
+	}
+
+	for _, tt := range []struct{ selected, want []string }{
+		{[]string{"aws"}, []string{"aws"}},
+		{nil, []string{"aws", "github"}},
+	} {
+		_, err = chatClientFactory(tt.selected)(atmosConfig)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, tt.want, slices.Collect(maps.Keys(got)))
+	}
+	assert.Len(t, atmosConfig.MCP.Servers, 2, "the chat's configuration is not changed")
+}
+
+// TestInitializeAIToolsAndExecutor_CommandTreeToolsWork checks that the command tree tools
+// registered for atmos ai chat/ask/exec can run: initialization must inject the command tree
+// provider, as atmos mcp start does.
+func TestInitializeAIToolsAndExecutor_CommandTreeToolsWork(t *testing.T) {
+	isolateUserDirs(t)
+
+	// The provider is process-global; start without one so the test proves the wiring.
+	atmosTools.SetCommandTreeProvider(nil)
+	t.Cleanup(func() { atmosTools.SetCommandTreeProvider(nil) })
+
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePath: t.TempDir(),
+		AI: schema.AISettings{
+			Tools: schema.AIToolSettings{Enabled: true},
+		},
+	}
+
+	toolsResult, err := initializeAIToolsAndExecutor(atmosConfig, nil, "")
+	require.NoError(t, err)
+
+	listTool, err := toolsResult.Registry.Get("atmos_list_commands")
+	require.NoError(t, err)
+	result, err := listTool.Execute(context.Background(), map[string]interface{}{})
+	require.NoError(t, err)
+	assert.True(t, result.Success)
+	assert.Contains(t, result.Output, "ai", "the ai command registered by this package should be listed")
+
+	helpTool, err := toolsResult.Registry.Get("atmos_command_help")
+	require.NoError(t, err)
+	result, err = helpTool.Execute(context.Background(), map[string]interface{}{"command": "ai"})
+	require.NoError(t, err)
+	assert.True(t, result.Success)
+}
+
+// TestInitializeAIToolsAndExecutor_InvalidModeStartsNoServer checks that an invalid ai.tools.mode fails before
+// any MCP server is started, because the caller gets no manager to stop the servers with.
+func TestInitializeAIToolsAndExecutor_InvalidModeStartsNoServer(t *testing.T) {
+	isolateUserDirs(t)
+	t.Cleanup(func() { atmosTools.SetCommandTreeProvider(nil) })
+
+	for mode, wantContact := range map[string]bool{"": true, "not-a-mode": false} {
+		t.Run("mode "+mode, func(t *testing.T) {
+			var contacted atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				contacted.Store(true)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			t.Cleanup(server.Close)
+			atmosConfig := &schema.AtmosConfiguration{
+				BasePath: t.TempDir(),
+				AI:       schema.AISettings{Tools: schema.AIToolSettings{Enabled: true, Mode: mode}},
+				MCP: schema.MCPSettings{Servers: map[string]schema.MCPServerConfig{
+					"demo": {Type: schema.MCPTransportHTTP, URL: server.URL},
+				}},
+			}
+
+			_, err := initializeAIToolsAndExecutor(atmosConfig, nil, "")
+			if wantContact {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errUtils.ErrAIToolsInvalidMode)
+			}
+			assert.Equal(t, wantContact, contacted.Load())
+		})
+	}
+}
+
+// TestInitializeAIToolsAndExecutor_DescriptionNamesRegisteredTools checks that every tool the
+// description of execute_atmos_command points the model to ("use <tool>") is registered.
+func TestInitializeAIToolsAndExecutor_DescriptionNamesRegisteredTools(t *testing.T) {
+	isolateUserDirs(t)
+	t.Cleanup(func() { atmosTools.SetCommandTreeProvider(nil) })
+
+	atmosConfig := &schema.AtmosConfiguration{
+		BasePath: t.TempDir(),
+		AI:       schema.AISettings{Tools: schema.AIToolSettings{Enabled: true}},
+	}
+	toolsResult, err := initializeAIToolsAndExecutor(atmosConfig, nil, "")
+	require.NoError(t, err)
+
+	description := atmosTools.NewExecuteAtmosCommandTool(atmosConfig).Description()
+	matches := regexp.MustCompile(`\(use ([a-z_]+)\)`).FindAllStringSubmatch(description, -1)
+	require.NotEmpty(t, matches, "description should point to dedicated tools")
+	for _, match := range matches {
+		_, err := toolsResult.Registry.Get(match[1])
+		assert.NoError(t, err, "description names unknown tool %q", match[1])
+	}
+}
+
+// isolateUserDirs points HOME and the XDG base directories at temporary directories, so a
+// test never reads or writes the real user configuration.
+func isolateUserDirs(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	// The system configuration directory on Windows.
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	// Settings that select another configuration than the test's.
+	for _, name := range []string{"ATMOS_CONFIG", "ATMOS_CONFIG_PATH", "ATMOS_CLI_CONFIG_PATH", "ATMOS_BASE_PATH", "ATMOS_PROFILE"} {
+		t.Setenv(name, "")
+	}
 }

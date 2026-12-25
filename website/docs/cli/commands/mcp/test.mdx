@@ -23,6 +23,8 @@ Use this command to test connectivity to an external MCP server. It performs a f
 atmos mcp test <name>
 ```
 
+The command exits with status `0` when every check passes and `1` when any check fails (the server does not start, the handshake or tool listing fails, or the ping fails), so it can be used as a CI gate. Each check is limited by the server's [`timeout`](/cli/configuration/mcp#atmos-extensions).
+
 ### Arguments
 
 <dl>

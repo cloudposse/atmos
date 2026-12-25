@@ -3,6 +3,7 @@ package atlantis
 import (
 	"encoding/csv"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -202,13 +203,17 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 	}
 	source := fmt.Sprintf("%s in %s (%s)", name, context.Stack, file)
 	if template != nil {
-		project := renderAtlantisTemplate(template, func(s string) string {
-			return cfg.ReplaceContextTokens(context, strings.ReplaceAll(s, "{stack}", context.Stack))
-		})
+		project := renderProjectTemplate(template, context)
 		local, _ := settings["workflow_templates"].(map[string]any)
 		workflow, ok := local[project.Workflow]
 		if !ok {
 			workflow = g.config.Integrations.Atlantis.WorkflowTemplates[project.Workflow]
+		}
+		if g.projects.selected != "" {
+			workflow, err = workflowWithProjectSelection(project.Workflow, workflow, ProjectTemplateEnv, g.projects.selected)
+			if err != nil {
+				return err
+			}
 		}
 		return g.recordProject(&project, workflow, source)
 	}
@@ -220,7 +225,65 @@ func (g *Generator) addProject(file, name string, context *schema.Context, impor
 	if err != nil {
 		return err
 	}
-	return g.recordProject(&project, atlantisWorkflow(name, context.Stack, args...), source)
+	return g.recordProject(&project, atlantisWorkflow(args...), source)
+}
+
+// ProjectTemplateEnv carries an explicit generator selection into Atlantis steps.
+const ProjectTemplateEnv = "ATMOS_ATLANTIS_PROJECT_TEMPLATE"
+
+// DefaultProjectTemplateEnv carries a shared interactive choice without
+// overriding the component's own template.
+const DefaultProjectTemplateEnv = "ATMOS_ATLANTIS_DEFAULT_PROJECT_TEMPLATE"
+
+func (g *Generator) bindInferredProjectTemplate() error {
+	if g.projects.selected != "" || g.projects.inferred == "" || len(g.projects.definitions) < 2 {
+		return nil
+	}
+	for name, workflow := range g.output.Workflows {
+		updated, err := workflowWithProjectSelection(name, workflow, DefaultProjectTemplateEnv, g.projects.inferred)
+		if err != nil {
+			return err
+		}
+		g.output.Workflows[name] = updated
+	}
+	return nil
+}
+
+func workflowWithProjectSelection(name string, workflow any, variable, template string) (any, error) {
+	if workflow == nil {
+		// Server-side workflow definitions can supply ProjectTemplateEnv themselves.
+		return nil, nil
+	}
+	definition, ok := workflow.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: workflow %q must be a mapping", errUtils.ErrAtlantisRepositoryConfig, name)
+	}
+	result := maps.Clone(definition)
+	for _, action := range []string{"plan", "apply"} {
+		if stage, exists := definition[action]; exists {
+			updated, err := workflowStageWithProjectSelection(stage, variable, template)
+			if err != nil {
+				return nil, fmt.Errorf("workflow %q %s: %w", name, action, err)
+			}
+			result[action] = updated
+		}
+	}
+	return result, nil
+}
+
+func workflowStageWithProjectSelection(stage any, variable, template string) (map[string]any, error) {
+	definition, ok := stage.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: workflow stage must be a mapping", errUtils.ErrAtlantisRepositoryConfig)
+	}
+	steps, ok := definition["steps"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: workflow stage steps must be a list", errUtils.ErrAtlantisRepositoryConfig)
+	}
+	selection := map[string]any{"env": map[string]any{"name": variable, "value": template}}
+	result := maps.Clone(definition)
+	result["steps"] = append([]any{selection}, steps...)
+	return result, nil
 }
 
 func (g *Generator) recordProject(project *schema.AtlantisProjectConfig, workflow any, source string) error {
@@ -259,9 +322,23 @@ func (g *Generator) addWorkflow(name string, workflow any, source string) error 
 
 var atlantisNameSeparator = regexp.MustCompile(`[^a-z0-9_.-]+`)
 
-func (g *Generator) defaultProject(context *schema.Context, file string, imports []string) (schema.AtlantisProjectConfig, error) {
+func renderProjectTemplate(template *schema.AtlantisProjectConfig, context *schema.Context) schema.AtlantisProjectConfig {
+	return renderAtlantisTemplate(template, func(s string) string {
+		return cfg.ReplaceContextTokens(context, strings.ReplaceAll(s, "{stack}", context.Stack))
+	})
+}
+
+func (g *Generator) defaultIdentity(context *schema.Context) (schema.AtlantisProjectConfig, error) {
 	name := atlantisNameSeparator.ReplaceAllString(strings.ToLower(context.Stack+"-"+context.Component), "-")
 	dir, err := g.paths.relativeToRepository(g.paths.commandDir)
+	if err != nil {
+		return schema.AtlantisProjectConfig{}, err
+	}
+	return schema.AtlantisProjectConfig{Name: name, Workspace: context.Workspace, Workflow: "atmos", Dir: dir}, nil
+}
+
+func (g *Generator) defaultProject(context *schema.Context, file string, imports []string) (schema.AtlantisProjectConfig, error) {
+	project, err := g.defaultIdentity(context)
 	if err != nil {
 		return schema.AtlantisProjectConfig{}, err
 	}
@@ -269,10 +346,9 @@ func (g *Generator) defaultProject(context *schema.Context, file string, imports
 	if err != nil {
 		return schema.AtlantisProjectConfig{}, err
 	}
-	return schema.AtlantisProjectConfig{
-		Name: name, Workspace: context.Workspace, Workflow: name, Dir: dir,
-		Autoplan: schema.AtlantisProjectAutoplanConfig{Enabled: true, WhenModified: patterns}, ApplyRequirements: []string{"approved"},
-	}, nil
+	project.Autoplan = schema.AtlantisProjectAutoplanConfig{Enabled: true, WhenModified: patterns}
+	project.ApplyRequirements = []string{"approved"}
+	return project, nil
 }
 
 // Built-in workflow commands run in project.dir in a different checkout. Replay
@@ -309,16 +385,16 @@ func (p *atlantisPaths) configArgument(flag, path string) (string, error) {
 	return shellescape.Quote(flag + "=" + strings.TrimSuffix(value.String(), "\n")), nil
 }
 
-func atlantisWorkflow(component, stack string, configArgs ...string) map[string]any {
-	target := shellescape.Quote(component) + " -s " + shellescape.Quote(stack)
+func atlantisWorkflow(configArgs ...string) map[string]any {
+	suffix := ""
 	if len(configArgs) > 0 {
-		target += " " + strings.Join(configArgs, " ")
+		suffix = " " + strings.Join(configArgs, " ")
 	}
 	run := func(command string) map[string]any {
 		return map[string]any{"steps": []any{map[string]any{"run": command}}}
 	}
 	return map[string]any{
-		"plan":  run("atmos terraform plan " + target + ` -input=false -out="$PLANFILE"`),
-		"apply": run("atmos terraform apply " + target + ` --planfile "$PLANFILE"`),
+		"plan":  run("atmos terraform plan" + suffix),
+		"apply": run("atmos terraform apply" + suffix),
 	}
 }
