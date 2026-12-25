@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/huh"
@@ -170,6 +171,9 @@ func withFailedStepExplanation(builder *errUtils.ErrorBuilder, failedCmd string,
 	}
 }
 
+// Step credential preparation runs one step at a time; see prepareStepEnvironment.
+var stepCredentialMu sync.Mutex
+
 // prepareStepEnvironment prepares environment variables for a workflow step.
 // baseEnv should already contain system env + global env + toolchain PATH.
 // This function merges workflow env, persistent env-step values, and step env on
@@ -230,6 +234,12 @@ func prepareStepEnvironment(
 			WithContext(logKeyStep, stepName).
 			Err()
 	}
+
+	// Steps of a parallel or matrix group prepare credentials concurrently on one shared auth
+	// manager, which keeps the chain it is authenticating as manager state. Preparing one step's
+	// credentials at a time keeps an overlapping login from switching that chain mid-operation.
+	stepCredentialMu.Lock()
+	defer stepCredentialMu.Unlock()
 
 	// Try to use cached credentials first (passive check, no prompts).
 	// Only authenticate if cached credentials are not available or expired.
@@ -403,18 +413,17 @@ func ExecuteWorkflow(
 		}
 	}()
 
-	// Reset step executor state at the start of each workflow to ensure clean variable scope.
-	ResetStepExecutorState()
-
-	// Initialize step executor with stage count for stage step type.
-	initStepExecutorWithStages(workflowDefinition)
+	// Each workflow run owns its step executor, so a run's variables, step results and step
+	// environment never reach another run (a dependency workflow, or a sibling dependency running
+	// at the same time). The executor starts with the stage count for the stage step type.
+	stepExecutor := newWorkflowStepExecutor(workflowDefinition)
 
 	// Resolve inline workflow step commands and env through the same template
 	// engine custom command steps use (full Atmos renderer + multi-pass), so
 	// {{ .steps.* }} / {{ .env.* }} / {{ .flags.* }} and template functions
 	// behave identically in both. Flags are protected so a flag value containing
 	// template markers is not re-evaluated on later passes (mirrors cmd_utils).
-	workflowVars := stepExecutorState.Variables()
+	workflowVars := stepExecutor.Variables()
 	// Artifact steps record into one CI report that is written after the workflow ends, even on failure.
 	defer workflowVars.UseArtifactReport(&atmosConfig)()
 	// Step templates honor templates.settings.delimiters for projects on the
@@ -772,7 +781,7 @@ func ExecuteWorkflow(
 		// is populated before it reaches the subprocess.
 		// Env values written with !literal are used exactly as written and never rendered.
 		renderStepEnv, literalStepEnv := step.SplitLiteralEnv(step.Env)
-		resolvedWorkflowEnv, resolvedStepEnv, err := resolveWorkflowStepEnvs(workflowDefinition.Env, renderStepEnv, baseEnv)
+		resolvedWorkflowEnv, resolvedStepEnv, err := resolveWorkflowStepEnvs(stepExecutor, workflowDefinition.Env, renderStepEnv, baseEnv)
 		if err != nil {
 			if workflowErr == nil {
 				workflowErr = err
@@ -835,7 +844,7 @@ func ExecuteWorkflow(
 		// custom command steps.
 		// A command written with !literal is used exactly as written.
 		if workflowCommandSupportsTemplating(commandType) && !step.IsLiteral("command") {
-			resolvedCommand, resolveErr := resolveWorkflowStepCommand(command, stepEnv)
+			resolvedCommand, resolveErr := resolveWorkflowStepCommand(stepExecutor, command, stepEnv)
 			if resolveErr != nil {
 				// errors.Join ignores a nil left operand, so this both starts and
 				// accumulates the workflow error without an extra nil check.
@@ -865,6 +874,7 @@ func ExecuteWorkflow(
 		// One option set for every extended-step call below so toolchain PATH and the
 		// auth manager are never dropped on any dispatch path.
 		extendedOpts := extendedStepOptions{
+			Executor:             stepExecutor,
 			Identity:             stepIdentity,
 			DryRun:               dryRun,
 			FinalStack:           finalStack,
@@ -953,6 +963,7 @@ func ExecuteWorkflow(
 				// handler below reports it.
 			case commandType == schema.TaskTypeParallel, commandType == schema.TaskTypeMatrix:
 				err = executeWorkflowControlStep(stepParentCtx, &workflowControlContext{
+					stepExecutor:         stepExecutor,
 					atmosConfig:          atmosConfig,
 					workflowDefinition:   workflowDefinition,
 					dryRun:               dryRun,
@@ -1120,14 +1131,14 @@ func ExecuteWorkflow(
 					// A script that runs a source file becomes an inline body, so the container
 					// paths below receive its text.
 					if err = stepPkg.MaterializeScriptSource(&step, workDir, func(value string) (string, error) {
-						return resolveWorkflowStepCommand(value, stepEnv)
+						return resolveWorkflowStepCommand(stepExecutor, value, stepEnv)
 					}); err != nil {
 						break
 					}
 					// Container checks and the container command must see the effective
 					// interpreter, not a raw template that could hide an embedded one.
 					if err = workflowPkg.RenderScriptInterpreter(&step, func(value string) (string, error) {
-						return resolveWorkflowStepCommand(value, stepEnv)
+						return resolveWorkflowStepCommand(stepExecutor, value, stepEnv)
 					}, workflowPkg.WithEmbeddedDelimiters(stepDelims)); err != nil {
 						break
 					}
@@ -1300,38 +1311,27 @@ func ExecuteWorkflow(
 	return workflowErr
 }
 
-// stepExecutorState holds persistent state for extended step execution within a workflow.
-// This allows step results to be passed between steps for variable templating.
-//
-// KNOWN LIMITATION: this is a single process-wide global, but dependencies.workflows (see
-// taskgraph.Run at this file's ExecuteWorkflow call site) can dispatch multiple sibling
-// workflow-kind dependency nodes CONCURRENTLY when they share no edge between them. Two such
-// ExecuteWorkflow calls running at once both reset/read/write this same global, which can mix
-// template results across the concurrently-running workflows. A real per-invocation fix means
-// threading a *stepPkg.StepExecutor as an explicit parameter through ExecuteWorkflow and every
-// helper that currently reads this global directly (executeExtendedStep,
-// workflow_command_templating.go's resolvers, workflow_control_adapter.go's TemplateData/
-// StoreResult callbacks) instead of reaching for the package-level var -- removing the global
-// entirely. A quick mutex around this var is NOT a safe substitute: wrapping ExecuteWorkflow's
-// whole body deadlocks on a multi-level dependency chain (a dependency dispatched while holding
-// the lock recursively calls taskgraph.Run for ITS OWN siblings, whose dispatch goroutines then
-// block forever trying to acquire the same non-reentrant lock the parent is holding), and a
-// narrower lock/unlock/relock around just the dependency-resolution call leaves a stale-pointer
-// race window (a captured `workflowVars := stepExecutorState.Variables()` reference can diverge
-// from what the global points to after a concurrent sibling's reset, so some of a workflow's own
-// step code reads the old instance while other code re-reads the global and gets a different
-// one). Command-kind dependencies do not have this problem: dependencies.commands dispatches
-// in-process against Cobra's own per-command flag/context state (see
-// pkg/taskgraph/adapters/cobra_command.go), not this shared executor.
-var stepExecutorState *stepPkg.StepExecutor
+// workflowStepExecutorCreated, when set, receives each workflow run's step executor as the run
+// creates it. Tests use it to inspect the step results a run stored; it is nil otherwise.
+var workflowStepExecutorCreated func(*stepPkg.StepExecutor)
 
-// stepExecutorVariables returns the shared step executor's variables, or nil before the executor
-// is initialized.
-func stepExecutorVariables() *stepPkg.Variables {
-	if stepExecutorState == nil {
-		return nil
+// newWorkflowStepExecutor returns the step executor one workflow run uses for extended step
+// execution, so step results pass between that run's steps for variable templating. Each
+// ExecuteWorkflow call creates its own and passes it to every helper (executeExtendedStep,
+// workflow_command_templating.go's resolvers, workflow_control_adapter.go's TemplateData,
+// RenderTemplate and StoreResult callbacks), so runs never share variables, results or step
+// environments: dependencies.workflows can dispatch sibling workflow-kind dependency nodes
+// concurrently through taskgraph.Run, and a dependency workflow runs while its parent's
+// executor is live. Command-kind dependencies dispatch in-process against Cobra's own
+// per-command flag/context state (see pkg/taskgraph/adapters/cobra_command.go), not this executor.
+func newWorkflowStepExecutor(workflow *schema.WorkflowDefinition) *stepPkg.StepExecutor {
+	executor := stepPkg.NewStepExecutor()
+	// Stage steps need the total before the first step runs.
+	executor.Variables().SetTotalStages(stepPkg.CountStages(workflow))
+	if workflowStepExecutorCreated != nil {
+		workflowStepExecutorCreated(executor)
 	}
-	return stepExecutorState.Variables()
+	return executor
 }
 
 // workflowStepFreshnessEnv returns a workflow step's freshness environment, assembled by
@@ -1346,6 +1346,8 @@ func workflowStepFreshnessEnv(ctx context.Context, commandType string, step *sch
 }
 
 type extendedStepOptions struct {
+	// Executor is the workflow run's step executor (see newWorkflowStepExecutor).
+	Executor      *stepPkg.StepExecutor
 	Identity      string
 	DryRun        bool
 	FinalStack    string
@@ -1392,7 +1394,7 @@ func executeExtendedStep(ctx context.Context, workflowStep *schema.WorkflowStep,
 		}
 	}
 	launchCtx := auth.WithCredentialLaunch(ctx, opts.AuthManager, opts.EnvironmentIdentity)
-	_, err := stepExecutorState.Execute(launchCtx, &stepCopy)
+	_, err := opts.Executor.Execute(launchCtx, &stepCopy)
 	return err
 }
 
@@ -1415,37 +1417,33 @@ func executeWorkflowReplacement(ctx context.Context, spec *process.ExecSpec, flu
 	})
 }
 
-// prepareExtendedStepExecutor initializes or reuses the shared step executor and loads the
-// workflow context, scanner context, step environment, and stack flag the step will run with.
+// prepareExtendedStepExecutor loads the workflow context, scanner context, step environment, and
+// stack flag the step will run with into the run's step executor (opts.Executor).
 // It is idempotent, so callers that need the executor's variables before executeExtendedStep
 // (to render a templated `timeout:`) can call it first.
 func prepareExtendedStepExecutor(workflow *schema.WorkflowDefinition, envVars []string, opts extendedStepOptions) *stepPkg.Variables {
-	// Initialize or reuse step executor.
-	if stepExecutorState == nil {
-		stepExecutorState = stepPkg.NewStepExecutor()
-	}
+	executor := opts.Executor
 
 	// Set workflow context for output mode inheritance.
-	stepExecutorState.SetWorkflow(workflow)
-	configureStepScannerContext(stepExecutorState.Variables(), opts.AtmosConfig, opts.ToolchainPATH, opts.ComponentAuthManager)
+	executor.SetWorkflow(workflow)
+	configureStepScannerContext(executor.Variables(), opts.AtmosConfig, opts.ToolchainPATH, opts.ComponentAuthManager)
 
-	// Auth preparation returns a complete environment and can remove
-	// previously inherited credential variables.
-	if opts.AuthManager != nil && opts.EnvironmentIdentity != "" {
-		stepExecutorState.Variables().Env = envpkg.SliceToMap(envVars)
-	}
+	// Each step's environment is complete (base, workflow, persistent env-step and step values,
+	// plus its identity's credentials), so it replaces the previous step's: a step must never
+	// inherit credential variables an earlier step's identity prepared.
+	executor.Variables().Env = envpkg.SliceToMap(envVars)
 
 	// Add environment variables to the executor.
 	for _, env := range envVars {
 		parts := strings.SplitN(env, "=", 2)
 		if len(parts) == 2 {
-			stepExecutorState.SetEnv(parts[0], parts[1])
+			executor.SetEnv(parts[0], parts[1])
 		}
 	}
 	// Always set (or clear) the stack flag so a stackless step does not
 	// inherit a stale value from a prior step in the same workflow.
-	stepExecutorState.SetFlag("stack", opts.FinalStack)
-	return stepExecutorState.Variables()
+	executor.SetFlag("stack", opts.FinalStack)
+	return executor.Variables()
 }
 
 func configureStepScannerContext(vars *stepPkg.Variables, atmosConfig *schema.AtmosConfiguration, toolchainPATH string, authManager auth.AuthManager) {
@@ -1476,22 +1474,6 @@ func configureStepScannerContext(vars *stepPkg.Variables, atmosConfig *schema.At
 		}
 		return &resolved, nil
 	})
-}
-
-// ResetStepExecutorState resets the step executor state.
-// This should be called at the start of a new workflow execution.
-func ResetStepExecutorState() {
-	stepExecutorState = nil
-}
-
-// initStepExecutorWithStages initializes the step executor with stage count.
-// This must be called before executing any steps so stage steps know the total.
-func initStepExecutorWithStages(workflow *schema.WorkflowDefinition) {
-	if stepExecutorState == nil {
-		stepExecutorState = stepPkg.NewStepExecutor()
-	}
-	totalStages := stepPkg.CountStages(workflow)
-	stepExecutorState.Variables().SetTotalStages(totalStages)
 }
 
 // buildWorkflowFlagsMap builds a map of workflow flags for display in the header.

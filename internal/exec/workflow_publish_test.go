@@ -8,13 +8,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 func TestWorkflowPublishDryRun(t *testing.T) {
-	// The extended-step executor is shared; reset it before and after this test.
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	executor := stepPkg.NewStepExecutor()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "artifact.zip"), []byte("zip"), 0o600))
 	workflow := &schema.WorkflowDefinition{WorkingDirectory: dir}
@@ -23,10 +22,10 @@ func TestWorkflowPublishDryRun(t *testing.T) {
 	}}
 	// An invalid credential file would fail if dry-run tried to initialize AWS.
 	err := executeExtendedStep(t.Context(), step, workflow, []string{"AWS_SHARED_CREDENTIALS_FILE=" + filepath.Join(dir, "missing")}, extendedStepOptions{
-		DryRun: true, AtmosConfig: &schema.AtmosConfiguration{},
+		Executor: executor, DryRun: true, AtmosConfig: &schema.AtmosConfiguration{},
 	})
 	require.NoError(t, err)
-	result, ok := stepExecutorState.GetResult("publish")
+	result, ok := executor.GetResult("publish")
 	require.True(t, ok)
 	assert.True(t, result.Skipped)
 	assert.Empty(t, step.Identity)
