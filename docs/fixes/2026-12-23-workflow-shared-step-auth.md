@@ -42,7 +42,9 @@ exist on `main`.
   an identity don't wait.
 - `pkg/workflow/control_executor.go`: `ControlEnvironmentFunc` takes the child's context, and the
   workflow and custom command adapters prepare a `parallel` or matrix child's environment with it,
-  so a fail-fast cancel of the group ends the child's wait for credentials.
+  so a fail-fast cancel of the group ends the child's wait for credentials. A child canceled that
+  way is reported canceled, not failed, and a step canceled while it waited for the slot stops
+  before logging in.
 - `internal/exec/workflow_utils.go`:
   - Each step starts by resetting the run's environment to the base environment and persistent
     env-step values (`ResetEnv`, `stepEnvironmentMap`) before anything renders, so its freshness

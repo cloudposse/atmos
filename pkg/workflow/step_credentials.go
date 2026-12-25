@@ -105,16 +105,17 @@ func prepareIdentityEnvironment(ctx context.Context, request *StepEnvironmentReq
 		return fmt.Errorf("%w: waiting to prepare credentials for identity %q in step %q: %w",
 			errUtils.ErrAuthenticationFailed, request.Identity, request.StepName, ctx.Err())
 	}
-	// A select with a free slot and an ended context picks either case, so check the context first.
-	if ctx.Err() != nil {
-		return nil, canceled()
-	}
 	select {
 	case stepCredentialSlot <- struct{}{}:
 	case <-ctx.Done():
 		return nil, canceled()
 	}
 	defer func() { <-stepCredentialSlot }()
+	// A select with a free slot and an ended context picks either case, so a step canceled while
+	// it waited can still get the slot: stop it here, before any login work.
+	if ctx.Err() != nil {
+		return nil, canceled()
+	}
 
 	if err := authenticateIfNeeded(ctx, request); err != nil {
 		return nil, err

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -391,4 +393,37 @@ func TestControlCommandExecutorPreparesEnvWithTheChildContext(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, "child", gotChild, "the child's environment must be prepared with the child's context")
+}
+
+// TestControlCommandExecutorReportsACanceledEnvironmentAsCanceled checks that a child canceled
+// while its environment was prepared (waiting for credentials) is reported canceled, while any
+// other preparation error stays a failure.
+func TestControlCommandExecutorReportsACanceledEnvironmentAsCanceled(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      error
+		canceled bool
+	}{
+		{name: "canceled", err: fmt.Errorf("%w: waiting: %w", errUtils.ErrAuthenticationFailed, context.Canceled), canceled: true},
+		{name: "failed", err: errUtils.ErrAuthenticationFailed, canceled: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			executor := &ControlCommandExecutor{
+				PrepareEnv: func(context.Context, []string, string, string, map[string]string, map[string]string) ([]string, error) {
+					return nil, tt.err
+				},
+				RunCommand: func(*ControlCommandRequest) error {
+					t.Fatal("a child whose environment failed must not run")
+					return nil
+				},
+			}
+
+			result, err := executor.Execute(t.Context(), &ControlChild{Step: schema.WorkflowStep{Name: "build", Type: schema.TaskTypeShell, Command: "make build"}}, ControlChildOutput{Mode: ControlOutputNone})
+
+			require.ErrorIs(t, err, tt.err)
+			require.NotNil(t, result)
+			assert.Equal(t, tt.canceled, result.Canceled)
+		})
+	}
 }
