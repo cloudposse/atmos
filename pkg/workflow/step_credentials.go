@@ -101,11 +101,18 @@ func PrepareStepEnvironment(ctx context.Context, request *StepEnvironmentRequest
 // authenticating as manager state, so the whole sequence (cache check, login and environment
 // preparation) runs for one step at a time.
 func prepareIdentityEnvironment(ctx context.Context, request *StepEnvironmentRequest, stepEnv []string) ([]string, error) {
+	canceled := func() error {
+		return fmt.Errorf("%w: waiting to prepare credentials for identity %q in step %q: %w",
+			errUtils.ErrAuthenticationFailed, request.Identity, request.StepName, ctx.Err())
+	}
+	// A select with a free slot and an ended context picks either case, so check the context first.
+	if ctx.Err() != nil {
+		return nil, canceled()
+	}
 	select {
 	case stepCredentialSlot <- struct{}{}:
 	case <-ctx.Done():
-		return nil, fmt.Errorf("%w: waiting to prepare credentials for identity %q in step %q: %w",
-			errUtils.ErrAuthenticationFailed, request.Identity, request.StepName, ctx.Err())
+		return nil, canceled()
 	}
 	defer func() { <-stepCredentialSlot }()
 

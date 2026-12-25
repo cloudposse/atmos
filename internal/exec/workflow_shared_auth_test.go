@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,4 +171,18 @@ workflows:
 	line := strings.TrimSpace(string(content))
 	assert.NotContains(t, line, "earlier-secret", "a later step must not render the previous step's environment")
 	assert.Contains(t, line, "region=[use1]", "an env step's value stays available to later templates")
+}
+
+// TestCustomCommandControlChildPreparesEnvWithItsContext checks that a custom command's parallel or
+// matrix child prepares its identity environment with the child's context: once the group cancels
+// the child, it stops before logging in.
+func TestCustomCommandControlChildPreparesEnvWithItsContext(t *testing.T) {
+	manager := authtypes.NewMockAuthManager(gomock.NewController(t)) // Any login call fails the test.
+	executor := newCustomCommandControlExecutor(&CustomCommandControlContext{AuthManager: manager, Executor: stepPkg.NewStepExecutor()})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := executor.PrepareEnv(ctx, []string{"BASE=1"}, "prod", "deploy", nil, nil)
+
+	require.ErrorIs(t, err, context.Canceled)
 }
