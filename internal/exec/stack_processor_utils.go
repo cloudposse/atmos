@@ -562,11 +562,7 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string) (string
 func (r *structuredTemplateRefResolver) fieldsResolve(str string) bool {
 	left, right := r.delimiterPair()
 	refs, static := atmostmpl.StaticFieldRefs(str, left, right)
-	return static && !r.missesField(refs)
-}
-
-func (r *structuredTemplateRefResolver) missesField(refs []atmostmpl.FieldRef) bool {
-	return slices.ContainsFunc(refs, func(ref atmostmpl.FieldRef) bool {
+	return static && !slices.ContainsFunc(refs, func(ref atmostmpl.FieldRef) bool {
 		_, found := atmostmpl.LookupFieldPath(r.context, ref.Path)
 		return !found
 	})
@@ -574,24 +570,20 @@ func (r *structuredTemplateRefResolver) missesField(refs []atmostmpl.FieldRef) b
 
 // usesManifestDatasources reports whether str has to stay in the manifest because it calls a function
 // that registers datasources, or that inspects the ones registered so far. Datasources belong to the
-// render that defines them, so rendering such a value on its own would lose the definition or give a
-// wrong answer. An inspection that also needs a field missing from this context is deferred instead.
+// render that defines them, so rendering such a value on its own, or deferring it to a later render,
+// would lose the definition or give a wrong answer. If the value also needs a field the manifest does
+// not have, the manifest pass reports it.
 func (r *structuredTemplateRefResolver) usesManifestDatasources(str string) bool {
 	left, right := r.delimiterPair()
 	names, ok := atmostmpl.StaticFunctionNames(str, left, right)
-	if !ok {
-		return false
-	}
-	if slices.Contains(names, "defineDatasource") {
-		return true
-	}
-	if !slices.ContainsFunc(names, func(name string) bool {
-		return name == "datasourceExists" || name == "datasourceReachable" || name == "listDatasources"
-	}) {
-		return false
-	}
-	refs, static := atmostmpl.StaticFieldRefs(str, left, right)
-	return !static || !r.missesField(refs)
+	return ok && slices.ContainsFunc(names, func(name string) bool {
+		switch name {
+		case "defineDatasource", "datasourceExists", "datasourceReachable", "listDatasources":
+			return true
+		default:
+			return false
+		}
+	})
 }
 
 func (r *structuredTemplateRefResolver) delimiterPair() (string, string) {

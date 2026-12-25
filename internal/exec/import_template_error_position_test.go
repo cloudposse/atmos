@@ -578,6 +578,28 @@ func TestImportContextDatasourceCheckSeesManifestDefinition(t *testing.T) {
 	assert.Equal(t, "true", stackVars(t, res)["exists"])
 }
 
+// TestImportContextDatasourceCheckWithMissingFieldFails verifies that a datasource check which also
+// needs a field the manifest does not have reports that field instead of a wrong answer.
+func TestImportContextDatasourceCheckWithMissingFieldFails(t *testing.T) {
+	atmosConfig := &schema.AtmosConfiguration{}
+	atmosConfig.Templates.Settings.Enabled = true
+	atmosConfig.Templates.Settings.Gomplate.Enabled = true
+	template := `vars:
+  a_definition: '{{ defineDatasource "cfg" "env:///IMPORT_CONTEXT_DATASOURCE?type=application/json" }}'
+  exists: '{{ .check }}'
+`
+	for name, check := range map[string]string{
+		"separate actions": `{{ datasourceExists .alias }}-{{ .vars.domain }}`,
+		"control":          `{{ if datasourceExists .alias }}{{ .vars.domain }}{{ end }}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			importContext := "      alias: cfg\n      check: '" + check + "'\n"
+			_, err := loadImportedStackErr(t, atmosConfig, importContext, template)
+			require.ErrorContains(t, err, `map has no entry for key "vars"`)
+		})
+	}
+}
+
 // TestImportContextActionsRunOnce verifies that resolving a context value which has to be deferred
 // does not run the actions around the unresolved reference more than once.
 func TestImportContextActionsRunOnce(t *testing.T) {
