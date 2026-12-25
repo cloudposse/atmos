@@ -364,7 +364,7 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	// Quick check: if no template markers, return as-is.
 	// Deferred context values keep their '{{' behind a placeholder, so restore it
 	// when this section has nothing left for the template pass to execute.
-	if !delims.Contains(yamlStr) {
+	if !delims.Contains(yamlStr) && resolver.inPlace.empty() {
 		return restoreDeferredTemplateValue(sectionMap, delims, deferredPlaceholder).(map[string]any), nil
 	}
 
@@ -372,7 +372,7 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	// Use ignoreMissingTemplateValues=false so templates with missing values fail
 	// (e.g., {{ .atmos_component }} when component context isn't available yet).
 	// The caller will fall back to raw values, preserving templates for later processing.
-	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, delims: delims, manifestLoadFile: filePath, sourceFile: filePath, yamlSource: true})
+	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, delims: delims, manifestLoadFile: filePath, sourceFile: filePath, yamlSource: true, inPlace: &resolver.inPlace})
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
 	}
@@ -392,9 +392,13 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 // and the manifest template pass. It starts with '*' so the encoder quotes the scalar; restoring
 // the delimiter afterwards stays inside that quoting.
 func newDeferredTemplatePlaceholder() string {
+	return newTemplatePlaceholder("DEFERTMPL")
+}
+
+func newTemplatePlaceholder(kind string) string {
 	var buf [16]byte
 	_, _ = rand.Read(buf[:])
-	return "*ATMOSDEFERTMPL" + hex.EncodeToString(buf[:])
+	return "*ATMOS" + kind + hex.EncodeToString(buf[:])
 }
 
 type structuredTemplateRefResolver struct {
@@ -403,20 +407,21 @@ type structuredTemplateRefResolver struct {
 	delims      delimiters.Delimiters
 	filePath    string
 	placeholder string
+	inPlace     inPlaceTemplates
 	// section is set for the contents of settings, vars or env, which arrive without their key. They are
 	// data, even when they contain auth-shaped keys.
 	section bool
 }
 
-func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string) (any, string, error) {
-	resolver := structuredTemplateRefResolver{
+func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string) (any, *structuredTemplateRefResolver, error) {
+	resolver := &structuredTemplateRefResolver{
 		atmosConfig: atmosConfig,
 		context:     context,
 		delims:      delims,
 		filePath:    filePath,
 	}
 	processed, err := resolver.process(value, 0)
-	return processed, resolver.placeholder, err
+	return processed, resolver, err
 }
 
 // credentialPath locates the templates only authentication may render (see templatesource.Protect).
@@ -545,19 +550,27 @@ func (r *structuredTemplateRefResolver) runsInPlace(depth int) bool {
 	return left == delimiters.DefaultLeft && right == delimiters.DefaultRight
 }
 
+// leaveInPlace leaves str for the pass that follows, which runs it in document order.
+func (r *structuredTemplateRefResolver) leaveInPlace(str string, depth int) string {
+	if !r.runsInPlace(depth) {
+		return str
+	}
+	return r.inPlace.add(str)
+}
+
 func (r *structuredTemplateRefResolver) resolveContextString(str string, depth int) (string, error) {
 	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
-	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) || r.usesManifestDatasources(str) {
+	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) {
 		return str, nil
 	}
 	// A value with nothing to defer is left there too, so its actions run in document order, with the
 	// manifest's datasources and policy decisions.
-	if r.runsInPlace(depth) && r.fieldsResolve(str) {
-		return str, nil
+	if r.usesManifestDatasources(str) || (r.runsInPlace(depth) && r.fieldsResolve(str)) {
+		return r.leaveInPlace(str, depth), nil
 	}
 	// Render either the whole string or its separate actions, never both, so no action runs twice here.
 	if actions, tail, ok := r.splitContextActions(str); ok {
-		return r.resolveContextActions(str, actions, tail)
+		return r.resolveContextActions(actions, tail, depth)
 	}
 	rendered, err := r.renderContextString(str)
 	switch {
@@ -568,8 +581,8 @@ func (r *structuredTemplateRefResolver) resolveContextString(str string, depth i
 	case contextTemplateUnresolved(err):
 		return r.deferContextString(str), nil
 	default:
-		// The manifest pass reports the error at its position.
-		return str, nil
+		// The manifest pass reports the error.
+		return r.leaveInPlace(str, depth), nil
 	}
 }
 
@@ -669,10 +682,11 @@ func (r *structuredTemplateRefResolver) splitContextActions(str string) ([]conte
 }
 
 // resolveContextActions renders each action once and defers the ones this context cannot resolve.
-// When one fails for another reason, str is returned so the manifest pass reports the error.
-func (r *structuredTemplateRefResolver) resolveContextActions(str string, actions []contextAction, tail string) (string, error) {
+// When one fails for another reason, it is left with the rest of the value for the manifest pass, which
+// reports that error first because the actions before it are already rendered or deferred.
+func (r *structuredTemplateRefResolver) resolveContextActions(actions []contextAction, tail string, depth int) (string, error) {
 	var out strings.Builder
-	for _, item := range actions {
+	for i, item := range actions {
 		out.WriteString(item.literal)
 		rendered, err := r.renderContextString(item.action)
 		switch {
@@ -683,7 +697,11 @@ func (r *structuredTemplateRefResolver) resolveContextActions(str string, action
 		case contextTemplateUnresolved(err):
 			out.WriteString(item.action)
 		default:
-			return str, nil
+			rest := item.action
+			for _, next := range actions[i+1:] {
+				rest += next.literal + next.action
+			}
+			return r.leaveInPlace(r.deferContextString(out.String())+rest+tail, depth), nil
 		}
 	}
 	out.WriteString(tail)
@@ -1850,6 +1868,7 @@ func processYAMLConfigFileWithContextInternal(
 	if !skipTemplatesProcessingInImports && (u.IsTemplateFile(filePath) || len(context) > 0) { //nolint:nestif // Template processing error handling requires conditional formatting based on context
 		stackManifestTemplateInput := stackYamlConfig
 		var deferredPlaceholder string
+		var inPlace *inPlaceTemplates
 		if len(context) > 0 {
 			// Preserve explicit YAML function tags while evaluating structured template references.
 			// A plain yaml.Unmarshal drops a scalar's custom tag and leaves only its arguments,
@@ -1860,7 +1879,7 @@ func processYAMLConfigFileWithContextInternal(
 			}
 			delims = parsedDelims
 			if rawStackConfig, err := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, stackYamlConfig, filePath); err == nil {
-				processedRaw, placeholder, err := processStructuredTemplateRefs(atmosConfig, rawStackConfig, context, delims, filePath)
+				processedRaw, resolver, err := processStructuredTemplateRefs(atmosConfig, rawStackConfig, context, delims, filePath)
 				if err != nil {
 					if atmosConfig.Logs.Level == u.LogLevelTrace || atmosConfig.Logs.Level == u.LogLevelDebug {
 						stackManifestTemplatesErrorMessage = fmt.Sprintf("\n\n%s", stackYamlConfig)
@@ -1874,7 +1893,8 @@ func processYAMLConfigFileWithContextInternal(
 				if processedStructured, ok := processedRaw.(map[string]any); ok {
 					if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
 						stackManifestTemplateInput = renderedStructured
-						deferredPlaceholder = placeholder
+						deferredPlaceholder = resolver.placeholder
+						inPlace = &resolver.inPlace
 					}
 				}
 			}
@@ -1882,10 +1902,10 @@ func processYAMLConfigFileWithContextInternal(
 
 		var tmplErr error
 		var parsedTemplate string
-		stackManifestTemplatesProcessed, parsedTemplate, tmplErr = renderTemplate(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true})
+		stackManifestTemplatesProcessed, parsedTemplate, tmplErr = renderTemplate(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true, inPlace: inPlace})
 		if tmplErr != nil {
 			// The parsed text may be the re-serialized or protected manifest, not the file; report positions in the file.
-			tmplErr = position.Remap(tmplErr, relativeFilePath, position.Texts{Source: stackYamlConfig, Input: stackManifestTemplateInput, Parsed: parsedTemplate})
+			tmplErr = position.Remap(tmplErr, relativeFilePath, position.Texts{Source: stackYamlConfig, Input: inPlace.insert(stackManifestTemplateInput), Parsed: parsedTemplate})
 			// If template processing failed and the only context is from file extraction
 			// (locals/settings/vars/env, not from an explicit import context), this is likely
 			// due to templates referencing component context (like {{ .atmos_component }}) that
@@ -1894,7 +1914,10 @@ func processYAMLConfigFileWithContextInternal(
 			if canDeferManifestTemplateError(originalContextProvided, filePath, tmplErr) {
 				log.Debug("Template processing deferred for file with file-extracted context only",
 					"file", relativeFilePath, "error", tmplErr)
-				stackManifestTemplatesProcessed = stackManifestTemplateInput
+				stackManifestTemplatesProcessed, tmplErr = inPlace.quoteOutput(inPlace.insert(stackManifestTemplateInput))
+				if tmplErr != nil {
+					return nil, nil, fmt.Errorf("%w: stack manifest %q\n%w", errUtils.ErrInvalidStackManifest, relativeFilePath, tmplErr)
+				}
 			} else {
 				if atmosConfig.Logs.Level == u.LogLevelTrace || atmosConfig.Logs.Level == u.LogLevelDebug {
 					stackManifestTemplatesErrorMessage = fmt.Sprintf("\n\n%s", stackYamlConfig)

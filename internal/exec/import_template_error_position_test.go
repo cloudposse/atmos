@@ -320,11 +320,11 @@ func TestDeferredTemplatePlaceholderPreservesLiterals(t *testing.T) {
 	delims, err := delimiters.Parse(nil)
 	require.NoError(t, err)
 	section := map[string]any{"literal": literal}
-	processed, placeholder, err := processStructuredTemplateRefs(&schema.AtmosConfiguration{}, section, map[string]any{}, delims, "stacks/deploy.yaml")
+	processed, resolver, err := processStructuredTemplateRefs(&schema.AtmosConfiguration{}, section, map[string]any{}, delims, "stacks/deploy.yaml")
 	require.NoError(t, err)
-	assert.Empty(t, placeholder)
-	assert.Equal(t, literal, restoreDeferredTemplateString(literal, delims, placeholder))
-	assert.Equal(t, map[string]any{"literal": literal}, restoreDeferredTemplateValue(processed, delims, placeholder))
+	assert.Empty(t, resolver.placeholder)
+	assert.Equal(t, literal, restoreDeferredTemplateString(literal, delims, resolver.placeholder))
+	assert.Equal(t, map[string]any{"literal": literal}, restoreDeferredTemplateValue(processed, delims, resolver.placeholder))
 }
 
 // TestImportContextCompoundStringResolvesImportOnlyRefsBeforeDeferring verifies that when a
@@ -619,9 +619,9 @@ func TestImportContextActionsRunOnce(t *testing.T) {
 			}}
 			atmosConfig := &schema.AtmosConfiguration{}
 			atmosConfig.Templates.Settings.Enabled = true
-			value, placeholder, err := processStructuredTemplateRefs(atmosConfig, "{{ .payload }}", context, delims, "")
+			value, resolver, err := processStructuredTemplateRefs(atmosConfig, "{{ .payload }}", context, delims, "")
 			require.NoError(t, err)
-			assert.Equal(t, tc.expected, restoreDeferredTemplateValue(value, delims, placeholder))
+			assert.Equal(t, tc.expected, restoreDeferredTemplateValue(value, delims, resolver.placeholder))
 			assert.Equal(t, 1, runs)
 		})
 	}
@@ -648,6 +648,7 @@ func TestImportContextFailureIsReportedByManifest(t *testing.T) {
 	for _, payload := range []string{
 		`{{ index "x" 99 }}-{{ .vars.domain }}`,
 		`{{ .prefix }}-{{ index "x" 99 }}-{{ .vars.domain }}`,
+		`{{ .vars.domain }}-{{ index "x" 99 }}`,
 	} {
 		_, err := loadImportedStackErr(t, &schema.AtmosConfiguration{}, "      prefix: blue\n      payload: '"+payload+"'\n", template)
 		require.ErrorContains(t, err, "index out of range: 99", payload)
@@ -682,10 +683,11 @@ func TestImportContextResolvableValueStaysInManifest(t *testing.T) {
 		runs++
 		return "ran"
 	}}
-	value, placeholder, err := processStructuredTemplateRefs(&schema.AtmosConfiguration{}, "{{ .payload }}", context, delims, "")
+	value, resolver, err := processStructuredTemplateRefs(&schema.AtmosConfiguration{}, "{{ .payload }}", context, delims, "")
 	require.NoError(t, err)
-	assert.Equal(t, payload, value)
-	assert.Empty(t, placeholder)
+	assert.NotContains(t, value, "ran")
+	assert.Equal(t, []string{payload}, resolver.inPlace.values)
+	assert.Empty(t, resolver.placeholder)
 	assert.Zero(t, runs)
 }
 
