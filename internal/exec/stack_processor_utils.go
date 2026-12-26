@@ -380,12 +380,14 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
 	}
-	processed = restoreDeferredTemplateString(processed, delims, deferredPlaceholder)
 
 	// Parse the processed YAML back to a map.
 	var result map[string]any
 	if err := yaml.Unmarshal([]byte(processed), &result); err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to parse processed section YAML: %w", err))
+	}
+	if deferredPlaceholder != "" && result != nil {
+		result = restoreDeferredTemplateValue(result, delims, deferredPlaceholder).(map[string]any)
 	}
 	rememberSectionSources(result)
 
@@ -904,7 +906,7 @@ func restoreDeferredTemplateValue(value any, delims delimiters.Delimiters, place
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, item := range typed {
-			result[key] = restoreDeferredTemplateValue(item, delims, placeholder)
+			result[restoreDeferredTemplateString(key, delims, placeholder)] = restoreDeferredTemplateValue(item, delims, placeholder)
 		}
 		return result
 	case []any:
@@ -1909,9 +1911,9 @@ func processYAMLConfigFileWithContextInternal(
 	// https://atmos.tools/core-concepts/stacks/imports#go-templates-in-imports
 	// The zero value is the default "{{" and "}}" pair.
 	var delims delimiters.Delimiters
+	var deferredPlaceholder string
 	if !skipTemplatesProcessingInImports && (u.IsTemplateFile(filePath) || len(context) > 0) { //nolint:nestif // Template processing error handling requires conditional formatting based on context
 		stackManifestTemplateInput := stackYamlConfig
-		var deferredPlaceholder string
 		var inPlace *inPlaceTemplates
 		if len(context) > 0 {
 			// Preserve explicit YAML function tags while evaluating structured template references.
@@ -1973,8 +1975,6 @@ func processYAMLConfigFileWithContextInternal(
 				return nil, nil, fmt.Errorf("%w: stack manifest %q\n%w%s", errUtils.ErrInvalidStackManifest, relativeFilePath, tmplErr, stackManifestTemplatesErrorMessage)
 			}
 		}
-		// Put '{{' back inside the quoting ConvertToYAML already applied to deferred values.
-		stackManifestTemplatesProcessed = restoreDeferredTemplateString(stackManifestTemplatesProcessed, delims, deferredPlaceholder)
 	}
 
 	stackConfigMap, positions, err := u.UnmarshalYAMLFromFileWithPositions[schema.AtmosSectionMapType](atmosConfig, stackManifestTemplatesProcessed, filePath)
@@ -1994,6 +1994,10 @@ func processYAMLConfigFileWithContextInternal(
 			e := fmt.Errorf("%w: stack manifest %q\n%w%s", errUtils.ErrInvalidStackManifest, relativeFilePath, err, stackManifestTemplatesErrorMessage)
 			return nil, nil, e
 		}
+	}
+	// Restore deferred delimiters on the decoded map so quote-containing delimiters cannot break YAML syntax.
+	if deferredPlaceholder != "" && stackConfigMap != nil {
+		stackConfigMap = restoreDeferredTemplateValue(stackConfigMap, delims, deferredPlaceholder).(schema.AtmosSectionMapType)
 	}
 
 	// Evaluated callers consume the declared name after manifest rendering.

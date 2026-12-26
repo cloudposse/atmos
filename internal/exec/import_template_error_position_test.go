@@ -1028,3 +1028,38 @@ func TestImportContextSyntaxErrorRunsNothing(t *testing.T) {
 		assert.NoFileExists(t, "out.txt")
 	})
 }
+
+// TestImportContextDeferredQuoteDelimiter verifies that a custom left delimiter containing quotes
+// is restored after YAML parsing in both the manifest and section paths, so quotes in the delimiter
+// do not break the YAML scalar quoting.
+func TestImportContextDeferredQuoteDelimiter(t *testing.T) {
+	atmosConfig := customDelimitersConfig()
+	atmosConfig.Templates.Settings.Delimiters = []string{`'"<`, `>"'`}
+	deferred := `'"< .vars.later >"'`
+
+	t.Run("manifest path", func(t *testing.T) {
+		res := loadImportedStack(
+			t,
+			atmosConfig,
+			"      live: ok\n      payload: "+strconv.Quote(deferred)+"\n",
+			"vars:\n  live: "+strconv.Quote(`'"< .live >"'`)+"\n  value: "+strconv.Quote(`'"< .payload >"'`)+"\n",
+		)
+		vars := stackVars(t, res)
+		assert.Equal(t, "ok", vars["live"])
+		assert.Equal(t, deferred, vars["value"])
+	})
+
+	t.Run("section path", func(t *testing.T) {
+		dir := writeStackFixture(t, map[string]string{
+			"dev.yaml": "import:\n  - path: tmpl.yaml.tmpl\n    context:\n      live: ok\n      payload: " + strconv.Quote(deferred) + "\n",
+			"tmpl.yaml.tmpl": "locals:\n  stage: dev\nsettings:\n  live: " + strconv.Quote(`'"< .live >"'`) +
+				"\n  value: " + strconv.Quote(`'"< .payload >"'`) + "\nvars:\n  value: " + strconv.Quote(`'"< .settings.value >"'`) + "\n",
+		})
+		res, err := ProcessYAMLConfigFile(
+			atmosConfig, dir, filepath.Join(dir, "dev.yaml"), map[string]map[string]any{}, nil,
+			false, false, false, false, nil, nil, nil, nil, "",
+		)
+		require.NoError(t, err)
+		assert.Equal(t, deferred, stackVars(t, res)["value"])
+	})
+}
