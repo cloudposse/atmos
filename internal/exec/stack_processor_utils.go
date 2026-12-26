@@ -481,7 +481,12 @@ func (r *structuredTemplateRefResolver) process(value any, depth int) (any, erro
 			return typed, nil
 		}
 		if resolved, found := atmostmpl.LookupFieldPath(r.context, ref.Path); found {
-			return r.resolveContextValue(resolved, depth)
+			value, err := r.resolveContextValue(resolved, depth)
+			if err != nil {
+				// Name the reference, not the value: actions rendered earlier can have put a secret in it.
+				return nil, fmt.Errorf("value of %q: %w", typed, err)
+			}
+			return value, nil
 		}
 		return typed, nil
 	default:
@@ -658,7 +663,7 @@ func (r *structuredTemplateRefResolver) deferToComponents(str string) (string, e
 			calls = append(calls, "env.Getenv", "env.ExpandEnv")
 		}
 		if err := templatepolicy.AdmitFunctions(calls, r.filePath); err != nil {
-			return "", fmt.Errorf("import context value %q: %w", str, err)
+			return "", err
 		}
 	}
 	return r.deferContextString(str), nil

@@ -948,7 +948,7 @@ func TestImportContextEnvNamespaceKeepsSourcePolicy(t *testing.T) {
 				require.Error(t, err)
 				assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
 				assert.ErrorContains(t, err, strconv.Quote(function), "the error names the refused function")
-				assert.ErrorContains(t, err, "$e.Getenv .vars.name", "the error shows the deferred value")
+				assert.ErrorContains(t, err, "[[ .payload ]]", "the error shows the reference to the refused value")
 				return
 			}
 			require.NoError(t, err)
@@ -963,6 +963,49 @@ func TestImportContextEnvNamespaceKeepsSourcePolicy(t *testing.T) {
 		res := loadImportedStack(t, customDelimitersConfig(), "      payload: '"+payload+"'\n", manifest)
 		assert.Equal(t, payload, stackVars(t, res)["value"])
 	})
+}
+
+// TestImportContextPolicyErrorHidesRenderedValue verifies that the error for a refused function names the
+// reference in the manifest and not the value, which can contain the output of actions that already ran.
+func TestImportContextPolicyErrorHidesRenderedValue(t *testing.T) {
+	const secret = "resolved-secret"
+	const refused = `[[ file.Read .vars.path ]]`
+	const mixed = `[[ env "IMPORT_CONTEXT_PROBE" ]]-`
+
+	for name, tc := range map[string]struct {
+		files     map[string]string
+		reference string
+	}{
+		"rendered with the value": {
+			files: map[string]string{
+				"dev.yaml":       "import:\n  - path: tmpl.yaml.tmpl\n    context:\n      payload: '" + mixed + refused + "'\n",
+				"tmpl.yaml.tmpl": "vars:\n  value: '[[ .payload ]]'\n",
+			},
+			reference: "[[ .payload ]]",
+		},
+		"rendered earlier in settings": {
+			files: map[string]string{
+				"dev.yaml":       "import:\n  - path: tmpl.yaml.tmpl\n    context:\n      payload: '" + refused + "'\n",
+				"tmpl.yaml.tmpl": "locals:\n  stage: dev\nsettings:\n  label: '" + mixed + "[[ .payload ]]'\nvars:\n  value: '[[ .settings.label ]]'\n",
+			},
+			reference: "[[ .settings.label ]]",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("IMPORT_CONTEXT_PROBE", secret)
+			templatePolicy(t, "function", "input.name == 'file.Read'", nil)
+			dir := writeStackFixture(t, tc.files)
+			_, err := ProcessYAMLConfigFile(
+				customDelimitersConfig(), dir, filepath.Join(dir, "dev.yaml"), map[string]map[string]any{}, nil,
+				false, false, false, false, nil, nil, nil, nil, "",
+			)
+			require.Error(t, err)
+			assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
+			assert.ErrorContains(t, err, strconv.Quote("file.Read"))
+			assert.ErrorContains(t, err, strconv.Quote(tc.reference))
+			assert.NotContains(t, err.Error(), secret)
+		})
+	}
 }
 
 // TestImportContextSyntaxErrorRunsNothing verifies that no action of a context value runs when a later
