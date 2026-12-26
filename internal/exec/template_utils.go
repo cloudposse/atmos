@@ -130,6 +130,8 @@ type tmplInput struct {
 	sourceFile string
 	// yamlSource enables native-tag shielding only for YAML documents, never decoded text.
 	yamlSource bool
+	// inPlace holds the import-context templates that placeholder scalars of a YAML document stand for.
+	inPlace *inPlaceTemplates
 	// stepSource identifies executable step text, whose auth-shaped payloads are ordinary data.
 	stepSource bool
 }
@@ -199,7 +201,7 @@ func renderTemplate(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rend
 	sources := &render.Data{}
 
 	effectiveDelims := in.delims.Normalize()
-	protectedSource, restoreLiterals := literalsource.ProtectEncoded(protectedSource, effectiveDelims.Left, effectiveDelims.Right)
+	protectedSource, restoreLiterals := literalsource.ProtectEncoded(in.inPlace.insert(protectedSource), effectiveDelims.Left, effectiveDelims.Right)
 	parsedText = protectedSource
 
 	result, err := render.New().Render(ctx, &render.Request{
@@ -218,7 +220,8 @@ func renderTemplate(atmosConfig *schema.AtmosConfiguration, in *tmplInput) (rend
 		return "", parsedText, err
 	}
 
-	return restoreLiterals(result), parsedText, nil
+	rendered, err = in.inPlace.quoteOutput(restoreLiterals(result))
+	return rendered, parsedText, err
 }
 
 // templateAtmosFuncs returns the Atmos template functions, with the manifest-load guard when a

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 	"text/template"
 
 	"github.com/hairyhenderson/gomplate/v5/tmpl"
@@ -67,6 +69,63 @@ func FuncsWrapper(file string) render.FuncsWrapper {
 	return func(funcs template.FuncMap, sources *render.Data) (template.FuncMap, error) {
 		return TemplateFuncs(funcs, file, sources)
 	}
+}
+
+// builtinFunctions are the text/template functions that neither Sprig nor Gomplate replaces. The engine
+// does not wrap them, so no rule applies to them.
+var builtinFunctions = []string{
+	"and", "call", "eq", "ge", "gt", "html", "index", "js", "le", "len", "lt", "ne", "not", "or",
+	"print", "printf", "println", "urlquery",
+}
+
+// methodNamespaces are the namespaces whose methods policyNamespace admits one by one.
+var methodNamespaces = []string{"atmos", "data", "file", netNamespace, "tmpl"}
+
+// addressFunctions are the functions and namespaces whose arguments the source rules check.
+var addressFunctions = []string{
+	"datasource", "ds", "include", "defineDatasource", "datasourceReachable", "getHostByName", "file", netNamespace,
+}
+
+// AdmitFunctions applies the function rules to calls made by file that will run later, in a render that
+// no longer knows their source file. A call is a function name, or a namespace and its method as in
+// "file.Read". It fails closed when a rule needs something only the running call knows: the method of a
+// namespace held in a variable, or the address a source rule checks.
+func AdmitFunctions(calls []string, file string) error {
+	defer perf.Track(nil, "policy.AdmitFunctions")()
+
+	functionRules, err := guard.Enabled("function")
+	if err != nil {
+		return err
+	}
+	sourceRules, err := guard.Enabled("source")
+	if err != nil {
+		return err
+	}
+	for _, call := range calls {
+		if err := admitDeferredCall(call, file, functionRules, sourceRules); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// admitDeferredCall applies the function rules to one call that will run later, and refuses it when an
+// enabled rule needs something only the running call knows.
+func admitDeferredCall(call, file string, functionRules, sourceRules bool) error {
+	name, _, hasMethod := strings.Cut(call, ".")
+	if slices.Contains(builtinFunctions, name) {
+		return nil
+	}
+	if (functionRules && !hasMethod && slices.Contains(methodNamespaces, name)) ||
+		(sourceRules && slices.Contains(addressFunctions, name)) {
+		return fmt.Errorf("%w: template function %q cannot be checked before it runs", errUtils.ErrPolicyInputUnavailable, call)
+	}
+	for _, admitted := range slices.Compact([]string{name, call}) {
+		if err := guard.Function(context.Background(), admitted, Engine, guard.FileOrigin(file)); err != nil {
+			return fmt.Errorf("template function %q: %w", admitted, err)
+		}
+	}
+	return nil
 }
 
 func wrapTemplateFunction(name string, fn any, file string) any {
