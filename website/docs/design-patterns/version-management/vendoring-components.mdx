@@ -245,16 +245,19 @@ metadata:
   name: component-vendoring
 
 spec:
-  # Component sources. Relative targets resolve against the Atmos base_path
-  # (or the manifest's directory), so include the components folder in each target.
+  # Settings for every source in this manifest
+  settings:
+    # Relative targets are placed under this folder
+    base_path: "components/terraform"
+
   sources:
     # Vendor multiple versions of the same component
     - component: vpc
       source: "github.com/cloudposse/terraform-aws-vpc.git///?ref={{.Version}}"
       targets:
-        - path: "components/terraform/vpc/{{.Version}}"
+        - path: "vpc/{{.Version}}"
           version: "2.1.0"
-        - path: "components/terraform/vpc/latest"
+        - path: "vpc/latest"
           version: "2.2.0"
 
     # Vendor with tags for organization
@@ -262,7 +265,7 @@ spec:
       source: "github.com/cloudposse/terraform-aws-rds.git///?ref={{.Version}}"
       version: "1.2.0"
       targets:
-        - "components/terraform/rds"
+        - "rds"
       tags:
         - database
         - production
@@ -271,7 +274,7 @@ spec:
       source: "github.com/cloudposse/terraform-aws-s3-bucket.git///?ref={{.Version}}"
       version: "3.0.0"
       targets:
-        - "components/terraform/s3"
+        - "s3"
       tags:
         - storage
 
@@ -279,12 +282,14 @@ spec:
       source: "github.com/acme/lambda-functions.git///?ref={{.Version}}"
       version: "v1.0.0"
       targets:
-        - "components/terraform/lambda"
+        - "lambda"
       tags:
         - serverless
         - critical
 ```
 </File>
+
+`spec.settings.base_path` applies only to the sources declared in the same manifest, so an imported manifest can set its own. Absolute targets ignore it. See [Settings](/vendor/vendor-config#settings).
 
 ### Tracking Vendored Components
 

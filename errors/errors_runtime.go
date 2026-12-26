@@ -128,6 +128,10 @@ var (
 	// entire purpose is to bound what `atmos vendor update` can bump an *exact* pin to; that purpose
 	// no longer applies once version: is itself already a range.
 	ErrVersionRangeConflictsWithConstraints = errors.New("version: is a semver range; constraints.version is also set. These are mutually exclusive; remove one")
+	// ErrVendorTargetVersionUnresolved indicates a vendor target whose path cannot be determined because its version range cannot be resolved.
+	ErrVendorTargetVersionUnresolved = errors.New("cannot resolve the version range a vendor target is placed with")
+	// ErrVendorSourceChanged indicates a vendor source that no longer matches the declaration an update checked.
+	ErrVendorSourceChanged = errors.New("vendor source changed after the update checked it")
 	// ErrVendorSourceNotFound indicates a requested component/source was not found in the vendor manifest.
 	ErrVendorSourceNotFound = errors.New("vendor source not found")
 	// ErrVendorSourceNotGit indicates a vendor source is not a Git repository (unsupported for update/diff).

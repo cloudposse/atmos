@@ -379,11 +379,19 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 	if p.typeChanged {
 		updateType = p.componentType
 	}
-
 	ctx := p.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	render, err := typeFilterRenderer(ctx, p.config, updateType, v.GetBool("refresh-lock"))
+	if err != nil {
+		return nil, err
+	}
+	anchor, err := typeFilterAnchor(p.config, updateType, vendorFile, hasVendorFile)
+	if err != nil {
+		return nil, err
+	}
+
 	return vendoring.UpdateContext(ctx, p.config, &vendoring.UpdateParams{
 		MaxConcurrency: p.maxConcurrency, OnEvent: p.onEvent,
 		VendorFiles:  files,
@@ -392,6 +400,8 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 		Type:         updateType,
 		DryRun:       p.check,
 		OnProgress:   p.onProgress,
+		RenderTarget: render,
+		TargetAnchor: anchor,
 	})
 }
 
@@ -456,9 +466,8 @@ type vendorPullParams struct {
 
 // runVendorPull invokes the existing vendor pull execution after an update.
 //
-// When p.component is set (the single-component "--component X --pull" path), behavior is
-// unchanged: that path already pulls correctly regardless of whether the component's source
-// comes from vendor.yaml or a standalone component.yaml, so it's delegated straight through.
+// When p.component is set (the single-component "--component X --pull" path), one plan covers it
+// regardless of whether the component's source comes from vendor.yaml or a standalone component.yaml.
 //
 // When p.component is empty, reconcile every selected report entry, including
 // unchanged versions whose local materialization may be absent or modified.
@@ -479,7 +488,11 @@ func runVendorPull(cmd *cobra.Command, args []string, report *vendoring.UpdateRe
 		if err := resetUnchangedFlag(cmd, "tags"); err != nil {
 			return err
 		}
-		return e.ExecuteVendorPullCmd(cmd, args)
+		plan, err := planReportedPull(cmd, args, report, p.component)
+		if err != nil {
+			return err
+		}
+		return e.ExecuteVendorPackages(cmd.Context(), &plan.Config, plan.Packages, plan.Options)
 	}
 	info := flags.BuildConfigAndStacksInfo(cmd, viper.GetViper())
 	config, err := cfg.InitCliConfig(info, false)
@@ -509,13 +522,40 @@ func runVendorPull(cmd *cobra.Command, args []string, report *vendoring.UpdateRe
 		if err := setPullComponentFlags(cmd, result.Component); err != nil {
 			return err
 		}
-		plan, err := e.PlanVendorPull(cmd, args)
+		plan, err := planReportedPull(cmd, args, report, result.Component)
 		if err != nil {
 			return err
 		}
 		packages = append(packages, plan.Packages...)
 	}
 	return e.ExecuteVendorPackages(cmd.Context(), &config, packages, opts)
+}
+
+// planReportedPull plans the pull of a component and checks that it installs the source the update
+// checked (see SourceUpdateResult.CheckPlannedSources). Nothing is downloaded or written.
+func planReportedPull(cmd *cobra.Command, args []string, report *vendoring.UpdateReport, component string) (*e.VendorPullPlan, error) {
+	plan, err := e.PlanVendorPull(cmd, args)
+	if err != nil {
+		return nil, err
+	}
+	if report == nil {
+		return plan, nil
+	}
+	planned := make([]schema.AtmosVendorSource, 0, len(plan.Packages))
+	for _, pkg := range plan.Packages {
+		if source, ok := pkg.DeclaredSource(); ok {
+			planned = append(planned, source)
+		}
+	}
+	for i := range report.Results {
+		if report.Results[i].Component != component {
+			continue
+		}
+		if err := report.Results[i].CheckPlannedSources(planned); err != nil {
+			return nil, err
+		}
+	}
+	return plan, nil
 }
 
 // componentManifestBasenames are the physical file basenames a component.yaml-declared source's

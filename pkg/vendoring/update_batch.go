@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui/batch"
+	"github.com/cloudposse/atmos/pkg/vendor"
 	"github.com/cloudposse/atmos/pkg/vendoring/concurrency"
 	"github.com/cloudposse/atmos/pkg/vendoring/ordered"
 	"github.com/cloudposse/atmos/pkg/vendoring/version"
@@ -30,10 +32,18 @@ func UpdateSourcesContext(ctx context.Context, config *schema.AtmosConfiguration
 	if err != nil {
 		return nil, err
 	}
-	selected := selectUpdateSources(sources, params)
+	params, err = params.forInvocation(config)
+	if err != nil {
+		return nil, err
+	}
+	if params.ignoreTargetBasePath {
+		warnIgnoredTargetBasePaths(sources)
+	}
+	// The --type filter can list remote tags, so credentials must be ready before selection.
 	if config != nil {
 		broker.EnsureCredentials(ctx, config)
 	}
+	selected := selectUpdateSources(sources, params)
 	lister := params.Lister
 	if lister == nil {
 		lister = version.DefaultLister
@@ -183,10 +193,27 @@ func updateDeclarationMatches(src *ResolvedSource) (bool, error) {
 	return false, nil
 }
 
+// warnIgnoredTargetBasePaths warns once per declaring manifest whose `spec.settings.base_path` the
+// active edition ignores, as `vendor pull` does (once per process, see vendor.WarnTargetBasePathIgnored). The sources keep their base path metadata, which
+// declaration validation compares against the manifest before writing.
+func warnIgnoredTargetBasePaths(sources []*ResolvedSource) {
+	var manifests []string
+	for _, src := range sources {
+		manifest := src.Source.TargetBasePathManifest
+		if src.Source.TargetBasePath != "" && !slices.Contains(manifests, manifest) {
+			manifests = append(manifests, manifest)
+		}
+	}
+	slices.Sort(manifests)
+	vendor.WarnTargetBasePathIgnored(manifests)
+}
+
+// selectUpdateSources returns the sources that pass the filters. A source the type filter cannot
+// place is kept, so its check reports the failure instead of dropping it.
 func selectUpdateSources(sources []*ResolvedSource, params *UpdateParams) []*ResolvedSource {
 	selected := make([]*ResolvedSource, 0, len(sources))
 	for _, src := range sources {
-		if sourceMatchesFilter(src.Source, params.Component, params.Tags, params.Type) {
+		if matches, err := sourceMatchesFilter(src.File, src.Source, params); matches || err != nil {
 			selected = append(selected, src)
 		}
 	}

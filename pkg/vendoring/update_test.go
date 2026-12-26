@@ -229,7 +229,7 @@ func TestUpdate_LoadVendorFileSourcesError(t *testing.T) {
 }
 
 // TestUpdate_ExtraSources_HardFailureReturnsReportAndError is
-// TestUpdate_HardFailureReturnsReportAndError's counterpart for processExtraUpdateSources: a
+// TestUpdate_HardFailureReturnsReportAndError's counterpart for ExtraSources: a
 // component.yaml-only source (no vendor.yaml) whose version check fails must still be reported
 // (StatusFailed, with the failure's reason), not silently dropped.
 func TestUpdate_ExtraSources_HardFailureReturnsReportAndError(t *testing.T) {
