@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/function/starlarksource"
 	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -132,6 +134,69 @@ func TestImportContextValueWithTemplateIsDeferred(t *testing.T) {
 	require.NoError(t, err)
 	vars, _ := res.DeepMergedConfig["vars"].(map[string]any)
 	assert.Equal(t, "{{ .vars.root_domain }}", vars["domain"], "the value is kept for the later pass with the full context")
+}
+
+// TestImportContextValueReferencingEarlierImportResolves verifies that a component gets the final value of an
+// import context value that refers to vars of an earlier import, directly or through another templated var.
+func TestImportContextValueReferencingEarlierImportResolves(t *testing.T) {
+	const atmosYAML = `base_path: "."
+stacks:
+  base_path: stacks
+  included_paths: ["*.yaml"]
+  name_pattern: "{stage}"
+components:
+  terraform:
+    base_path: components/terraform
+templates:
+  settings:
+    enabled: true
+    evaluations: 3
+    sprig:
+      enabled: true
+`
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  any
+	}{
+		"direct reference": {
+			files: map[string]string{
+				"stacks/catalog/vars.yaml": "vars:\n  root_domain: example.com\n",
+				"stacks/main.yaml": "import:\n  - catalog/vars\n  - path: catalog/child.yaml.tmpl\n    context:\n" +
+					"      payload: '{{ .vars.root_domain }}'\nvars:\n  stage: main\n",
+			},
+			want: "example.com",
+		},
+		"reference to a templated var": {
+			files: map[string]string{
+				"stacks/catalog/credentials.yaml": "vars:\n  node_secret: s3cr3t\n",
+				"stacks/catalog/settings.yaml":    "vars:\n  cluster_nodes:\n    node1:\n      secret: '{{ .vars.node_secret }}'\n",
+				"stacks/main.yaml": "import:\n  - catalog/credentials\n  - catalog/settings\n  - path: catalog/child.yaml.tmpl\n    context:\n" +
+					"      payload: !template '{{ toJson .vars.cluster_nodes }}'\nvars:\n  stage: main\n",
+			},
+			want: map[string]any{"node1": map[string]any{"secret": "s3cr3t"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.files["atmos.yaml"] = atmosYAML
+			tc.files["components/terraform/example/main.tf"] = ""
+			tc.files["stacks/catalog/child.yaml.tmpl"] = "components:\n  terraform:\n    example:\n      vars:\n        value: '{{ .payload }}'\n"
+			t.Chdir(writeStackFixture(t, tc.files))
+			t.Setenv("ATMOS_CLI_CONFIG_PATH", ".")
+			ClearFindStacksMapCache()
+			t.Cleanup(ClearFindStacksMapCache)
+
+			atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{ComponentFromArg: "example", Stack: "main"}, true)
+			require.NoError(t, err)
+			section, err := ExecuteDescribeComponent(&ExecuteDescribeComponentParams{
+				AtmosConfig: &atmosConfig, Component: "example", Stack: "main",
+				ProcessTemplates: true, ProcessYamlFunctions: true,
+			})
+			require.NoError(t, err)
+			vars, ok := section["vars"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, vars["value"])
+		})
+	}
 }
 
 // loadImportedStackErr loads a stack that imports catalog/tmpl.yaml.tmpl and returns the result and error.
@@ -882,12 +947,22 @@ func TestImportContextEnvNamespaceKeepsSourcePolicy(t *testing.T) {
 			if denied {
 				require.Error(t, err)
 				assert.True(t, guard.IsPolicyError(err), "expected policy error, got: %v", err)
+				assert.ErrorContains(t, err, strconv.Quote(function), "the error names the refused function")
+				assert.ErrorContains(t, err, "$e.Getenv .vars.name", "the error shows the deferred value")
 				return
 			}
 			require.NoError(t, err)
 			assert.Equal(t, deferred, stackVars(t, res)["value"])
 		})
 	}
+
+	t.Run("Sprig function", func(t *testing.T) {
+		// With Sprig, env is a function that reads one variable, so rules for the namespace methods do not apply.
+		templatePolicy(t, "function", "input.name == 'env.Getenv'", nil)
+		const payload = `[[ env .vars.name ]]`
+		res := loadImportedStack(t, customDelimitersConfig(), "      payload: '"+payload+"'\n", manifest)
+		assert.Equal(t, payload, stackVars(t, res)["value"])
+	})
 }
 
 // TestImportContextSyntaxErrorRunsNothing verifies that no action of a context value runs when a later

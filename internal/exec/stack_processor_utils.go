@@ -652,8 +652,13 @@ func (r *structuredTemplateRefResolver) delimiterPair() (string, string) {
 func (r *structuredTemplateRefResolver) deferToComponents(str string) (string, error) {
 	left, right := r.delimiterPair()
 	if calls, ok := atmostmpl.StaticCallNames(str, left, right); ok {
+		sprig := r.atmosConfig != nil && r.atmosConfig.Templates.Settings.Sprig.Enabled
+		if slices.Contains(calls, "env") && !sprig {
+			// Without Sprig, env is Gomplate's namespace, here held in a variable. The method it calls is unknown.
+			calls = append(calls, "env.Getenv", "env.ExpandEnv")
+		}
 		if err := templatepolicy.AdmitFunctions(calls, r.filePath); err != nil {
-			return "", err
+			return "", fmt.Errorf("import context value %q: %w", str, err)
 		}
 	}
 	return r.deferContextString(str), nil

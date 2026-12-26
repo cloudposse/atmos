@@ -120,14 +120,9 @@ func admitDeferredCall(call, file string, functionRules, sourceRules bool) error
 		(sourceRules && slices.Contains(addressFunctions, name)) {
 		return fmt.Errorf("%w: template function %q cannot be checked before it runs", errUtils.ErrPolicyInputUnavailable, call)
 	}
-	admissions := []string{name, call}
-	if call == "env" {
-		// Sprig's function, or Gomplate's namespace held in a variable: the rules for its methods apply too.
-		admissions = append(admissions, "env.Getenv", "env.ExpandEnv")
-	}
-	for _, admitted := range slices.Compact(admissions) {
+	for _, admitted := range slices.Compact([]string{name, call}) {
 		if err := guard.Function(context.Background(), admitted, Engine, guard.FileOrigin(file)); err != nil {
-			return err
+			return fmt.Errorf("template function %q: %w", admitted, err)
 		}
 	}
 	return nil
