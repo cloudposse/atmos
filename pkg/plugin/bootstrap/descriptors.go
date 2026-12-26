@@ -7,6 +7,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	authregistry "github.com/cloudposse/atmos/pkg/auth/registry"
+	"github.com/cloudposse/atmos/pkg/migration/protocol"
 	"github.com/cloudposse/atmos/pkg/perf"
 	adapter "github.com/cloudposse/atmos/pkg/plugin/adapter/auth"
 	"github.com/cloudposse/atmos/pkg/plugin/credential"
@@ -27,6 +28,7 @@ func descriptors(constructors *ConstructorSet) (*extension.Registry, error) {
 	registry := extension.New()
 	for _, descriptor := range []extension.Descriptor{
 		{Capability: "auth.provider", Path: []string{"auth", "providers"}, Version: 1, Validate: extension.ValidateAuth, Scaffold: "plugin-oidc"},
+		{Capability: protocol.Capability, Path: []string{"migration", "discovery"}, Version: protocol.Version, Validate: validateMigration},
 		{Capability: "command", Path: []string{"commands"}, Version: 1, Validate: extension.ValidateCommand},
 		{Capability: "auth.identity", Path: []string{"auth", "identities"}, Version: 1, Validate: extension.ValidateAuth, Scaffold: "plugin-oidc"},
 		{Capability: extension.ComponentDiscovery, Path: []string{componentsPath, "discovery"}, Version: 1, Validate: extension.ValidateComponent},

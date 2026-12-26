@@ -16,7 +16,8 @@ var uninstallCmd = &cobra.Command{
 
 This is a convenience wrapper around: atmos toolchain uninstall atmos@<version>
 
-The version will be removed from ~/.atmos/bin/cloudposse/atmos/<version>/
+The version will be removed from <install_path>/bin/cloudposse/atmos/<version>/,
+where install_path is the toolchain.install_path setting.
 `,
 	Example: `  # Uninstall a specific version
   atmos version uninstall 1.160.0

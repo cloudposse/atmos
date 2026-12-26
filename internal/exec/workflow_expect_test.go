@@ -35,8 +35,7 @@ func runExpectWorkflow(t *testing.T, step *schema.WorkflowStep) error {
 
 func runExpectWorkflowMode(t *testing.T, step *schema.WorkflowStep, dryRun bool) error {
 	t.Helper()
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 	tmpDir := t.TempDir()
 	return ExecuteWorkflow(
 		schema.AtmosConfiguration{BasePath: tmpDir},
@@ -55,6 +54,7 @@ func expectAttempts(t *testing.T, counter string) int {
 }
 
 func TestWorkflowShellStepExpect(t *testing.T) {
+	captureStepExecutor(t)
 	maxAttempts := 4
 	delay := time.Millisecond
 	retry := &schema.RetryConfig{MaxAttempts: &maxAttempts, InitialDelay: &delay, BackoffStrategy: schema.BackoffConstant}
@@ -76,7 +76,7 @@ func TestWorkflowShellStepExpect(t *testing.T) {
 		counter := filepath.Join(t.TempDir(), "count")
 		require.NoError(t, runExpectWorkflow(t, workflowExpectStep(t, counter, &schema.Expect{Output: []string{"^try-3$"}}, retry)))
 		assert.Equal(t, 3, expectAttempts(t, counter))
-		result, ok := stepExecutorState.GetResult("probe")
+		result, ok := capturedStepExecutor.GetResult("probe")
 		require.True(t, ok)
 		assert.Contains(t, result.Metadata["stdout"], "try-3")
 	})

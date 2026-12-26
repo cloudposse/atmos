@@ -139,7 +139,7 @@ func celMentionsIdentifier(expr, ident string) bool {
 	// text "status" and must not count as using the `status` identifier, so the scan runs on a copy
 	// of the expression with every literal blanked out.
 	prefix := ident + "."
-	for _, token := range strings.FieldsFunc(blankCELStringLiterals(expr), isNotCELIdentifierRune) {
+	for _, token := range celIdentifierTokens(blankCELStringLiterals(expr)) {
 		if token == ident || strings.HasPrefix(token, prefix) {
 			return true
 		}
@@ -154,6 +154,54 @@ func celMentionsIdentifier(expr, ident string) bool {
 		return celMentionsBracketAccess(expr, root, member)
 	}
 	return false
+}
+
+// celIdentifierTokens splits code into identifier tokens, keeping a dotted field-selection chain
+// as one token. A leading dot marks an absolute reference to a declared variable (`.status` reads
+// the same variable as `status`), so it is dropped. CEL ignores whitespace between tokens, so a dot
+// that follows a closing `)`, `]` or `}`, or a word (`env .status`), selects a field of that value:
+// the token keeps its dot and never reads as a root variable. The keyword `in` is the exception,
+// since `"ready" in .status` reads the variable.
+func celIdentifierTokens(code string) []string {
+	var tokens []string
+	start := -1
+	for i, r := range code + " " {
+		if !isNotCELIdentifierRune(r) {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			tokens = append(tokens, celRootToken(code, start, i))
+			start = -1
+		}
+	}
+	return tokens
+}
+
+// celRootToken returns code[start:end], without its leading dot when that dot starts an absolute
+// reference rather than a field selection on the preceding value.
+func celRootToken(code string, start, end int) string {
+	token := code[start:end]
+	if !strings.HasPrefix(token, ".") {
+		return token
+	}
+	before := strings.TrimRight(code[:start], " \t\r\n")
+	if before == "" {
+		return token[1:]
+	}
+	last := rune(before[len(before)-1])
+	if strings.ContainsRune(")]}", last) {
+		return token
+	}
+	if !isNotCELIdentifierRune(last) {
+		word := before[strings.LastIndexFunc(before, isNotCELIdentifierRune)+1:]
+		if word != "in" {
+			return token
+		}
+	}
+	return token[1:]
 }
 
 func isNotCELIdentifierRune(r rune) bool {

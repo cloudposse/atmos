@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,7 +29,7 @@ func TestControlCommandExecutorExecuteShell(t *testing.T) {
 		WorkflowDefinition:  &schema.WorkflowDefinition{Env: map[string]string{"WORKFLOW": "true"}},
 		BaseEnv:             []string{"BASE=true"},
 		CommandLineIdentity: "cli-id",
-		PrepareEnv: func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
+		PrepareEnv: func(_ context.Context, baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
 			assert.Equal(t, []string{"BASE=true"}, baseEnv)
 			assert.Equal(t, "build", stepName)
 			gotIdentity = identity
@@ -76,7 +78,7 @@ func TestControlCommandExecutorExecuteScript(t *testing.T) {
 	var gotStdin string
 
 	executor := &ControlCommandExecutor{
-		PrepareEnv: func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
+		PrepareEnv: func(_ context.Context, baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
 			return []string{"SCRIPT_ENV=true"}, nil
 		},
 		RunCommand: func(request *ControlCommandRequest) error {
@@ -213,7 +215,7 @@ func TestControlCommandExecutorExecuteAtmosAddsStackBeforeTerminator(t *testing.
 		WorkflowDefinition: &schema.WorkflowDefinition{Stack: "workflow-stack"},
 		CommandLineTags:    []string{"networking"},
 		CommandLineLabels:  "deployment:dev",
-		PrepareEnv: func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
+		PrepareEnv: func(_ context.Context, baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
 			return baseEnv, nil
 		},
 		RunCommand: func(request *ControlCommandRequest) error {
@@ -246,7 +248,7 @@ func TestControlCommandExecutorExecuteUsesCommandLineStackOverride(t *testing.T)
 	executor := &ControlCommandExecutor{
 		WorkflowDefinition: &schema.WorkflowDefinition{Stack: "workflow-stack"},
 		CommandLineStack:   "cli-stack",
-		PrepareEnv: func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
+		PrepareEnv: func(_ context.Context, baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
 			return baseEnv, nil
 		},
 		RunCommand: func(request *ControlCommandRequest) error {
@@ -269,7 +271,7 @@ func TestControlCommandExecutorExecuteUsesCommandLineStackOverride(t *testing.T)
 func TestControlCommandExecutorErrors(t *testing.T) {
 	t.Run("prepare env", func(t *testing.T) {
 		executor := &ControlCommandExecutor{
-			PrepareEnv: func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
+			PrepareEnv: func(_ context.Context, baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
 				return nil, errors.New("env failed")
 			},
 		}
@@ -369,4 +371,59 @@ func TestControlCommandExecutorCommandStreamsPrefixed(t *testing.T) {
 	ioSpec.flush()
 	assert.NotNil(t, ioSpec.stdout)
 	assert.NotNil(t, ioSpec.stderr)
+}
+
+// childContextKey marks the context a test passes to a child.
+type childContextKey struct{}
+
+// TestControlCommandExecutorPreparesEnvWithTheChildContext checks that a child's environment is
+// prepared with the child's own context, so a group's fail-fast cancel ends a credential wait.
+func TestControlCommandExecutorPreparesEnvWithTheChildContext(t *testing.T) {
+	ctx := context.WithValue(t.Context(), childContextKey{}, "child")
+	var gotChild any
+	executor := &ControlCommandExecutor{
+		PrepareEnv: func(childCtx context.Context, baseEnv []string, _, _ string, _, _ map[string]string) ([]string, error) {
+			gotChild = childCtx.Value(childContextKey{})
+			return baseEnv, nil
+		},
+		RunCommand: func(*ControlCommandRequest) error { return nil },
+	}
+
+	_, err := executor.Execute(ctx, &ControlChild{Step: schema.WorkflowStep{Name: "build", Type: schema.TaskTypeShell, Command: "make build"}}, ControlChildOutput{Mode: ControlOutputNone})
+
+	require.NoError(t, err)
+	assert.Equal(t, "child", gotChild, "the child's environment must be prepared with the child's context")
+}
+
+// TestControlCommandExecutorReportsACanceledEnvironmentAsCanceled checks that a child canceled
+// while its environment was prepared (waiting for credentials) is reported canceled, while any
+// other preparation error stays a failure.
+func TestControlCommandExecutorReportsACanceledEnvironmentAsCanceled(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      error
+		canceled bool
+	}{
+		{name: "canceled", err: fmt.Errorf("%w: waiting: %w", errUtils.ErrAuthenticationFailed, context.Canceled), canceled: true},
+		{name: "failed", err: errUtils.ErrAuthenticationFailed, canceled: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			executor := &ControlCommandExecutor{
+				PrepareEnv: func(context.Context, []string, string, string, map[string]string, map[string]string) ([]string, error) {
+					return nil, tt.err
+				},
+				RunCommand: func(*ControlCommandRequest) error {
+					t.Fatal("a child whose environment failed must not run")
+					return nil
+				},
+			}
+
+			result, err := executor.Execute(t.Context(), &ControlChild{Step: schema.WorkflowStep{Name: "build", Type: schema.TaskTypeShell, Command: "make build"}}, ControlChildOutput{Mode: ControlOutputNone})
+
+			require.ErrorIs(t, err, tt.err)
+			require.NotNil(t, result)
+			assert.Equal(t, tt.canceled, result.Canceled)
+		})
+	}
 }

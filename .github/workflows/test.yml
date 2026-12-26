@@ -783,6 +783,10 @@ jobs:
         if: matrix.flavor.target == 'linux'
         shell: bash
         env:
+          # Exercise local migration, recovery and verification in the native
+          # coverage profile. The wizard uses only the built-in terraform_data
+          # resource and the synthetic HCP fixture, never a cloud backend.
+          ATMOS_MIGRATION_LOCAL_E2E: "1"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Use the GitHub token for downloading the Packer plugins
           PACKER_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}

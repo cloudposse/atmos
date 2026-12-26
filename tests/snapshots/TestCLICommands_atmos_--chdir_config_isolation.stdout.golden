@@ -103,6 +103,8 @@ settings:
       wrap: false
     color: true
     no_color: false
+    mask:
+      enabled: true
     help:
       filter: true
   experimental: warn

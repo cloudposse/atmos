@@ -93,10 +93,11 @@ func newCustomCommandControlExecutor(control *CustomCommandControlContext) *work
 		BaseEnv:                control.BaseEnv,
 		CommandLineStack:       control.CommandLineStack,
 		CommandLineIdentity:    control.CommandIdentity,
-		PrepareEnv: func(baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
+		PrepareEnv: func(childCtx context.Context, baseEnv []string, identity string, stepName string, workflowEnv map[string]string, stepEnv map[string]string) ([]string, error) {
 			// Custom-command parallel/matrix children have no `type: env` persistent-env
 			// concept (that's a sequential-workflow-only feature) -- pass nil.
-			envCtx := auth.WithCredentialEnvironmentDefaults(context.Background(), control.AtmosConfig.Env)
+			// The child's context, so a fail-fast cancel of the group ends a credential wait.
+			envCtx := auth.WithCredentialEnvironmentDefaults(childCtx, control.AtmosConfig.Env)
 			return prepareStepEnvironment(envCtx, baseEnv, identity, stepName, control.AuthManager, workflowEnv, nil, stepEnv, true)
 		},
 		RunCommand: func(request *workflow.ControlCommandRequest) error {

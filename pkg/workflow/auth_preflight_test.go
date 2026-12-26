@@ -232,3 +232,12 @@ func TestStepsNeedAuthReturnsEvaluationError(t *testing.T) {
 		})
 	}
 }
+
+// TestAuthNeedSharesAuthWithComponentLookups keeps an auth context that only nested children or
+// failure handlers authenticate away from component lookups.
+func TestAuthNeedSharesAuthWithComponentLookups(t *testing.T) {
+	assert.True(t, AuthNeeded.SharesAuthWithComponentLookups(), "a success-path identity shares the manager")
+	assert.False(t, AuthNeededByNestedStep.SharesAuthWithComponentLookups(), "nested-only identities")
+	assert.False(t, AuthNeededAfterFailure.SharesAuthWithComponentLookups(), "failure-only identities")
+	assert.False(t, AuthNotNeeded.SharesAuthWithComponentLookups(), "no identities")
+}

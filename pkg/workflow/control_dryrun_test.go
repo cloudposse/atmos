@@ -225,7 +225,7 @@ func TestControlExecutorPassesScriptContextToEmbeddedChild(t *testing.T) {
 		},
 		ScriptProcessOverrides: map[string]string{"FROM_COMMAND": "command", "OVERRIDDEN": "command"},
 		BaseEnv:                []string{"FROM_COMMAND=command", "OVERRIDDEN=command"},
-		PrepareEnv: func(base []string, _, _ string, _, stepEnv map[string]string) ([]string, error) {
+		PrepareEnv: func(_ context.Context, base []string, _, _ string, _, stepEnv map[string]string) ([]string, error) {
 			env := append([]string(nil), base...)
 			for key, value := range stepEnv {
 				env = append(env, key+"="+value)

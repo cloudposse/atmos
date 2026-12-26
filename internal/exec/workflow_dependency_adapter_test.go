@@ -13,6 +13,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	iolib "github.com/cloudposse/atmos/pkg/io"
+	stepPkg "github.com/cloudposse/atmos/pkg/runner/step"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/taskgraph"
 )
@@ -469,4 +470,71 @@ func TestExecuteWorkflow_ShellStepMasksSecretSplitAcrossWrites(t *testing.T) {
 	assert.NotContains(t, string(got), secret)
 	assert.NotContains(t, string(got), "workflow-split-")
 	assert.Contains(t, string(got), iolib.MaskReplacement)
+}
+
+// TestExecuteWorkflow_DependencyWorkflowKeepsItsOwnStepResults verifies that a dependency workflow
+// and the workflow that depends on it each read their own step results. Both define a step named
+// "first"; the dependent's later step must render the dependent's value, not the dependency's, and
+// the two runs must not share a step executor.
+func TestExecuteWorkflow_DependencyWorkflowKeepsItsOwnStepResults(t *testing.T) {
+	stacksPath := "../../tests/fixtures/scenarios/workflows"
+	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
+	t.Setenv("ATMOS_BASE_PATH", stacksPath)
+
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, false)
+	require.NoError(t, err)
+
+	tmpDir := t.TempDir()
+	atmosConfig.BasePath = tmpDir
+	atmosConfig.Workflows.BasePath = ""
+	sharedLog := filepath.Join(tmpDir, "shared.txt")
+
+	// Forward slashes keep the path safe inside the YAML scalar and the shell command (see
+	// TestExecuteWorkflow_DependenciesWorkflowsSameFile).
+	manifest := `
+workflows:
+  build:
+    steps:
+      - name: first
+        command: "echo from-build"
+        type: shell
+  deploy:
+    dependencies:
+      workflows:
+        - build
+    steps:
+      - name: first
+        command: "echo from-deploy"
+        type: shell
+      - name: second
+        command: "echo {{ .steps.first.value }} >> ` + filepath.ToSlash(sharedLog) + `"
+        type: shell
+`
+	workflowPath := filepath.Join(tmpDir, "own-results.yaml")
+	require.NoError(t, os.WriteFile(workflowPath, []byte(manifest), 0o644))
+
+	workflowConfig, err := LoadWorkflowConfig(&schema.AtmosConfiguration{}, workflowPath)
+	require.NoError(t, err)
+	deployDef := workflowConfig["deploy"]
+
+	var executors []*stepPkg.StepExecutor
+	workflowStepExecutorCreated = func(executor *stepPkg.StepExecutor) { executors = append(executors, executor) }
+	t.Cleanup(func() { workflowStepExecutorCreated = nil })
+
+	err = ExecuteWorkflow(atmosConfig, "deploy", workflowPath, &deployDef, false, "", "", "")
+	require.NoError(t, err)
+
+	content, readErr := os.ReadFile(sharedLog)
+	require.NoError(t, readErr)
+	assert.Equal(t, []string{"from-deploy"}, splitNonEmptyTrimmedLines(string(content)),
+		"the dependent's step must read its own earlier step, not the dependency's step of the same name")
+
+	require.Len(t, executors, 2, "the dependent and its dependency each run with their own step executor")
+	assert.NotSame(t, executors[0], executors[1])
+	deployFirst, ok := executors[0].GetResult("first")
+	require.True(t, ok)
+	assert.Equal(t, "from-deploy", strings.TrimSpace(deployFirst.Value))
+	buildFirst, ok := executors[1].GetResult("first")
+	require.True(t, ok)
+	assert.Equal(t, "from-build", strings.TrimSpace(buildFirst.Value))
 }
