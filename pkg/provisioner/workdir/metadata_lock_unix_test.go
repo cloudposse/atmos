@@ -195,17 +195,7 @@ func TestWithMetadataFileLockUnix_LockUnavailable(t *testing.T) {
 	assert.Less(t, elapsed, 400*time.Millisecond, "should fail fast without waiting on the 500ms timeout")
 }
 
-// TestLoadMetadataWithReadLockUnix_LockUnavailable exercises the
-// "!acquired && err != nil" branch of loadMetadataWithReadLockUnix. That
-// branch is distinct from the "!acquired && err == nil" contended-without-
-// error path already exercised by TestLoadMetadataWithReadLockUnix_ConcurrentReads.
-// As in TestWithMetadataFileLockUnix_LockUnavailable above, a directory at
-// the lock path does not force an error here (gofrs/flock opens read-only,
-// which succeeds against a directory). Instead, point the metadata file at a
-// path whose parent directory does not exist, so the open() call inside
-// TryWithRLock fails immediately with ENOENT (a hard error) rather than the
-// internal try-lock timeout merely expiring without an error - deterministically
-// forcing the hard-error variant.
+// A missing parent directory must surface a lock acquisition error.
 func TestLoadMetadataWithReadLockUnix_LockUnavailable(t *testing.T) {
 	tmpDir := t.TempDir()
 	metadataFile := filepath.Join(tmpDir, "missing-dir", "metadata.json")
@@ -217,16 +207,7 @@ func TestLoadMetadataWithReadLockUnix_LockUnavailable(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrWorkdirMetadata)
 }
 
-// TestLoadMetadataWithReadLockUnix_ContendedNoError exercises the
-// "!acquired && err == nil" branch (the "return nil, nil" contended-read
-// path). This is genuinely distinct from both LockUnavailable tests above:
-// here the lock file opens fine but is already held exclusively by another
-// holder, so TryWithRLock's internal try-lock timeout expires without an
-// OS-level error. The existing goroutine-based TestLoadMetadataWithReadLockUnix_ConcurrentReads
-// doesn't reliably hit this branch because shared (read) locks don't
-// contend with each other, so this test forces it deterministically by
-// holding a separate exclusive lock, matching the style of
-// pkg/cache/filelock_unix_test.go's TestTryWithRLock_SkipsContendedRead.
+// An exclusive writer holding the lock past the deadline skips the read.
 func TestLoadMetadataWithReadLockUnix_ContendedNoError(t *testing.T) {
 	tmpDir := t.TempDir()
 	metadataFile := filepath.Join(tmpDir, "metadata.json")
@@ -242,4 +223,22 @@ func TestLoadMetadataWithReadLockUnix_ContendedNoError(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Nil(t, metadata)
+}
+
+// A saved-plan apply must still see the workdir owner when a metadata writer
+// holds the lock beyond the cache's best-effort read window.
+func TestReadMetadataWaitsForBriefWriter(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, WriteMetadata(dir, &WorkdirMetadata{Component: "app", Stack: "dev"}))
+	blocker := flock.New(MetadataPath(dir) + ".lock")
+	require.NoError(t, blocker.Lock())
+	released := make(chan error, 1)
+	time.AfterFunc(100*time.Millisecond, func() { released <- blocker.Unlock() })
+
+	owner, err := ReadMetadata(dir)
+	require.NoError(t, <-released)
+	require.NoError(t, err)
+	require.NotNil(t, owner)
+	assert.Equal(t, "app", owner.Component)
+	assert.Equal(t, "dev", owner.Stack)
 }
