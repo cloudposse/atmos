@@ -271,40 +271,53 @@ func TestResolveDeclaredVersion_DiscriminatorDisambiguatesSharedNames(t *testing
 	assert.Len(t, lock.Artifacts, 2, "distinct discriminators must produce distinct lock entries")
 }
 
-// TestLookupLockedVersion reads the version pull templates with from the lock alone: an exact
-// version as is, a range only after a pull resolved it, and never a lock write.
-func TestLookupLockedVersion(t *testing.T) {
+// TestPreviewEffectiveVersion returns the version pull templates with and never writes the lock: an
+// exact version as written, a range from the lock, or a range resolved from the remote tags.
+func TestPreviewEffectiveVersion(t *testing.T) {
 	atmosConfig := newVersionResolveConfig(t)
-	in := &ResolveEffectiveVersionInputs{
+	in := ResolveEffectiveVersionInputs{
 		AtmosConfig: atmosConfig,
 		Name:        "vpc",
 		Source:      "github.com/cloudposse/terraform-aws-vpc",
 		RawVersion:  "^1.0.0",
-		Lister:      &panicLister{t: t},
+		Constraints: &schema.VendorConstraints{ExcludedVersions: []string{"v1.6.0"}},
+	}
+	preview := func(change func(*ResolveEffectiveVersionInputs)) (string, error) {
+		lock, err := lockfile.Load(atmosConfig)
+		require.NoError(t, err)
+		params := in
+		change(&params)
+		return PreviewEffectiveVersion(context.Background(), lock, &params)
 	}
 
-	exact := *in
-	exact.RawVersion = "v1.2.3"
-	resolved, found, err := LookupLockedVersion(&exact)
+	got, err := preview(func(p *ResolveEffectiveVersionInputs) { p.RawVersion, p.Lister = "v1.2.3", &panicLister{t: t} })
 	require.NoError(t, err)
-	assert.True(t, found)
-	assert.Equal(t, "v1.2.3", resolved)
+	assert.Equal(t, "v1.2.3", got)
 
-	_, found, err = LookupLockedVersion(in)
+	// Not locked yet: resolved like a pull, constraints included, without recording it.
+	got, err = preview(func(p *ResolveEffectiveVersionInputs) {
+		p.Lister = &countingLister{tags: []string{"v1.0.0", "v1.5.0", "v1.6.0", "v2.0.0"}}
+	})
 	require.NoError(t, err)
-	assert.False(t, found, "a range no pull resolved has no locked version")
+	assert.Equal(t, "v1.5.0", got)
 	lock, err := lockfile.Load(atmosConfig)
 	require.NoError(t, err)
-	assert.Empty(t, lock.Artifacts, "the lookup must never write the lock")
+	assert.Empty(t, lock.Artifacts, "a preview must never write the lock")
 
-	pulled := *in
-	pulled.Lister = &countingLister{tags: []string{"v1.0.0", "v1.5.0", "v2.0.0"}}
-	want, _, err := ResolveEffectiveVersionContext(context.Background(), &pulled)
-	require.NoError(t, err)
+	_, err = preview(func(p *ResolveEffectiveVersionInputs) { p.Lister = &countingLister{err: assert.AnError} })
+	require.ErrorIs(t, err, assert.AnError)
 
-	resolved, found, err = LookupLockedVersion(in)
+	// Locked: the recorded version wins over newer tags, unless the lock is being refreshed.
+	pulled := in
+	pulled.Lister = &countingLister{tags: []string{"v1.5.0"}}
+	_, _, err = ResolveEffectiveVersionContext(context.Background(), &pulled)
 	require.NoError(t, err)
-	assert.True(t, found)
-	assert.Equal(t, want, resolved)
-	assert.Equal(t, "v1.5.0", resolved)
+	got, err = preview(func(p *ResolveEffectiveVersionInputs) { p.Lister = &panicLister{t: t} })
+	require.NoError(t, err)
+	assert.Equal(t, "v1.5.0", got)
+	got, err = preview(func(p *ResolveEffectiveVersionInputs) {
+		p.RefreshLock, p.Lister = true, &countingLister{tags: []string{"v1.5.0", "v1.7.0"}}
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "v1.7.0", got)
 }

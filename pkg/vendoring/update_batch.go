@@ -39,10 +39,11 @@ func UpdateSourcesContext(ctx context.Context, config *schema.AtmosConfiguration
 	if params.ignoreTargetBasePath {
 		warnIgnoredTargetBasePaths(sources)
 	}
-	selected := selectUpdateSources(sources, params)
+	// The --type filter can list remote tags, so credentials must be ready before selection.
 	if config != nil {
 		broker.EnsureCredentials(ctx, config)
 	}
+	selected := selectUpdateSources(sources, params)
 	lister := params.Lister
 	if lister == nil {
 		lister = version.DefaultLister
@@ -207,10 +208,12 @@ func warnIgnoredTargetBasePaths(sources []*ResolvedSource) {
 	vendor.WarnTargetBasePathIgnored(manifests)
 }
 
+// selectUpdateSources returns the sources that pass the filters. A source the type filter cannot
+// place is kept, so its check reports the failure instead of dropping it.
 func selectUpdateSources(sources []*ResolvedSource, params *UpdateParams) []*ResolvedSource {
 	selected := make([]*ResolvedSource, 0, len(sources))
 	for _, src := range sources {
-		if sourceMatchesFilter(src.File, src.Source, params) {
+		if matches, err := sourceMatchesFilter(src.File, src.Source, params); matches || err != nil {
 			selected = append(selected, src)
 		}
 	}

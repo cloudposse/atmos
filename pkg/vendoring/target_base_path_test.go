@@ -14,7 +14,6 @@ import (
 	iolib "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
-	"github.com/cloudposse/atmos/pkg/vendoring/lockfile"
 )
 
 const targetBasePathManifest = `apiVersion: atmos/v1
@@ -86,7 +85,9 @@ func TestSourceTargetsType_TargetBasePath(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, sourceTargetsType(tt.src, &typeFilter{componentType: tt.componentType, ignoreTargetBasePath: tt.ignore}))
+			got, err := sourceTargetsType(tt.src, &typeFilter{componentType: tt.componentType, ignoreTargetBasePath: tt.ignore})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -123,7 +124,9 @@ func TestSourceTargetsType_RendersTargets(t *testing.T) {
 				TargetBasePath: "components/terraform",
 				Targets:        schema.AtmosVendorTargets{{Path: tt.target}},
 			}
-			assert.Equal(t, tt.want, sourceTargetsType(src, &typeFilter{componentType: "terraform", render: tt.render}))
+			got, err := sourceTargetsType(src, &typeFilter{componentType: "terraform", render: tt.render})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -155,7 +158,9 @@ func TestApplyTargetBasePathEditionOnUpdateParams(t *testing.T) {
 				Targets:        schema.AtmosVendorTargets{{Path: "vpc"}},
 			}
 			params.Type = "terraform"
-			assert.Equal(t, !tt.wantIgnore, sourceMatchesFilter("", src, params))
+			got, err := sourceMatchesFilter("", src, params)
+			require.NoError(t, err)
+			assert.Equal(t, !tt.wantIgnore, got)
 		})
 	}
 }
@@ -200,16 +205,16 @@ func TestUpdateWarnsOnceWhenEditionIgnoresBasePath(t *testing.T) {
 	}
 }
 
-// TestMemoizeTargetRenderer keeps the first result for each target, so a lock file written by
-// another process during an update cannot change a filter decision already made.
+// TestMemoizeTargetRenderer keeps the first result for each target, so a tag pushed during an
+// update cannot change a filter decision already made.
 func TestMemoizeTargetRenderer(t *testing.T) {
 	assert.Nil(t, memoizeTargetRenderer(nil))
 
 	calls := 0
-	locked := false
+	pushed := false
 	render := memoizeTargetRenderer(func(src *schema.AtmosVendorSource, index int) (string, error) {
 		calls++
-		if locked {
+		if pushed {
 			return "/outside/vpc", nil
 		}
 		return src.Targets[index].Path, nil
@@ -218,7 +223,7 @@ func TestMemoizeTargetRenderer(t *testing.T) {
 
 	first, err := render(src, 0)
 	require.NoError(t, err)
-	locked = true
+	pushed = true
 	again, err := render(src, 0)
 	require.NoError(t, err)
 	assert.Equal(t, "vpc", first)
@@ -237,11 +242,17 @@ func TestSourceTargetsType_Anchor(t *testing.T) {
 	src := &schema.AtmosVendorSource{Component: "vpc", Targets: schema.AtmosVendorTargets{{Path: "vpc"}}}
 	params := &UpdateParams{VendorFiles: []string{manifest}, Type: "terraform", TargetAnchor: "components/terraform"}
 
-	assert.True(t, sourceMatchesFilter(manifest, src, params), "a target next to the manifest lands under components/terraform")
-	assert.False(t, sourceMatchesFilter(filepath.Join("components", "terraform", "vpc", "component.yaml"), src, params),
+	matches := func(file string) bool {
+		got, err := sourceMatchesFilter(file, src, params)
+		require.NoError(t, err)
+		return got
+	}
+
+	assert.True(t, matches(manifest), "a target next to the manifest lands under components/terraform")
+	assert.False(t, matches(filepath.Join("components", "terraform", "vpc", "component.yaml")),
 		"the anchor applies only to sources of the vendor manifests")
 	params.TargetAnchor = ""
-	assert.False(t, sourceMatchesFilter(manifest, src, params))
+	assert.False(t, matches(manifest))
 }
 
 // TestForInvocationKeepsCallerParams runs each update with its own copy of params and a fresh
@@ -272,23 +283,49 @@ func TestForInvocationKeepsCallerParams(t *testing.T) {
 	assert.Equal(t, 2, calls, "the next invocation starts a fresh cache")
 }
 
-// TestRenderedTargetPathWarnsOnLockError tells a lock read failure apart from a template failure.
-func TestRenderedTargetPathWarnsOnLockError(t *testing.T) {
-	ioCtx, err := iolib.NewContext()
+// TestSourceTargetsType_UnresolvedRange returns the error of a target whose version range cannot be
+// resolved, unless another target already matches the type.
+func TestSourceTargetsType_UnresolvedRange(t *testing.T) {
+	render := func(src *schema.AtmosVendorSource, index int) (string, error) {
+		if path := src.Targets[index].Path; path != "unresolved" {
+			return path, nil
+		}
+		return "", errUtils.ErrVendorTargetVersionUnresolved
+	}
+	filter := &typeFilter{componentType: "terraform", render: render}
+
+	_, err := sourceTargetsType(&schema.AtmosVendorSource{Targets: schema.AtmosVendorTargets{{Path: "unresolved"}, {Path: "docs/vpc"}}}, filter)
+	require.ErrorIs(t, err, errUtils.ErrVendorTargetVersionUnresolved)
+
+	got, err := sourceTargetsType(&schema.AtmosVendorSource{Targets: schema.AtmosVendorTargets{{Path: "unresolved"}, {Path: "components/terraform/vpc"}}}, filter)
 	require.NoError(t, err)
-	ui.InitFormatter(ioCtx)
-	t.Cleanup(ui.Reset)
-	var out bytes.Buffer
-	t.Cleanup(iolib.PushUIWriter(&out))
+	assert.True(t, got)
+}
 
-	src := &schema.AtmosVendorSource{Component: "vpc", Targets: schema.AtmosVendorTargets{{Path: "{{ .Component }}"}}}
-	lockErr := func(*schema.AtmosVendorSource, int) (string, error) { return "", lockfile.ErrParseVendorLock }
-	templateErr := func(*schema.AtmosVendorSource, int) (string, error) { return "", errUtils.ErrInvalidTemplateFunc }
+// TestUpdateReportsUnresolvedTargetAsFailed reports a source the type filter cannot place as failed
+// and leaves its manifest alone, while the other sources are still updated.
+func TestUpdateReportsUnresolvedTargetAsFailed(t *testing.T) {
+	file := writeUpdateFixture(t)
+	render := func(src *schema.AtmosVendorSource, index int) (string, error) {
+		if src.Component == "vpc" {
+			return "", errUtils.ErrVendorTargetVersionUnresolved
+		}
+		return src.Targets[index].Path, nil
+	}
 
-	assert.Equal(t, "{{ .Component }}", renderedTargetPath(src, 0, templateErr))
-	assert.Empty(t, out.String(), "a template failure is not a warning")
-	assert.Equal(t, "{{ .Component }}", renderedTargetPath(src, 0, lockErr))
-	assert.Contains(t, out.String(), "Cannot read the vendor lock")
+	report, err := Update(nil, &UpdateParams{VendorFiles: []string{file}, Type: "terraform", RenderTarget: render, Lister: newFakeLister()})
+	require.ErrorIs(t, err, errUtils.ErrVendorTargetVersionUnresolved)
+
+	vpc := resultFor(report, "vpc")
+	require.NotNil(t, vpc, "an unplaced source must not drop out of the report")
+	assert.Equal(t, StatusFailed, vpc.Status)
+	assert.NotEmpty(t, vpc.Reason)
+	eks := resultFor(report, "eks")
+	require.NotNil(t, eks)
+	assert.Equal(t, StatusUpToDate, eks.Status)
+	content, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, updateFixture, string(content))
 }
 
 // TestUpdateRejectsMalformedEdition reports a malformed edition pin before any source is checked.

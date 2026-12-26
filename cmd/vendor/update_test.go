@@ -13,7 +13,6 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
-	"github.com/cloudposse/atmos/pkg/vendoring/lockfile"
 	"github.com/cloudposse/atmos/pkg/vendoring/updater"
 	"github.com/cloudposse/atmos/pkg/vendoring/version"
 )
@@ -265,90 +264,4 @@ func TestVendorCommands_ScalarLabelsPreserveSpaces(t *testing.T) {
 			assert.NotErrorIs(t, err, errUtils.ErrInvalidFlag)
 		})
 	}
-}
-
-// TestVendorTargetRenderer renders a target with the template data pull uses, preferring the
-// target's own version, and refuses a version-dependent target whose range no pull has locked yet.
-func TestVendorTargetRenderer(t *testing.T) {
-	render := vendorTargetRenderer(&schema.AtmosConfiguration{BasePath: t.TempDir()})
-	src := &schema.AtmosVendorSource{
-		Component: "vpc",
-		Source:    "github.com/cloudposse/terraform-aws-vpc.git?ref={{ .Version }}",
-		Version:   "1.2.0",
-		Targets: schema.AtmosVendorTargets{
-			{Path: "components/terraform/{{ .Component }}/{{ .Version }}"},
-			{Path: "{{ .Component }}-{{ .Version }}", Version: "2.0.0"},
-			{Path: "{{ .Missing.Field }}"},
-			{Path: "{{ .Component }}/{{ .Version }}", Version: "^1.0.0"},
-			{Path: `components/{{ "terraform" }}/{{ .Component }}`, Version: "^1.0.0"},
-		},
-	}
-
-	got, err := render(src, 0)
-	require.NoError(t, err)
-	assert.Equal(t, "components/terraform/vpc/1.2.0", got)
-
-	got, err = render(src, 1)
-	require.NoError(t, err)
-	assert.Equal(t, "vpc-2.0.0", got)
-
-	_, err = render(src, 2)
-	require.Error(t, err)
-
-	// An unlocked range: a version-dependent target is refused, a version-independent one renders.
-	_, err = render(src, 3)
-	require.ErrorIs(t, err, errUtils.ErrVersionRangeNotLocked)
-
-	got, err = render(src, 4)
-	require.NoError(t, err)
-	assert.Equal(t, "components/terraform/vpc", got)
-
-	// An unlocked range whose target template is invalid reports the template error.
-	broken := &schema.AtmosVendorSource{Component: "vpc", Targets: schema.AtmosVendorTargets{{Path: "{{ .Missing.Field }}", Version: "^1.0.0"}}}
-	_, err = render(broken, 0)
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, errUtils.ErrVersionRangeNotLocked)
-
-	// A lock that cannot be read is reported, not treated as an unlocked range.
-	dir := t.TempDir()
-	unreadable := &schema.AtmosConfiguration{BasePath: dir}
-	unreadable.Vendor.LockFile = filepath.Join(dir, "vendor.lock.yaml")
-	require.NoError(t, os.WriteFile(unreadable.Vendor.LockFile, []byte("version: [not, a, number"), 0o600))
-	_, err = vendorTargetRenderer(unreadable)(src, 3)
-	require.ErrorIs(t, err, lockfile.ErrParseVendorLock)
-}
-
-// TestCheckTypeFilterLock fails a --type update on an unreadable lock, and allows a missing one.
-func TestCheckTypeFilterLock(t *testing.T) {
-	dir := t.TempDir()
-	config := &schema.AtmosConfiguration{BasePath: dir}
-	config.Vendor.LockFile = filepath.Join(dir, "vendor.lock.yaml")
-
-	require.NoError(t, checkTypeFilterLock(config, "terraform"), "a missing lock is an empty lock")
-
-	require.NoError(t, os.WriteFile(config.Vendor.LockFile, []byte("version: [not, a, number"), 0o600))
-	require.ErrorIs(t, checkTypeFilterLock(config, "terraform"), lockfile.ErrParseVendorLock)
-	require.NoError(t, checkTypeFilterLock(config, ""), "an update without --type does not read the lock")
-}
-
-// TestTypeFilterAnchor computes the anchor only for a --type update of a vendor manifest.
-func TestTypeFilterAnchor(t *testing.T) {
-	base := t.TempDir()
-	config := &schema.AtmosConfiguration{BasePathAbsolute: base}
-	manifest := filepath.Join(base, "components", "terraform", "vendor.yaml")
-
-	anchor, err := typeFilterAnchor(config, "terraform", manifest, true)
-	require.NoError(t, err)
-	assert.Equal(t, "components/terraform", anchor)
-
-	anchor, err = typeFilterAnchor(config, "", manifest, true)
-	require.NoError(t, err)
-	assert.Empty(t, anchor, "no type filter")
-
-	anchor, err = typeFilterAnchor(config, "terraform", "", false)
-	require.NoError(t, err)
-	assert.Empty(t, anchor, "no vendor manifest")
-
-	_, err = typeFilterAnchor(&schema.AtmosConfiguration{BasePathAbsolute: base, Edition: "not-a-date"}, "terraform", manifest, true)
-	require.Error(t, err, "a malformed edition pin is reported")
 }

@@ -3,7 +3,6 @@ package vendor
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -27,11 +26,9 @@ import (
 	// Aliased: this file already has a local "tags" variable (the --tags flag's parsed value).
 	pkgtags "github.com/cloudposse/atmos/pkg/tags"
 	"github.com/cloudposse/atmos/pkg/ui/batch"
-	pkgvendor "github.com/cloudposse/atmos/pkg/vendor"
 	"github.com/cloudposse/atmos/pkg/vendoring"
 	"github.com/cloudposse/atmos/pkg/vendoring/concurrency"
 	"github.com/cloudposse/atmos/pkg/vendoring/install"
-	"github.com/cloudposse/atmos/pkg/vendoring/lockfile"
 	"github.com/cloudposse/atmos/pkg/vendoring/updater"
 )
 
@@ -382,7 +379,12 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 	if p.typeChanged {
 		updateType = p.componentType
 	}
-	if err := checkTypeFilterLock(p.config, updateType); err != nil {
+	ctx := p.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	render, err := typeFilterRenderer(ctx, p.config, updateType, v.GetBool("refresh-lock"))
+	if err != nil {
 		return nil, err
 	}
 	anchor, err := typeFilterAnchor(p.config, updateType, vendorFile, hasVendorFile)
@@ -390,10 +392,6 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 		return nil, err
 	}
 
-	ctx := p.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	return vendoring.UpdateContext(ctx, p.config, &vendoring.UpdateParams{
 		MaxConcurrency: p.maxConcurrency, OnEvent: p.onEvent,
 		VendorFiles:  files,
@@ -402,76 +400,9 @@ func runRepoWideUpdate(v *viper.Viper, p repoWideUpdateParams) (*vendoring.Updat
 		Type:         updateType,
 		DryRun:       p.check,
 		OnProgress:   p.onProgress,
-		RenderTarget: vendorTargetRenderer(p.config),
+		RenderTarget: render,
 		TargetAnchor: anchor,
 	})
-}
-
-// typeFilterAnchor returns the directory the --type filter places relative targets of the vendor
-// manifest under, as pull does; "" when there is no type filter or no manifest.
-func typeFilterAnchor(config *schema.AtmosConfiguration, updateType, vendorFile string, hasVendorFile bool) (string, error) {
-	if updateType == "" || !hasVendorFile {
-		return "", nil
-	}
-	return pkgvendor.FilterTargetAnchor(config, vendorFile)
-}
-
-// checkTypeFilterLock reads vendor.lock.yaml once before a --type update: the filter renders
-// targets with locked versions, so an unreadable lock fails the update instead of looking like a
-// version range no pull has resolved yet.
-func checkTypeFilterLock(config *schema.AtmosConfiguration, updateType string) error {
-	if updateType == "" {
-		return nil
-	}
-	_, err := lockfile.Load(config)
-	return err
-}
-
-// vendorTargetRenderer renders a target path with the template data `atmos vendor pull` uses, so
-// the --type filter matches where the target lands. A version range is replaced by the version a
-// pull locked for it, read without network access or lock writes. For a range no pull has resolved
-// yet, a target that does not depend on the version is still rendered; one that does returns an
-// error, so the filter matches it as written.
-func vendorTargetRenderer(config *schema.AtmosConfiguration) vendoring.TargetRenderer {
-	return func(src *schema.AtmosVendorSource, index int) (string, error) {
-		target := src.Targets[index]
-		in := &install.ResolveEffectiveVersionInputs{AtmosConfig: config, Name: src.Component, Source: src.Source, RawVersion: src.Version}
-		if target.Version != "" {
-			in.RawVersion = target.Version
-			in.Discriminator = fmt.Sprintf("target-%d", index)
-		}
-		version, found, err := install.LookupLockedVersion(in)
-		if err != nil {
-			return "", err
-		}
-		if !found {
-			return renderVersionIndependentTarget(config, src.Component, target.Path, in.RawVersion)
-		}
-		return renderVendorTarget(config, src.Component, version, target.Path)
-	}
-}
-
-// renderVendorTarget renders a target path with the template data `atmos vendor pull` uses.
-func renderVendorTarget(config *schema.AtmosConfiguration, component, version, path string) (string, error) {
-	data := struct{ Component, Version string }{Component: component, Version: version}
-	return e.ProcessTmpl(config, "vendor-target", path, data, false)
-}
-
-// renderVersionIndependentTarget renders a target whose version range is not locked yet. The path
-// is rendered with two different versions: when both agree it does not depend on the version.
-func renderVersionIndependentTarget(config *schema.AtmosConfiguration, component, path, versionRange string) (string, error) {
-	first, err := renderVendorTarget(config, component, "0.0.0-atmos-first", path)
-	if err != nil {
-		return "", err
-	}
-	second, err := renderVendorTarget(config, component, "0.0.0-atmos-second", path)
-	if err != nil {
-		return "", err
-	}
-	if first != second {
-		return "", fmt.Errorf("%w: %s", errUtils.ErrVersionRangeNotLocked, versionRange)
-	}
-	return first, nil
 }
 
 // init registers the vendor update flags with their namespaced selector Viper keys, then attaches the command to vendor.
@@ -535,9 +466,8 @@ type vendorPullParams struct {
 
 // runVendorPull invokes the existing vendor pull execution after an update.
 //
-// When p.component is set (the single-component "--component X --pull" path), behavior is
-// unchanged: that path already pulls correctly regardless of whether the component's source
-// comes from vendor.yaml or a standalone component.yaml, so it's delegated straight through.
+// When p.component is set (the single-component "--component X --pull" path), one plan covers it
+// regardless of whether the component's source comes from vendor.yaml or a standalone component.yaml.
 //
 // When p.component is empty, reconcile every selected report entry, including
 // unchanged versions whose local materialization may be absent or modified.
@@ -558,7 +488,11 @@ func runVendorPull(cmd *cobra.Command, args []string, report *vendoring.UpdateRe
 		if err := resetUnchangedFlag(cmd, "tags"); err != nil {
 			return err
 		}
-		return e.ExecuteVendorPullCmd(cmd, args)
+		plan, err := planReportedPull(cmd, args, report, p.component)
+		if err != nil {
+			return err
+		}
+		return e.ExecuteVendorPackages(cmd.Context(), &plan.Config, plan.Packages, plan.Options)
 	}
 	info := flags.BuildConfigAndStacksInfo(cmd, viper.GetViper())
 	config, err := cfg.InitCliConfig(info, false)
@@ -588,13 +522,40 @@ func runVendorPull(cmd *cobra.Command, args []string, report *vendoring.UpdateRe
 		if err := setPullComponentFlags(cmd, result.Component); err != nil {
 			return err
 		}
-		plan, err := e.PlanVendorPull(cmd, args)
+		plan, err := planReportedPull(cmd, args, report, result.Component)
 		if err != nil {
 			return err
 		}
 		packages = append(packages, plan.Packages...)
 	}
 	return e.ExecuteVendorPackages(cmd.Context(), &config, packages, opts)
+}
+
+// planReportedPull plans the pull of a component and checks that it installs the source the update
+// checked (see SourceUpdateResult.CheckPlannedSources). Nothing is downloaded or written.
+func planReportedPull(cmd *cobra.Command, args []string, report *vendoring.UpdateReport, component string) (*e.VendorPullPlan, error) {
+	plan, err := e.PlanVendorPull(cmd, args)
+	if err != nil {
+		return nil, err
+	}
+	if report == nil {
+		return plan, nil
+	}
+	planned := make([]schema.AtmosVendorSource, 0, len(plan.Packages))
+	for _, pkg := range plan.Packages {
+		if source, ok := pkg.DeclaredSource(); ok {
+			planned = append(planned, source)
+		}
+	}
+	for i := range report.Results {
+		if report.Results[i].Component != component {
+			continue
+		}
+		if err := report.Results[i].CheckPlannedSources(planned); err != nil {
+			return nil, err
+		}
+	}
+	return plan, nil
 }
 
 // componentManifestBasenames are the physical file basenames a component.yaml-declared source's

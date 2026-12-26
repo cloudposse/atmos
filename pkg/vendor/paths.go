@@ -58,7 +58,8 @@ func FilterTargetAnchor(atmosConfig *schema.AtmosConfiguration, manifest string)
 	}
 	rel, err := filepath.Rel(absBase, absDir)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", nil //nolint:nilerr // A directory outside the base path has no anchor for the filter.
+		// A directory outside the base path has no anchor for the filter.
+		return "", nil
 	}
 	return filepath.ToSlash(rel), nil
 }

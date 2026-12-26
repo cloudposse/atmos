@@ -111,7 +111,7 @@ sources:
   <dt>`--check`</dt>
   <dd>Dry run: show available updates without modifying any files.</dd>
   <dt>`--pull`</dt>
-  <dd>After updating versions, run <a href="/cli/commands/vendor/pull">`atmos vendor pull`</a>.</dd>
+  <dd>After updating versions, run <a href="/cli/commands/vendor/pull">`atmos vendor pull`</a>. If a `vendor.yaml` source changed after the update checked it, the command fails and pulls nothing.</dd>
   <dt>`--all`</dt>
   <dd>Update all discoverable vendor sources. This is the default when you give no `--component`, `--tags`, `--group`, `--stack`, or `--labels` selector.</dd>
   <dt>`--component` / `-c` (string, repeatable)</dt>

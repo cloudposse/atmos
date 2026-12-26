@@ -15,10 +15,8 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
-	"github.com/cloudposse/atmos/pkg/ui"
 	"github.com/cloudposse/atmos/pkg/ui/batch"
 	"github.com/cloudposse/atmos/pkg/vendor"
-	"github.com/cloudposse/atmos/pkg/vendoring/lockfile"
 	"github.com/cloudposse/atmos/pkg/vendoring/version"
 )
 
@@ -60,6 +58,10 @@ type SourceUpdateResult struct {
 	// "--pull" batch by type, since a component-manifest sweep (DiscoverAllComponentManifests) can
 	// mix types in one report.
 	ComponentType string
+	// Declared is the vendor manifest source this result was computed from, with the base path the
+	// active edition applies. A pull that follows the update compares its plan with it (see
+	// CheckPlannedSources). Nil for component.yaml-declared sources.
+	Declared *schema.AtmosVendorSource `json:"-" yaml:"-"`
 }
 
 // UpdateReport summarizes an update run.
@@ -119,7 +121,8 @@ type UpdateParams struct {
 	ArchivedChecker ArchivedChecker
 	// RenderTarget, when set, renders each target path before the --type filter matches it, so a
 	// template that renders to an absolute path is matched where `atmos vendor pull` places it.
-	// A target that fails to render is matched as written.
+	// A target whose template fails to render is matched as written. One whose version range cannot
+	// be resolved (ErrVendorTargetVersionUnresolved) reports its source as failed.
 	RenderTarget TargetRenderer
 	// TargetAnchor, when set, is the directory relative targets of VendorFiles are placed under, as
 	// `atmos vendor pull` resolves it (see vendor.FilterTargetAnchor), so the --type filter matches
@@ -170,8 +173,8 @@ type targetRenderResult struct {
 	err  error
 }
 
-// memoizeTargetRenderer returns render with the first result for each target kept, so a lock file
-// written by another process during the update cannot change a decision already made.
+// memoizeTargetRenderer returns render with the first result for each target kept, so a tag pushed
+// during the update cannot change a decision already made and a range is resolved only once.
 func memoizeTargetRenderer(render TargetRenderer) TargetRenderer {
 	if render == nil {
 		return nil
@@ -288,11 +291,19 @@ type sourceCheck struct {
 
 func checkAndUpdateSourceContext(ctx context.Context, check *sourceCheck) (*SourceUpdateResult, error) {
 	file, src, componentType, params, lister := check.file, check.src, check.componentType, check.params, check.lister
-	if !sourceMatchesFilter(file, src, params) {
+	matches, err := sourceMatchesFilter(file, src, params)
+	if err == nil && !matches {
 		return nil, nil
 	}
 
 	res := &SourceUpdateResult{File: file, Component: src.Component, CurrentVersion: src.Version, ComponentType: componentType}
+	if componentType == "" {
+		res.Declared = declaredSource(src, params.ignoreTargetBasePath)
+	}
+	if err != nil {
+		res.Status, res.Reason = StatusFailed, err.Error()
+		return res, vendorUpdateError(src.Component, err)
+	}
 
 	if reason := skipReason(src); reason != "" {
 		res.Status, res.Reason = StatusSkipped, reason
@@ -397,13 +408,14 @@ func MatchesComponentTags(src *schema.AtmosVendorSource, component string, tags 
 	return false
 }
 
-// sourceMatchesFilter applies the component, tags, and type filters to src, declared in file.
-func sourceMatchesFilter(file string, src *schema.AtmosVendorSource, params *UpdateParams) bool {
+// sourceMatchesFilter applies the component, tags, and type filters to src, declared in file. It
+// returns an error when the type filter cannot tell where a target of src lands.
+func sourceMatchesFilter(file string, src *schema.AtmosVendorSource, params *UpdateParams) (bool, error) {
 	if !MatchesComponentTags(src, params.Component, params.Tags) {
-		return false
+		return false, nil
 	}
 	if params.Type == "" {
-		return true
+		return true, nil
 	}
 	filter := typeFilter{componentType: params.Type, ignoreTargetBasePath: params.ignoreTargetBasePath, render: params.targetRenderer()}
 	if slices.Contains(params.VendorFiles, file) {
@@ -427,48 +439,47 @@ type TargetRenderer func(src *schema.AtmosVendorSource, index int) (string, erro
 // sourceTargetsType reports whether any target of src lands under components/<type>. A relative
 // target is matched as placed under the manifest's `spec.settings.base_path` (unless the active
 // edition ignores that setting) and under the filter's anchor. Targets are rendered first when the
-// filter has a renderer.
-func sourceTargetsType(src *schema.AtmosVendorSource, filter *typeFilter) bool {
+// filter has a renderer. When no target matches and the version range of one cannot be resolved, that
+// error is returned instead of reporting the source as outside the type.
+func sourceTargetsType(src *schema.AtmosVendorSource, filter *typeFilter) (bool, error) {
 	basePath := src.TargetBasePath
 	if filter.ignoreTargetBasePath {
 		basePath = ""
 	}
+	var unresolved error
 	for i := range src.Targets {
-		target := vendor.TargetDisplayPath(basePath, renderedTargetPath(src, i, filter.render))
+		rendered, err := renderedTargetPath(src, i, filter.render)
+		if err != nil {
+			unresolved = errors.Join(unresolved, err)
+			continue
+		}
+		target := vendor.TargetDisplayPath(basePath, rendered)
 		if filter.anchor != "" && !filepath.IsAbs(target) {
-			target = path.Join(filter.anchor, filepath.ToSlash(target))
+			target = filepath.ToSlash(filepath.Join(filter.anchor, target))
 		}
 		if targetPathMatchesType(target, filter.componentType) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, unresolved
 }
 
-// renderedTargetPath returns the target path rendered with render, or as written when render is
-// nil or fails.
-func renderedTargetPath(src *schema.AtmosVendorSource, index int, render TargetRenderer) string {
+// renderedTargetPath returns the target path rendered with render, or as written when render is nil
+// or the template fails. An unresolved version range is returned as an error: the path is unknown.
+func renderedTargetPath(src *schema.AtmosVendorSource, index int, render TargetRenderer) (string, error) {
 	target := src.Targets[index].Path
 	if render == nil {
-		return target
+		return target, nil
 	}
 	rendered, err := render(src, index)
-	if err != nil {
-		if isVendorLockReadError(err) {
-			ui.Warningf("Cannot read the vendor lock for the `--type` filter, so target `%s` of `%s` is matched as written: %v", target, src.Component, err)
-		} else {
-			log.Debug("Cannot render the vendor target for the type filter", "component", src.Component, "target", target, "error", err)
-		}
-		return target
+	if errors.Is(err, errUtils.ErrVendorTargetVersionUnresolved) {
+		return "", err
 	}
-	return rendered
-}
-
-// isVendorLockReadError reports whether err is a failure to read or parse vendor.lock.yaml, as
-// opposed to a target template that cannot be rendered.
-func isVendorLockReadError(err error) bool {
-	return errors.Is(err, lockfile.ErrReadVendorLock) || errors.Is(err, lockfile.ErrParseVendorLock) ||
-		errors.Is(err, lockfile.ErrUnsupportedVendorLockVersion)
+	if err != nil {
+		log.Debug("Cannot render the vendor target for the type filter", "component", src.Component, "target", target, "error", err)
+		return target, nil
+	}
+	return rendered, nil
 }
 
 func targetPathMatchesType(targetPath string, componentType string) bool {
