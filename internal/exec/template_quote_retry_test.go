@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -94,4 +95,57 @@ func TestEscapeSingleQuotedTemplateOutput(t *testing.T) {
 		require.True(t, ok)
 		assert.Contains(t, got, `printf "}}%s" .x | `+quoteFuncName)
 	})
+}
+
+func quoteRetryConfig() *schema.AtmosConfiguration {
+	cfg := &schema.AtmosConfiguration{}
+	cfg.Templates.Settings.Enabled = true
+	cfg.Templates.Settings.Sprig.Enabled = true
+	cfg.Templates.Settings.Gomplate.Enabled = true
+	return cfg
+}
+
+// A retry for one broken scalar must not change another scalar that rendered correctly.
+func TestProcessTmplWithDatasources_QuoteRetryKeepsWorkingScalars(t *testing.T) {
+	t.Parallel()
+
+	tmpl := "a: '{{ \"it''s\" }}'\nb: '{{ .y }}'\n"
+	data := map[string]any{"y": "it's"}
+
+	rendered, err := ProcessTmplWithDatasources(quoteRetryConfig(), &schema.ConfigAndStacksInfo{}, schema.Settings{},
+		"keep", tmpl, data, false)
+	require.NoError(t, err)
+
+	var out map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(rendered), &out))
+	assert.Equal(t, "it's", out["a"])
+	assert.Equal(t, "it's", out["b"])
+}
+
+// The retry renders the whole template again, so it must not run for templates that write files.
+func TestProcessTmplWithDatasources_QuoteRetryDoesNotRepeatSideEffects(t *testing.T) {
+	// file.Write only accepts paths inside the working directory.
+	t.Chdir(t.TempDir())
+	counter := "counter.txt"
+	require.NoError(t, os.WriteFile(counter, nil, 0o600))
+
+	tmpl := "update: '{{ file.Write \"" + counter + "\" (printf \"%sx\" (file.Read \"" + counter + "\")) }}'\n" +
+		"msg: '{{ .text }}'\n"
+
+	_, err := ProcessTmplWithDatasources(quoteRetryConfig(), &schema.ConfigAndStacksInfo{}, schema.Settings{},
+		"side-effects", tmpl, map[string]any{"text": "it's fine"}, false)
+	require.Error(t, err, "the unrepaired document is invalid YAML")
+
+	content, err := os.ReadFile(counter)
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(content), "file.Write must run once")
+}
+
+func TestHasSideEffects(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, hasSideEffects(`a: '{{ file.Write "x" "y" }}'`))
+	assert.True(t, hasSideEffects(`a: '{{ "y" | file.Write "x" }}'`))
+	assert.False(t, hasSideEffects(`a: '{{ file.Read "x" }}'`))
+	assert.False(t, hasSideEffects(`a: '{{ .text }}'`))
 }

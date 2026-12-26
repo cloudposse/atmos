@@ -3,6 +3,7 @@ package exec
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 
 	goyaml "gopkg.in/yaml.v3"
@@ -19,6 +20,17 @@ func yamlSingleQuote(value any) string {
 		return "<no value>"
 	}
 	return strings.ReplaceAll(fmt.Sprint(value), "'", "''")
+}
+
+// sideEffectCallPattern matches a call to a template function that changes state outside the
+// rendered text. `file.Write` is the only such function in pkg/template/render.
+var sideEffectCallPattern = regexp.MustCompile(`\bfile\.Write\b`)
+
+// hasSideEffects reports whether rendering text could change state outside the rendered output.
+// Quote repair renders the whole template a second time, which would repeat those changes, so
+// it is skipped for such templates.
+func hasSideEffects(text string) bool {
+	return sideEffectCallPattern.MatchString(text)
 }
 
 // templateControlKeywords are the leading words of actions that do not print a value.
@@ -38,10 +50,10 @@ var templateControlKeywords = map[string]struct{}{
 //
 // The rewrite is only meant for a retry after the plain render produced invalid YAML, so a
 // document that already worked is never changed. It returns false when nothing was rewritten,
-// including when the text does not parse as YAML or a scalar holds actions that cannot be
-// piped (control flow, variable declarations, trim markers).
+// including when the text calls a function with side effects, does not parse as YAML, or a
+// scalar holds actions that cannot be piped (control flow, variable declarations, trim markers).
 func escapeSingleQuotedTemplateOutput(text, left, right string) (string, bool) {
-	if left == "" || right == "" || !strings.Contains(text, left) {
+	if left == "" || right == "" || !strings.Contains(text, left) || hasSideEffects(text) {
 		return "", false
 	}
 
@@ -99,7 +111,9 @@ func pipeActionsThroughQuote(value, left, right string) (string, bool) {
 		}
 		out.WriteString(rest[:start])
 		body, after, ok := splitAction(rest[start+len(left):], right)
-		if !ok || !isPrintingAction(body) {
+		// An apostrophe in the body is already escaped by the YAML encoding, and re-encoding the
+		// body would double it inside the template's string literal, so leave the scalar alone.
+		if !ok || !isPrintingAction(body) || strings.Contains(body, "'") {
 			return "", false
 		}
 		out.WriteString(left + strings.TrimSpace(body) + " | " + quoteFuncName + " " + right)
