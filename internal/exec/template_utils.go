@@ -533,7 +533,7 @@ func ProcessTmplWithDatasources(
 	for i := 0; i < evaluations; i++ {
 		log.Trace("ProcessTmplWithDatasources", logKeyTemplate, tmplName, "evaluation", i+1)
 
-		rendered, err := renderTemplatePass(&templatePass{
+		pass := &templatePass{
 			atmosConfig:                 atmosConfig,
 			configAndStacksInfo:         configAndStacksInfo,
 			templateSettings:            &templateSettings,
@@ -542,10 +542,12 @@ func ProcessTmplWithDatasources(
 			data:                        tmplData,
 			delimiters:                  effectiveDelimiters,
 			ignoreMissingTemplateValues: ignoreMissingTemplateValues,
-		})
+		}
+		rendered, err := renderTemplatePass(pass)
 		if err != nil {
 			return "", err
 		}
+		rendered = retryWithEscapedSingleQuotes(pass, rendered)
 
 		result = rendered
 		// A pass can emit new identity configuration. Keep its credential expressions
@@ -631,6 +633,37 @@ type templatePass struct {
 	data                        any
 	delimiters                  []string
 	ignoreMissingTemplateValues bool
+	// quoteSingleQuoted makes the helper that escapes output for YAML single-quoted scalars available.
+	quoteSingleQuoted bool
+}
+
+// retryWithEscapedSingleQuotes returns the rendered pass unchanged when it is valid YAML. When it is
+// not, the pass is rendered once more with the output of actions inside single-quoted scalars
+// escaped, which fixes values that contain an apostrophe. If that does not produce valid YAML
+// either, the original output is returned so the caller reports the original error.
+func retryWithEscapedSingleQuotes(pass *templatePass, rendered string) string {
+	if _, err := atmosyaml.UnmarshalWithSources[schema.AtmosSectionMapType](rendered); err == nil {
+		return rendered
+	}
+	left, right, err := resolveTemplateDelimiters(pass.delimiters)
+	if err != nil {
+		return rendered
+	}
+	escaped, ok := escapeSingleQuotedTemplateOutput(pass.text, left, right)
+	if !ok {
+		return rendered
+	}
+	retry := *pass
+	retry.text = escaped
+	retry.quoteSingleQuoted = true
+	retried, err := renderTemplatePass(&retry)
+	if err != nil {
+		return rendered
+	}
+	if _, err := atmosyaml.UnmarshalWithSources[schema.AtmosSectionMapType](retried); err != nil {
+		return rendered
+	}
+	return retried
 }
 
 // renderTemplatePass renders one evaluation pass of a stack manifest template
@@ -661,11 +694,16 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 		render.WithSprig(sprigEnabled),
 	)
 
+	funcs := FuncMap(pass.atmosConfig, pass.configAndStacksInfo, context.TODO(), scope.sources)
+	if pass.quoteSingleQuoted {
+		funcs[quoteFuncName] = yamlSingleQuote
+	}
+
 	rendered, err := engine.Render(scope.ctx, &render.Request{
 		Name:       pass.name,
 		Text:       protectedText,
 		Data:       templateData(pass.data, gomplateEnabled),
-		Funcs:      FuncMap(pass.atmosConfig, pass.configAndStacksInfo, context.TODO(), scope.sources),
+		Funcs:      funcs,
 		LeftDelim:  leftDelimiter,
 		RightDelim: rightDelimiter,
 		MissingKey: missingKeyOption(pass.ignoreMissingTemplateValues),
