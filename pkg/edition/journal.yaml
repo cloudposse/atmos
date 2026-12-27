@@ -2,6 +2,13 @@
 # Append changes here; keep old/new in the configuration field's type.
 # Quote dates and string values such as "true" and "false".
 # The CLI embeds this file; the website generates its index from the same file.
+- date: "2026-12-23"
+  key: settings.terminal.mask.honor_enabled
+  kind: behavior
+  old: ignore settings.terminal.mask.enabled and keep masking unless --mask=false or ATMOS_MASK=false is set
+  new: disable masking when settings.terminal.mask.enabled is false and neither --mask nor ATMOS_MASK is set
+  description: settings.terminal.mask.enabled false in atmos.yaml, atmos.d or a profile now disables masking like --mask=false, including secret-safe TF_VAR_ delivery; earlier editions keep masking on.
+  ref: https://github.com/cloudposse/atmos/pull/3944
 - date: "2026-12-16"
   key: components.helmfile.inherit_hooks
   kind: behavior
