@@ -247,7 +247,7 @@ func resolveTfmigrateDefaultConfig(execCtx *tfmigrateExecutionContext, opts tfmi
 		ComponentDir: execCtx.ComponentDir,
 		BackendType:  execCtx.Info.ComponentBackendType,
 		Backend:      execCtx.Info.ComponentBackendSection,
-		History:      tfmigrate.HistoryNames(execCtx.Info.Stack, tfmigrateComponentName(&execCtx.Info), execCtx.Info.TerraformWorkspace),
+		History:      tfmigrateHistoryNames(execCtx.Info.Stack, &execCtx.Info),
 	})
 	if err != nil {
 		return tfmigrateDefaultConfigResolution{}, err
@@ -428,7 +428,8 @@ func buildTfmigrateEnv(atmosConfig *schema.AtmosConfiguration, info *schema.Conf
 	}
 	env = append(env, fmt.Sprintf("ATMOS_BASE_PATH=%s", basePath))
 	env = append(env, "TF_IN_AUTOMATION=true")
-	env = append(env, tfmigrate.HistoryEnv(info.Stack, tfmigrateComponentName(info), info.TerraformWorkspace)...)
+	history := tfmigrateHistoryNames(info.Stack, info)
+	env = append(env, tfmigrate.HistoryEnv(history.Stack, history.Component, history.Workspace)...)
 	env = append(env, tfmigrate.BackendHistoryEnv(info.ComponentBackendType, info.ComponentBackendSection)...)
 	terraformCommand := info.Command
 	if tenv != nil {

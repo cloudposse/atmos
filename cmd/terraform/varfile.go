@@ -4,10 +4,12 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/cloudposse/atmos/cmd/terraform/shared"
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
@@ -19,6 +21,7 @@ const (
 	flagProcessTemplates = "process-templates"
 	flagProcessFunctions = "process-functions"
 	flagSkip             = "skip"
+	flagDryRun           = "dry-run"
 )
 
 var (
@@ -36,6 +39,8 @@ type VarfileConfig struct {
 	ProcessTemplates bool
 	ProcessFunctions bool
 	Skip             []string
+	// DryRun resolves the component without writing the varfile (from the inherited --dry-run flag).
+	DryRun bool
 }
 
 // ParseVarfileFlags extracts varfile configuration from Viper after flag binding.
@@ -46,6 +51,7 @@ func ParseVarfileFlags(v *viper.Viper) VarfileConfig {
 		ProcessTemplates: v.GetBool(flagProcessTemplates),
 		ProcessFunctions: v.GetBool(flagProcessFunctions),
 		Skip:             v.GetStringSlice(flagSkip),
+		DryRun:           v.GetBool(flagDryRun),
 	}
 }
 
@@ -59,14 +65,23 @@ func ValidateVarfileConfig(config *VarfileConfig) error {
 
 // ExecuteVarfileGeneration executes the varfile generation with the given config.
 func ExecuteVarfileGeneration(config *VarfileConfig) error {
+	defer perf.Track(nil, "terraform.ExecuteVarfileGeneration")()
+
+	// Resolve a path argument (such as ".") to the Atmos component in the stack, as
+	// `terraform generate varfile` does. A plain component name is used as is.
+	component, err := shared.ResolveComponentArgument(config.Component, config.Stack, &schema.ConfigAndStacksInfo{})
+	if err != nil {
+		return err
+	}
 	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{}, true)
 	if err != nil {
 		return err
 	}
 	opts := &e.VarfileOptions{
-		Component: config.Component,
+		Component: component,
 		Stack:     config.Stack,
 		File:      config.File,
+		DryRun:    config.DryRun,
 		ProcessingOptions: e.ProcessingOptions{
 			ProcessTemplates: config.ProcessTemplates,
 			ProcessFunctions: config.ProcessFunctions,

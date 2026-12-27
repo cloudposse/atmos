@@ -292,8 +292,29 @@ func TestInitializeFilesToClear(t *testing.T) {
 			info: schema.ConfigAndStacksInfo{
 				ComponentFromArg: "",
 			},
-			atmosConfig:      &schema.AtmosConfiguration{},
-			expectedContains: []string{".terraform", ".terraform.lock.hcl", "*.tfvars.json", "terraform.tfstate.d", "providers_override.tf.json"},
+			atmosConfig:         &schema.AtmosConfiguration{},
+			expectedContains:    []string{".terraform", ".terraform.lock.hcl", "*.tfvars.json", "*.planfile", "terraform.tfstate.d", "providers_override.tf.json"},
+			expectedNotContains: []string{"backend.tf.json"},
+		},
+		{
+			name: "No component - skip lock file",
+			info: schema.ConfigAndStacksInfo{
+				ComponentFromArg:       "",
+				AdditionalArgsAndFlags: []string{SkipTerraformLockFileFlag},
+			},
+			atmosConfig:         &schema.AtmosConfiguration{},
+			expectedContains:    []string{".terraform", "*.tfvars.json", "*.planfile", "terraform.tfstate.d"},
+			expectedNotContains: []string{".terraform.lock.hcl"},
+		},
+		{
+			name: "No component - auto generate backend file",
+			info: schema.ConfigAndStacksInfo{
+				ComponentFromArg: "",
+			},
+			atmosConfig: &schema.AtmosConfiguration{
+				Components: schema.Components{Terraform: schema.Terraform{AutoGenerateBackendFile: true}},
+			},
+			expectedContains: []string{".terraform", "*.planfile", "backend.tf.json"},
 		},
 		{
 			name: "With component - includes varfile and planfile",

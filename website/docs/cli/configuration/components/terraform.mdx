@@ -154,9 +154,11 @@ components:
   <dd>
     When `true`, Atmos generates `backend.tf.json` from stack configuration before running Terraform commands.
 
+    Set this key explicitly in `atmos.yaml`. When an `atmos.yaml` is found but does not set it, the value is `false` and Atmos does not generate the backend file. Only when Atmos runs without any `atmos.yaml` (built-in defaults) is it `true`.
+
     **Environment variable:** `ATMOS_COMPONENTS_TERRAFORM_AUTO_GENERATE_BACKEND_FILE`
     **Command-line flag:** `--auto-generate-backend-file`
-    **Default:** `true`
+    **Default:** `false` when `atmos.yaml` omits the key (`true` only without any `atmos.yaml`)
   </dd>
 
   <dt>`auto_generate_files`</dt>

@@ -21,11 +21,12 @@ Use this command to clean up Terraform files for an Atmos component in a stack. 
 Execute the `terraform clean` command like this:
 
 ```shell
-atmos terraform clean <component> -s <stack> [--skip-lock-file] [--everything] [--force] [--cache]
+atmos terraform clean <component> -s <stack> [--skip-lock-file] [--force] [--dry-run] [--cache]
 ```
 
 :::warning
 The `clean` command, by default, deletes all Terraform-related files, including local state files, but will prompt for confirmation before proceeding. Using the `--force` flag skips the confirmation prompt and executes the deletion immediately.
+If a file or folder cannot be deleted, the command reports it and exits with an error. A collected path that is itself a symbolic link is not deleted: it is skipped with a warning. Symbolic links inside a deleted folder (such as `.terraform`) are removed with the folder, but their targets are left alone.
 Use these flags with extreme caution as they can lead to irreversible data loss.
 :::
 
@@ -88,6 +89,8 @@ atmos terraform clean --cache --force
     <dt>`component` <em>(optional)</em></dt>
     <dd>
         Atmos terraform component. If not specified along with `--force`, cleans all components.
+
+        When cleaning all components, Atmos matches the same artifacts by file pattern in every component folder: the `.terraform` folder, varfiles (`*.tfvars.json`), planfiles (`*.planfile`), the `terraform.tfstate.d` directory, `providers_override.tf.json`, the `.terraform.lock.hcl` file (unless `--skip-lock-file` is set), and `backend.tf.json` when `components.terraform.auto_generate_backend_file` is enabled.
     </dd>
 </dl>
 
@@ -108,13 +111,9 @@ atmos terraform clean --cache --force
         ```
     </dd>
 
-    <dt>`--everything` <em>(optional)</em></dt>
+    <dt>`--everything` <em>(deprecated)</em></dt>
     <dd>
-        If set, Atmos will also delete the Terraform state files and directories for the component (the `terraform.tfstate.d` directory).
-
-        ```shell
-        atmos terraform clean <component> -s <stack> --everything
-        ```
+        Deprecated. This flag has no effect and is kept only so existing scripts keep working. The `clean` command already deletes local Terraform state by default, after the confirmation prompt (or immediately with `--force`): for a component and stack, the state of that stack's workspaces under `terraform.tfstate.d`; when no component is given, the whole `terraform.tfstate.d` directory of every component. Use `--dry-run` to see exactly which files will be deleted.
     </dd>
 
     <dt>`--force` <em>(alias `-f`)</em> <em>(optional)</em></dt>

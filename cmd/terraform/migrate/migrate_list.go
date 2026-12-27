@@ -182,8 +182,7 @@ func collectTfmigrateListRows(info *schema.ConfigAndStacksInfo) ([]map[string]an
 func tfmigrateListRow(stackName, componentName string, componentSection map[string]any) map[string]any {
 	backend, _ := componentSection[cfg.BackendSectionName].(map[string]any)
 	backendType, _ := componentSection[cfg.BackendTypeSectionName].(string)
-	workspace, _ := componentSection[cfg.WorkspaceSectionName].(string)
-	history := tfmigrate.HistoryNames(stackName, componentName, workspace)
+	history := tfmigrateHistoryNames(stackName, tfmigrateListInfo(componentName, componentSection))
 	backendHistory := tfmigrate.BackendHistoryValues(backendType, backend)
 	hook := firstTfmigrateHook(componentSection)
 

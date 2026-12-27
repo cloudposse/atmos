@@ -1116,3 +1116,203 @@ func TestResolver_EmptyStacksMap(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrStackNotFound)
 }
+
+// TestFindComponentMatches_KeyPointingToAnotherFolder verifies that a component whose key equals the
+// requested folder is not matched when its configuration uses a different folder.
+func TestFindComponentMatches_KeyPointingToAnotherFolder(t *testing.T) {
+	tests := []struct {
+		name       string
+		components map[string]any
+		want       []string
+	}{
+		{
+			name:       "key with component pointing elsewhere",
+			components: map[string]any{"vpc": map[string]any{"component": "vpc-v2"}},
+			want:       nil,
+		},
+		{
+			name:       "key with metadata.component pointing elsewhere",
+			components: map[string]any{"vpc": map[string]any{"metadata": map[string]any{"component": "vpc-v2"}}},
+			want:       nil,
+		},
+		{
+			name:       "key without component uses its own folder",
+			components: map[string]any{"vpc": map[string]any{}},
+			want:       []string{"vpc"},
+		},
+		{
+			name:       "component with leading dot slash",
+			components: map[string]any{"vpc": map[string]any{"component": "./vpc"}},
+			want:       []string{"vpc"},
+		},
+		{
+			name:       "metadata.component with trailing slash",
+			components: map[string]any{"vpc": map[string]any{"metadata": map[string]any{"component": "vpc/"}}},
+			want:       []string{"vpc"},
+		},
+		{
+			name:       "dot slash form of a different folder",
+			components: map[string]any{"vpc": map[string]any{"component": "./vpc-v2"}},
+			want:       nil,
+		},
+		{
+			name:       "key naming the same folder explicitly",
+			components: map[string]any{"vpc": map[string]any{"component": "vpc"}},
+			want:       []string{"vpc"},
+		},
+		{
+			name: "other component derived from the folder is still matched",
+			components: map[string]any{
+				"vpc":     map[string]any{"component": "vpc-v2"},
+				"vpc-old": map[string]any{"metadata": map[string]any{"component": "vpc"}},
+			},
+			want: []string{"vpc-old"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, findComponentMatches(tt.components, "vpc"))
+		})
+	}
+}
+
+// TestFindComponentMatches_TemplatedFolderKeepsDirectKeyMatch verifies that a component whose declared
+// folder is an unrendered template is not rejected, because the effective folder cannot be known
+// before rendering, while a plain differing folder is still rejected.
+func TestFindComponentMatches_TemplatedFolderKeepsDirectKeyMatch(t *testing.T) {
+	tests := []struct {
+		name   string
+		config map[string]any
+		want   []string
+	}{
+		{
+			name:   "templated metadata.component",
+			config: map[string]any{"metadata": map[string]any{"component": "{{ .vars.folder }}"}},
+			want:   []string{"vpc"},
+		},
+		{
+			name:   "templated component",
+			config: map[string]any{"component": "{{ .vars.folder }}"},
+			want:   []string{"vpc"},
+		},
+		{
+			name:   "different plain folder is rejected",
+			config: map[string]any{"metadata": map[string]any{"component": "other"}},
+			want:   nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findComponentMatches(map[string]any{"vpc": tt.config}, "vpc")
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestFindComponentMatches_AliasFolderSpellings verifies that an alias matches a folder written with a
+// leading "./" or a trailing slash, the way named execution cleans those paths, for both `component` and
+// `metadata.component`, and that a genuinely different folder is still rejected.
+func TestFindComponentMatches_AliasFolderSpellings(t *testing.T) {
+	tests := []struct {
+		name   string
+		config map[string]any
+		folder string
+		want   []string
+	}{
+		{"metadata.component with ./", map[string]any{"metadata": map[string]any{"component": "./vpc"}}, "vpc", []string{"vpc-dev"}},
+		{"metadata.component with trailing slash", map[string]any{"metadata": map[string]any{"component": "vpc/"}}, "vpc", []string{"vpc-dev"}},
+		{"component with ./", map[string]any{"component": "./vpc"}, "vpc", []string{"vpc-dev"}},
+		{"nested folder with ./ and trailing slash", map[string]any{"metadata": map[string]any{"component": "./infra/vpc/"}}, "infra/vpc", []string{"vpc-dev"}},
+		{"different folder is rejected", map[string]any{"metadata": map[string]any{"component": "./other"}}, "vpc", nil},
+		{"parent folder is rejected", map[string]any{"metadata": map[string]any{"component": "../vpc"}}, "vpc", nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findComponentMatches(map[string]any{"vpc-dev": tt.config}, tt.folder)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestFindComponentMatches_TemplatedAliasIsNotCleaned verifies that an unrendered template alias is not cleaned
+// into a literal folder name: `{{ .vars.folder }}/../vpc` must not match the `vpc` folder, so the direct key
+// resolves alone instead of producing an ambiguity, with the default and with custom delimiters.
+func TestFindComponentMatches_TemplatedAliasIsNotCleaned(t *testing.T) {
+	stack := map[string]any{
+		"vpc":     map[string]any{},
+		"vpc-dev": map[string]any{"metadata": map[string]any{"component": "{{ .vars.folder }}/../vpc"}},
+	}
+	assert.Equal(t, []string{"vpc"}, findComponentMatches(stack, "vpc"))
+
+	custom := map[string]any{
+		"vpc":     map[string]any{},
+		"vpc-dev": map[string]any{"component": "[[ .vars.folder ]]/../vpc"},
+	}
+	assert.Equal(t, []string{"vpc"}, findComponentMatchesWithDelims(custom, "vpc", "[["))
+}
+
+// TestFindComponentMatchesWithDelims_CustomDelimiters verifies that the unrendered-template check
+// honors the configured template delimiters, including a component-level override, and that a
+// plain differing folder is still rejected.
+func TestFindComponentMatchesWithDelims_CustomDelimiters(t *testing.T) {
+	componentDelims := map[string]any{
+		"templates": map[string]any{"settings": map[string]any{"delimiters": []any{"<<", ">>"}}},
+	}
+	tests := []struct {
+		name   string
+		left   string
+		config map[string]any
+		want   []string
+	}{
+		{
+			name:   "project delimiters in metadata.component",
+			left:   "[[",
+			config: map[string]any{"metadata": map[string]any{"component": "[[ .vars.folder ]]"}},
+			want:   []string{"vpc"},
+		},
+		{
+			name:   "project delimiters in component",
+			left:   "[[",
+			config: map[string]any{"component": "[[ .vars.folder ]]"},
+			want:   []string{"vpc"},
+		},
+		{
+			name:   "component-level delimiters override the project pair",
+			left:   "[[",
+			config: map[string]any{"settings": componentDelims, "component": "<< .vars.folder >>"},
+			want:   []string{"vpc"},
+		},
+		{
+			name: "explicit empty component delimiters reset to the default pair",
+			left: "[[",
+			config: map[string]any{
+				"settings": map[string]any{
+					"templates": map[string]any{"settings": map[string]any{"delimiters": []any{}}},
+				},
+				"metadata": map[string]any{"component": "{{ .vars.folder }}"},
+			},
+			want: []string{"vpc"},
+		},
+		{
+			name:   "default braces are a plain folder under custom delimiters",
+			left:   "[[",
+			config: map[string]any{"component": "{{ .vars.folder }}"},
+			want:   nil,
+		},
+		{
+			name:   "different plain folder is rejected under custom delimiters",
+			left:   "[[",
+			config: map[string]any{"metadata": map[string]any{"component": "other"}},
+			want:   nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findComponentMatchesWithDelims(map[string]any{"vpc": tt.config}, "vpc", tt.left)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}

@@ -10,6 +10,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
 	"github.com/cloudposse/atmos/pkg/auth"
+	comp "github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -240,6 +241,25 @@ func ResolveComponentPath(info *schema.ConfigAndStacksInfo, commandName string) 
 	info.ComponentFromArg = resolvedComponent
 	info.NeedsPathResolution = false
 	return nil
+}
+
+// ResolveComponentArgument resolves a path-style component argument (such as "." or
+// "components/terraform/vpc") to the Atmos component in the stack, the same way terraform plan and
+// apply do. A plain component name is returned unchanged, and info is not modified.
+func ResolveComponentArgument(component, stack string, info *schema.ConfigAndStacksInfo) (string, error) {
+	defer perf.Track(nil, "terraform.shared.ResolveComponentArgument")()
+
+	if !comp.IsExplicitComponentPath(component) {
+		return component, nil
+	}
+	// Work on a copy so the caller's info is not changed.
+	configInfo := *info
+	configInfo.ComponentFromArg = component
+	configInfo.Stack = stack
+	if err := ResolveComponentPath(&configInfo, cfg.TerraformComponentType); err != nil {
+		return "", err
+	}
+	return configInfo.ComponentFromArg, nil
 }
 
 // HandlePathResolutionError wraps path resolution errors with appropriate hints.

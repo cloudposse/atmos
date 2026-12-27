@@ -35,6 +35,10 @@ atmos terraform generate varfile infra/vpc -s tenant1-ue2-staging
 atmos terraform generate varfile test/test-component -s tenant1-ue2-dev
 atmos terraform generate varfile test/test-component-override-2 -s tenant2-ue2-prod
 atmos terraform generate varfile test/test-component-override-3 -s tenant1-ue2-dev -f vars.json
+
+# From inside a component folder, resolve the Atmos component that uses it in the stack
+cd components/terraform/vpc
+atmos terraform generate varfile . -s tenant1-ue2-dev
 ```
 
 ## Arguments
@@ -42,7 +46,7 @@ atmos terraform generate varfile test/test-component-override-3 -s tenant1-ue2-d
 <dl>
     <dt>`component` <em>(required)</em></dt>
     <dd>
-        Atmos terraform component.
+        Atmos terraform component. You can also pass a path to a component folder, such as `.` from inside the folder. Atmos resolves it to the Atmos component in the stack that uses that folder, the same way as other Terraform commands (see [Path-Based Component Resolution](/cli/commands/terraform/usage#path-based-component-resolution)).
     </dd>
 </dl>
 
@@ -56,7 +60,7 @@ atmos terraform generate varfile test/test-component-override-3 -s tenant1-ue2-d
 
     <dt>`--dry-run` <em>(optional)</em></dt>
     <dd>
-        Dry run.
+        Resolve the component and its variables without writing the varfile.
 
         ```shell
         atmos terraform generate varfile <component> -s <stack> --dry-run=true

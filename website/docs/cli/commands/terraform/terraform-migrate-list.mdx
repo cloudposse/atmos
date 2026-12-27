@@ -94,6 +94,8 @@ Atmos scopes the `history_key` value by stack, component, and workspace:
 tfmigrate/<stack>/<component>/<workspace>/history.json
 ```
 
+The `history_key` and `workspace` columns use the same values that `migrate plan` and `migrate apply` pass to `tfmigrate`. In the key, `<component>` is the Terraform component (the last segment of the component folder), and `<workspace>` is the component's Terraform workspace. For a derived component, such as `vpc-blue` with `metadata.component: vpc`, the key uses `vpc` and the derived component's own workspace.
+
 ## Related
 
 - [`atmos terraform migrate`](/cli/commands/terraform/migrate)

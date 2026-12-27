@@ -8,6 +8,7 @@ import (
 	"github.com/cloudposse/atmos/cmd/terraform/shared"
 	errUtils "github.com/cloudposse/atmos/errors"
 	e "github.com/cloudposse/atmos/internal/exec"
+	comp "github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/flags"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -64,7 +65,12 @@ var varfileCmd = &cobra.Command{
 
 		// Prompt for stack if missing.
 		if stack == "" {
-			prompted, err := shared.PromptForStack(cmd, component)
+			// A path argument such as "." is not a component key, so it must not filter the stack choices.
+			promptComponent := component
+			if comp.IsExplicitComponentPath(component) {
+				promptComponent = ""
+			}
+			prompted, err := shared.PromptForStack(cmd, promptComponent)
 			if err = shared.HandlePromptError(err, "stack"); err != nil {
 				return err
 			}
@@ -87,6 +93,12 @@ var varfileCmd = &cobra.Command{
 			ProfilesFromArg:         globalFlags.Profile,
 		}
 
+		// Resolve a path argument (such as ".") to the Atmos component in the stack.
+		component, err := shared.ResolveComponentArgument(component, stack, &configAndStacksInfo)
+		if err != nil {
+			return err
+		}
+
 		// Initialize Atmos configuration.
 		atmosConfig, err := cfg.InitCliConfig(configAndStacksInfo, true)
 		if err != nil {
@@ -98,6 +110,8 @@ var varfileCmd = &cobra.Command{
 			Stack:       stack,
 			File:        file,
 			WithSecrets: withSecrets,
+			// --dry-run is inherited from the terraform command.
+			DryRun: v.GetBool("dry-run"),
 			ProcessingOptions: e.ProcessingOptions{
 				ProcessTemplates: processTemplates,
 				ProcessFunctions: processFunctions,

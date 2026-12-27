@@ -123,6 +123,53 @@ func TestExecuteGenerateVarfile_Integration(t *testing.T) {
 	assert.Contains(t, string(content), "component-1-a")
 }
 
+// TestExecuteGenerateVarfile_DryRun verifies that a dry run resolves the component but never
+// writes the varfile, while the same options without DryRun do write it.
+func TestExecuteGenerateVarfile_DryRun(t *testing.T) {
+	fixtureDir, err := filepath.Abs(filepath.Join("..", "..", "tests", "fixtures", "scenarios", "stack-templates"))
+	require.NoError(t, err)
+	require.DirExists(t, fixtureDir)
+
+	atmosConfig, err := cfg.InitCliConfig(schema.ConfigAndStacksInfo{
+		AtmosBasePath:          fixtureDir,
+		AtmosConfigDirsFromArg: []string{fixtureDir},
+	}, true)
+	require.NoError(t, err, "config initialization should succeed")
+
+	tests := []struct {
+		name      string
+		dryRun    bool
+		wantWrite bool
+	}{
+		{name: "dry run does not write the varfile", dryRun: true, wantWrite: false},
+		{name: "normal run writes the varfile", dryRun: false, wantWrite: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			varfilePath := filepath.Join(t.TempDir(), "dry-run.tfvars.json")
+			opts := &VarfileOptions{
+				Component: "component-1",
+				Stack:     "nonprod",
+				File:      varfilePath,
+				DryRun:    tt.dryRun,
+				ProcessingOptions: ProcessingOptions{
+					ProcessTemplates: true,
+					ProcessFunctions: true,
+				},
+			}
+
+			require.NoError(t, ExecuteGenerateVarfile(opts, &atmosConfig))
+
+			if tt.wantWrite {
+				assert.FileExists(t, varfilePath)
+			} else {
+				assert.NoFileExists(t, varfilePath)
+			}
+		})
+	}
+}
+
 // TestExecuteGenerateBackend_Integration tests the full backend generation flow
 // using the existing stack-templates test fixture.
 func TestExecuteGenerateBackend_Integration(t *testing.T) {

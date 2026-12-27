@@ -3,7 +3,10 @@ package component
 import (
 	"errors"
 	"fmt"
+	"path"
+	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/huh"
@@ -13,6 +16,7 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/tags"
 	"github.com/cloudposse/atmos/pkg/terminal"
 	u "github.com/cloudposse/atmos/pkg/utils"
 )
@@ -324,6 +328,16 @@ func findComponentMatches(
 	typeComponentsMap map[string]any,
 	componentName string,
 ) []string {
+	return findComponentMatchesWithDelims(typeComponentsMap, componentName, "")
+}
+
+// findComponentMatchesWithDelims is findComponentMatches with the project's left template delimiter
+// (empty selects the default "{{"), used to recognize component folders that are unrendered templates.
+func findComponentMatchesWithDelims(
+	typeComponentsMap map[string]any,
+	componentName string,
+	projectLeftDelim string,
+) []string {
 	var matches []string
 
 	// Iterate through all components to find matches.
@@ -332,28 +346,19 @@ func findComponentMatches(
 	// 2. An alias match means a different Atmos component references the same Terraform folder
 	// Both cases should be collected to detect ambiguous paths.
 	for stackKey, componentConfig := range typeComponentsMap {
-		// Check for direct key match first.
+		componentConfigMap, configIsMap := componentConfig.(map[string]any)
+
+		// Check for direct key match first. A key whose configuration points to a different
+		// component folder does not use the requested folder, even though its name equals the path.
 		if stackKey == componentName {
-			matches = append(matches, stackKey)
-			continue
-		}
-
-		componentConfigMap, ok := componentConfig.(map[string]any)
-		if !ok {
-			continue
-		}
-
-		// Check 'component' field for alias.
-		if comp, ok := componentConfigMap[ComponentKey].(string); ok && comp == componentName {
-			matches = append(matches, stackKey)
-			continue
-		}
-
-		// Check 'metadata.component' field for alias.
-		if metadata, ok := componentConfigMap["metadata"].(map[string]any); ok {
-			if metaComp, ok := metadata[ComponentKey].(string); ok && metaComp == componentName {
+			if !configIsMap || targetsFolder(componentConfigMap, componentName, projectLeftDelim) {
 				matches = append(matches, stackKey)
 			}
+			continue
+		}
+
+		if configIsMap && aliasesFolder(componentConfigMap, componentName, projectLeftDelim) {
+			matches = append(matches, stackKey)
 		}
 	}
 
@@ -362,6 +367,105 @@ func findComponentMatches(
 	sort.Strings(matches)
 
 	return matches
+}
+
+// aliasesFolder reports whether a component configuration references the given folder by name through
+// its 'component' field or, when that is not a match, its 'metadata.component' field.
+func aliasesFolder(componentConfig map[string]any, componentName string, projectLeftDelim string) bool {
+	leftDelim := componentLeftDelim(componentConfig, projectLeftDelim)
+	// Check 'component' field for alias.
+	if comp, ok := componentConfig[ComponentKey].(string); ok && sameFolderName(comp, componentName, leftDelim) {
+		return true
+	}
+
+	// Check 'metadata.component' field for alias.
+	if metadata, ok := componentConfig["metadata"].(map[string]any); ok {
+		if metaComp, ok := metadata[ComponentKey].(string); ok && sameFolderName(metaComp, componentName, leftDelim) {
+			return true
+		}
+	}
+	return false
+}
+
+// targetsFolder reports whether a component configuration uses the given component folder. A component
+// that declares neither `component` nor `metadata.component` uses the folder named by its own key.
+func targetsFolder(componentConfig map[string]any, folder string, projectLeftDelim string) bool {
+	leftDelim := componentLeftDelim(componentConfig, projectLeftDelim)
+	if comp, ok := componentConfig[ComponentKey].(string); ok && comp != "" {
+		return sameFolder(comp, folder, leftDelim)
+	}
+	if metadata, ok := componentConfig["metadata"].(map[string]any); ok {
+		if metaComp, ok := metadata[ComponentKey].(string); ok && metaComp != "" {
+			return sameFolder(metaComp, folder, leftDelim)
+		}
+	}
+	return true
+}
+
+// componentLeftDelim returns the left template delimiter that applies to a component, the way the
+// template renderer selects it: a component's own settings.templates.settings.delimiters wins when
+// present (an explicitly empty list selects the default "{{"), otherwise the project's pair applies.
+func componentLeftDelim(componentConfig map[string]any, projectLeftDelim string) string {
+	if configured, present := componentDelimiters(componentConfig); present {
+		left, _ := tags.TemplateDelims(configured)
+		return left
+	}
+	if projectLeftDelim != "" {
+		return projectLeftDelim
+	}
+	return tags.DefaultLeftDelim
+}
+
+// componentDelimiters returns the component's settings.templates.settings.delimiters list and
+// whether the key is present at all, so an explicitly empty list can be told apart from no override.
+func componentDelimiters(componentConfig map[string]any) ([]string, bool) {
+	settings, ok := componentConfig["settings"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	templates, ok := settings["templates"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	templateSettings, ok := templates["settings"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	switch configured := templateSettings["delimiters"].(type) {
+	case []string:
+		return configured, true
+	case []any:
+		delims := make([]string, 0, len(configured))
+		for _, item := range configured {
+			text, _ := item.(string)
+			delims = append(delims, text)
+		}
+		return delims, true
+	default:
+		return nil, false
+	}
+}
+
+// sameFolder reports whether two declared component folders name the same directory. Forms such as
+// "./vpc" and "vpc/" are normalized the same way component path resolution normalizes them.
+// A declared folder that is still an unrendered template (it contains leftDelim) cannot be compared,
+// so it is treated as a match and the effective folder is verified after rendering.
+func sameFolder(a, b, leftDelim string) bool {
+	if strings.Contains(a, leftDelim) {
+		return true
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// sameFolderName reports whether a component folder declaration names the given folder once cleaned the way
+// named execution cleans a component path: a leading "./", a trailing slash and either separator style do not
+// make them differ. A declaration that is still an unrendered template is compared as written, since cleaning
+// it (for example `{{ .vars.folder }}/../vpc` to `vpc`) would invent a folder the template does not name.
+func sameFolderName(declared, folder, leftDelim string) bool {
+	if strings.Contains(declared, leftDelim) {
+		return declared == folder
+	}
+	return path.Clean(filepath.ToSlash(declared)) == path.Clean(filepath.ToSlash(folder))
 }
 
 // handleComponentMatches processes the match results and returns appropriate errors or the resolved component.
@@ -543,8 +647,13 @@ func (r *Resolver) validateComponentInStack(
 		return "", err
 	}
 
-	// Find all matching components.
-	matches := findComponentMatches(typeComponentsMap, componentName)
+	// Find all matching components. Folders that are unrendered templates are recognized by the
+	// configured template delimiters.
+	projectLeftDelim := ""
+	if atmosConfig != nil {
+		projectLeftDelim, _ = tags.TemplateDelims(atmosConfig.Templates.Settings.Delimiters)
+	}
+	matches := findComponentMatchesWithDelims(typeComponentsMap, componentName, projectLeftDelim)
 
 	// Handle match results (none, one, or multiple).
 	resolvedComponent, err := handleComponentMatches(matches, componentName, stack, componentType)
