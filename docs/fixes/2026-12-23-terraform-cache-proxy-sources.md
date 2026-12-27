@@ -43,7 +43,8 @@ Before this fix:
   redirect changes scheme, host, or port, and `https` to `http` redirects are refused (`ErrRedirectDowngrade`). Other
   clients are unchanged.
 - The proxy store uses `0700` directories and `0600` files. `ensureLayout` creates the layout directories with `0700`
-  and narrows existing ones on each run (best effort).
+  and narrows existing ones on each run. When a directory cannot be narrowed and other users still have access, for
+  example because it belongs to another user, a warning names it and says how to fix it; the run continues.
 - Module tarballs leave out symlinks whose target is absolute or resolves outside the module, following any symlinks
   on the way; in-tree symlinks are kept.
 

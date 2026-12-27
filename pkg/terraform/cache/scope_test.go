@@ -1,18 +1,34 @@
 package cache
 
 import (
+	"bytes"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	iolib "github.com/cloudposse/atmos/pkg/io"
+	"github.com/cloudposse/atmos/pkg/ui"
 )
+
+// captureUI sends the UI output of the test to the returned buffer.
+func captureUI(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	ioCtx, err := iolib.NewContext()
+	require.NoError(t, err)
+	ui.InitFormatter(ioCtx)
+	t.Cleanup(ui.Reset)
+	var buf bytes.Buffer
+	t.Cleanup(iolib.PushUIWriter(&buf))
+	return &buf
+}
 
 func TestEnsureLayout_OwnerOnlyPermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -29,6 +45,27 @@ func TestEnsureLayout_OwnerOnlyPermissions(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), sub)
 	}
+}
+
+func TestEnsureLayout_WarnsWhenPermissionsCannotBeNarrowed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not meaningful on Windows")
+	}
+	chmodLayoutDir = func(string, os.FileMode) error { return os.ErrPermission }
+	t.Cleanup(func() { chmodLayoutDir = os.Chmod })
+	root := t.TempDir()
+	stderr := captureUI(t)
+
+	// Directories that are already owner-only need no warning.
+	require.NoError(t, ensureLayout(root))
+	assert.Empty(t, stderr.String())
+
+	require.NoError(t, os.Chmod(filepath.Join(root, "modules"), 0o755))
+	require.NoError(t, ensureLayout(root), "the run continues")
+	// The message is wrapped to the terminal width, so compare it word by word.
+	words := strings.Join(strings.Fields(stderr.String()), " ")
+	assert.Contains(t, words, "the permissions of modules could not be changed")
+	assert.Contains(t, words, "components.terraform.cache.location")
 }
 
 func TestNewUpstreamClient_StrictRedirects(t *testing.T) {
