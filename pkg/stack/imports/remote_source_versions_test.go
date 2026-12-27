@@ -195,7 +195,7 @@ func TestRemoteImporter_IncompleteCurrentVersionIsNotReused(t *testing.T) {
 	incomplete, lease, err := versions.newVersion()
 	require.NoError(t, err)
 	releaseSourceLease(lease)
-	require.NoError(t, versions.publish(incomplete))
+	require.NoError(t, versions.writePointer(filepath.Base(incomplete)))
 
 	var rev atomic.Int32
 	path := resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "1h")

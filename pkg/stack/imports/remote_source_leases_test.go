@@ -156,10 +156,92 @@ func TestClearSourceVersions(t *testing.T) {
 	other := newSourceVersions(baseDir, testSourceURI)
 	version := filepath.Join(other.dir, sourceVersionPrefix+"1")
 	require.NoError(t, os.MkdirAll(version, testDirPerm))
+	require.NoError(t, writeSourceMetadata(version, testSourceURI))
 	require.NoError(t, other.publish(version))
 
 	require.Error(t, clearSourceVersions(baseDir))
 
 	assert.NoDirExists(t, version)
 	assert.NoFileExists(t, other.pointerPath())
+}
+
+// The next tests put the cache in the state that another process leaves when it does not share the file locks
+// of this one and acts between two steps of this process.
+
+func TestSourceVersions_PublishOfRemovedVersionRestoresPointer(t *testing.T) {
+	versions := newSourceVersions(t.TempDir(), testSourceURI)
+	makeComplete := func(name string) {
+		require.NoError(t, os.MkdirAll(filepath.Join(versions.dir, name), testDirPerm))
+		require.NoError(t, writeSourceMetadata(filepath.Join(versions.dir, name), testSourceURI))
+	}
+	removed := filepath.Join(versions.dir, sourceVersionPrefix+"3")
+	require.NoError(t, os.MkdirAll(versions.dir, testDirPerm))
+
+	// Without another version, no version is current.
+	require.ErrorIs(t, versions.publish(removed), errUtils.ErrInvalidRemoteImport)
+	assert.NoFileExists(t, versions.pointerPath())
+
+	// The newest complete version becomes current; an incomplete one never does.
+	makeComplete(sourceVersionPrefix + "1")
+	makeComplete(sourceVersionPrefix + "2")
+	require.NoError(t, os.MkdirAll(filepath.Join(versions.dir, sourceVersionPrefix+"4"), testDirPerm))
+	require.ErrorIs(t, versions.publish(removed), errUtils.ErrInvalidRemoteImport)
+	name, ok := versions.currentName()
+	require.True(t, ok)
+	assert.Equal(t, sourceVersionPrefix+"2", name)
+}
+
+func TestSourceVersions_LeaseOnRemovedVersionIsNotUsed(t *testing.T) {
+	baseDir := t.TempDir()
+	versions := newSourceVersions(baseDir, testSourceURI)
+	name := sourceVersionPrefix + "1"
+
+	dir, lease, err := versions.leaseVersion(name)
+
+	require.NoError(t, err)
+	assert.Empty(t, dir, "a version that was removed must not be returned")
+	assert.Empty(t, lease)
+	assert.Empty(t, leaseNames(t, baseDir, name))
+}
+
+func TestSourceVersions_RetireKeepsVersionLeasedMeanwhile(t *testing.T) {
+	versions := newSourceVersions(t.TempDir(), testSourceURI)
+	name := sourceVersionPrefix + "1"
+	version := filepath.Join(versions.dir, name)
+	require.NoError(t, os.MkdirAll(version, testDirPerm))
+	require.NoError(t, os.MkdirAll(versions.leaseDir(name), testDirPerm))
+	lease := filepath.Join(versions.leaseDir(name), sourceLeasePrefix+"other")
+	require.NoError(t, os.WriteFile(lease, nil, testFilePerm))
+
+	versions.retireVersion(name)
+	assert.DirExists(t, version)
+	assert.FileExists(t, lease)
+
+	require.NoError(t, os.Remove(lease))
+	versions.retireVersion(name)
+	assert.NoDirExists(t, version)
+	assert.NoDirExists(t, versions.leaseDir(name))
+}
+
+func TestRemoteImporter_ClearCacheRemovesIncompleteCloneOfEndedRun(t *testing.T) {
+	baseDir := t.TempDir()
+	versions := newSourceVersions(baseDir, testSourceURI)
+	// A run that ended during its clone: the lease is recent, but no process holds its file lock.
+	ended := filepath.Join(versions.dir, sourceVersionPrefix+"ended")
+	require.NoError(t, os.MkdirAll(ended, testDirPerm))
+	endedLeases := versions.leaseDir(filepath.Base(ended))
+	require.NoError(t, os.MkdirAll(endedLeases, testDirPerm))
+	require.NoError(t, os.WriteFile(filepath.Join(endedLeases, sourceLeasePrefix+"1"), nil, testFilePerm))
+	// A run that is still cloning.
+	cloning, lease, err := versions.newVersion()
+	require.NoError(t, err)
+	t.Cleanup(func() { releaseSourceLease(lease) })
+
+	var rev atomic.Int32
+	require.NoError(t, newRevisionImporter(t, baseDir, &rev).ClearCache())
+
+	assert.NoDirExists(t, ended)
+	assert.NoDirExists(t, endedLeases)
+	assert.DirExists(t, cloning)
+	assert.FileExists(t, lease)
 }

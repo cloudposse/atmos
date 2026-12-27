@@ -290,7 +290,8 @@ func TestRemoteImporter_Resolve_OCI_RefreshesCachedFiles(t *testing.T) {
 	const sourceURI = "oci://registry.example.com/org/stacks:latest"
 	uri := sourceURI + "//stacks/catalog/vpc.yaml"
 
-	resolve := func(cacheDir, ttl, content string) string {
+	resolve := func(t *testing.T, cacheDir, ttl, content string) string {
+		t.Helper()
 		testCache, err := cache.NewFileCache("test", cache.WithBaseDir(cacheDir))
 		require.NoError(t, err)
 		var fetches int
@@ -309,14 +310,14 @@ func TestRemoteImporter_Resolve_OCI_RefreshesCachedFiles(t *testing.T) {
 
 	t.Run("no ttl re-pulls and serves the new content", func(t *testing.T) {
 		cacheDir := t.TempDir()
-		assert.Equal(t, "v1", resolve(cacheDir, "", "v1"))
-		assert.Equal(t, "v2", resolve(cacheDir, "", "v2"))
+		assert.Equal(t, "v1", resolve(t, cacheDir, "", "v1"))
+		assert.Equal(t, "v2", resolve(t, cacheDir, "", "v2"))
 	})
 
 	t.Run("fresh ttl keeps the cached content without re-pulling", func(t *testing.T) {
 		cacheDir := t.TempDir()
-		assert.Equal(t, "v1", resolve(cacheDir, "1h", "v1"))
-		assert.Equal(t, "v1", resolve(cacheDir, "1h", "v2"))
+		assert.Equal(t, "v1", resolve(t, cacheDir, "1h", "v1"))
+		assert.Equal(t, "v1", resolve(t, cacheDir, "1h", "v2"))
 	})
 }
 

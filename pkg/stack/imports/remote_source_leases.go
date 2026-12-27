@@ -135,6 +135,22 @@ func (v sourceVersions) hasLiveLease(version string) bool {
 	return live
 }
 
+// hasLockedLease reports whether a process, running or suspended, holds the file lock of a lease on version.
+// Leases that cannot be read count as locked. The caller holds the lock of the per-source directory.
+func (v sourceVersions) hasLockedLease(version string) bool {
+	dir := v.leaseDir(version)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	for _, entry := range entries {
+		if leaseLocked(filepath.Join(dir, entry.Name())) {
+			return true
+		}
+	}
+	return false
+}
+
 // leaseRefreshed reports whether the lease file entry was refreshed within sourceLeaseLifetime. A lease
 // whose time cannot be read counts as refreshed.
 func leaseRefreshed(entry os.DirEntry) bool {

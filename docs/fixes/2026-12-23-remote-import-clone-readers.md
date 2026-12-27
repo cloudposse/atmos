@@ -36,11 +36,14 @@ apart (and is a no-op on Windows); it did not cover readers.
     suspended for hours still finds its version when it resumes.
   - The run refreshed the modification time of the lease file in the last 10 minutes, which it does every minute.
     This covers a cache shared with a container or another host where file locks are not shared.
+- Where file locks are not shared, two processes can act on a source at the same time, so each step is checked again
+  after it is done: a run that took a lease checks that the version is still there, cleanup moves a version back when
+  a lease appeared meanwhile, and a publish that finds its version gone points `current` to the newest complete one.
 - `pkg/stack/imports/remote_nested.go`, `remote.go`: a run resolves each source once and keeps that version for
   the rest of the run (`sourceDirs` replaces `sessionFetched`). Cross-run reuse with a `ttl` reads the version
   that `current` names and checks its ready marker. The swap is removed.
 - `RemoteImporter.ClearCache` removes source versions under each source's lock and keeps the ones other runs still
-  use. `FileCache.Clear` has a new option, `WithSkipDirs`, to leave those directories out of its walk.
+  use. Clones that a run left incomplete when it ended are removed right away. `FileCache.Clear` has a new option, `WithSkipDirs`, to leave those directories out of its walk.
 - `pkg/downloader/url_utils.go`: removing the `sshkey` parameter keeps the order of the other query parameters, so a
   URL with and without `sshkey` uses the same cached clone.
 - `pkg/downloader/clone_remote.go`: a clone whose `.git` directory cannot be inspected is reported as an error and is
