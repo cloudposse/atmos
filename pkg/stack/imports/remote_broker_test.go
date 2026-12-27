@@ -73,7 +73,8 @@ func TestRemoteImporter_GitSubdir_ProvisionsBrokerBeforeDetect(t *testing.T) {
 			return errors.New("stop after capturing the detected source URL")
 		})
 
-	importer, err := NewRemoteImporter(
+	importer, err := newImporterForTest(
+		t,
 		&schema.AtmosConfiguration{
 			Settings: schema.AtmosSettings{InjectGithubToken: true, GithubToken: ambientToken},
 		},

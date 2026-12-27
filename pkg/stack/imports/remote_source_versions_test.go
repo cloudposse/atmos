@@ -79,7 +79,7 @@ func newRevisionImporter(t *testing.T, baseDir string, rev *atomic.Int32) *Remot
 	t.Helper()
 	testCache, err := cache.NewFileCache("test", cache.WithBaseDir(baseDir))
 	require.NoError(t, err)
-	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(newRevisionFetchMock(t, rev)))
+	importer, err := newImporterForTest(t, &schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(newRevisionFetchMock(t, rev)))
 	require.NoError(t, err)
 	return importer
 }
@@ -180,7 +180,7 @@ func TestRemoteImporter_CurrentPointsToNewestCompleteVersion(t *testing.T) {
 		})
 	testCache, err := cache.NewFileCache("test", cache.WithBaseDir(baseDir))
 	require.NoError(t, err)
-	failing, err := NewRemoteImporter(&schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(md))
+	failing, err := newImporterForTest(t, &schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(md))
 	require.NoError(t, err)
 	_, err = failing.resolveNested(versionTestImportURI, schema.StackImportNestedImportsRemote, "")
 	require.Error(t, err)
@@ -360,6 +360,7 @@ func TestSourceVersions_TakingAVersionWaitsForTheLock(t *testing.T) {
 
 	dir, lease, err := versions.acquireCurrent("1h")
 	require.NoError(t, err)
+	t.Cleanup(func() { releaseSourceLease(lease) })
 	assert.Equal(t, currentSourceVersionDir(t, baseDir, testSourceURI), dir)
 	assert.FileExists(t, lease)
 }
@@ -404,7 +405,7 @@ func TestSourceVersions_LeaseHeldWhileRefreshed(t *testing.T) {
 
 	// A run that lasts far longer than the lifetime keeps refreshing its lease, so it stays held.
 	setModTime(t, lease, 48*time.Hour)
-	keeper := &leaseKeeper{leases: map[string]struct{}{lease: {}}}
+	keeper := &leaseKeeper{leases: map[string]func(){lease: func() {}}}
 	keeper.refresh()
 	assert.True(t, versions.hasLiveLease(version), "a long run's refreshed lease must stay held")
 	assert.FileExists(t, lease)
@@ -420,12 +421,12 @@ func TestSourceVersions_LeaseHeldWhileRefreshed(t *testing.T) {
 func TestLeaseKeeper_RefreshesLeasesOfThisProcess(t *testing.T) {
 	sourceLeaseRefreshInterval = 10 * time.Millisecond
 	t.Cleanup(func() { sourceLeaseRefreshInterval = time.Minute })
-	keeper := &leaseKeeper{leases: make(map[string]struct{})}
+	keeper := &leaseKeeper{leases: make(map[string]func())}
 	lease := filepath.Join(t.TempDir(), "lease")
 	require.NoError(t, os.WriteFile(lease, nil, testFilePerm))
 	setModTime(t, lease, time.Hour)
 
-	keeper.add(lease)
+	keeper.add(lease, func() {})
 
 	assert.Eventually(t, func() bool {
 		info, err := os.Stat(lease)
@@ -547,7 +548,9 @@ func TestSourceVersions_PublishWithoutClonesDirFails(t *testing.T) {
 func TestSourceVersions_LeaseFailureTakesNoVersion(t *testing.T) {
 	baseDir := t.TempDir()
 	var rev atomic.Int32
-	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "1h")
+	importer := newRevisionImporter(t, baseDir, &rev)
+	resolveRemoteMode(t, importer, "1h")
+	releaseImporterLeases(importer)
 	versions := newSourceVersions(baseDir, testSourceURI)
 	before := sourceVersionNames(t, baseDir, testSourceURI)
 	// A file in place of the leases directory makes every lease fail.

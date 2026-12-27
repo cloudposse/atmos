@@ -34,14 +34,15 @@ token to the clone URL, that URL, with the token, was stored in the cache:
   the URL without credentials. After the clone, its remote URLs are rewritten. Each fetch clones into a new temp
   directory, and the git getter sets `origin` from the URL it is given, so a cached clone is never fetched through
   its own remote and does not need the token. After a fetch, the directory that earlier versions created for the
-  same URL with the current token is removed, best effort. Swapping a fetched clone into place holds a file lock,
-  so Atmos processes refreshing the same source do not replace each other's clone mid-swap.
+  same URL with the current token is removed, best effort. How a fetched clone is published and kept for the runs
+  that read it is described in [2026-12-23-remote-import-clone-readers.md](2026-12-23-remote-import-clone-readers.md).
 - `pkg/stack/imports/remote.go`: the freshness marker of single-file downloads stores the URL without credentials.
 - `errors/errors.go`: new `ErrGitRemoteCredentials`.
 
 Cache directories that earlier versions created are not read anymore. Only the one for the current token is removed,
-best effort, after a fetch (not on a `ttl` cache hit). To remove all of them, delete `atmos/stack-imports/` under the
-cache root the earlier runs used (`$ATMOS_XDG_CACHE_HOME`, `$XDG_CACHE_HOME`, or `~/.cache`), or drop the CI cache key.
+best effort, after a fetch (not on a `ttl` cache hit). To remove all of them, first stop every Atmos run that uses the
+cache, because running commands still read files from it. Then delete `atmos/stack-imports/` under the cache root the
+earlier runs used (`$ATMOS_XDG_CACHE_HOME`, `$XDG_CACHE_HOME`, or `~/.cache`), or drop the CI cache key.
 
 `git.repositories` clones (`atmos git clone`) are not changed: Atmos does not add tokens to their URL, and `atmos git
 pull` fetches through their `origin`.

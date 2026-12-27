@@ -579,7 +579,7 @@ func hasGlobMeta(path string) bool {
 	return strings.ContainsAny(path, "*?[")
 }
 
-// ClearCache removes all cached imports.
+// ClearCache removes all cached imports, except the cached source versions that other runs still use.
 func (r *RemoteImporter) ClearCache() error {
 	defer perf.Track(nil, "imports.RemoteImporter.ClearCache")()
 
@@ -595,8 +595,11 @@ func (r *RemoteImporter) ClearCache() error {
 	r.sourceDirs = make(map[string]string)
 	r.sourceMu.Unlock()
 
-	// Clear persistent cache.
-	return r.cache.Clear()
+	// Clear persistent cache. Source versions are cleared through their leases, so the walk skips them.
+	return errors.Join(
+		clearSourceVersions(r.cache.BaseDir()),
+		r.cache.Clear(cache.WithSkipDirs(isSourceClonesDir)),
+	)
 }
 
 // global remote importer instance (lazily initialized).

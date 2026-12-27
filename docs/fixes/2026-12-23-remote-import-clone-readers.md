@@ -24,19 +24,27 @@ apart (and is a no-op on Windows); it did not cover readers.
   published version.
   - A refresh clones into a new version directory, removes credentials from the clone, writes the ready marker,
     and only then publishes it: the pointer is written to a temp file and renamed over `current`. If the rename
-    fails, the new version is used by this run only.
+    fails, the new version is used by this run only. A version that was removed before it could be published is
+    not published, so `current` never names a missing directory; the run fails and asks to be run again.
   - A published version is never changed or moved.
   - A short lock on `<name>.clones/lock` (`pkg/filelock`, which also works on Windows) covers taking a
     version, publishing one and cleanup. It is never held during a clone.
 - `pkg/stack/imports/remote_source_leases.go` (new): a run takes a lease on each version it uses, an empty file
-  `leases/<version>/lease-<random>`, under the lock. The run refreshes the modification time of its leases every
-  minute while it runs, and a lease counts as held while it was refreshed in the last 10 minutes. After a
-  refresh, versions that are not current and have no held lease are removed, together with expired leases. A
-  version is never removed while a run uses it, however long the run takes. No process ID is involved, so this
-  works the same when the cache is shared with a container or another host. A lease holds no open file.
+  `leases/<version>/lease-<random>`, under the lock. After a refresh, versions that are not current and have no
+  held lease are removed, together with the leases that are not held. A lease counts as held while either is true:
+  - The run holds the OS file lock on the lease file. The OS keeps it until the process ends, so a run that was
+    suspended for hours still finds its version when it resumes.
+  - The run refreshed the modification time of the lease file in the last 10 minutes, which it does every minute.
+    This covers a cache shared with a container or another host where file locks are not shared.
 - `pkg/stack/imports/remote_nested.go`, `remote.go`: a run resolves each source once and keeps that version for
   the rest of the run (`sourceDirs` replaces `sessionFetched`). Cross-run reuse with a `ttl` reads the version
   that `current` names and checks its ready marker. The swap is removed.
+- `RemoteImporter.ClearCache` removes source versions under each source's lock and keeps the ones other runs still
+  use. `FileCache.Clear` has a new option, `WithSkipDirs`, to leave those directories out of its walk.
+- `pkg/downloader/url_utils.go`: removing the `sshkey` parameter keeps the order of the other query parameters, so a
+  URL with and without `sshkey` uses the same cached clone.
+- `pkg/downloader/clone_remote.go`: a clone whose `.git` directory cannot be inspected is reported as an error and is
+  not cached. A directory without `.git` is still accepted.
 - The `<name>.source` directory that earlier versions named from a URL with credentials is removed after a
   refresh, best effort, because it can hold the credentials. The one named from the URL without credentials
   holds none and is left in place, so an older Atmos run that still reads it is not disturbed. It can be
@@ -51,9 +59,14 @@ apart (and is a no-op on Windows); it did not cover readers.
   failed and unpublished refreshes, `ttl` reuse and expiry, cleanup, and the legacy directories.
 - Tests in `remote_credentials_test.go`, `remote_cache_test.go` and `remote_oci_test.go` use the new layout with
   the same checks.
+- New tests in `pkg/stack/imports/remote_source_leases_test.go`: `TestRemoteImporter_VersionOfSuspendedRunIsKept`
+  uses a second process that holds a version past the lease lifetime, and
+  `TestRemoteImporter_ClearCacheKeepsVersionsOtherRunsUse` clears the cache while another run uses it. Both failed
+  before leases held a file lock and `ClearCache` followed them.
 - `go test -race ./pkg/stack/imports/... ./pkg/downloader/...`, `go build ./...` and `GOOS=windows go vet
   ./pkg/stack/imports/` passed.
 
 ## Follow-ups
 
-- None.
+- When a cache is shared between hosts that do not share file locks, a run suspended for more than 10 minutes can
+  still lose its version.

@@ -1,19 +1,25 @@
 package imports
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/cloudposse/atmos/pkg/filelock"
 )
 
 // A lease is an empty file, leases/<version>/lease-<rand>, that marks a version as used by a running
-// process. The process refreshes the modification time of its leases every sourceLeaseRefreshInterval for
-// as long as it runs, and a lease counts as held while it was refreshed within sourceLeaseLifetime. A
-// version therefore stays protected for the whole run, however long it takes, and its lease expires a few
-// minutes after the process stops. This needs no process ID, so it works the same when the cache is shared
-// with another PID namespace or host, such as a container that mounts the host's cache. A lease holds no
-// open file, so it never keeps the cache directory from being removed.
+// process. A lease counts as held while either of these is true:
+//
+//   - The process holds the OS file lock on the lease file. The OS keeps that lock until the process ends,
+//     also while the process is suspended, so a run that resumes later still finds its version.
+//   - The process refreshed the modification time of the lease file within sourceLeaseLifetime, which it
+//     does every sourceLeaseRefreshInterval. This covers a cache shared with a container or another host
+//     where file locks are not shared.
+//
+// A version therefore stays protected for the whole run, however long it takes. No process ID is involved.
 
 // sourceLeaseRefreshInterval is how often a process refreshes its leases. Tests shorten it.
 var sourceLeaseRefreshInterval = time.Minute
@@ -25,32 +31,38 @@ const sourceLeaseLifetime = 10 * time.Minute
 // sourceLeasePrefix starts the name of every lease file.
 const sourceLeasePrefix = "lease-"
 
-// sourceLeaseKeeper refreshes the leases this process holds.
-var sourceLeaseKeeper = &leaseKeeper{leases: make(map[string]struct{})}
+// sourceLeaseKeeper keeps the leases this process holds.
+var sourceLeaseKeeper = &leaseKeeper{leases: make(map[string]func())}
 
-// leaseKeeper refreshes the modification time of the lease files of this process until they are released.
+// leaseKeeper holds the file locks of the lease files of this process, and refreshes their modification
+// time, until they are released.
 type leaseKeeper struct {
-	mu      sync.Mutex
-	leases  map[string]struct{}
+	mu sync.Mutex
+	// leases maps the path of each lease file to the function that releases its file lock.
+	leases  map[string]func()
 	started bool
 }
 
-// add starts refreshing the lease file at path, and starts the refresh loop on first use.
-func (k *leaseKeeper) add(path string) {
+// add starts refreshing the lease file at path, whose file lock unlock releases, and starts the refresh
+// loop on first use.
+func (k *leaseKeeper) add(path string, unlock func()) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.leases[path] = struct{}{}
+	k.leases[path] = unlock
 	if !k.started {
 		k.started = true
 		go k.run(sourceLeaseRefreshInterval)
 	}
 }
 
-// remove stops refreshing the lease file at path.
+// remove stops refreshing the lease file at path and releases its file lock.
 func (k *leaseKeeper) remove(path string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	delete(k.leases, path)
+	if unlock, ok := k.leases[path]; ok {
+		unlock()
+		delete(k.leases, path)
+	}
 }
 
 // run refreshes the leases every interval for the life of the process.
@@ -77,8 +89,8 @@ func (v sourceVersions) leaseDir(version string) string {
 	return filepath.Join(v.dir, sourceLeasesDirName, version)
 }
 
-// addLease records a lease of this process on version, starts refreshing it and returns its path. The
-// caller holds the lock.
+// addLease records a lease of this process on version, locks its file, starts refreshing it and returns
+// its path. The caller holds the lock of the per-source directory.
 func (v sourceVersions) addLease(version string) (string, error) {
 	dir := v.leaseDir(version)
 	if err := os.MkdirAll(dir, sourceClonesDirPerm); err != nil {
@@ -92,7 +104,14 @@ func (v sourceVersions) addLease(version string) (string, error) {
 		_ = os.Remove(file.Name())
 		return "", err
 	}
-	sourceLeaseKeeper.add(file.Name())
+	ctx, cancel := context.WithTimeout(context.Background(), sourceLockTimeout)
+	defer cancel()
+	unlock, err := filelock.New(file.Name()).Exclusive(ctx)
+	if err != nil {
+		_ = os.Remove(file.Name())
+		return "", err
+	}
+	sourceLeaseKeeper.add(file.Name(), unlock)
 	return file.Name(), nil
 }
 
@@ -106,23 +125,35 @@ func (v sourceVersions) hasLiveLease(version string) bool {
 	}
 	live := false
 	for _, entry := range entries {
-		if leaseHeld(entry) {
+		path := filepath.Join(dir, entry.Name())
+		if leaseRefreshed(entry) || leaseLocked(path) {
 			live = true
 			continue
 		}
-		_ = os.Remove(filepath.Join(dir, entry.Name()))
+		_ = os.Remove(path)
 	}
 	return live
 }
 
-// leaseHeld reports whether the lease file entry was refreshed within sourceLeaseLifetime. A lease whose
-// time cannot be read counts as held.
-func leaseHeld(entry os.DirEntry) bool {
+// leaseRefreshed reports whether the lease file entry was refreshed within sourceLeaseLifetime. A lease
+// whose time cannot be read counts as refreshed.
+func leaseRefreshed(entry os.DirEntry) bool {
 	info, err := entry.Info()
 	if err != nil {
 		return true
 	}
 	return time.Since(info.ModTime()) < sourceLeaseLifetime
+}
+
+// leaseLocked reports whether a process, running or suspended, holds the file lock of the lease file at
+// path. A lease whose lock cannot be checked counts as locked.
+func leaseLocked(path string) bool {
+	unlock, acquired, err := filelock.New(path).TryExclusive()
+	if err != nil || !acquired {
+		return true
+	}
+	unlock()
+	return false
 }
 
 // removeOrphanLeases removes, best effort, the leases of versions that no longer exist and the expired
@@ -143,7 +174,7 @@ func (v sourceVersions) removeOrphanLeases() {
 	}
 }
 
-// releaseSourceLease stops refreshing the lease file at path and removes it, best effort.
+// releaseSourceLease stops refreshing the lease file at path, releases its lock and removes it, best effort.
 func releaseSourceLease(path string) {
 	if path != "" {
 		sourceLeaseKeeper.remove(path)

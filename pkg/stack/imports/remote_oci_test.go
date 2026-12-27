@@ -180,7 +180,7 @@ func TestRemoteImporter_Resolve_OCI_UsesXDGCache(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", xdgCache)
 
 	ref := ocitest.NewRegistry(t, "stacks:v1", ociStackFiles)
-	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{})
+	importer, err := newImporterForTest(t, &schema.AtmosConfiguration{})
 	require.NoError(t, err)
 
 	matches, err := importer.Resolve("oci://" + ref + "//stacks/catalog/vpc.yaml")
@@ -232,7 +232,7 @@ func TestRemoteImporter_Resolve_OCI_PullsArtifactOncePerRun(t *testing.T) {
 	require.NoError(t, err)
 
 	fetches := 0
-	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{},
+	importer, err := newImporterForTest(t, &schema.AtmosConfiguration{},
 		WithCache(testCache), WithDownloader(ociMockFetch(t, sourceURI, ociStackFiles, &fetches)))
 	require.NoError(t, err)
 
@@ -257,7 +257,8 @@ func TestRemoteImporter_Resolve_OCI_TTLReusesCacheAcrossRuns(t *testing.T) {
 	newImporter := func(ttl string, fetches *int) *RemoteImporter {
 		testCache, err := cache.NewFileCache("test", cache.WithBaseDir(cacheDir))
 		require.NoError(t, err)
-		importer, err := NewRemoteImporter(
+		importer, err := newImporterForTest(
+			t,
 			&schema.AtmosConfiguration{Imports: schema.ImportsSettings{TTL: ttl}},
 			WithCache(testCache), WithDownloader(ociMockFetch(t, sourceURI, ociStackFiles, fetches)),
 		)
@@ -293,7 +294,8 @@ func TestRemoteImporter_Resolve_OCI_RefreshesCachedFiles(t *testing.T) {
 		testCache, err := cache.NewFileCache("test", cache.WithBaseDir(cacheDir))
 		require.NoError(t, err)
 		var fetches int
-		importer, err := NewRemoteImporter(
+		importer, err := newImporterForTest(
+			t,
 			&schema.AtmosConfiguration{Imports: schema.ImportsSettings{TTL: ttl}},
 			WithCache(testCache),
 			WithDownloader(ociMockFetch(t, sourceURI, map[string]string{"stacks/catalog/vpc.yaml": content}, &fetches)),
@@ -330,7 +332,7 @@ func TestRemoteImporter_Resolve_OCI_KeepsPreviousRevisionIntact(t *testing.T) {
 		testCache, err := cache.NewFileCache("test", cache.WithBaseDir(cacheDir))
 		require.NoError(t, err)
 		var fetches int
-		importer, err := NewRemoteImporter(&schema.AtmosConfiguration{},
+		importer, err := newImporterForTest(t, &schema.AtmosConfiguration{},
 			WithCache(testCache),
 			WithDownloader(ociMockFetch(t, sourceURI, map[string]string{"stacks/catalog/vpc.yaml": content}, &fetches)))
 		require.NoError(t, err)
@@ -381,7 +383,7 @@ func TestRemoteImporter_Resolve_OCI_DownloaderError(t *testing.T) {
 		Fetch("oci://registry.example.com/org/stacks:v1", gomock.Any(), downloader.ClientModeDir, gomock.Any()).
 		Return(expectedErr)
 
-	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(mock))
+	importer, err := newImporterForTest(t, &schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(mock))
 	require.NoError(t, err)
 
 	matches, err := importer.Resolve("oci://registry.example.com/org/stacks:v1//stacks/catalog/vpc.yaml")

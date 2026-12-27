@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/filelock"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -22,7 +24,7 @@ import (
 //	  lock                           held briefly while a version is taken, published or removed
 //	  current                        the name of the newest published version
 //	  v-<unixnano>-<rand>/           one clone with its ready marker
-//	  leases/v-<unixnano>-<rand>/<pid>-<rand>  a run that uses that version
+//	  leases/v-<unixnano>-<rand>/lease-<rand>  a run that uses that version
 //
 // A version is cloned into a new directory, completed (credentials removed, ready marker written) and only
 // then published by replacing the pointer file with a rename. A published version is never changed. A run
@@ -30,25 +32,25 @@ import (
 // under the lock, removes only versions that are not current and have no lease of a running process, so
 // a version is never removed while a run uses it, however long that run takes.
 const (
-	// sourceClonesDirSuffix names the per-source directory that holds the versions.
+	// SourceClonesDirSuffix names the per-source directory that holds the versions.
 	sourceClonesDirSuffix = ".clones"
-	// legacySourceDirSuffix names the single clone directory used by earlier Atmos versions.
+	// LegacySourceDirSuffix names the single clone directory used by earlier Atmos versions.
 	legacySourceDirSuffix = ".source"
-	// sourceVersionPrefix starts the name of every version directory, complete or not.
+	// SourceVersionPrefix starts the name of every version directory, complete or not.
 	sourceVersionPrefix = "v-"
-	// sourcePointerName is the pointer file naming the current version.
+	// SourcePointerName is the pointer file naming the current version.
 	sourcePointerName = "current"
-	// sourcePointerTempPrefix starts the name of a pointer file that is being written.
+	// SourcePointerTempPrefix starts the name of a pointer file that is being written.
 	sourcePointerTempPrefix = "current-"
-	// sourceLockName is the lock file of the per-source directory. It is never removed.
+	// SourceLockName is the lock file of the per-source directory. It is never removed.
 	sourceLockName = "lock"
-	// sourceLeasesDirName is the directory that holds the leases of each version.
+	// SourceLeasesDirName is the directory that holds the leases of each version.
 	sourceLeasesDirName = "leases"
-	// sourceTrashPrefix starts the name of a version that is being removed.
+	// SourceTrashPrefix starts the name of a version that is being removed.
 	sourceTrashPrefix = "trash-"
-	// sourceClonesDirPerm is the mode of the per-source directory.
+	// SourceClonesDirPerm is the mode of the per-source directory.
 	sourceClonesDirPerm = 0o700
-	// sourcePointerRenameAttempts and sourcePointerRenameDelay bound the retries of the pointer rename,
+	// SourcePointerRenameAttempts and sourcePointerRenameDelay bound the retries of the pointer rename,
 	// which can fail on Windows while another program, such as a virus scanner, has the file open.
 	sourcePointerRenameAttempts = 5
 	sourcePointerRenameDelay    = 20 * time.Millisecond
@@ -152,9 +154,18 @@ func (v sourceVersions) acquireCurrent(ttl string) (dir, lease string, err error
 
 // publishAndCleanup makes the complete version at versionDir the current one and removes, best effort,
 // the versions no running process uses. When the pointer cannot be replaced, the version stays unpublished
-// and is used by this run only.
-func (v sourceVersions) publishAndCleanup(versionDir string) {
+// and is used by this run only. It fails, and leaves the pointer as it is, when the version was removed
+// before it could be published, so the pointer never names a version that is gone.
+func (v sourceVersions) publishAndCleanup(versionDir string) error {
 	err := v.withLock(func() error {
+		if _, err := readSourceMetadata(versionDir); err != nil {
+			return errUtils.Build(errUtils.ErrInvalidRemoteImport).
+				WithCause(err).
+				WithExplanation("The cached clone of the remote import was removed before this run could use it").
+				WithHint("Run the command again to fetch the remote import again").
+				WithContext("dir", versionDir).
+				Err()
+		}
 		if err := v.publish(versionDir); err != nil {
 			log.Debug("Could not publish the cached remote import clone; this run uses it alone",
 				"dir", versionDir, "error", err)
@@ -162,10 +173,51 @@ func (v sourceVersions) publishAndCleanup(versionDir string) {
 		v.retireUnused()
 		return nil
 	})
+	if errors.Is(err, errUtils.ErrInvalidRemoteImport) {
+		return err
+	}
 	if err != nil {
 		log.Debug("Could not clean up the cached remote import clones", "dir", v.dir, "error", err)
 	}
 	v.emptyTrash()
+	return nil
+}
+
+// clear removes the pointer file and every version no other run uses. Versions that are still leased stay,
+// with their leases, for the runs that read them; a later refresh removes them.
+func (v sourceVersions) clear() error {
+	err := v.withLock(func() error {
+		if err := os.Remove(v.pointerPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		v.retireUnused()
+		return nil
+	})
+	v.emptyTrash()
+	return err
+}
+
+// clearSourceVersions clears the versioned cache of every source under baseDir.
+func clearSourceVersions(baseDir string) error {
+	entries, err := os.ReadDir(baseDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if entry.IsDir() && isSourceClonesDir(entry.Name()) {
+			errs = append(errs, sourceVersions{dir: filepath.Join(baseDir, entry.Name())}.clear())
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// isSourceClonesDir reports whether name is the name of a per-source directory.
+func isSourceClonesDir(name string) bool {
+	return strings.HasSuffix(name, sourceClonesDirSuffix)
 }
 
 // publish writes the name of versionDir to a temp file and renames it over the pointer file. The caller
@@ -252,7 +304,10 @@ func (r *RemoteImporter) fetchSourceVersion(src cachedSource, versions sourceVer
 		releaseSourceLease(lease)
 		return "", "", err
 	}
-	versions.publishAndCleanup(dir)
+	if err := versions.publishAndCleanup(dir); err != nil {
+		releaseSourceLease(lease)
+		return "", "", err
+	}
 	removeCredentialLegacySourceDir(r.cache.BaseDir(), src)
 	return dir, lease, nil
 }

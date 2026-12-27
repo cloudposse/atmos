@@ -70,7 +70,7 @@ func newCredentialTestImporter(t *testing.T, baseDir string, settings *schema.At
 	t.Helper()
 	testCache, err := cache.NewFileCache("test", cache.WithBaseDir(baseDir))
 	require.NoError(t, err)
-	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{Settings: *settings},
+	importer, err := newImporterForTest(t, &schema.AtmosConfiguration{Settings: *settings},
 		WithCache(testCache), WithDownloader(newCloneLikeFetchMock(t, fetched)))
 	require.NoError(t, err)
 	return importer
@@ -250,7 +250,7 @@ func TestRemoteImporter_GitSubdir_InvalidCloneConfigFailsWithoutCaching(t *testi
 			}
 			return os.WriteFile(filepath.Join(gitDir, "config"), []byte("[remote \"origin\"\n"), testFilePerm)
 		})
-	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(md))
+	importer, err := newImporterForTest(t, &schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(md))
 	require.NoError(t, err)
 
 	_, err = importer.Resolve(credTestImportURI)

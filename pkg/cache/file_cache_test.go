@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -375,6 +376,28 @@ func TestExtractExtension_EdgeCases(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+func TestFileCache_Clear_WithSkipDirs(t *testing.T) {
+	// The base directory name matches too, but only directories under it are skipped.
+	baseDir := filepath.Join(t.TempDir(), "base.keep")
+	cache, err := NewFileCache("test", WithBaseDir(baseDir))
+	require.NoError(t, err)
+	require.NoError(t, cache.Set("key", []byte("content")))
+	kept := filepath.Join(baseDir, "source.keep", "nested", "file")
+	removed := filepath.Join(baseDir, "other", "file")
+	for _, path := range []string{kept, removed} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("x"), 0o644))
+	}
+
+	require.NoError(t, cache.Clear(WithSkipDirs(func(name string) bool { return strings.HasSuffix(name, ".keep") })))
+
+	assert.FileExists(t, kept)
+	assert.NoFileExists(t, removed)
+	_, exists, err := cache.Get("key")
+	require.NoError(t, err)
+	assert.False(t, exists)
 }
 
 func TestFileCache_Clear_EmptyDirectory(t *testing.T) {

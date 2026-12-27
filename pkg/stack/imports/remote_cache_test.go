@@ -52,7 +52,7 @@ func newImporterWithCache(t *testing.T, baseDir string, count *atomic.Int32) *Re
 	t.Helper()
 	testCache, err := cache.NewFileCache("test", cache.WithBaseDir(baseDir))
 	require.NoError(t, err)
-	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(newDirFetchMock(t, count)))
+	importer, err := newImporterForTest(t, &schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(newDirFetchMock(t, count)))
 	require.NoError(t, err)
 	return importer
 }
@@ -100,7 +100,7 @@ func TestRemoteImporter_GitSubdir_DistinctSourcesFetchedSeparately(t *testing.T)
 	md.EXPECT().Fetch("git::https://example.com/acme/one.git?ref=main", gomock.Any(), downloader.ClientModeDir, gomock.Any()).DoAndReturn(populate).Times(1)
 	md.EXPECT().Fetch("git::https://example.com/acme/two.git?ref=main", gomock.Any(), downloader.ClientModeDir, gomock.Any()).DoAndReturn(populate).Times(1)
 
-	importer, err := NewRemoteImporter(&schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(md))
+	importer, err := newImporterForTest(t, &schema.AtmosConfiguration{}, WithCache(testCache), WithDownloader(md))
 	require.NoError(t, err)
 
 	_, err = importer.Resolve("git::https://example.com/acme/one.git//stacks/a.yaml?ref=main")
@@ -158,7 +158,8 @@ func TestRemoteImporter_Resolve_HonorsConfigTTL(t *testing.T) {
 		t.Helper()
 		testCache, err := cache.NewFileCache("test", cache.WithBaseDir(baseDir))
 		require.NoError(t, err)
-		importer, err := NewRemoteImporter(
+		importer, err := newImporterForTest(
+			t,
 			&schema.AtmosConfiguration{Imports: schema.ImportsSettings{TTL: ttl}},
 			WithCache(testCache),
 			WithDownloader(newDirFetchMock(t, count)),
