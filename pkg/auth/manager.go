@@ -351,7 +351,7 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 		if err := m.postAuthenticateIdentity(ctx, identityName, finalCreds); err != nil {
 			// The chain session is already in the process cache. Without completed delivery (for
 			// example a failed profile write), a passive check must not report it as ready.
-			processCredentialCache.Delete(m.chainCacheKey())
+			m.discardUndeliveredChainEntry()
 			return nil, err
 		}
 		m.markProcessCacheDelivered()

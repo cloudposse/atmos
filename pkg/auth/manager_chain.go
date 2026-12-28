@@ -146,14 +146,32 @@ func (m *manager) processCachedIdentityCredentials(identityName string) types.IC
 
 // markProcessCacheDelivered records that the chain entry this manager last stored or served
 // completed post-authentication. CompareAndSwap replaces only that same entry, so a concurrent
-// authentication that stored newer credentials is not marked on their behalf.
+// authentication that stored newer credentials is not marked on their behalf. If another manager
+// sharing the entry failed first and discarded it, the delivered session is stored again, but only
+// while the key is still empty, so a newer entry is never replaced.
 func (m *manager) markProcessCacheDelivered() {
 	entry := m.lastChainEntry
 	key := m.chainCacheKey()
 	if entry == nil || key == "" {
 		return
 	}
-	processCredentialCache.CompareAndSwap(key, entry, &processCachedCreds{credentials: entry.credentials, delivered: true})
+	delivered := &processCachedCreds{credentials: entry.credentials, delivered: true}
+	if processCredentialCache.CompareAndSwap(key, entry, delivered) {
+		return
+	}
+	processCredentialCache.LoadOrStore(key, delivered)
+}
+
+// discardUndeliveredChainEntry removes the chain entry this manager last stored or served after its
+// post-authentication failed. It removes only that same entry and only while it is undelivered, so
+// another manager's successful delivery, or a newer entry, stays in the process cache.
+func (m *manager) discardUndeliveredChainEntry() {
+	entry := m.lastChainEntry
+	key := m.chainCacheKey()
+	if entry == nil || entry.delivered || key == "" {
+		return
+	}
+	processCredentialCache.CompareAndDelete(key, entry)
 }
 
 // forgetProcessCachedIdentity removes the process cache entry of the identity's own chain. The

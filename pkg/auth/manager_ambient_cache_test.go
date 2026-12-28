@@ -450,3 +450,42 @@ func TestPassiveLookupWaitsForDelivery(t *testing.T) {
 	_, err = newManager().GetCachedCredentials(ctx, "runner")
 	require.NoError(t, err)
 }
+
+// TestFailedDeliveryKeepsOtherManagersSession covers two managers sharing one cached chain entry:
+// one completes delivery and the other fails. In either completion order, the failure must not
+// remove the successful session, so passive lookups still see it.
+func TestFailedDeliveryKeepsOtherManagersSession(t *testing.T) {
+	for name, successFirst := range map[string]bool{"success first": true, "failure first": false} {
+		t.Run(name, func(t *testing.T) {
+			_, newManager := setupAmbientCacheTest(t, nil)
+			ctx := context.Background()
+			t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
+
+			// Both managers run the chain step, so they hold the same cache entry.
+			chainStep := func() *manager {
+				m, ok := newManager().(*manager)
+				require.True(t, ok)
+				chain, err := m.buildAuthenticationChain("runner")
+				require.NoError(t, err)
+				m.chain = chain
+				_, err = m.authenticateChain(ctx, "runner")
+				require.NoError(t, err)
+				return m
+			}
+			failing, succeeding := chainStep(), chainStep()
+			require.Same(t, failing.lastChainEntry, succeeding.lastChainEntry, "precondition: the managers share the entry")
+
+			if successFirst {
+				succeeding.markProcessCacheDelivered()
+				failing.discardUndeliveredChainEntry()
+			} else {
+				failing.discardUndeliveredChainEntry()
+				succeeding.markProcessCacheDelivered()
+			}
+
+			info, err := newManager().GetCachedCredentials(ctx, "runner")
+			require.NoError(t, err, "the successful delivery must stay passively available")
+			assert.Equal(t, "job-a-key", info.Credentials.(*types.AWSCredentials).AccessKeyID)
+		})
+	}
+}
