@@ -504,8 +504,9 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 	// another CI job sharing this runner and realm, so it must not let a caller skip authentication.
 	// Only a session this process already authenticated (the process cache) is returned passively,
 	// so an inherited hook after component authentication still receives it. The session is
-	// materialized on this manager's identity, so its environment handoff (for example env
-	// delivery) uses the same approved session without another token exchange.
+	// adopted by this manager's identity, so its environment handoff (for example env delivery)
+	// uses the same approved session without another token exchange. Adoption publishes nothing:
+	// the passive check never rewrites profiles this process already wrote.
 	if m.identityChainRootIsAmbient(identityName) {
 		creds := m.processCachedIdentityCredentials(identityName)
 		if creds == nil {
@@ -518,7 +519,7 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 		if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialIdentityDelivery, creds, nil); err != nil {
 			return nil, err
 		}
-		if err := m.postAuthenticateIdentity(ctx, identityName, creds); err != nil {
+		if err := m.adoptCachedSession(identityName, creds); err != nil {
 			return nil, err
 		}
 		return m.buildWhoamiInfo(identityName, creds), nil

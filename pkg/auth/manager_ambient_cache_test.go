@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -169,6 +170,18 @@ func TestAmbientChainInheritedHookAfterComponentAuth(t *testing.T) {
 			_, err := newManager().Authenticate(ctx, "runner")
 			require.NoError(t, err, "component authentication")
 
+			// The passive check must adopt the session without publishing it again, so it does not
+			// depend on permission to rewrite a profile that is already valid.
+			var credentialsPath string
+			old := time.Now().Add(-time.Hour).Truncate(time.Second)
+			if delivery == "profile" {
+				files, err := awsCloud.NewAWSFileManager("", ambientCacheRealm)
+				require.NoError(t, err)
+				credentialsPath = files.GetCredentialsPath("gitlab")
+				require.FileExists(t, credentialsPath, "precondition: component published the profile")
+				require.NoError(t, os.Chtimes(credentialsPath, old, old))
+			}
+
 			// Without a token, any authentication attempt by the hook would fail.
 			t.Setenv("ATMOS_OIDC_TOKEN", "")
 			hook := newManager()
@@ -192,6 +205,9 @@ func TestAmbientChainInheritedHookAfterComponentAuth(t *testing.T) {
 			} else {
 				assert.NotEqual(t, "shared", got["AWS_PROFILE"], "profile delivery selects the identity's profile")
 				assert.NotEmpty(t, got["AWS_SHARED_CREDENTIALS_FILE"])
+				stat, err := os.Stat(credentialsPath)
+				require.NoError(t, err)
+				assert.True(t, stat.ModTime().Equal(old), "the hook must not rewrite the published profile")
 			}
 			assert.Equal(t, []string{"job-a"}, sts.exchanged(), "the hook must not exchange a token")
 

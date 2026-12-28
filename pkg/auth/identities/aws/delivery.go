@@ -118,6 +118,27 @@ func (d *identityDelivery) credentialsExist(name string, config *schema.Identity
 	return d.session != nil, true, nil
 }
 
+// adopt installs an approved session for env delivery without publishing anything: no profile
+// files, auth context or stack environment are written. Profile delivery needs no adoption, since
+// the session that authenticated it already published the profile. It lets a fresh identity
+// instance hand a process-cached session to child processes.
+func (d *identityDelivery) adopt(name string, config *schema.Identity, creds types.ICredentials) error {
+	mode, err := deliveryMode(name, config)
+	if err != nil || mode == awsCloud.DeliveryProfile {
+		return err
+	}
+	session, _ := creds.(*types.AWSCredentials)
+	options := awsCloud.DeliveryEnvironment{Mode: mode, Session: session, Profile: name}
+	if err := options.ValidateSession(); err != nil {
+		return err
+	}
+	snapshot := *session
+	d.mu.Lock()
+	d.session, d.region = &snapshot, session.Region
+	d.mu.Unlock()
+	return nil
+}
+
 // clear discards the env-mode session so a logged-out identity cannot hand it out again.
 func (d *identityDelivery) clear() {
 	d.mu.Lock()

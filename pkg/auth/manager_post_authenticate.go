@@ -9,10 +9,9 @@ import (
 )
 
 // postAuthenticateIdentity runs the target identity's post-authentication setup with the given
-// credentials. Besides the auth context and stack environment, this restores the identity's
-// delivery state, such as the session an env-delivered AWS identity hands to child processes.
-// It makes no provider or STS calls, so it can also materialize a session served from the
-// process credential cache on a manager whose identity instance did not authenticate it.
+// credentials: it publishes the session (for example AWS profile files), populates the auth
+// context and stack environment, and stores any delivery state the identity hands to child
+// processes. A passive cache check uses adoptCachedSession instead, which publishes nothing.
 func (m *manager) postAuthenticateIdentity(ctx context.Context, identityName string, creds types.ICredentials) error {
 	identity, exists := m.identities[identityName]
 	if !exists {
@@ -51,4 +50,21 @@ func (m *manager) postAuthenticateIdentity(ctx context.Context, identityName str
 			Err()
 	}
 	return nil
+}
+
+// sessionAdopter is implemented by identities that keep delivery state in memory, such as an
+// env-delivered AWS identity. It is optional: identities without in-memory delivery state need
+// no adoption to hand a process-cached session to child processes.
+type sessionAdopter interface {
+	AdoptSession(creds types.ICredentials) error
+}
+
+// adoptCachedSession hands an approved, process-cached session to this manager's identity without
+// publishing it again, so a passive check never depends on rewriting storage that is already valid.
+func (m *manager) adoptCachedSession(identityName string, creds types.ICredentials) error {
+	adopter, ok := m.identities[identityName].(sessionAdopter)
+	if !ok {
+		return nil
+	}
+	return adopter.AdoptSession(creds)
 }

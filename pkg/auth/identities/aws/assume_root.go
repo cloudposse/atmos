@@ -455,6 +455,12 @@ func (i *assumeRootIdentity) SetManagerAndProvider(manager types.AuthManager, ro
 	i.rootProviderName = rootProviderName
 }
 
+// AdoptSession installs an approved, process-cached session for credential delivery without
+// publishing profile files. Implements the manager's optional sessionAdopter interface.
+func (i *assumeRootIdentity) AdoptSession(creds types.ICredentials) error {
+	return i.delivery.adopt(i.name, i.config, creds)
+}
+
 // PostAuthenticate sets up AWS files and populates auth context after authentication.
 func (i *assumeRootIdentity) PostAuthenticate(ctx context.Context, params *types.PostAuthenticateParams) error {
 	defer perf.Track(nil, "aws.assumeRootIdentity.PostAuthenticate")()
