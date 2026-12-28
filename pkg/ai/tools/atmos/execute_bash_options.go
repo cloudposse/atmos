@@ -1,10 +1,7 @@
 package atmos
 
 import (
-	"fmt"
 	"strings"
-
-	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 // The optionKind type says how a wrapper option reads its value.
@@ -71,7 +68,7 @@ func parseWrapperOption(spec *wrapperSpec, word string) (parsedOption, error) {
 	for j := 1; j < len(word); j++ {
 		kind, ok := spec.short[word[j]]
 		if !ok {
-			return parsedOption{}, fmt.Errorf("%w: %s", errUtils.ErrAICommandUnknownOption, word)
+			return parsedOption{}, unknownShortOptionError(word[j])
 		}
 		if kind == optFlag {
 			continue
@@ -87,7 +84,7 @@ func parseLongOption(spec *wrapperSpec, word string) (parsedOption, error) {
 	name, value, attached := strings.Cut(word[len(endOfOptions):], "=")
 	kind, ok := matchLongOption(spec.long, name)
 	if !ok {
-		return parsedOption{}, fmt.Errorf("%w: %s", errUtils.ErrAICommandUnknownOption, word)
+		return parsedOption{}, unknownLongOptionError(name)
 	}
 	return parsedOption{kind: kind, value: value, attached: attached}, nil
 }

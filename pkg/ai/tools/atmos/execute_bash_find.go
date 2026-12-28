@@ -80,7 +80,7 @@ func checkFindWord(args []*syntax.Word, i int, ctx checkContext) (int, error) {
 		return i, notLiteralError(args[i])
 	}
 	if containsPlaceholder(args[i], ctx) {
-		return i, fmt.Errorf("%w: %s", errUtils.ErrAICommandFromInput, word)
+		return i, placeholderError("a find argument")
 	}
 	switch {
 	case word == "-delete":

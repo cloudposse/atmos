@@ -48,6 +48,12 @@ tool that needs approval.
   (not `-delete` as a test operand or inside an `-exec` command), a `find` argument outside a test
   operand that is not written out, a parse error in either dialect, and more than 8 levels of
   nested scripts. The dead `rm -rf` argument check and `ErrAICommandRmNotAllowed` are removed.
+- `pkg/ai/tools/atmos/execute_bash_report.go`: errors for a refused command give the reason (the kind of
+  expansion, the option name, the line and column of a parse error) without quoting the command,
+  because its words can hold values such as tokens. These errors are logged and returned to the AI
+  client. The debug log of `execute_bash_command` gives the directory but not the command, and the
+  debug log of `atmos ai chat` (`pkg/ai/tui/chat_ai.go`) gives the names of tool parameters but not
+  their values.
 - `pkg/ai/tools/atmos/base_path.go`: `resolveWithinBasePath` resolves the base and the target one
   component at a time, as the OS does: a symlink is replaced by its target before the `..` after
   it is applied, a symlink whose target does not exist resolves to that target, and loops are
@@ -95,6 +101,9 @@ Behavior change:
     `_NestedBraceListsInCommandName`, `TestHasBracePattern`, `_BraceListAcrossQuotedParts`, `_GlobAcrossQuotedParts`,
     `_EscapedPatternCharactersStayLiteral`,
     `_EnvAssignmentOperands`, `_XargsPlaceholderInWrapperWords`, `_SkippedValuesMustBeOneArgument`.
+  - In `execute_bash_report_test.go`: `TestExecuteBashCommandTool_RefusedCommandTextIsNotReported` (every kind
+    of refusal, with the log captured) and `_RunCommandTextIsNotLogged`; in `pkg/ai/tui`:
+    `TestChatModel_ExecuteToolCalls_LogsParameterNamesOnly`.
   - `TestExecuteBashCommandTool_Interface`: `IsRestricted()` is `true`.
   - `TestInitializeAIComponents_BashToolNeedsAllowedList` (`cmd/mcp/server`).
 - Validation-only table tests (nothing runs): `TestValidateShellCommand_*` (denied forms, names

@@ -110,7 +110,8 @@ func (t *ExecuteBashCommandTool) Execute(ctx context.Context, params map[string]
 		return failedResult(err), nil
 	}
 
-	log.Debugf("Executing shell command: %s (in %s)", command, workingDir)
+	// The command itself is not logged, because it can hold values such as tokens.
+	log.Debugf("Executing shell command in %s", workingDir)
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = workingDir

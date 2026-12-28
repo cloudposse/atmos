@@ -67,7 +67,7 @@ func checkScript(script string, ctx checkContext) error {
 	for _, dialect := range scriptDialects {
 		file, err := syntax.NewParser(syntax.Variant(dialect)).Parse(strings.NewReader(script), "")
 		if err != nil {
-			return fmt.Errorf("%w: %w", errUtils.ErrAICommandParseFailed, err)
+			return parseError(err, dialect, ctx.depth > 0)
 		}
 		if err := checkFile(file, ctx); err != nil {
 			return err
@@ -113,7 +113,7 @@ func checkNode(node syntax.Node, ctx checkContext) error {
 // because xargs replaces it with words from its input.
 func checkPlaceholder(value string, ctx checkContext) error {
 	if ctx.placeholder != "" && strings.Contains(value, ctx.placeholder) {
-		return fmt.Errorf("%w: %s", errUtils.ErrAICommandFromInput, value)
+		return placeholderError("a command name or script")
 	}
 	return nil
 }
@@ -130,7 +130,8 @@ func checkCall(args []*syntax.Word, ctx checkContext) error {
 
 	base := commandBase(name)
 	if isDeniedCommand(base) {
-		return fmt.Errorf("%w: %s", errUtils.ErrAICommandBlacklisted, base)
+		denied, _, _ := strings.Cut(base, ".") // Any text can follow "mkfs.".
+		return fmt.Errorf("%w: %s", errUtils.ErrAICommandBlacklisted, denied)
 	}
 
 	rest := args[1:]

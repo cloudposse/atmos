@@ -293,7 +293,7 @@ func checkSplitString(opt parsedOption, args []*syntax.Word, i int, ctx checkCon
 		value, next = word, next+1
 	}
 	if !isPlainSplitString(value) {
-		return fmt.Errorf("%w: %q", errUtils.ErrAICommandSplitStringNotPlain, value)
+		return errUtils.ErrAICommandSplitStringNotPlain
 	}
 
 	var sb strings.Builder

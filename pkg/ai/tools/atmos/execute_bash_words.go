@@ -1,13 +1,10 @@
 package atmos
 
 import (
-	"fmt"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
-
-	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 // argWord reads an argument that the check interprets: an option or option value of a
@@ -21,7 +18,7 @@ func argWord(word *syntax.Word, ctx checkContext) (string, bool, error) {
 		return "", false, notLiteralError(word)
 	}
 	if containsPlaceholder(word, ctx) {
-		return "", false, fmt.Errorf("%w: %s", errUtils.ErrAICommandFromInput, printWord(word))
+		return "", false, placeholderError("an argument")
 	}
 	value, ok := literalWord(word)
 	return value, ok, nil
@@ -205,15 +202,6 @@ func hasBracePattern(raw string) bool {
 // isBraceList reports whether the text between braces makes a brace expansion.
 func isBraceList(inner string) bool {
 	return strings.Contains(inner, ",") || strings.Contains(inner, "..")
-}
-
-// notLiteralError builds the error for a word whose value cannot be known before it runs.
-func notLiteralError(word *syntax.Word) error {
-	var sb strings.Builder
-	if err := syntax.NewPrinter().Print(&sb, word); err != nil {
-		return errUtils.ErrAICommandNotLiteral
-	}
-	return fmt.Errorf("%w: %s", errUtils.ErrAICommandNotLiteral, sb.String())
 }
 
 // literalPrefix returns the quote-removed value of the leading parts of a word that are

@@ -24,17 +24,17 @@ const aliasContinuationChars = " \t\n;&|({\\!"
 // only assignments or redirections leaves the executable to the words after the alias.
 func checkAliasValue(value string) error {
 	if value == "" || strings.ContainsRune(aliasContinuationChars, rune(value[len(value)-1])) {
-		return fmt.Errorf("%w: %q", errUtils.ErrAICommandAliasUnsupported, value)
+		return fmt.Errorf("%w: its value is empty or ends in a blank or separator", errUtils.ErrAICommandAliasUnsupported)
 	}
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(value), "")
 	if err != nil {
-		return fmt.Errorf("%w: %w", errUtils.ErrAICommandParseFailed, err)
+		return parseError(err, syntax.LangBash, true)
 	}
 
 	var found error
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if found == nil && aliasNodeReadsArguments(node) {
-			found = fmt.Errorf("%w: %q", errUtils.ErrAICommandAliasUnsupported, value)
+			found = fmt.Errorf("%w: its value has a command that takes its executable from later words", errUtils.ErrAICommandAliasUnsupported)
 		}
 		return found == nil
 	})
