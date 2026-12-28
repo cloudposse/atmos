@@ -5,6 +5,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/types"
+	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -76,4 +77,25 @@ func (m *manager) adoptCachedSession(identityName string, creds types.ICredentia
 		Manager:      m,
 		Realm:        m.identityCredentialRealm(identityName),
 	})
+}
+
+// processCachedWhoami passively serves a session this process already authenticated for the
+// identity's chain. found is false when the process cache holds no usable session. On a hit the
+// identity is bound to this manager and its chain, as storage lookups do, so its whoami
+// environment resolves, and it adopts the session for delivery.
+func (m *manager) processCachedWhoami(ctx context.Context, identityName string) (*types.WhoamiInfo, bool, error) {
+	creds := m.processCachedIdentityCredentials(identityName)
+	if creds == nil {
+		return nil, false, nil
+	}
+	if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialIdentityDelivery, creds, nil); err != nil {
+		return nil, true, err
+	}
+	if err := m.setIdentityManager(identityName); err != nil {
+		return nil, true, err
+	}
+	if err := m.adoptCachedSession(identityName, creds); err != nil {
+		return nil, true, err
+	}
+	return m.buildWhoamiInfo(identityName, creds), true, nil
 }

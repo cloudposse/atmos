@@ -346,6 +346,9 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 	// Call post-authentication hook on the identity (now part of Identity interface).
 	if _, exists := m.identities[identityName]; exists {
 		if err := m.postAuthenticateIdentity(ctx, identityName, finalCreds); err != nil {
+			// The chain session is already in the process cache. Without completed delivery (for
+			// example a failed profile write), a passive check must not report it as ready.
+			processCredentialCache.Delete(m.chainCacheKey())
 			return nil, err
 		}
 		m.recordExternalStepDigest(identityName, finalCreds)
@@ -499,30 +502,24 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 		return nil, err
 	}
 
+	// A session this process already authenticated (the process cache) is returned first, for every
+	// chain, so an inherited hook after component authentication still receives it, including with
+	// env delivery, whose session lives only in memory. The session is adopted by this manager's
+	// identity without publishing anything: the passive check never rewrites profiles this process
+	// already wrote, and never needs another token exchange.
+	if info, found, err := m.processCachedWhoami(ctx, identityName); found || err != nil {
+		return info, err
+	}
+
 	// Ambient chains must always re-resolve from the environment, as findFirstValidCachedCredentials
 	// already enforces during authentication. A session stored by an earlier process may belong to
 	// another CI job sharing this runner and realm, so it must not let a caller skip authentication.
-	// Only a session this process already authenticated (the process cache) is returned passively,
-	// so an inherited hook after component authentication still receives it. The session is
-	// adopted by this manager's identity, so its environment handoff (for example env delivery)
-	// uses the same approved session without another token exchange. Adoption publishes nothing:
-	// the passive check never rewrites profiles this process already wrote.
 	if m.identityChainRootIsAmbient(identityName) {
-		creds := m.processCachedIdentityCredentials(identityName)
-		if creds == nil {
-			return nil, errUtils.Build(errUtils.ErrNoCredentialsFound).
-				WithExplanationf("Identity %q is rooted in an ambient provider, so stored sessions are not reused across processes", identityName).
-				WithHint("Authenticate in the current process, for example with `atmos auth exec` or `atmos auth env --login`.").
-				WithContext(logKeyIdentity, identityName).
-				Err()
-		}
-		if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialIdentityDelivery, creds, nil); err != nil {
-			return nil, err
-		}
-		if err := m.adoptCachedSession(identityName, creds); err != nil {
-			return nil, err
-		}
-		return m.buildWhoamiInfo(identityName, creds), nil
+		return nil, errUtils.Build(errUtils.ErrNoCredentialsFound).
+			WithExplanationf("Identity %q is rooted in an ambient provider, so stored sessions are not reused across processes", identityName).
+			WithHint("Authenticate in the current process, for example with `atmos auth exec` or `atmos auth env --login`.").
+			WithContext(logKeyIdentity, identityName).
+			Err()
 	}
 
 	// Retrieve credentials with automatic fallback from keyring to identity storage.

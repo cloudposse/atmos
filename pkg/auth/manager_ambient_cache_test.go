@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -90,6 +91,12 @@ func setupAmbientCacheTest(t *testing.T, identityCredentials map[string]any) (*a
 				Principal:   map[string]any{"assume_role": "arn:aws:iam::111111111111:role/Runner", "region": "eu-west-1"},
 				Spec:        map[string]any{"endpoint_url": sts.url},
 				Credentials: identityCredentials,
+			},
+			// downstream chains through runner (gitlab -> runner -> downstream).
+			"downstream": {
+				Kind: "aws/assume-role", Via: &schema.IdentityVia{Identity: "runner"},
+				Principal: map[string]any{"assume_role": "arn:aws:iam::111111111111:role/Downstream", "region": "eu-west-1"},
+				Spec:      map[string]any{"endpoint_url": sts.url},
 			},
 		},
 	}
@@ -326,4 +333,91 @@ func TestAmbientChainPassiveLookupIgnoresRefreshMargin(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seedProcessSession stores a session in the process cache for the identity's chain, as an
+// earlier authentication in this process would.
+func seedProcessSession(t *testing.T, m types.AuthManager, identity string, creds types.ICredentials) {
+	t.Helper()
+	mm, ok := m.(*manager)
+	require.True(t, ok)
+	chain, err := mm.buildAuthenticationChain(identity)
+	require.NoError(t, err)
+	mm.chain = chain
+	key := mm.chainCacheKey()
+	require.NotEmpty(t, key)
+	processCredentialCache.Store(key, &processCachedCreds{credentials: creds})
+	t.Cleanup(func() { processCredentialCache.Delete(key) })
+}
+
+func testSession(key string) *types.AWSCredentials {
+	return &types.AWSCredentials{
+		AccessKeyID: key, SecretAccessKey: key + "-secret", SessionToken: key + "-session", Region: "eu-west-1",
+		Expiration: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+	}
+}
+
+// TestAmbientChainFailedPublicationIsNotReady verifies that when the profile write fails after STS
+// issued a session, a passive check does not report the identity as ready.
+func TestAmbientChainFailedPublicationIsNotReady(t *testing.T) {
+	_, newManager := setupAmbientCacheTest(t, nil)
+	ctx := context.Background()
+	t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
+
+	// A regular file where the provider's AWS files directory belongs makes the profile write fail.
+	files, err := awsCloud.NewAWSFileManager("", ambientCacheRealm)
+	require.NoError(t, err)
+	blocker := filepath.Dir(files.GetCredentialsPath("gitlab"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(blocker), 0o700))
+	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
+
+	_, err = newManager().Authenticate(ctx, "runner")
+	require.Error(t, err, "precondition: profile publication fails")
+
+	_, err = newManager().GetCachedCredentials(ctx, "runner")
+	require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+}
+
+// TestNonAmbientEnvDeliveryAdoptsProcessSession covers an inherited hook for a non-ambient chain with
+// env delivery: its fresh manager must adopt the session this process authenticated, since the
+// session lives only in memory, while stored base keys are still never returned.
+func TestNonAmbientEnvDeliveryAdoptsProcessSession(t *testing.T) {
+	resetProcessCredentialCache()
+	t.Cleanup(resetProcessCredentialCache)
+	config := &schema.AuthConfig{
+		Realm: ambientCacheRealm,
+		Identities: map[string]schema.Identity{
+			"target": {Kind: "aws/user", Credentials: map[string]any{"delivery": "env"}, Principal: map[string]any{"region": "eu-west-1"}},
+		},
+	}
+	store := credentials.NewCredentialStoreWithConfig(&schema.AuthConfig{Keyring: schema.KeyringConfig{Type: "memory"}})
+	newManager := func() types.AuthManager {
+		m, err := NewAuthManager(config, store, validation.NewValidator(), &schema.ConfigAndStacksInfo{}, "")
+		require.NoError(t, err)
+		return m
+	}
+	ctx := context.Background()
+
+	_, err := newManager().GetCachedCredentials(ctx, "target")
+	require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound, "precondition: no session before authentication")
+
+	seedProcessSession(t, newManager(), "target", testSession("component-key"))
+	hook := newManager()
+	_, err = hook.GetCachedCredentials(ctx, "target")
+	require.NoError(t, err)
+	env, err := hook.PrepareShellEnvironment(ctx, "target", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "component-key", envMap(env)["AWS_ACCESS_KEY_ID"])
+}
+
+// TestPassiveProcessHitBindsIdentityForWhoami verifies that a passive process-cache hit on a fresh
+// manager binds the identity to its chain, so a profile-delivered chained identity reports its
+// whoami environment.
+func TestPassiveProcessHitBindsIdentityForWhoami(t *testing.T) {
+	_, newManager := setupAmbientCacheTest(t, nil)
+	seedProcessSession(t, newManager(), "downstream", testSession("downstream-key"))
+
+	info, err := newManager().GetCachedCredentials(context.Background(), "downstream")
+	require.NoError(t, err)
+	assert.NotEmpty(t, info.Environment["AWS_PROFILE"], "whoami environment must resolve on a fresh manager")
 }
