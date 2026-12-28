@@ -17,6 +17,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/filelock"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/imports/cachepaths"
 )
 
 const (
@@ -573,4 +574,13 @@ func TestSourceVersions_LeaseFailureTakesNoVersion(t *testing.T) {
 	_, err = newRevisionImporter(t, baseDir, &rev).resolveNested(versionTestImportURI, schema.StackImportNestedImportsRemote, "")
 	require.Error(t, err)
 	assert.Equal(t, int32(1), rev.Load(), "no clone is made without a lease")
+}
+
+// TestSourceVersions_RunStateIsRecognized verifies that the CI cache recognizes the real lock and lease paths of a
+// source, and leaves its versions in the archive.
+func TestSourceVersions_RunStateIsRecognized(t *testing.T) {
+	dir := sourceClonesDir("stack-imports", versionTestImportURI)
+	assert.True(t, cachepaths.IsRunState(filepath.Join(dir, sourceLockName)))
+	assert.True(t, cachepaths.IsRunState(filepath.Join(dir, sourceLeasesDirName, "v-1", "lease-1")))
+	assert.False(t, cachepaths.IsRunState(filepath.Join(dir, "v-1", "stacks", "a.yaml")))
 }

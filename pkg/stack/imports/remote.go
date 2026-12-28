@@ -23,6 +23,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/imports/cachepaths"
 )
 
 const (
@@ -118,7 +119,7 @@ func uriToTempName(uri string) string {
 	// deterministic temp-download filename; never used for credential
 	// verification or storage.
 	hash := sha256.Sum256([]byte(uri))
-	return fmt.Sprintf(".download.%x", hash[:8])
+	return fmt.Sprintf("%s%x", cachepaths.DownloadPrefix, hash[:8])
 }
 
 // downloadMetaCacheKey derives a FileCache key for a download's freshness metadata,

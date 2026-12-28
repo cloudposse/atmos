@@ -438,11 +438,14 @@ func TestExtractToRoot_SkipsExcludedEntryWithLeadingSlash(t *testing.T) {
 // the lock and lease files, one of which is locked here as it is while Atmos saves the cache.
 func TestArchiveRoot_ExcludesRunStateOfRemoteImports(t *testing.T) {
 	src := t.TempDir()
-	clones := filepath.Join(src, "stack-imports", "abc"+importcachepaths.ClonesDirSuffix)
+	const source = importcachepaths.DownloadPrefix + "0123456789abcdef" + importcachepaths.ClonesDirSuffix
+	clones := filepath.Join(src, "stack-imports", source)
+	contentLeases := filepath.Join("v-1", "stacks", "nested"+importcachepaths.ClonesDirSuffix, importcachepaths.LeasesDirName, "a.yaml")
 	lease := filepath.Join(clones, importcachepaths.LeasesDirName, "v-1", "lease-1")
 	for _, file := range []string{
 		filepath.Join(clones, "current"),
 		filepath.Join(clones, "v-1", "stacks", "a.yaml"),
+		filepath.Join(clones, contentLeases),
 		filepath.Join(clones, importcachepaths.LockName),
 		lease,
 	} {
@@ -458,9 +461,10 @@ func TestArchiveRoot_ExcludesRunStateOfRemoteImports(t *testing.T) {
 	dst := t.TempDir()
 	require.NoError(t, extractToRoot(&buf, dst, nil))
 
-	restored := filepath.Join(dst, "stack-imports", "abc"+importcachepaths.ClonesDirSuffix)
+	restored := filepath.Join(dst, "stack-imports", source)
 	assert.FileExists(t, filepath.Join(restored, "current"))
 	assert.FileExists(t, filepath.Join(restored, "v-1", "stacks", "a.yaml"))
+	assert.FileExists(t, filepath.Join(restored, contentLeases), "content of the imported source must be kept")
 	assert.NoFileExists(t, filepath.Join(restored, importcachepaths.LockName))
 	assert.NoDirExists(t, filepath.Join(restored, importcachepaths.LeasesDirName))
 }
