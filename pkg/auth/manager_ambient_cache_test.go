@@ -68,7 +68,7 @@ func (s *ambientSTS) exchanged() []string {
 // setupAmbientCacheTest isolates file storage and the process cache, and returns a factory for
 // managers that share one realm, as jobs of one project on a shared runner do. identityCredentials
 // sets the target identity's credentials section, for example its delivery mode; nil uses the default.
-func setupAmbientCacheTest(t *testing.T, identityCredentials map[string]any) (*ambientSTS, func() types.AuthManager) {
+func setupAmbientCacheTest(t *testing.T, identityCredentials map[string]any) (*ambientSTS, func(...*schema.ConfigAndStacksInfo) types.AuthManager) {
 	t.Helper()
 	resetProcessCredentialCache()
 	t.Cleanup(resetProcessCredentialCache)
@@ -94,8 +94,13 @@ func setupAmbientCacheTest(t *testing.T, identityCredentials map[string]any) (*a
 		},
 	}
 	store := credentials.NewCredentialStoreWithConfig(&schema.AuthConfig{Keyring: schema.KeyringConfig{Type: "memory"}})
-	return sts, func() types.AuthManager {
-		m, err := NewAuthManager(config, store, validation.NewValidator(), &schema.ConfigAndStacksInfo{}, "")
+	// The optional stack info stands in for a caller's component context.
+	return sts, func(info ...*schema.ConfigAndStacksInfo) types.AuthManager {
+		stackInfo := &schema.ConfigAndStacksInfo{}
+		if len(info) > 0 {
+			stackInfo = info[0]
+		}
+		m, err := NewAuthManager(config, store, validation.NewValidator(), stackInfo, "")
 		require.NoError(t, err)
 		return m
 	}
@@ -192,12 +197,7 @@ func TestAmbientChainInheritedHookAfterComponentAuth(t *testing.T) {
 
 			env, err := hook.PrepareShellEnvironment(ctx, "runner", []string{"AWS_PROFILE=shared"})
 			require.NoError(t, err, "the hook's environment handoff must succeed after the cache hit")
-			got := map[string]string{}
-			for _, kv := range env {
-				if key, value, ok := strings.Cut(kv, "="); ok {
-					got[key] = value
-				}
-			}
+			got := envMap(env)
 			if delivery == "env" {
 				assert.Equal(t, "job-a-key", got["AWS_ACCESS_KEY_ID"], "env delivery hands over the approved session")
 				assert.Equal(t, "job-a-session", got["AWS_SESSION_TOKEN"])
@@ -216,6 +216,114 @@ func TestAmbientChainInheritedHookAfterComponentAuth(t *testing.T) {
 			_, err = newManager().GetCachedCredentials(ctx, "runner")
 			require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
 			assert.Equal(t, []string{"job-a"}, sts.exchanged())
+		})
+	}
+}
+
+// envMap parses a KEY=VALUE environment list.
+func envMap(env []string) map[string]string {
+	got := map[string]string{}
+	for _, kv := range env {
+		if key, value, ok := strings.Cut(kv, "="); ok {
+			got[key] = value
+		}
+	}
+	return got
+}
+
+// TestAmbientChainAdoptionKeepsComponentRegion verifies that adopting a process-cached session for env
+// delivery resolves the region as post-authentication does, so a component-selected region is kept.
+func TestAmbientChainAdoptionKeepsComponentRegion(t *testing.T) {
+	_, newManager := setupAmbientCacheTest(t, map[string]any{"delivery": "env"})
+	ctx := context.Background()
+	t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
+	_, err := newManager().Authenticate(ctx, "runner")
+	require.NoError(t, err)
+
+	component := &schema.ConfigAndStacksInfo{ComponentAuthSection: map[string]any{
+		"identities": map[string]any{"runner": map[string]any{"region": "us-west-2"}},
+	}}
+	for name, tc := range map[string]struct {
+		info   *schema.ConfigAndStacksInfo
+		region string
+	}{
+		"component override": {info: component, region: "us-west-2"},
+		"no override":        {info: &schema.ConfigAndStacksInfo{}, region: "eu-west-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newManager(tc.info)
+			_, err := m.GetCachedCredentials(ctx, "runner")
+			require.NoError(t, err)
+			env, err := m.PrepareShellEnvironment(ctx, "runner", nil)
+			require.NoError(t, err)
+			assert.Equal(t, tc.region, envMap(env)["AWS_REGION"])
+		})
+	}
+}
+
+// TestAmbientChainLogoutForgetsProcessSession verifies that logout removes the identity's
+// process-cached session, so a passive check cannot adopt and export the logged-out session.
+func TestAmbientChainLogoutForgetsProcessSession(t *testing.T) {
+	_, newManager := setupAmbientCacheTest(t, map[string]any{"delivery": "env"})
+	ctx := context.Background()
+	t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
+	m := newManager()
+	_, err := m.Authenticate(ctx, "runner")
+	require.NoError(t, err)
+	_, err = newManager().GetCachedCredentials(ctx, "runner")
+	require.NoError(t, err, "precondition: the session is adoptable before logout")
+
+	require.NoError(t, m.Logout(ctx, "runner", false))
+
+	for name, caller := range map[string]types.AuthManager{"same manager": m, "new manager": newManager()} {
+		t.Run(name, func(t *testing.T) {
+			_, err := caller.GetCachedCredentials(ctx, "runner")
+			require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+			env, err := caller.PrepareShellEnvironment(ctx, "runner", nil)
+			if err == nil {
+				assert.NotEqual(t, "job-a-key", envMap(env)["AWS_ACCESS_KEY_ID"], "a logged-out session must not be exported")
+			}
+		})
+	}
+}
+
+// TestAmbientChainPassiveLookupIgnoresRefreshMargin verifies that a passive caller, which cannot
+// reacquire credentials, still receives an unexpired session inside the refresh margin, and that an
+// expired session is refused.
+func TestAmbientChainPassiveLookupIgnoresRefreshMargin(t *testing.T) {
+	for name, tc := range map[string]struct {
+		remaining time.Duration
+		valid     bool
+	}{
+		"inside refresh margin": {remaining: time.Minute, valid: true},
+		"expired":               {remaining: -time.Minute, valid: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, newManager := setupAmbientCacheTest(t, nil)
+			ctx := context.Background()
+			t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
+			_, err := newManager().Authenticate(ctx, "runner")
+			require.NoError(t, err)
+
+			// Shorten the cached session's lifetime.
+			var key string
+			processCredentialCache.Range(func(k, _ any) bool {
+				key = k.(string)
+				return false
+			})
+			require.NotEmpty(t, key, "precondition: component authentication filled the process cache")
+			entry, _ := processCredentialCache.Load(key)
+			short := *entry.(*processCachedCreds).credentials.(*types.AWSCredentials)
+			short.Expiration = time.Now().Add(tc.remaining).UTC().Format(time.RFC3339)
+			processCredentialCache.Store(key, &processCachedCreds{credentials: &short})
+
+			t.Setenv("ATMOS_OIDC_TOKEN", "")
+			_, err = newManager().GetCachedCredentials(ctx, "runner")
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+			}
 		})
 	}
 }

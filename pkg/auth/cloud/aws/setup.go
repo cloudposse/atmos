@@ -151,6 +151,12 @@ func endpointURLFromManager(manager types.AuthManager, identityName string) stri
 	return baseEndpointURL(nil, provider)
 }
 
+// ComponentRegionOverride returns the region a component's auth section selects for the identity,
+// or "" when it selects none. Session adoption uses it to keep the same region as setup.
+func ComponentRegionOverride(stackInfo *schema.ConfigAndStacksInfo, identityName string) string {
+	return getComponentRegionOverride(stackInfo, identityName)
+}
+
 // getComponentRegionOverride extracts region override from component auth config.
 func getComponentRegionOverride(stackInfo *schema.ConfigAndStacksInfo, identityName string) string {
 	if stackInfo == nil || stackInfo.ComponentAuthSection == nil {

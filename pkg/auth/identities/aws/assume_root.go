@@ -457,8 +457,11 @@ func (i *assumeRootIdentity) SetManagerAndProvider(manager types.AuthManager, ro
 
 // AdoptSession installs an approved, process-cached session for credential delivery without
 // publishing profile files. Implements the manager's optional sessionAdopter interface.
-func (i *assumeRootIdentity) AdoptSession(creds types.ICredentials) error {
-	return i.delivery.adopt(i.name, i.config, creds)
+func (i *assumeRootIdentity) AdoptSession(params *types.PostAuthenticateParams) error {
+	if params == nil {
+		return errUtils.ErrNilParam
+	}
+	return i.delivery.adopt(i.config, params)
 }
 
 // PostAuthenticate sets up AWS files and populates auth context after authentication.

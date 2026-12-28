@@ -122,19 +122,24 @@ func (d *identityDelivery) credentialsExist(name string, config *schema.Identity
 // files, auth context or stack environment are written. Profile delivery needs no adoption, since
 // the session that authenticated it already published the profile. It lets a fresh identity
 // instance hand a process-cached session to child processes.
-func (d *identityDelivery) adopt(name string, config *schema.Identity, creds types.ICredentials) error {
-	mode, err := deliveryMode(name, config)
+func (d *identityDelivery) adopt(config *schema.Identity, p *types.PostAuthenticateParams) error {
+	mode, err := deliveryMode(p.IdentityName, config)
 	if err != nil || mode == awsCloud.DeliveryProfile {
 		return err
 	}
-	session, _ := creds.(*types.AWSCredentials)
-	options := awsCloud.DeliveryEnvironment{Mode: mode, Session: session, Profile: name}
+	session, _ := p.Credentials.(*types.AWSCredentials)
+	options := awsCloud.DeliveryEnvironment{Mode: mode, Session: session, Profile: p.IdentityName}
 	if err := options.ValidateSession(); err != nil {
 		return err
 	}
+	// Resolve the region as setup does: a component-selected region overrides the session's.
+	region := session.Region
+	if override := awsCloud.ComponentRegionOverride(p.StackInfo, p.IdentityName); override != "" {
+		region = override
+	}
 	snapshot := *session
 	d.mu.Lock()
-	d.session, d.region = &snapshot, session.Region
+	d.session, d.region = &snapshot, region
 	d.mu.Unlock()
 	return nil
 }

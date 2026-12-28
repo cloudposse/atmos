@@ -124,7 +124,33 @@ func (m *manager) processCachedIdentityCredentials(identityName string) types.IC
 	if m.chainSkipsProcessCache(cacheKey) {
 		return nil
 	}
-	return m.cachedChainCredentials(cacheKey)
+	// A passive lookup accepts any unexpired session, like the stored-credential path of
+	// GetCachedCredentials. The refresh margin of cachedChainCredentials is for callers that can
+	// reacquire credentials; a passive caller such as an inherited hook cannot.
+	entry, ok := processCredentialCache.Load(cacheKey)
+	if !ok {
+		return nil
+	}
+	creds := entry.(*processCachedCreds).credentials
+	if creds == nil || creds.IsExpired() {
+		return nil
+	}
+	return creds
+}
+
+// forgetProcessCachedIdentity removes the process cache entry of the identity's own chain. The
+// manager's current chain is restored, so logout does not change which chain later calls use.
+func (m *manager) forgetProcessCachedIdentity(identityName string) {
+	chain, err := m.buildAuthenticationChain(identityName)
+	if err != nil {
+		return
+	}
+	previous := m.chain
+	m.chain = chain
+	if key := m.chainCacheKey(); key != "" {
+		processCredentialCache.Delete(key)
+	}
+	m.chain = previous
 }
 
 // cachedChainCredentials returns a valid process cache entry and removes expired ones.

@@ -56,15 +56,24 @@ func (m *manager) postAuthenticateIdentity(ctx context.Context, identityName str
 // env-delivered AWS identity. It is optional: identities without in-memory delivery state need
 // no adoption to hand a process-cached session to child processes.
 type sessionAdopter interface {
-	AdoptSession(creds types.ICredentials) error
+	AdoptSession(params *types.PostAuthenticateParams) error
 }
 
 // adoptCachedSession hands an approved, process-cached session to this manager's identity without
 // publishing it again, so a passive check never depends on rewriting storage that is already valid.
+// The stack info is passed read-only so the identity resolves the same component settings, such as
+// a component-selected region, as post-authentication does; no auth context is supplied or written.
 func (m *manager) adoptCachedSession(identityName string, creds types.ICredentials) error {
 	adopter, ok := m.identities[identityName].(sessionAdopter)
 	if !ok {
 		return nil
 	}
-	return adopter.AdoptSession(creds)
+	return adopter.AdoptSession(&types.PostAuthenticateParams{
+		StackInfo:    m.stackInfo,
+		ProviderName: m.chain[0],
+		IdentityName: identityName,
+		Credentials:  creds,
+		Manager:      m,
+		Realm:        m.identityCredentialRealm(identityName),
+	})
 }
