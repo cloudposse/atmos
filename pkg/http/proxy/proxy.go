@@ -11,11 +11,16 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 
 	"github.com/cloudposse/atmos/pkg/perf"
 )
+
+// ErrDoNotStore is returned by Route.Produce together with a body that answers the current request but must
+// not be stored, such as one built from incomplete upstream responses.
+var ErrDoNotStore = errors.New("response must not be stored in the cache")
 
 // ArtifactKind classifies a routed object for stats and freshness policy.
 type ArtifactKind int
@@ -92,6 +97,7 @@ type Route struct {
 	// upstream calls via the provided Fetcher — used when a single Upstream+Rewrite
 	// cannot express the translation (e.g. building a provider <version>.json from
 	// per-platform registry download calls). Returns the body and its content type.
+	// With an error that wraps ErrDoNotStore, the body is served but not stored.
 	Produce func(ctx context.Context, fetch Fetcher, proxyBaseURL string) (body []byte, contentType string, err error)
 	// ProduceArtifact, when non-nil, streams a generated KindArtifact body produced by
 	// an operation rather than a single upstream HTTP GET (e.g. taring a go-getter

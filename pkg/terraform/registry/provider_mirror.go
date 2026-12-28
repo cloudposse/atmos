@@ -146,8 +146,13 @@ func (m *ProviderMirror) routeVersion(c providerCoord, version string) proxy.Rou
 				return nil, "", err
 			}
 			platforms := platformsForVersion(versions, version)
-			archives := fetchPlatformArchives(ctx, fetch, &platformArchiveRequest{svc: svc, coord: c, version: version}, platforms)
+			archives, deniedErr := fetchPlatformArchives(ctx, fetch, &platformArchiveRequest{svc: svc, coord: c, version: version}, platforms)
 			b, err := json.Marshal(mirrorVersion{Archives: archives})
+			if err == nil && deniedErr != nil {
+				// A platform the registry denied access to may be available once the credentials
+				// are fixed, so the list without it is served but not stored.
+				err = fmt.Errorf("%w: %w", proxy.ErrDoNotStore, deniedErr)
+			}
 			return b, contentTypeJSON, err
 		},
 	}
@@ -163,12 +168,12 @@ type platformArchiveRequest struct {
 }
 
 // platformArchiveResult pairs a resolved platform's mirror key with its
-// archive entry, or reports that the platform failed to resolve and should
-// be skipped.
+// archive entry, or carries the error of a platform that failed to resolve
+// and should be skipped.
 type platformArchiveResult struct {
 	key   string
 	entry mirrorArchive
-	ok    bool
+	err   error
 }
 
 // maxConcurrentPlatformFetches bounds how many platform archive lookups run
@@ -186,7 +191,10 @@ const maxConcurrentPlatformFetches = 8
 // concurrently, but through a bounded pool, keeps wall time close to one
 // round-trip without letting an oversized platform list create unbounded
 // concurrent work.
-func fetchPlatformArchives(ctx context.Context, fetch proxy.Fetcher, req *platformArchiveRequest, platforms []registryPlatform) map[string]mirrorArchive {
+//
+// Platforms that fail to resolve are left out. The error is non-nil, next to the
+// resolved platforms, when the registry denied access to one of them.
+func fetchPlatformArchives(ctx context.Context, fetch proxy.Fetcher, req *platformArchiveRequest, platforms []registryPlatform) (map[string]mirrorArchive, error) {
 	jobs := make(chan registryPlatform)
 	workers := maxConcurrentPlatformFetches
 	if workers > len(platforms) {
@@ -222,16 +230,20 @@ func fetchPlatformArchives(ctx context.Context, fetch proxy.Fetcher, req *platfo
 	}()
 
 	archives := make(map[string]mirrorArchive, len(platforms))
+	var deniedErr error
 	for r := range results {
-		if r.ok {
+		switch {
+		case r.err == nil:
 			archives[r.key] = r.entry
+		case errors.Is(r.err, ErrUpstreamDenied):
+			deniedErr = r.err
 		}
 	}
-	return archives
+	return archives, deniedErr
 }
 
 // fetchPlatformArchive resolves a single platform's download metadata, or
-// reports a skip (ok=false) when the upstream lookup fails. A platform that
+// returns the error when the upstream lookup fails. A platform that
 // fails to resolve is skipped; the one Terraform actually needs surfaces on
 // its own request.
 func fetchPlatformArchive(ctx context.Context, fetch proxy.Fetcher, req *platformArchiveRequest, p registryPlatform) platformArchiveResult {
@@ -239,13 +251,13 @@ func fetchPlatformArchive(ctx context.Context, fetch proxy.Fetcher, req *platfor
 	dl, err := fetchJSON[registryDownload](ctx, fetch, dlURL)
 	if err != nil {
 		log.Debug("Provider mirror: skipping platform", "provider", req.coord.typ, "version", req.version, "os", p.OS, "arch", p.Arch, "error", err)
-		return platformArchiveResult{}
+		return platformArchiveResult{err: err}
 	}
 	entry := mirrorArchive{URL: dl.Filename}
 	if dl.Shasum != "" {
 		entry.Hashes = []string{"zh:" + dl.Shasum}
 	}
-	return platformArchiveResult{key: p.OS + "_" + p.Arch, entry: entry, ok: true}
+	return platformArchiveResult{key: p.OS + "_" + p.Arch, entry: entry}
 }
 
 // registryPlatform is a single os/arch a provider version supports.

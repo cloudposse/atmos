@@ -125,6 +125,50 @@ func TestProviderMirror_VersionListsAllPlatforms(t *testing.T) {
 	assert.Equal(t, []string{"zh:" + fr.zipSum}, ver.Archives["linux_amd64"].Hashes)
 }
 
+// TestProviderMirror_DeniedPlatformIsNotStored verifies that a version list without a platform the registry
+// denied access to is served but not stored, so the platform is listed once access works again. A list
+// without a platform the registry does not have is stored as before.
+func TestProviderMirror_DeniedPlatformIsNotStored(t *testing.T) {
+	tests := []struct {
+		status        int
+		wantRecovered bool
+	}{
+		{status: http.StatusUnauthorized, wantRecovered: true},
+		{status: http.StatusForbidden, wantRecovered: true},
+		{status: http.StatusNotFound, wantRecovered: false},
+	}
+	for _, tt := range tests {
+		t.Run(http.StatusText(tt.status), func(t *testing.T) {
+			var failing atomic.Bool
+			failing.Store(true)
+			fr := newFakeRegistry(t)
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if failing.Load() && strings.HasSuffix(r.URL.Path, "/download/darwin/arm64") {
+					w.WriteHeader(tt.status)
+					return
+				}
+				fr.server.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(front.Close)
+			srv := startProviderProxy(t, &fakeRegistry{server: front})
+			archives := func() map[string]mirrorArchive {
+				var ver mirrorVersion
+				body := mustGet(t, srv.BaseURL()+"providers/registry.terraform.io/hashicorp/aws/5.95.0.json")
+				require.NoError(t, json.Unmarshal(body, &ver))
+				return ver.Archives
+			}
+
+			first := archives()
+			assert.Contains(t, first, "linux_amd64", "the other platforms are still served")
+			assert.NotContains(t, first, "darwin_arm64")
+
+			failing.Store(false)
+			_, recovered := archives()["darwin_arm64"]
+			assert.Equal(t, tt.wantRecovered, recovered)
+		})
+	}
+}
+
 // TestProviderMirror_VersionResolvesPlatformsConcurrently guards against a
 // regression to serial per-platform resolution (the root cause of a CI
 // screengrab failure: OpenTofu's own mirror-request deadline was exceeded
@@ -246,7 +290,8 @@ func TestFetchPlatformArchives_BoundsConcurrency(t *testing.T) {
 		version: "5.95.0",
 	}
 
-	archives := fetchPlatformArchives(context.Background(), fetch, req, platforms)
+	archives, err := fetchPlatformArchives(context.Background(), fetch, req, platforms)
+	require.NoError(t, err)
 
 	assert.Len(t, archives, platformCount, "all platforms should still resolve")
 	assert.LessOrEqual(t, int(atomic.LoadInt64(&peak)), maxConcurrentPlatformFetches,

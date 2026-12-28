@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -11,6 +12,9 @@ import (
 
 	log "github.com/cloudposse/atmos/pkg/logger"
 )
+
+// logFieldKey is the log field that holds the cache key of a request.
+const logFieldKey = "key"
 
 // serve runs the cache-or-fetch flow for a routed request.
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, route *Route) {
@@ -21,7 +25,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, route *Route) {
 	// Cache keys derive from request paths; reject any that could escape the cache root
 	// before they reach the store.
 	if err := ValidateKey(route.Key); err != nil {
-		log.Debug("Registry cache rejected cache key", "key", route.Key, "error", err)
+		log.Debug("Registry cache rejected cache key", logFieldKey, route.Key, "error", err)
 		http.Error(w, "invalid cache key", http.StatusBadRequest)
 		return
 	}
@@ -86,7 +90,7 @@ func (s *Server) serveCacheable(w http.ResponseWriter, r *http.Request, route *R
 	}
 
 	if res.Err != nil {
-		log.Debug("Registry cache fill failed", "key", route.Key, "error", res.Err)
+		log.Debug("Registry cache fill failed", logFieldKey, route.Key, "error", res.Err)
 		http.Error(w, "cache fetch failed", http.StatusBadGateway)
 		return
 	}
@@ -100,7 +104,7 @@ func (s *Server) serveCacheable(w http.ResponseWriter, r *http.Request, route *R
 
 	// Tier 3 committed the object; serve it from disk, outside every lock.
 	if _, err := s.serveStored(w, route); err != nil {
-		log.Debug("Registry cache read failed after fill", "key", route.Key, "error", err)
+		log.Debug("Registry cache read failed after fill", logFieldKey, route.Key, "error", err)
 		http.Error(w, "cache read failed", http.StatusBadGateway)
 	}
 }
@@ -241,10 +245,15 @@ func (s *Server) bodyForCommit(route *Route, res *upstreamResult) (io.Reader, er
 func (s *Server) produceCommit(r *http.Request, route *Route) (fillResult, error) {
 	fetch := s.boundFetcher(r, route.CredentialHost)
 	body, contentType, err := route.Produce(s.baseCtx, fetch, s.baseURL)
+	contentType = resolveContentType(route.ContentType, contentType)
+	if errors.Is(err, ErrDoNotStore) {
+		log.Debug("Registry cache serves a response without storing it", logFieldKey, route.Key, "reason", err)
+		s.stats.RecordMiss()
+		return fillResult{status: http.StatusOK, header: http.Header{"Content-Type": {contentType}}, body: body}, nil
+	}
 	if err != nil {
 		return fillResult{}, err
 	}
-	contentType = resolveContentType(route.ContentType, contentType)
 	meta, err := s.opts.Store.Commit(s.baseCtx, CommitRequest{
 		Key:         route.Key,
 		Data:        bytes.NewReader(body),
@@ -312,7 +321,7 @@ func (s *Server) serveStored(w http.ResponseWriter, route *Route) (int64, error)
 		// Post-header failure (e.g. the client disconnected mid-stream): the status is
 		// already sent, so we cannot surface a 502. Log it and report the bytes actually
 		// delivered.
-		log.Debug("Registry cache: client write interrupted", "key", route.Key, "bytes", n, "error", copyErr)
+		log.Debug("Registry cache: client write interrupted", logFieldKey, route.Key, "bytes", n, "error", copyErr)
 	}
 	return n, nil
 }

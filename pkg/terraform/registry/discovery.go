@@ -17,6 +17,9 @@ import (
 // ErrUpstreamStatus indicates a non-2xx response from an upstream registry call.
 var ErrUpstreamStatus = errors.New("upstream registry returned non-success status")
 
+// ErrUpstreamDenied indicates that an upstream registry rejected the credentials of a call, or their absence.
+var ErrUpstreamDenied = errors.New("upstream registry denied access")
+
 // maxDiscoveryBody bounds the service-discovery / metadata response we read.
 const maxDiscoveryBody = 1 << 20 // 1 MiB.
 
@@ -131,6 +134,9 @@ func fetchJSON[T any](ctx context.Context, fetch proxy.Fetcher, endpoint string)
 		return out, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return out, fmt.Errorf("%w: %w: %d for %s", ErrUpstreamStatus, ErrUpstreamDenied, resp.StatusCode, endpoint)
+	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return out, fmt.Errorf("%w: %d for %s", ErrUpstreamStatus, resp.StatusCode, endpoint)
 	}

@@ -42,6 +42,8 @@ Before this fix:
 - The proxy's upstream client uses the new `http.WithStrictRedirects` option: credential headers are dropped when a
   redirect changes scheme, host, or port, and `https` to `http` redirects are refused (`ErrRedirectDowngrade`). Other
   clients are unchanged.
+- When the registry answers `401` or `403` for one platform of a provider version, the list of the other platforms is
+  served but not stored. Once the credentials are fixed, the next run lists the platform again.
 - The proxy store uses `0700` directories and `0600` files. `ensureLayout` creates the layout directories with `0700`
   and narrows existing ones on each run. When a directory cannot be narrowed and other users still have access, for
   example because it belongs to another user, a warning names it and says how to fix it; the run continues.
