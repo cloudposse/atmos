@@ -37,13 +37,16 @@ Before this fix:
 - Inbound `Authorization` and `Cookie` are forwarded only when the upstream URL is https and its host and port equal
   the route's registry host (`Route.CredentialHost`, `UpstreamRequest.CredentialHost`). The `TF_TOKEN_<host>` /
   `TOFU_TOKEN_<host>` fallback is sent over https only. `Proxy-Authorization` is never forwarded.
+  A request to another host that no longer gets the inbound `Authorization` uses the token configured for that host, if
+  there is one: `TF_TOKEN_<host>`, or the GitHub token for GitHub hosts. This is intended.
 - Service discovery resolves service URLs against the discovery document and keeps only https results; anything else
   falls back to the conventional `https://<host>/v1/...` path.
 - The proxy's upstream client uses the new `http.WithStrictRedirects` option: credential headers are dropped when a
   redirect changes scheme, host, or port, and `https` to `http` redirects are refused (`ErrRedirectDowngrade`). Other
   clients are unchanged.
-- When the registry answers `401` or `403` for one platform of a provider version, the list of the other platforms is
-  served but not stored. Once the credentials are fixed, the next run lists the platform again.
+- When the lookup of one platform of a provider version fails (for example `401`, `403`, `429`, `5xx`, a timeout or a
+  refused redirect), the list of the other platforms is served but not stored, so the next request looks it up again.
+  Only a list whose missing platforms do not exist in the registry (`404`, `410`) is stored.
 - The proxy store uses `0700` directories and `0600` files. `ensureLayout` creates the layout directories with `0700`
   and narrows existing ones on each run. When a directory cannot be narrowed and other users still have access, for
   example because it belongs to another user, a warning names it and says how to fix it; the run continues.

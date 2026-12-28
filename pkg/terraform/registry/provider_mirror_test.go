@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/http/proxy"
 )
 
@@ -125,16 +126,19 @@ func TestProviderMirror_VersionListsAllPlatforms(t *testing.T) {
 	assert.Equal(t, []string{"zh:" + fr.zipSum}, ver.Archives["linux_amd64"].Hashes)
 }
 
-// TestProviderMirror_DeniedPlatformIsNotStored verifies that a version list without a platform the registry
-// denied access to is served but not stored, so the platform is listed once access works again. A list
+// TestProviderMirror_IncompleteVersionListIsNotStored verifies that a version list without a platform whose
+// lookup failed is served but not stored, so the platform is listed once the lookup works again. A list
 // without a platform the registry does not have is stored as before.
-func TestProviderMirror_DeniedPlatformIsNotStored(t *testing.T) {
+func TestProviderMirror_IncompleteVersionListIsNotStored(t *testing.T) {
 	tests := []struct {
 		status        int
 		wantRecovered bool
 	}{
 		{status: http.StatusUnauthorized, wantRecovered: true},
 		{status: http.StatusForbidden, wantRecovered: true},
+		{status: http.StatusTooManyRequests, wantRecovered: true},
+		{status: http.StatusInternalServerError, wantRecovered: true},
+		{status: http.StatusGone, wantRecovered: false},
 		{status: http.StatusNotFound, wantRecovered: false},
 	}
 	for _, tt := range tests {
@@ -167,6 +171,25 @@ func TestProviderMirror_DeniedPlatformIsNotStored(t *testing.T) {
 			assert.Equal(t, tt.wantRecovered, recovered)
 		})
 	}
+}
+
+func TestFetchPlatformArchives_ReportsIncompleteResult(t *testing.T) {
+	platforms := []registryPlatform{{OS: "linux", Arch: "amd64"}}
+	req := &platformArchiveRequest{coord: providerCoord{namespace: "hashicorp", typ: "aws"}, version: "5.95.0"}
+
+	// An error of the client, such as a refused redirect, is not proof that the platform does not exist.
+	archives, err := fetchPlatformArchives(t.Context(), func(context.Context, proxy.UpstreamRequest) (*http.Response, error) {
+		return nil, errUtils.ErrRedirectDowngrade
+	}, req, platforms)
+	require.ErrorIs(t, err, errUtils.ErrRedirectDowngrade)
+	assert.Empty(t, archives)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = fetchPlatformArchives(ctx, func(ctx context.Context, _ proxy.UpstreamRequest) (*http.Response, error) {
+		return nil, ctx.Err()
+	}, req, platforms)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // TestProviderMirror_VersionResolvesPlatformsConcurrently guards against a

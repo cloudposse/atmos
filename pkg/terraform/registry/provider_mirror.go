@@ -146,12 +146,12 @@ func (m *ProviderMirror) routeVersion(c providerCoord, version string) proxy.Rou
 				return nil, "", err
 			}
 			platforms := platformsForVersion(versions, version)
-			archives, deniedErr := fetchPlatformArchives(ctx, fetch, &platformArchiveRequest{svc: svc, coord: c, version: version}, platforms)
+			archives, lookupErr := fetchPlatformArchives(ctx, fetch, &platformArchiveRequest{svc: svc, coord: c, version: version}, platforms)
 			b, err := json.Marshal(mirrorVersion{Archives: archives})
-			if err == nil && deniedErr != nil {
-				// A platform the registry denied access to may be available once the credentials
-				// are fixed, so the list without it is served but not stored.
-				err = fmt.Errorf("%w: %w", proxy.ErrDoNotStore, deniedErr)
+			if err == nil && lookupErr != nil {
+				// A platform whose lookup failed may be available on the next request, so the
+				// list without it is served but not stored.
+				err = fmt.Errorf("%w: %w", proxy.ErrDoNotStore, lookupErr)
 			}
 			return b, contentTypeJSON, err
 		},
@@ -193,7 +193,8 @@ const maxConcurrentPlatformFetches = 8
 // concurrent work.
 //
 // Platforms that fail to resolve are left out. The error is non-nil, next to the
-// resolved platforms, when the registry denied access to one of them.
+// resolved platforms, when a lookup failed for another reason than that the registry
+// does not have the platform, so the result may be incomplete.
 func fetchPlatformArchives(ctx context.Context, fetch proxy.Fetcher, req *platformArchiveRequest, platforms []registryPlatform) (map[string]mirrorArchive, error) {
 	jobs := make(chan registryPlatform)
 	workers := maxConcurrentPlatformFetches
@@ -229,17 +230,27 @@ func fetchPlatformArchives(ctx context.Context, fetch proxy.Fetcher, req *platfo
 		close(results)
 	}()
 
-	archives := make(map[string]mirrorArchive, len(platforms))
-	var deniedErr error
+	return collectPlatformArchives(ctx, results)
+}
+
+// collectPlatformArchives gathers the platform results until the channel is closed. See
+// fetchPlatformArchives for the returned error.
+func collectPlatformArchives(ctx context.Context, results <-chan platformArchiveResult) (map[string]mirrorArchive, error) {
+	archives := make(map[string]mirrorArchive)
+	var lookupErr error
 	for r := range results {
 		switch {
 		case r.err == nil:
 			archives[r.key] = r.entry
-		case errors.Is(r.err, ErrUpstreamDenied):
-			deniedErr = r.err
+		case !errors.Is(r.err, ErrUpstreamNotFound):
+			lookupErr = r.err
 		}
 	}
-	return archives, deniedErr
+	if lookupErr == nil {
+		// Platforms are not looked up at all once ctx is done.
+		lookupErr = ctx.Err()
+	}
+	return archives, lookupErr
 }
 
 // fetchPlatformArchive resolves a single platform's download metadata, or
