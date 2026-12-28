@@ -2,6 +2,7 @@ package atmos
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,6 +60,8 @@ func TestExecuteBashCommandTool_RefusedCommandTextIsNotReported(t *testing.T) {
 		{name: "placeholder in a command name", command: "xargs -I X " + s + "X", wantErr: errUtils.ErrAICommandFromInput, want: "placeholder"},
 		{name: "placeholder in a wrapper value", command: "xargs -I X env -u " + s + "X ls", wantErr: errUtils.ErrAICommandFromInput, want: "placeholder"},
 		{name: "placeholder in a find argument", command: "find . -exec env -u " + s + "{} ls ';'", wantErr: errUtils.ErrAICommandFromInput, want: "placeholder"},
+		{name: "shell that reads its script from input", command: "echo " + s + " | sh", wantErr: errUtils.ErrAICommandShellStdin, want: "standard input"},
+		{name: "too many nested scripts", command: strings.Repeat("eval ", maxScriptDepth+1) + "echo " + s, wantErr: errUtils.ErrAICommandNestedTooDeep, want: "too deeply"},
 		{name: "denied command with a suffix", command: "mkfs." + s, wantErr: errUtils.ErrAICommandBlacklisted, want: "mkfs"},
 		{name: "denied command with arguments", command: "rm " + s, wantErr: errUtils.ErrAICommandBlacklisted, want: "rm"},
 	}
