@@ -110,7 +110,12 @@ func TestWriteFileRoot(t *testing.T) {
 	require.NoError(t, run(`os.chdir("child")
 fs.write_file("report", "first", root="out", mode=0o640)`))
 	file := filepath.Join(root, "report")
-	before, err := os.Stat(file)
+	// Capture the original ID from a handle. On Windows os.Stat can defer
+	// looking up the ID by name until after the replacement.
+	original, err := os.Open(file)
+	require.NoError(t, err)
+	before, err := original.Stat()
+	require.NoError(t, original.Close())
 	require.NoError(t, err)
 	reference := filepath.Join(dir, "reference")
 	require.NoError(t, os.WriteFile(reference, nil, 0o640))

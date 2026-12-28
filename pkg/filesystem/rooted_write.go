@@ -115,9 +115,11 @@ func makeOutputParents(root *os.Root, base, parent string, mode fs.FileMode) err
 			return err
 		}
 		dir, part := filepath.Split(path)
-		if part == "" || part == ".." || part == "." {
+		if part == "" || part == ".." {
 			return err
 		}
+		// Join only the missing suffix. A dot is a no-op, while a parent
+		// component must never be collapsed across an unresolved link.
 		parent, tail = dir, filepath.Join(part, tail)
 	}
 }

@@ -64,7 +64,7 @@ func writeRootedLeaf(dir *os.Root, leaf string, data []byte, options WriteOption
 	if err := createRootedFile(dir, temp, data, options.Mode, info != nil); err != nil {
 		return err
 	}
-	if err := dir.Rename(temp, leaf); err != nil {
+	if err := replaceRootedFile(dir, temp, leaf); err != nil {
 		return errors.Join(err, dir.Remove(temp))
 	}
 	return nil

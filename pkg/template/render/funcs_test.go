@@ -173,7 +173,7 @@ func TestCheckedMathNamespace(t *testing.T) {
 func TestGomplateFileNamespaceRootedWrite(t *testing.T) {
 	root, other := t.TempDir(), t.TempDir()
 	t.Chdir(root)
-	funcs := gomplateFuncs(context.Background())
+	funcs := GomplateFuncs(context.Background(), &Data{})
 	output, err := renderWith(t, funcs, `{{ file.Write "nested/value" "text" }}{{ file.Read "nested/value" }}`)
 	require.NoError(t, err)
 	require.Equal(t, "text", output)

@@ -74,7 +74,12 @@ func TestWriteFileAtomicInRootLifecycle(t *testing.T) {
 	write := func(name, content string) error { return WriteFileAtomicInRoot(dir, name, []byte(content), options) }
 	require.NoError(t, write("report", "original"))
 	file := filepath.Join(dir, "report")
-	before, err := os.Stat(file)
+	// Capture the original ID from a handle. On Windows os.Stat can defer
+	// looking up the ID by name until after the replacement.
+	original, err := os.Open(file)
+	require.NoError(t, err)
+	before, err := original.Stat()
+	require.NoError(t, original.Close())
 	require.NoError(t, err)
 	require.ErrorIs(t, write("report", "duplicate"), os.ErrExist)
 	data, err := os.ReadFile(file)
@@ -128,6 +133,26 @@ func TestWriteFileInRootInvalidDestinations(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "folder"), 0o700))
 	require.ErrorContains(t, write("folder"), "failed to write")
 	require.ErrorIs(t, WriteFileInRoot(filepath.Join(dir, "absent"), "file", nil, 0o600, 0o700), os.ErrNotExist)
-	require.ErrorIs(t, write("missing/./file"), os.ErrNotExist)
-	require.NoDirExists(t, filepath.Join(dir, "missing"))
+	require.NoError(t, write("missing/./file"))
+	require.FileExists(t, filepath.Join(dir, "missing", "file"))
+	require.NoError(t, write("another/./nested/./file"))
+	require.FileExists(t, filepath.Join(dir, "another", "nested", "file"))
+}
+
+func TestWriteFileAtomicInRootReadOnly(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report")
+	require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
+	require.NoError(t, os.Chmod(path, 0o444))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(path, 0o600)) })
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+	require.NoError(t, WriteFileAtomicInRoot(dir, "report", []byte("updated"), WriteOptions{Overwrite: true, Mode: 0o600}))
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, before.Mode().Perm(), after.Mode().Perm())
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "updated", string(data))
 }
