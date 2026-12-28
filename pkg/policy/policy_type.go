@@ -32,16 +32,26 @@ func discoverPolicyType(data []byte) (bool, error) {
 	if err := decoder.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return false, fmt.Errorf("%w: exactly one YAML document per file is required", errUtils.ErrPolicyInvalid)
 	}
-	if !validTypeField(&envelope.Version) || !validTypeField(&envelope.Kind) {
+	apiVersion := policyTypeField(&envelope.Version)
+	kind := policyTypeField(&envelope.Kind)
+	if apiVersion == "" || kind == "" {
 		return false, fmt.Errorf("%w: expected nonempty apiVersion and kind strings", errUtils.ErrPolicyInvalid)
 	}
-	group, version, grouped := strings.Cut(envelope.Version.Value, "/")
+	group, version, grouped := strings.Cut(apiVersion, "/")
 	if grouped && (group == "" || version == "" || strings.Contains(version, "/")) {
 		return false, fmt.Errorf("%w: malformed apiVersion", errUtils.ErrPolicyInvalid)
 	}
-	return supportsPolicyType(envelope.Version.Value, envelope.Kind.Value), nil
+	return supportsPolicyType(apiVersion, kind), nil
 }
 
-func validTypeField(field *yaml.Node) bool {
-	return field.Kind == yaml.ScalarNode && field.ShortTag() == "!!str" && field.Value != "" && strings.IndexFunc(field.Value, unicode.IsSpace) == -1
+// Resolve scalar aliases just as the strict string decoder does, without
+// coercing numbers or booleans into type names.
+func policyTypeField(field *yaml.Node) string {
+	if field.Kind == yaml.AliasNode {
+		field = field.Alias
+	}
+	if field.Kind != yaml.ScalarNode || field.ShortTag() != "!!str" || strings.IndexFunc(field.Value, unicode.IsSpace) != -1 {
+		return ""
+	}
+	return field.Value
 }

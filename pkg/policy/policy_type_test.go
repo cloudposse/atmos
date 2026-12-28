@@ -80,6 +80,8 @@ func TestSharedPolicyDiscoveryRejectsInvalidDocuments(t *testing.T) {
 		"incomplete version": "apiVersion: example.org/\nkind: Widget",
 		"missing version":    "kind: Widget",
 		"blank version":      "apiVersion: '  '\nkind: Widget",
+		"numeric alias":      "value: &v 2\napiVersion: *v\nkind: Widget",
+		"mapping alias":      "value: &k {name: Policy}\napiVersion: atmos/v1\nkind: *k",
 		"numeric version":    "apiVersion: 2\nkind: Widget",
 		"missing kind":       "apiVersion: example.org/v1",
 		"invalid kind":       "apiVersion: atmos/v1\nkind: [Policy]",
@@ -101,6 +103,8 @@ func TestDiscoverySelectsSupportedPolicyType(t *testing.T) {
 	t.Chdir(t.TempDir())
 	require.NoError(t, os.Mkdir("policy.d", 0o700))
 	for name, data := range map[string]string{
+		"version case":   strings.Replace(testPlanManifest, "atmos/v1", "Atmos/v1", 1),
+		"kind case":      strings.Replace(testPlanManifest, "kind: Policy", "kind: policy", 1),
 		"future version": strings.Replace(testPlanManifest, "atmos/v1", "atmos/v2", 1),
 		"unknown kind":   strings.Replace(testPlanManifest, "kind: Policy", "kind: Widget", 1),
 		"other group":    "apiVersion: example.org/v1\nkind: Policy\nspec: false",
@@ -114,6 +118,27 @@ func TestDiscoverySelectsSupportedPolicyType(t *testing.T) {
 			require.Nil(t, bundle)
 			_, err = LoadDirectory("policy.d")
 			require.ErrorIs(t, err, errUtils.ErrPolicyInvalid)
+		})
+	}
+}
+
+func TestDiscoveryResolvesPolicyTypeAliases(t *testing.T) {
+	isolateDiscovery(t)
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir("policy.d", 0o700))
+	for field, value := range map[string]string{"apiVersion": "atmos/v1", "kind": "Policy"} {
+		t.Run(field, func(t *testing.T) {
+			manifest := strings.Replace(testPlanManifest, field+": "+value+"\n", "", 1)
+			manifest = strings.Replace(manifest, "spec:\n", "  description: &type "+value+"\n"+field+": *type\nspec:\n", 1)
+			require.NoError(t, os.WriteFile("policy.d/core.yaml", []byte(manifest), 0o600))
+			explicit, err := LoadDirectory("policy.d")
+			require.NoError(t, err)
+			discovered, err := LoadFromEnvironment()
+			require.NoError(t, err)
+			require.NotNil(t, discovered)
+			require.Len(t, discovered.Rules, 1)
+			require.Equal(t, explicit.Rules[0].ID, discovered.Rules[0].ID)
+			require.True(t, discovered.Rules[0].Effects.Deny)
 		})
 	}
 }

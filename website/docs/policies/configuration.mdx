@@ -46,8 +46,9 @@ parent directory or at the Git root does not apply to it.
 For each file, automatic discovery first reads `apiVersion` and `kind`. Only
 `atmos/v1` with kind `Policy` selects the policy schema. Atmos warns and skips
 other pairs, including `atmos/v2` policies and unknown kinds under `atmos/v1`,
-without validating their metadata or spec. A directory containing only unrelated
-documents leaves the next candidate eligible. If none match, normal commands run
+without validating their metadata or spec. Matching is case-sensitive, so
+`Atmos/v1` or `kind: policy` also causes a warning and skips the document.
+A directory containing only unrelated documents leaves the next candidate eligible. If none match, normal commands run
 without directory policies and offline policy inspection reports a missing bundle.
 
 `ATMOS_POLICY_DIR` has no flag equivalent and always overrides discovery. It
@@ -239,11 +240,19 @@ spec:
       action: set_outputs
       outputs:
         environment: prod-destroy
+    ordinary:
+      on: terraform.plan
+      rule: >-
+        has(input.resource_changes) && !input.resource_changes.exists(r,
+          r.mode == 'managed' && 'delete' in r.change.actions)
+      action: set_outputs
+      outputs:
+        environment: prod
 ```
 
 Use static string values and lowercase output names such as `environment` or `deployment_tier`. Atmos reserves native Terraform plan output names, including `has_changes`, `resources_to_destroy`, and `summary`. Using one in a policy fails bundle validation. A rule that does not match leaves its outputs unset. Matching rules can assign the same value to a key. Conflicting values fail the plan. Atmos publishes through the CI output reporter after the saved plan passes policy checks. Enable CI outputs in the plan job.
 
-In the same workflow run, give the Atmos plan step the ID `plan_component` and expose its step output as a job output. The `prod` fallback assumes that the protected bundle contains the routing rule and CI outputs are enabled. Pin that bundle in both jobs so a missing or unsupported bundle stops the workflow before the fallback can be used. Configure required reviewers on the existing `prod-destroy` environment.
+In the same workflow run, give the Atmos plan step the ID `plan_component` and expose its step output as a job output. Pin the same protected bundle in both jobs. The apply job requires an explicit route from the plan. If the output is missing, correct the configuration and generate a new plan. Configure required reviewers on the existing `prod-destroy` environment.
 
 ```yaml
 env:
@@ -253,9 +262,10 @@ jobs:
   plan:
     # Existing plan job and steps
     outputs:
-      environment: ${{ steps.plan_component.outputs.environment || 'prod' }}
+      environment: ${{ steps.plan_component.outputs.environment }}
   apply:
     needs: plan
+    if: needs.plan.outputs.environment == 'prod' || needs.plan.outputs.environment == 'prod-destroy'
     environment: ${{ needs.plan.outputs.environment }}
     # Existing steps to retrieve and apply this component's approved plan
 ```
