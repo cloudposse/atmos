@@ -344,39 +344,9 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 	}
 
 	// Call post-authentication hook on the identity (now part of Identity interface).
-	if identity, exists := m.identities[identityName]; exists {
-		// Get the root provider name from the authentication chain.
-		// The chain is [provider, identity1, identity2, ..., targetIdentity].
-		// We use the first element (root provider) for file storage to ensure
-		// consistent directory structure regardless of identity chaining.
-		rootProviderName := m.chain[0]
-
-		// Get or create auth context in stackInfo.
-		var authContext *schema.AuthContext
-		if m.stackInfo != nil {
-			if m.stackInfo.AuthContext == nil {
-				m.stackInfo.AuthContext = &schema.AuthContext{}
-			}
-			authContext = m.stackInfo.AuthContext
-		}
-
-		if err := identity.PostAuthenticate(ctx, &types.PostAuthenticateParams{
-			AuthContext:  authContext,
-			StackInfo:    m.stackInfo,
-			ProviderName: rootProviderName,
-			IdentityName: identityName,
-			Credentials:  finalCreds,
-			Manager:      m,
-			Realm:        m.identityCredentialRealm(identityName),
-		}); err != nil {
-			// Keep structured details and hints from the identity error. Emulator
-			// identities use those hints to tell the user how to start the selected
-			// emulator when it is not running.
-			wrappedErr := errUtils.Build(errUtils.ErrAuthenticationFailed).
-				WithCause(err).
-				WithExplanation("Post-authentication failed.").
-				Err()
-			return nil, wrappedErr
+	if _, exists := m.identities[identityName]; exists {
+		if err := m.postAuthenticateIdentity(ctx, identityName, finalCreds); err != nil {
+			return nil, err
 		}
 		m.recordExternalStepDigest(identityName, finalCreds)
 
@@ -533,7 +503,9 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 	// already enforces during authentication. A session stored by an earlier process may belong to
 	// another CI job sharing this runner and realm, so it must not let a caller skip authentication.
 	// Only a session this process already authenticated (the process cache) is returned passively,
-	// so an inherited hook after component authentication still receives it.
+	// so an inherited hook after component authentication still receives it. The session is
+	// materialized on this manager's identity, so its environment handoff (for example env
+	// delivery) uses the same approved session without another token exchange.
 	if m.identityChainRootIsAmbient(identityName) {
 		creds := m.processCachedIdentityCredentials(identityName)
 		if creds == nil {
@@ -544,6 +516,9 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 				Err()
 		}
 		if err := m.checkCredentialHandoff(ctx, identityName, guard.CredentialIdentityDelivery, creds, nil); err != nil {
+			return nil, err
+		}
+		if err := m.postAuthenticateIdentity(ctx, identityName, creds); err != nil {
 			return nil, err
 		}
 		return m.buildWhoamiInfo(identityName, creds), nil

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -64,8 +65,9 @@ func (s *ambientSTS) exchanged() []string {
 }
 
 // setupAmbientCacheTest isolates file storage and the process cache, and returns a factory for
-// managers that share one realm, as jobs of one project on a shared runner do.
-func setupAmbientCacheTest(t *testing.T) (*ambientSTS, func() types.AuthManager) {
+// managers that share one realm, as jobs of one project on a shared runner do. identityCredentials
+// sets the target identity's credentials section, for example its delivery mode; nil uses the default.
+func setupAmbientCacheTest(t *testing.T, identityCredentials map[string]any) (*ambientSTS, func() types.AuthManager) {
 	t.Helper()
 	resetProcessCredentialCache()
 	t.Cleanup(resetProcessCredentialCache)
@@ -84,8 +86,9 @@ func setupAmbientCacheTest(t *testing.T) (*ambientSTS, func() types.AuthManager)
 		Identities: map[string]schema.Identity{
 			"runner": {
 				Kind: "aws/assume-role", Via: &schema.IdentityVia{Provider: "gitlab"},
-				Principal: map[string]any{"assume_role": "arn:aws:iam::111111111111:role/Runner", "region": "eu-west-1"},
-				Spec:      map[string]any{"endpoint_url": sts.url},
+				Principal:   map[string]any{"assume_role": "arn:aws:iam::111111111111:role/Runner", "region": "eu-west-1"},
+				Spec:        map[string]any{"endpoint_url": sts.url},
+				Credentials: identityCredentials,
 			},
 		},
 	}
@@ -100,7 +103,7 @@ func setupAmbientCacheTest(t *testing.T) (*ambientSTS, func() types.AuthManager)
 // TestAmbientChainIgnoresSessionsFromEarlierProcesses covers a shared CI runner: a later job must not
 // reuse an earlier job's still-valid session from disk, and must present its own token to STS.
 func TestAmbientChainIgnoresSessionsFromEarlierProcesses(t *testing.T) {
-	sts, newManager := setupAmbientCacheTest(t)
+	sts, newManager := setupAmbientCacheTest(t, nil)
 	ctx := context.Background()
 
 	// Job A authenticates and leaves a valid profile session on disk.
@@ -133,7 +136,7 @@ func TestAmbientChainIgnoresSessionsFromEarlierProcesses(t *testing.T) {
 // to Authenticate do not exchange the token again within one process, including with a new manager
 // as a later workflow step creates.
 func TestAmbientChainReusesSessionWithinProcess(t *testing.T) {
-	sts, newManager := setupAmbientCacheTest(t)
+	sts, newManager := setupAmbientCacheTest(t, nil)
 	ctx := context.Background()
 	t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
 
@@ -154,26 +157,49 @@ func TestAmbientChainReusesSessionWithinProcess(t *testing.T) {
 
 // TestAmbientChainInheritedHookAfterComponentAuth covers an inherited hook identity: after the
 // component authenticates, the hook builds its own manager and makes only the passive cache check.
-// It must receive the component's session from the process cache without authenticating again.
+// It must receive the component's session from the process cache without authenticating again,
+// and its environment handoff must deliver that same session in both delivery modes.
 func TestAmbientChainInheritedHookAfterComponentAuth(t *testing.T) {
-	sts, newManager := setupAmbientCacheTest(t)
-	ctx := context.Background()
-	t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
+	for _, delivery := range []string{"profile", "env"} {
+		t.Run(delivery, func(t *testing.T) {
+			sts, newManager := setupAmbientCacheTest(t, map[string]any{"delivery": delivery})
+			ctx := context.Background()
+			t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
 
-	_, err := newManager().Authenticate(ctx, "runner")
-	require.NoError(t, err, "component authentication")
+			_, err := newManager().Authenticate(ctx, "runner")
+			require.NoError(t, err, "component authentication")
 
-	// Without a token, any authentication attempt by the hook would fail.
-	t.Setenv("ATMOS_OIDC_TOKEN", "")
-	info, err := newManager().GetCachedCredentials(ctx, "runner")
-	require.NoError(t, err, "the hook's passive check must see the component's session")
-	require.IsType(t, &types.AWSCredentials{}, info.Credentials)
-	assert.Equal(t, "job-a-key", info.Credentials.(*types.AWSCredentials).AccessKeyID)
-	assert.Equal(t, []string{"job-a"}, sts.exchanged(), "the passive check must not exchange a token")
+			// Without a token, any authentication attempt by the hook would fail.
+			t.Setenv("ATMOS_OIDC_TOKEN", "")
+			hook := newManager()
+			info, err := hook.GetCachedCredentials(ctx, "runner")
+			require.NoError(t, err, "the hook's passive check must see the component's session")
+			require.IsType(t, &types.AWSCredentials{}, info.Credentials)
+			assert.Equal(t, "job-a-key", info.Credentials.(*types.AWSCredentials).AccessKeyID)
 
-	// A new process still cannot reuse the stored session.
-	resetProcessCredentialCache()
-	_, err = newManager().GetCachedCredentials(ctx, "runner")
-	require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
-	assert.Equal(t, []string{"job-a"}, sts.exchanged())
+			env, err := hook.PrepareShellEnvironment(ctx, "runner", []string{"AWS_PROFILE=shared"})
+			require.NoError(t, err, "the hook's environment handoff must succeed after the cache hit")
+			got := map[string]string{}
+			for _, kv := range env {
+				if key, value, ok := strings.Cut(kv, "="); ok {
+					got[key] = value
+				}
+			}
+			if delivery == "env" {
+				assert.Equal(t, "job-a-key", got["AWS_ACCESS_KEY_ID"], "env delivery hands over the approved session")
+				assert.Equal(t, "job-a-session", got["AWS_SESSION_TOKEN"])
+				assert.NotContains(t, got, "AWS_PROFILE", "env delivery must not select a shared profile")
+			} else {
+				assert.NotEqual(t, "shared", got["AWS_PROFILE"], "profile delivery selects the identity's profile")
+				assert.NotEmpty(t, got["AWS_SHARED_CREDENTIALS_FILE"])
+			}
+			assert.Equal(t, []string{"job-a"}, sts.exchanged(), "the hook must not exchange a token")
+
+			// A new process still cannot reuse the stored session.
+			resetProcessCredentialCache()
+			_, err = newManager().GetCachedCredentials(ctx, "runner")
+			require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+			assert.Equal(t, []string{"job-a"}, sts.exchanged())
+		})
+	}
 }
