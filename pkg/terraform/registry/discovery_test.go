@@ -56,6 +56,12 @@ func TestDiscovery_RequiresHTTPSServiceURLs(t *testing.T) {
 			wantProviders: "https://registry.example.com/v1/providers/",
 			wantModules:   "https://registry.example.com/v1/modules/",
 		},
+		{
+			name:          "URLs with an empty query fall back to the https default",
+			doc:           `{"providers.v1":"/api/providers/?","modules.v1":"/api/modules/?"}`,
+			wantProviders: "https://registry.example.com/v1/providers/",
+			wantModules:   "https://registry.example.com/v1/modules/",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

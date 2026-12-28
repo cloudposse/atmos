@@ -117,7 +117,7 @@ func absoluteBase(discoveryURL, p string) (string, bool) {
 	}
 	resolved := docURL.ResolveReference(ref)
 	// Endpoint paths are appended to the URL, so it cannot have a query or a fragment.
-	hasExtra := resolved.RawQuery != "" || resolved.Fragment != ""
+	hasExtra := resolved.ForceQuery || resolved.RawQuery != "" || resolved.Fragment != ""
 	if !strings.EqualFold(resolved.Scheme, "https") || resolved.Host == "" || hasExtra {
 		return "", false
 	}

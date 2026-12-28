@@ -50,6 +50,8 @@ Before this fix:
 - The proxy store uses `0700` directories and `0600` files. `ensureLayout` creates the layout directories with `0700`
   and narrows existing ones on each run. When a directory cannot be narrowed and other users still have access, for
   example because it belongs to another user or is a symlink, a warning names it and says how to fix it; the run continues.
+  Accounts that shared one cache directory lose access to it when its owner runs this version. Give each account its
+  own `components.terraform.cache.location`. Going back to an earlier version does not restore the old permissions.
 - Module tarballs leave out symlinks whose target is absolute or resolves outside the module, following any symlinks
   on the way; in-tree symlinks are kept.
 
