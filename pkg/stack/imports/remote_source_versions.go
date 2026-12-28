@@ -29,8 +29,9 @@ import (
 // A version is cloned into a new directory, completed (credentials removed, ready marker written) and only
 // then published by replacing the pointer file with a rename. A published version is never changed. A run
 // takes a lease on each version it uses, under the lock, and keeps it until the run ends. Cleanup, also
-// under the lock, removes only versions that are not current and have no lease of a running process, so
-// a version is never removed while a run uses it, however long that run takes.
+// under the lock, removes only versions that are not current and have no held lease. A version that is
+// replaced gets one more lease that nobody refreshes, so a run that just read the pointer file has time to
+// take its own lease, also when it does not share the lock because it runs on another host.
 const (
 	// SourceClonesDirSuffix names the per-source directory that holds the versions.
 	sourceClonesDirSuffix = ".clones"
@@ -148,27 +149,30 @@ func (v sourceVersions) acquireCurrent(ttl string) (dir, lease string, err error
 	return dir, lease, err
 }
 
-// leaseVersion takes a lease of this run on the version called name. It returns an empty dir when the
-// version is gone once the lease is taken: a process that does not share the file locks of this one may have
-// removed it just before. See retireVersion for the other half of this check. The caller holds the lock.
+// leaseVersion takes a lease of this run on the version called name. It returns an empty dir when that
+// version does not exist. The caller holds the lock.
 func (v sourceVersions) leaseVersion(name string) (dir, lease string, err error) {
 	taken, err := v.addLease(name)
 	if err != nil {
 		return "", "", err
 	}
 	version := filepath.Join(v.dir, name)
-	if !sourceVersionComplete(version) {
+	complete, err := sourceVersionComplete(version)
+	if err != nil || !complete {
 		releaseSourceLease(taken)
-		return "", "", nil
+		return "", "", err
 	}
 	return version, taken, nil
 }
 
 // sourceVersionComplete reports whether the version at dir exists and is complete: its ready marker is
-// written last, after the credentials are removed from the clone.
-func sourceVersionComplete(dir string) bool {
+// written last, after the credentials are removed from the clone. It fails when that cannot be checked.
+func sourceVersionComplete(dir string) (bool, error) {
 	_, err := os.Stat(filepath.Join(dir, sourceReadyFileName))
-	return err == nil
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // publishAndCleanup makes the complete version at versionDir the current one and removes, best effort,
@@ -177,9 +181,6 @@ func sourceVersionComplete(dir string) bool {
 // before it could be published, so the pointer never names a version that is gone.
 func (v sourceVersions) publishAndCleanup(versionDir string) error {
 	err := v.withLock(func() error {
-		if !sourceVersionComplete(versionDir) {
-			return sourceVersionRemovedError(versionDir)
-		}
 		err := v.publish(versionDir)
 		if errors.Is(err, errUtils.ErrInvalidRemoteImport) {
 			return err
@@ -188,33 +189,55 @@ func (v sourceVersions) publishAndCleanup(versionDir string) error {
 			log.Debug("Could not publish the cached remote import clone; this run uses it alone",
 				"dir", versionDir, "error", err)
 		}
-		v.retireUnused()
-		return nil
+		return v.retireUnused()
 	})
 	if errors.Is(err, errUtils.ErrInvalidRemoteImport) {
 		return err
 	}
-	if err != nil {
+	if err := errors.Join(err, v.emptyTrash()); err != nil {
 		log.Debug("Could not clean up the cached remote import clones", "dir", v.dir, "error", err)
 	}
-	v.emptyTrash()
 	return nil
 }
 
-// clear removes the pointer file and every version no other run uses. Versions that are still leased stay,
-// with their leases, for the runs that read them; a later refresh removes them. Clones that a run left
-// incomplete when it ended are removed right away.
+// clear removes the pointer file and every version without a held lease. Versions with one stay for the runs
+// that use them; a later refresh removes them. It fails when something that should be removed is left,
+// including an incomplete clone whose run seems to have ended: such a clone may still have the credentials of
+// its fetch URL, but it is removed only once its lease expires, because the run may be on another host.
 func (v sourceVersions) clear() error {
 	err := v.withLock(func() error {
 		if err := os.Remove(v.pointerPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		v.removeAbandonedStages()
-		v.retireUnused()
-		return nil
+		return errors.Join(v.retireUnused(), v.checkAbandonedClones())
 	})
-	v.emptyTrash()
-	return err
+	return errors.Join(err, v.emptyTrash())
+}
+
+// checkAbandonedClones fails when an incomplete version is left that no process of this host works on. The
+// caller holds the lock.
+func (v sourceVersions) checkAbandonedClones() error {
+	entries, err := os.ReadDir(v.dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), sourceVersionPrefix) {
+			continue
+		}
+		dir := filepath.Join(v.dir, entry.Name())
+		complete, err := sourceVersionComplete(dir)
+		if err == nil && !complete && !v.hasLockedLease(entry.Name()) {
+			err = errUtils.Build(errUtils.ErrClearCache).
+				WithExplanation("An unfinished clone of a remote import was kept because the run that made it may still be going").
+				WithHintf("Clear the cache again in %s, or stop all Atmos runs that use the cache and delete the directory", sourceLeaseLifetime).
+				WithContext("dir", dir).
+				Err()
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // clearSourceVersions clears the versioned cache of every source under baseDir.
@@ -250,37 +273,37 @@ func sourceVersionRemovedError(dir string) error {
 		Err()
 }
 
-// publish makes the version at versionDir the current one. When the version turns out to be gone, because a
-// process that does not share the file locks of this one removed it, the pointer is set to the newest
-// complete version instead and publish fails. The caller holds the lock.
+// publish makes the version at versionDir the current one, and leaves a lease on the version it replaces (see
+// addReplacedLease). It fails when the version is gone, which can happen when this process was suspended and
+// another one that does not share its file locks removed the version. The pointer file is then left as it is,
+// or removed when it already names the missing version, so the next run fetches again. The caller holds the lock.
 func (v sourceVersions) publish(versionDir string) error {
-	if err := v.writePointer(filepath.Base(versionDir)); err != nil {
+	if err := requireSourceVersion(versionDir); err != nil {
 		return err
 	}
-	if sourceVersionComplete(versionDir) {
-		return nil
-	}
-	removedErr := sourceVersionRemovedError(versionDir)
-	if newest := v.newestComplete(); newest != "" {
-		return errors.Join(removedErr, v.writePointer(newest))
-	}
-	return errors.Join(removedErr, os.Remove(v.pointerPath()))
-}
-
-// newestComplete returns the name of the newest complete version, or an empty string when there is none.
-// Version names start with their creation time, so they sort by age.
-func (v sourceVersions) newestComplete() string {
-	entries, err := os.ReadDir(v.dir)
-	if err != nil {
-		return ""
-	}
-	for i := len(entries) - 1; i >= 0; i-- {
-		name := entries[i].Name()
-		if strings.HasPrefix(name, sourceVersionPrefix) && sourceVersionComplete(filepath.Join(v.dir, name)) {
-			return name
+	if replaced, ok := v.currentName(); ok {
+		if err := v.addReplacedLease(replaced); err != nil {
+			return err
 		}
 	}
-	return ""
+	name := filepath.Base(versionDir)
+	if err := v.writePointer(name); err != nil {
+		return err
+	}
+	err := requireSourceVersion(versionDir)
+	if current, _ := v.currentName(); err != nil && current == name {
+		return errors.Join(err, os.Remove(v.pointerPath()))
+	}
+	return err
+}
+
+// requireSourceVersion fails when the version at dir does not exist or is not complete.
+func requireSourceVersion(dir string) error {
+	complete, err := sourceVersionComplete(dir)
+	if err == nil && !complete {
+		return sourceVersionRemovedError(dir)
+	}
+	return err
 }
 
 // writePointer writes name to a temp file and renames it over the pointer file. The caller holds the lock.
@@ -312,15 +335,15 @@ func renameWithRetry(from, to string) error {
 	return err
 }
 
-// retireUnused moves every version that is not current and has no lease of a running process to a trash
-// name, removes the leases of finished runs and the pointer temp files of interrupted publishes. The
-// caller holds the lock, so no run can take a lease on a version while it is retired. Nothing with another
-// name is touched.
-func (v sourceVersions) retireUnused() {
+// retireUnused moves every version that is not current and has no held lease to a trash name, and removes the
+// leases that are not held and the pointer temp files of interrupted publishes. The caller holds the lock, so
+// no run of this host can take a lease on a version while it is retired. Nothing with another name is touched.
+func (v sourceVersions) retireUnused() error {
 	entries, err := os.ReadDir(v.dir)
 	if err != nil {
-		return
+		return err
 	}
+	var errs []error
 	current, _ := v.currentName()
 	for _, entry := range entries {
 		name := entry.Name()
@@ -332,59 +355,31 @@ func (v sourceVersions) retireUnused() {
 			if v.hasLiveLease(name) || name == current {
 				continue
 			}
-			v.retireVersion(name)
-		}
-	}
-	v.removeOrphanLeases()
-}
-
-// retireVersion moves the version called name to a trash name and removes its leases. A process that does
-// not share the file locks of this one may take a lease after the caller checked for one, so the leases are
-// checked again after the move, and a version that is leased by then is moved back. The caller holds the lock.
-func (v sourceVersions) retireVersion(name string) {
-	version, trash := filepath.Join(v.dir, name), filepath.Join(v.dir, sourceTrashPrefix+name)
-	if os.Rename(version, trash) != nil {
-		return
-	}
-	if v.hasLiveLease(name) {
-		_ = os.Rename(trash, version)
-		return
-	}
-	_ = os.RemoveAll(v.leaseDir(name))
-}
-
-// removeAbandonedStages removes the incomplete versions whose run has ended, also when that run refreshed its
-// lease a short time ago. Such a clone may still have the credentials of its fetch URL. The caller holds the
-// lock.
-func (v sourceVersions) removeAbandonedStages() {
-	entries, err := os.ReadDir(v.dir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		version := filepath.Join(v.dir, name)
-		if !strings.HasPrefix(name, sourceVersionPrefix) || sourceVersionComplete(version) || v.hasLockedLease(name) {
-			continue
-		}
-		if os.Rename(version, filepath.Join(v.dir, sourceTrashPrefix+name)) == nil {
+			if err := os.Rename(filepath.Join(v.dir, name), filepath.Join(v.dir, sourceTrashPrefix+name)); err != nil {
+				errs = append(errs, err)
+				continue
+			}
 			_ = os.RemoveAll(v.leaseDir(name))
 		}
 	}
+	v.removeOrphanLeases()
+	return errors.Join(errs...)
 }
 
-// emptyTrash removes, best effort, the versions retired by retireUnused. It runs without the lock: a
-// retired version has no lease and no run can take one.
-func (v sourceVersions) emptyTrash() {
+// emptyTrash removes the versions retired by retireUnused. It runs without the lock: a retired version has no
+// lease and no run can take one.
+func (v sourceVersions) emptyTrash() error {
 	entries, err := os.ReadDir(v.dir)
 	if err != nil {
-		return
+		return err
 	}
+	var errs []error
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), sourceTrashPrefix) {
-			_ = os.RemoveAll(filepath.Join(v.dir, entry.Name()))
+			errs = append(errs, os.RemoveAll(filepath.Join(v.dir, entry.Name())))
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // fetchSourceVersion clones the source into a new version with a lease of this run, completes and

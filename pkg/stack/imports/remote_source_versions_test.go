@@ -221,7 +221,8 @@ func TestRemoteImporter_TTLReuseReadsCurrentVersion(t *testing.T) {
 	assert.Len(t, leaseNames(t, baseDir, filepath.Base(firstVersion)), 2, "each run must hold a lease")
 
 	// After the TTL expires, a run fetches and publishes a new version. The old one is kept while the
-	// runs that use it hold their leases, and removed by a later refresh once they are released.
+	// runs that use it hold their leases, and removed by a later refresh once they are released and
+	// the version was replaced some time ago.
 	backdateSourceMetadata(t, firstVersion, versionTestStaleAge)
 	expiredPath := resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "1h")
 	assert.Equal(t, int32(2), rev.Load())
@@ -231,6 +232,7 @@ func TestRemoteImporter_TTLReuseReadsCurrentVersion(t *testing.T) {
 
 	releaseImporterLeases(first)
 	releaseImporterLeases(second)
+	expireLeases(t, baseDir, filepath.Base(firstVersion))
 	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
 	assert.NoDirExists(t, firstVersion)
 }
@@ -276,8 +278,8 @@ func TestSourceVersions_RetireUnused(t *testing.T) {
 	pointerTemp := filepath.Join(versions.dir, sourcePointerTempPrefix+"old.tmp")
 	require.NoError(t, os.WriteFile(pointerTemp, []byte("x"), testFilePerm))
 
-	versions.retireUnused()
-	versions.emptyTrash()
+	require.NoError(t, versions.retireUnused())
+	require.NoError(t, versions.emptyTrash())
 
 	for _, kept := range []string{current, leased, unfinishedLeased, unrelated} {
 		assert.DirExists(t, kept)
@@ -309,6 +311,7 @@ func TestRemoteImporter_RefreshRemovesVersionsOfFinishedRuns(t *testing.T) {
 	// The version of a run that is still going is kept however old it is.
 	setModTime(t, runningVersion, versionTestStaleAge)
 	releaseImporterLeases(finished)
+	expireLeases(t, baseDir, filepath.Base(finishedVersion))
 
 	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
 
@@ -335,8 +338,9 @@ func TestRemoteImporter_LeaseTakenBeforeRefreshKeepsVersion(t *testing.T) {
 	assert.NotEqual(t, readerDir, currentSourceVersionDir(t, baseDir, testSourceURI))
 	assert.DirExists(t, readerDir, "a version leased before the refresh must be kept")
 
-	// Once the run releases its lease, the next refresh removes the version.
+	// Once the run releases its lease, and some time after the version was replaced, a refresh removes it.
 	releaseSourceLease(readerLease)
+	expireLeases(t, baseDir, filepath.Base(readerDir))
 	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
 	assert.NoDirExists(t, readerDir)
 }

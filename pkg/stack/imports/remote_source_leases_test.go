@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -79,6 +80,7 @@ func TestRemoteImporter_VersionOfSuspendedRunIsKept(t *testing.T) {
 	version := filepath.Base(heldDir)
 
 	// The run was suspended for longer than the lease lifetime while other runs refreshed the source.
+	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
 	expireLeases(t, baseDir, version)
 	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
 
@@ -113,10 +115,11 @@ func TestRemoteImporter_ClearCacheKeepsVersionsOtherRunsUse(t *testing.T) {
 	assert.FileExists(t, filepath.Join(versions.dir, sourceLockName))
 	assert.Equal(t, revisionContent(1), readFileString(t, usedPath))
 	assert.FileExists(t, filepath.Join(usedVersion, sourceReadyFileName))
-	assert.Len(t, leaseNames(t, baseDir, filepath.Base(usedVersion)), 1)
+	assert.Len(t, leaseNames(t, baseDir, filepath.Base(usedVersion)), 2, "the lease of the run and of the replacement")
 
 	// The cache still works, and the version goes away once its run ends.
 	releaseImporterLeases(running)
+	expireLeases(t, baseDir, filepath.Base(usedVersion))
 	resolveRemoteMode(t, clearing, "")
 	assert.Equal(t, int32(3), rev.Load())
 	assert.NoDirExists(t, usedVersion)
@@ -165,30 +168,14 @@ func TestClearSourceVersions(t *testing.T) {
 	assert.NoFileExists(t, other.pointerPath())
 }
 
-// The next tests put the cache in the state that another process leaves when it does not share the file locks
-// of this one and acts between two steps of this process.
-
-func TestSourceVersions_PublishOfRemovedVersionRestoresPointer(t *testing.T) {
+func TestSourceVersions_PublishOfRemovedVersionFails(t *testing.T) {
 	versions := newSourceVersions(t.TempDir(), testSourceURI)
-	makeComplete := func(name string) {
-		require.NoError(t, os.MkdirAll(filepath.Join(versions.dir, name), testDirPerm))
-		require.NoError(t, writeSourceMetadata(filepath.Join(versions.dir, name), testSourceURI))
-	}
-	removed := filepath.Join(versions.dir, sourceVersionPrefix+"3")
 	require.NoError(t, os.MkdirAll(versions.dir, testDirPerm))
+	removed := filepath.Join(versions.dir, sourceVersionPrefix+"2")
 
-	// Without another version, no version is current.
 	require.ErrorIs(t, versions.publish(removed), errUtils.ErrInvalidRemoteImport)
-	assert.NoFileExists(t, versions.pointerPath())
 
-	// The newest complete version becomes current; an incomplete one never does.
-	makeComplete(sourceVersionPrefix + "1")
-	makeComplete(sourceVersionPrefix + "2")
-	require.NoError(t, os.MkdirAll(filepath.Join(versions.dir, sourceVersionPrefix+"4"), testDirPerm))
-	require.ErrorIs(t, versions.publish(removed), errUtils.ErrInvalidRemoteImport)
-	name, ok := versions.currentName()
-	require.True(t, ok)
-	assert.Equal(t, sourceVersionPrefix+"2", name)
+	assert.NoFileExists(t, versions.pointerPath(), "the pointer must not name a missing version")
 }
 
 func TestSourceVersions_LeaseOnRemovedVersionIsNotUsed(t *testing.T) {
@@ -204,44 +191,71 @@ func TestSourceVersions_LeaseOnRemovedVersionIsNotUsed(t *testing.T) {
 	assert.Empty(t, leaseNames(t, baseDir, name))
 }
 
-func TestSourceVersions_RetireKeepsVersionLeasedMeanwhile(t *testing.T) {
-	versions := newSourceVersions(t.TempDir(), testSourceURI)
-	name := sourceVersionPrefix + "1"
-	version := filepath.Join(versions.dir, name)
-	require.NoError(t, os.MkdirAll(version, testDirPerm))
-	require.NoError(t, os.MkdirAll(versions.leaseDir(name), testDirPerm))
-	lease := filepath.Join(versions.leaseDir(name), sourceLeasePrefix+"other")
-	require.NoError(t, os.WriteFile(lease, nil, testFilePerm))
+// TestRemoteImporter_ReplacedVersionIsKeptForAWhile covers a run on another host that read the pointer file
+// just before the version was replaced, and has not taken its lease yet.
+func TestRemoteImporter_ReplacedVersionIsKeptForAWhile(t *testing.T) {
+	baseDir := t.TempDir()
+	var rev atomic.Int32
+	first := newRevisionImporter(t, baseDir, &rev)
+	resolveRemoteMode(t, first, "")
+	replaced := currentSourceVersionDir(t, baseDir, testSourceURI)
+	releaseImporterLeases(first)
+	require.Empty(t, leaseNames(t, baseDir, filepath.Base(replaced)))
 
-	versions.retireVersion(name)
-	assert.DirExists(t, version)
-	assert.FileExists(t, lease)
+	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
+	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
+	assert.DirExists(t, replaced)
 
-	require.NoError(t, os.Remove(lease))
-	versions.retireVersion(name)
-	assert.NoDirExists(t, version)
-	assert.NoDirExists(t, versions.leaseDir(name))
+	expireLeases(t, baseDir, filepath.Base(replaced))
+	resolveRemoteMode(t, newRevisionImporter(t, baseDir, &rev), "")
+	assert.NoDirExists(t, replaced)
 }
 
-func TestRemoteImporter_ClearCacheRemovesIncompleteCloneOfEndedRun(t *testing.T) {
+func TestRemoteImporter_ClearCacheReportsIncompleteCloneOfEndedRun(t *testing.T) {
 	baseDir := t.TempDir()
 	versions := newSourceVersions(baseDir, testSourceURI)
-	// A run that ended during its clone: the lease is recent, but no process holds its file lock.
-	ended := filepath.Join(versions.dir, sourceVersionPrefix+"ended")
-	require.NoError(t, os.MkdirAll(ended, testDirPerm))
-	endedLeases := versions.leaseDir(filepath.Base(ended))
-	require.NoError(t, os.MkdirAll(endedLeases, testDirPerm))
-	require.NoError(t, os.WriteFile(filepath.Join(endedLeases, sourceLeasePrefix+"1"), nil, testFilePerm))
-	// A run that is still cloning.
+	// A run that is still cloning is no error.
 	cloning, lease, err := versions.newVersion()
 	require.NoError(t, err)
 	t.Cleanup(func() { releaseSourceLease(lease) })
-
 	var rev atomic.Int32
-	require.NoError(t, newRevisionImporter(t, baseDir, &rev).ClearCache())
-
-	assert.NoDirExists(t, ended)
-	assert.NoDirExists(t, endedLeases)
+	importer := newRevisionImporter(t, baseDir, &rev)
+	require.NoError(t, importer.ClearCache())
 	assert.DirExists(t, cloning)
 	assert.FileExists(t, lease)
+
+	// A clone without a file lock, but with a recent lease: its run ended, or is on another host.
+	ended := filepath.Join(versions.dir, sourceVersionPrefix+"ended")
+	require.NoError(t, os.MkdirAll(ended, testDirPerm))
+	require.NoError(t, versions.addReplacedLease(filepath.Base(ended)))
+	require.ErrorIs(t, importer.ClearCache(), errUtils.ErrClearCache)
+	assert.DirExists(t, ended)
+
+	expireLeases(t, baseDir, filepath.Base(ended))
+	require.NoError(t, importer.ClearCache())
+	assert.NoDirExists(t, ended)
+	assert.DirExists(t, cloning)
+}
+
+func TestSourceVersions_ReportsWhatCannotBeChecked(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file permissions are not enforced for this user or OS")
+	}
+	versions := newSourceVersions(t.TempDir(), testSourceURI)
+	version, lease, err := versions.newVersion()
+	require.NoError(t, err)
+	t.Cleanup(func() { releaseSourceLease(lease) })
+	require.NoError(t, writeSourceMetadata(version, testSourceURI))
+	require.NoError(t, os.Chmod(version, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(version, testDirPerm) })
+
+	// An unreadable version is not reported as removed.
+	err = versions.publish(version)
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.NotErrorIs(t, err, errUtils.ErrInvalidRemoteImport)
+	dir, _, err := versions.leaseVersion(filepath.Base(version))
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.Empty(t, dir)
+	require.NoError(t, versions.publishAndCleanup(version), "the run uses the version alone")
+	require.ErrorIs(t, versions.clear(), os.ErrPermission)
 }

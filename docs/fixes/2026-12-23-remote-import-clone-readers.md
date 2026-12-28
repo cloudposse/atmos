@@ -36,14 +36,14 @@ apart (and is a no-op on Windows); it did not cover readers.
     suspended for hours still finds its version when it resumes.
   - The run refreshed the modification time of the lease file in the last 10 minutes, which it does every minute.
     This covers a cache shared with a container or another host where file locks are not shared.
-- Where file locks are not shared, two processes can act on a source at the same time, so each step is checked again
-  after it is done: a run that took a lease checks that the version is still there, cleanup moves a version back when
-  a lease appeared meanwhile, and a publish that finds its version gone points `current` to the newest complete one.
+- A version that is replaced gets one more lease that nobody refreshes. It keeps the version for 10 minutes, so a run
+  on another host that just read `current` has time to take its own lease.
 - `pkg/stack/imports/remote_nested.go`, `remote.go`: a run resolves each source once and keeps that version for
   the rest of the run (`sourceDirs` replaces `sessionFetched`). Cross-run reuse with a `ttl` reads the version
   that `current` names and checks its ready marker. The swap is removed.
 - `RemoteImporter.ClearCache` removes source versions under each source's lock and keeps the ones other runs still
-  use. Clones that a run left incomplete when it ended are removed right away. `FileCache.Clear` has a new option, `WithSkipDirs`, to leave those directories out of its walk.
+  use or that were replaced in the last 10 minutes. It returns an error when something could not be removed, or when an
+  unfinished clone is left whose run seems to have ended. `FileCache.Clear` has a new option, `WithSkipDirs`, to leave those directories out of its walk.
 - `pkg/downloader/url_utils.go`: removing the `sshkey` parameter keeps the order of the other query parameters, so a
   URL with and without `sshkey` uses the same cached clone.
 - `pkg/downloader/clone_remote.go`: a clone whose `.git` directory cannot be inspected is reported as an error and is
@@ -72,4 +72,4 @@ apart (and is a no-op on Windows); it did not cover readers.
 ## Follow-ups
 
 - When a cache is shared between hosts that do not share file locks, a run suspended for more than 10 minutes can
-  still lose its version.
+  still lose its version, and a run that starts while another host clears the cache may have to be run again.

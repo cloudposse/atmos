@@ -19,7 +19,9 @@ import (
 //     does every sourceLeaseRefreshInterval. This covers a cache shared with a container or another host
 //     where file locks are not shared.
 //
-// A version therefore stays protected for the whole run, however long it takes. No process ID is involved.
+// On one host, a version therefore stays protected for the whole run, however long it takes and also while the
+// run is suspended. Where file locks are not shared, it stays protected unless the run is suspended for longer
+// than sourceLeaseLifetime. No process ID is involved.
 
 // sourceLeaseRefreshInterval is how often a process refreshes its leases. Tests shorten it.
 var sourceLeaseRefreshInterval = time.Minute
@@ -30,6 +32,9 @@ const sourceLeaseLifetime = 10 * time.Minute
 
 // sourceLeasePrefix starts the name of every lease file.
 const sourceLeasePrefix = "lease-"
+
+// sourceReplacedLeaseName is the lease file that addReplacedLease leaves on a version.
+const sourceReplacedLeaseName = sourceLeasePrefix + "replaced"
 
 // sourceLeaseKeeper keeps the leases this process holds.
 var sourceLeaseKeeper = &leaseKeeper{leases: make(map[string]func())}
@@ -113,6 +118,17 @@ func (v sourceVersions) addLease(version string) (string, error) {
 	}
 	sourceLeaseKeeper.add(file.Name(), unlock)
 	return file.Name(), nil
+}
+
+// addReplacedLease records a lease on version, which is about to stop being current, that no process locks or
+// refreshes. It keeps the version for sourceLeaseLifetime more, so a run that read the pointer file just before
+// can still take its own lease, also where the lock is not shared. The caller holds the lock.
+func (v sourceVersions) addReplacedLease(version string) error {
+	dir := v.leaseDir(version)
+	if err := os.MkdirAll(dir, sourceClonesDirPerm); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, sourceReplacedLeaseName), nil, sourceReadyFilePerm)
 }
 
 // hasLiveLease reports whether a lease on version is held, and removes the leases that are not. Leases that
