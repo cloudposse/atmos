@@ -410,13 +410,24 @@ When you run `eval $(atmos auth env)`, Atmos exports provider-specific environme
 
 The exact variables exported depend on your cloud provider. For example:
 
-**AWS identities:**
+**AWS identities** (default `profile` [credential delivery](/cli/configuration/auth/identities#aws-credential-delivery)):
 ```bash
 AWS_SHARED_CREDENTIALS_FILE  # Path to Atmos-managed credentials file
 AWS_CONFIG_FILE              # Path to Atmos-managed config file
 AWS_PROFILE                  # Profile name for the identity
 AWS_REGION                   # Default region (if configured)
 ```
+
+**AWS identities with `credentials.delivery: env`:**
+```bash
+AWS_ACCESS_KEY_ID            # Session access key
+AWS_SECRET_ACCESS_KEY        # Session secret key
+AWS_SESSION_TOKEN            # Session token
+AWS_SECURITY_TOKEN           # Legacy alias of the session token
+AWS_REGION                   # Default region (if configured)
+```
+
+With `env` delivery the output contains live session keys, so treat it as a secret and keep it out of logs and artifacts.
 
 **Azure identities:**
 ```bash

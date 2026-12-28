@@ -186,6 +186,16 @@ than once per identity. A request that times out, fails on the network, or gets 
 is retried with exponential backoff, up to four attempts in total.
 :::
 
+:::note Each Atmos command exchanges its own token
+For identities rooted in an OIDC provider, Atmos does not reuse a session that an earlier
+Atmos process wrote to the profile files. A later command such as `atmos auth exec` exchanges
+the job's token again instead of skipping authentication. If you split login and execution
+across separate Atmos commands, make the OIDC token available to every command that
+authenticates (for example, run each in a job step with `id-token: write`). Alternatively, log in
+once and let non-Atmos tools read the published profile through the variables `atmos auth env`
+exported.
+:::
+
 ## GitLab CI/CD OIDC
 
 Request a job ID token in `.gitlab-ci.yml`. Match its audience to the audience registered in AWS.
