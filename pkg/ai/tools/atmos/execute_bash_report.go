@@ -3,7 +3,6 @@ package atmos
 import (
 	"errors"
 	"fmt"
-	"regexp"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -12,9 +11,6 @@ import (
 
 // The errors for a refused command are logged and returned to the AI client. They say what to
 // change without quoting the command, because its words can hold values such as tokens.
-
-// optionNamePattern matches a word that reads as the name of a long option.
-var optionNamePattern = regexp.MustCompile(`^[a-z]+(-[a-z]+)*$`)
 
 // notLiteralError builds the error for a word whose value cannot be known before it runs.
 func notLiteralError(word *syntax.Word) error {
@@ -52,19 +48,10 @@ func placeholderError(part string) error {
 	return fmt.Errorf("%w: %s contains the placeholder", errUtils.ErrAICommandFromInput, part)
 }
 
-// unknownShortOptionError builds the error for an option letter that a wrapper does not have.
-// The letters after it are left out, because they can be its value.
-func unknownShortOptionError(letter byte) error {
-	return fmt.Errorf("%w: %q", errUtils.ErrAICommandUnknownOption, "-"+string(rune(letter)))
-}
-
-// unknownLongOptionError builds the error for a long option that a wrapper does not have. The
-// name is given without its value, and only when it reads as an option name.
-func unknownLongOptionError(name string) error {
-	if !optionNamePattern.MatchString(name) {
-		return fmt.Errorf("%w: a long option", errUtils.ErrAICommandUnknownOption)
-	}
-	return fmt.Errorf("%w: %q", errUtils.ErrAICommandUnknownOption, endOfOptions+name)
+// unknownOptionError builds the error for an option that a wrapper command does not have. It
+// names the wrapper, but not the option: any text can follow a dash.
+func unknownOptionError(wrapper string) error {
+	return fmt.Errorf("%w: %s has an unknown option", errUtils.ErrAICommandUnknownOption, wrapper)
 }
 
 // parseError builds the error for a script that a dialect cannot parse. It gives the position,

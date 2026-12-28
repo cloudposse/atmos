@@ -118,6 +118,7 @@ var commandWrappers = map[string]wrapperSpec{
 
 // wrapperScan walks the arguments of a wrapper to find the command it runs.
 type wrapperScan struct {
+	name        string // The key in commandWrappers.
 	spec        *wrapperSpec
 	args        []*syntax.Word
 	ctx         checkContext
@@ -126,9 +127,9 @@ type wrapperScan struct {
 	placeholder string
 }
 
-// checkWrappedCall finds the command a wrapper runs and checks it.
-func checkWrappedCall(spec *wrapperSpec, args []*syntax.Word, ctx checkContext) error {
-	scan := wrapperScan{spec: spec, args: args, ctx: ctx}
+// checkWrappedCall finds the command that the wrapper called name runs and checks it.
+func checkWrappedCall(name string, spec *wrapperSpec, args []*syntax.Word, ctx checkContext) error {
+	scan := wrapperScan{name: name, spec: spec, args: args, ctx: ctx}
 	for i := 0; i < len(args); i++ {
 		last, done, err := scan.step(i)
 		if done {
@@ -225,7 +226,7 @@ func (s *wrapperScan) wrappedContext() checkContext {
 
 // option reads the option word at index i, with step's results.
 func (s *wrapperScan) option(word string, i int) (last int, done bool, err error) {
-	opt, err := parseWrapperOption(s.spec, word)
+	opt, err := parseWrapperOption(s.name, s.spec, word)
 	if err != nil {
 		return i, true, err
 	}

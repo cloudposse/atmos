@@ -102,8 +102,9 @@ func checkNode(node syntax.Node, ctx checkContext) error {
 			return nil
 		}
 		if call, ok := n.Stmt.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
-			spec := commandWrappers["time"]
-			return checkWrappedCall(&spec, call.Args, ctx)
+			const name = "time"
+			spec := commandWrappers[name]
+			return checkWrappedCall(name, &spec, call.Args, ctx)
 		}
 	}
 	return nil
@@ -149,7 +150,7 @@ func checkCall(args []*syntax.Word, ctx checkContext) error {
 	}
 
 	if spec, ok := commandWrappers[base]; ok {
-		return checkWrappedCall(&spec, rest, ctx)
+		return checkWrappedCall(base, &spec, rest, ctx)
 	}
 	return nil
 }
