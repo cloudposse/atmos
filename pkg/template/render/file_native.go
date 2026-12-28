@@ -1,7 +1,6 @@
 package render
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"github.com/hairyhenderson/gomplate/v5/conv"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filesystem"
 	"github.com/cloudposse/atmos/pkg/perf"
 )
 
@@ -23,7 +23,7 @@ const (
 
 // Native file functions avoid Gomplate's fallback filesystem binding a non-C: working
 // directory to the C: volume on Windows. Policy admission wraps these methods as usual.
-type nativeFileFuncs struct{}
+type nativeFileFuncs struct{ templateFileWriter }
 
 func (nativeFileFuncs) Read(path any) (string, error) {
 	defer perf.Track(nil, "render.file.Read")()
@@ -101,31 +101,38 @@ func (nativeFileFuncs) Walk(path any) ([]string, error) {
 	return files, nil
 }
 
-func (nativeFileFuncs) Write(path, value any) (string, error) {
-	defer perf.Track(nil, "render.file.Write")()
+// Delegate all non-writing methods to the render-scoped Gomplate namespace.
+type gomplateFileReader interface {
+	Read(any) (string, error)
+	Stat(any) (fs.FileInfo, error)
+	Exists(any) bool
+	IsDir(any) bool
+	ReadDir(any) ([]string, error)
+	Walk(any) ([]string, error)
+}
 
+type rootedFileFuncs struct {
+	gomplateFileReader
+	templateFileWriter
+}
+
+type templateFileWriter struct{}
+
+func (templateFileWriter) Write(path, value any) (string, error) {
+	defer perf.Track(nil, "render.file.Write")()
 	filename := conv.ToString(path)
-	if err := assertFilePathInWD(filename); err != nil {
-		return "", fmt.Errorf("failed to open %s: %w", filename, err)
+	wd, err := os.Getwd()
+	if err == nil {
+		err = assertFilePathInWD(wd, filename)
 	}
-	info, err := os.Stat(filename)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("failed to stat %s: %w", filename, err)
+	if err != nil {
+		return "", fmt.Errorf("failed to open %s: %w", filename, err)
 	}
 	mode := os.FileMode(nativeFileMode)
 	if runtime.GOOS == "windows" {
 		mode = nativeWindowsFileMode
 	}
-	if info != nil {
-		mode = info.Mode()
-	}
-	if err := os.MkdirAll(filepath.Dir(filename), nativeDirectoryMode); err != nil {
-		return "", fmt.Errorf("failed to make dirs for %s: %w", filename, err)
-	}
-	if err := os.WriteFile(filename, fileContent(value), mode); err != nil {
-		return "", fmt.Errorf("failed to write %s: %w", filename, err)
-	}
-	return "", nil
+	return "", filesystem.WriteFileInRoot(wd, filename, fileContent(value), mode, nativeDirectoryMode)
 }
 
 func fileContent(value any) []byte {
@@ -139,11 +146,7 @@ func fileContent(value any) []byte {
 	}
 }
 
-func assertFilePathInWD(filename string) error {
-	wd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
+func assertFilePathInWD(wd, filename string) error {
 	absolute, err := filepath.Abs(filename)
 	if err != nil {
 		return err

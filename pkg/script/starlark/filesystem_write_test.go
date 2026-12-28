@@ -97,3 +97,88 @@ func TestYAMLSyntaxOnly(t *testing.T) {
 	_, err := New().Execute(t.Context(), script.Spec{Source: `yaml.validate("a: valid\n---\na: [broken\n")`})
 	require.Error(t, err)
 }
+
+func TestWriteFileRoot(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "child", "out")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	run := func(src string) error {
+		_, err := New().Execute(t.Context(), script.Spec{WorkingDirectory: dir, Env: map[string]string{"ROOT": root}, Source: src})
+		return err
+	}
+	require.NoError(t, run(`os.chdir("child")
+fs.write_file("report", "first", root="out", mode=0o640)`))
+	file := filepath.Join(root, "report")
+	before, err := os.Stat(file)
+	require.NoError(t, err)
+	reference := filepath.Join(dir, "reference")
+	require.NoError(t, os.WriteFile(reference, nil, 0o640))
+	expected, err := os.Stat(reference)
+	require.NoError(t, err)
+	require.Equal(t, expected.Mode().Perm(), before.Mode().Perm())
+	require.ErrorIs(t, run(`fs.write_file("report", "duplicate", root=env["ROOT"])`), os.ErrExist)
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.Equal(t, "first", string(data))
+	require.NoError(t, run(`fs.write_file("report", "new", root=env["ROOT"], overwrite=True, mode=0o777)`))
+	after, err := os.Stat(file)
+	require.NoError(t, err)
+	require.False(t, os.SameFile(before, after))
+	require.Equal(t, before.Mode().Perm(), after.Mode().Perm())
+	data, err = os.ReadFile(file)
+	require.NoError(t, err)
+	require.Equal(t, "new", string(data))
+	require.NoError(t, run(`fs.write_file("fresh", "created", root=env["ROOT"], overwrite=True)`))
+	for _, src := range []string{`fs.write_file("missing/file", "x", root=env["ROOT"])`, `fs.write_file("missing/file", "x", root=env["ROOT"],overwrite=True)`, `fs.write_file("file","x",root="missing")`} {
+		require.ErrorIs(t, run(src), os.ErrNotExist)
+	}
+	require.NoDirExists(t, filepath.Join(root, "missing"))
+	require.NoDirExists(t, filepath.Join(dir, "missing"))
+	require.NoError(t, run(`fs.write_file("ordinary","unchanged")`))
+	require.FileExists(t, filepath.Join(dir, "ordinary"))
+	require.ErrorContains(t, run(`fs.write_file("file","x",root="ordinary")`), "existing directory")
+}
+
+func TestWriteFileRootValidation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, src := range []string{
+		`fs.write_file("file","x",root="")`, `fs.write_file("file","x",root=None)`, `fs.write_file("file","x",root=12)`,
+		`fs.write_file(env["ABS"],"x",root=".")`, `fs.write_file("~/file","x",root=".")`, `fs.write_file("../file","x",root=".")`,
+		`fs.write_file(".","x",root=".")`, `fs.write_file("bad\x00name","x",root=".")`, `fs.write_file("file","x",root="bad\x00name")`,
+	} {
+		_, err := New().Execute(t.Context(), script.Spec{WorkingDirectory: dir, Source: src, Env: map[string]string{"ABS": filepath.Join(dir, "file")}})
+		require.ErrorContains(t, err, "root", src)
+	}
+	require.NoFileExists(t, filepath.Join(dir, "file"))
+}
+
+func TestWriteFileRootLinks(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root := filepath.Join(dir, "out")
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "inside"), 0o700))
+	if err := os.Symlink(root, filepath.Join(dir, "alias")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skip(err)
+		}
+		require.NoError(t, err)
+	}
+	require.NoError(t, os.Symlink(filepath.Join(root, "inside"), filepath.Join(root, "link")))
+	require.NoError(t, os.Symlink("..", filepath.Join(root, "outside")))
+	require.NoError(t, os.Symlink(filepath.Join("inside", "data"), filepath.Join(root, "leaf")))
+	run := func(src string) error {
+		_, err := New().Execute(t.Context(), script.Spec{WorkingDirectory: dir, Source: src})
+		return err
+	}
+	require.NoError(t, run(`fs.write_file("link/data","original",root="alias")`))
+	require.ErrorIs(t, run(`fs.write_file("leaf","x",root="alias")`), os.ErrExist)
+	require.ErrorContains(t, run(`fs.write_file("leaf","x",root="alias",overwrite=True)`), "regular file")
+	require.ErrorContains(t, run(`fs.write_file("outside/data","x",root="alias")`), "outside root")
+	require.ErrorContains(t, run(`fs.write_file("outside/data","x",root="alias",overwrite=True)`), "outside root")
+	require.NoFileExists(t, filepath.Join(dir, "data"))
+	data, err := os.ReadFile(filepath.Join(root, "inside", "data"))
+	require.NoError(t, err)
+	require.Equal(t, "original", string(data))
+}

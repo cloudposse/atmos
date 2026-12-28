@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"testing"
 	"text/template"
@@ -167,4 +168,26 @@ func TestCheckedMathNamespace(t *testing.T) {
 	result, err := renderWith(t, funcs, `{{ math.Abs -2 }} {{ math.Max 3 4 }} {{ math.Add 1 2 }} {{ math.Mul 3 4 }} {{ math.Sub 9 6 }}`)
 	require.NoError(t, err)
 	require.Equal(t, "2 4 3 12 3", result)
+}
+
+func TestGomplateFileNamespaceRootedWrite(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	t.Chdir(root)
+	funcs := gomplateFuncs(context.Background())
+	output, err := renderWith(t, funcs, `{{ file.Write "nested/value" "text" }}{{ file.Read "nested/value" }}`)
+	require.NoError(t, err)
+	require.Equal(t, "text", output)
+	_, err = renderWith(t, funcs, `{{ file.Write "..prefixed" "text" }}`)
+	require.ErrorContains(t, err, "not contained by working directory")
+	if err := os.Symlink(other, "other"); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink privilege required: %v", err)
+		}
+		require.NoError(t, err)
+	}
+	_, err = renderWith(t, funcs, `{{ file.Write "other/output" "text" }}`)
+	require.Error(t, err)
+	_, err = (nativeFileFuncs{}).Write("other/output", "text")
+	require.Error(t, err)
+	require.NoFileExists(t, filepath.Join(other, "output"))
 }
