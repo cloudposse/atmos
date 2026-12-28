@@ -191,9 +191,11 @@ For identities rooted in an OIDC provider, Atmos does not reuse a session that a
 Atmos process wrote to the profile files. A later command such as `atmos auth exec` exchanges
 the job's token again instead of skipping authentication. If you split login and execution
 across separate Atmos commands, make the OIDC token available to every command that
-authenticates (for example, run each in a job step with `id-token: write`). Alternatively, log in
-once and let non-Atmos tools read the published profile through the variables `atmos auth env`
-exported.
+authenticates (for example, run each in a job step with `id-token: write`). With the default
+`profile` delivery, you can alternatively log in once and let non-Atmos tools read the published
+profile through the variables `atmos auth env` exported. With `env` delivery, the session exists
+only in the process that authenticated it, so use `eval $(atmos auth env --identity <name> --login)`
+to authenticate and export in one invocation.
 :::
 
 ## GitLab CI/CD OIDC

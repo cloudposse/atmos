@@ -429,6 +429,24 @@ AWS_REGION                   # Default region (if configured)
 
 With `env` delivery the output contains live session keys, so treat it as a secret and keep it out of logs and artifacts.
 
+The session exists only in the Atmos process that authenticated it, so an earlier, separate `atmos auth login` doesn't supply it, and `atmos auth env` without `--login` reports that no credentials were found. Authenticate in the same invocation (see [AWS credential delivery](/cli/configuration/auth/identities#aws-credential-delivery)):
+
+```bash
+eval $(atmos auth env --identity deploy --login)
+```
+
+Exports don't unset variables from an earlier export that used the other delivery mode, and AWS tools differ in which source wins when both session keys and a profile are set. Clear the other mode's variables before switching:
+
+```bash
+# Switching to a profile-delivered identity after an env export:
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
+eval $(atmos auth env --identity prod-admin)
+
+# Switching to an env-delivered identity after a profile export:
+unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_SHARED_CREDENTIALS_FILE AWS_CONFIG_FILE
+eval $(atmos auth env --identity deploy --login)
+```
+
 **Azure identities:**
 ```bash
 AZURE_SUBSCRIPTION_ID        # Azure subscription ID
