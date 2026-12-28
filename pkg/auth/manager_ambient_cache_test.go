@@ -140,8 +140,9 @@ func TestAmbientChainReusesSessionWithinProcess(t *testing.T) {
 	first := newManager()
 	_, err := first.Authenticate(ctx, "runner")
 	require.NoError(t, err)
-	_, err = first.GetCachedCredentials(ctx, "runner")
-	require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+	cached, err := first.GetCachedCredentials(ctx, "runner")
+	require.NoError(t, err, "a session this process authenticated is returned passively")
+	assert.Equal(t, "job-a-key", cached.Credentials.(*types.AWSCredentials).AccessKeyID)
 
 	for _, m := range []types.AuthManager{first, newManager()} {
 		info, err := m.Authenticate(ctx, "runner")
@@ -149,4 +150,30 @@ func TestAmbientChainReusesSessionWithinProcess(t *testing.T) {
 		assert.Equal(t, "job-a-key", info.Credentials.(*types.AWSCredentials).AccessKeyID)
 	}
 	assert.Equal(t, []string{"job-a"}, sts.exchanged(), "the process cache serves repeated authentication")
+}
+
+// TestAmbientChainInheritedHookAfterComponentAuth covers an inherited hook identity: after the
+// component authenticates, the hook builds its own manager and makes only the passive cache check.
+// It must receive the component's session from the process cache without authenticating again.
+func TestAmbientChainInheritedHookAfterComponentAuth(t *testing.T) {
+	sts, newManager := setupAmbientCacheTest(t)
+	ctx := context.Background()
+	t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
+
+	_, err := newManager().Authenticate(ctx, "runner")
+	require.NoError(t, err, "component authentication")
+
+	// Without a token, any authentication attempt by the hook would fail.
+	t.Setenv("ATMOS_OIDC_TOKEN", "")
+	info, err := newManager().GetCachedCredentials(ctx, "runner")
+	require.NoError(t, err, "the hook's passive check must see the component's session")
+	require.IsType(t, &types.AWSCredentials{}, info.Credentials)
+	assert.Equal(t, "job-a-key", info.Credentials.(*types.AWSCredentials).AccessKeyID)
+	assert.Equal(t, []string{"job-a"}, sts.exchanged(), "the passive check must not exchange a token")
+
+	// A new process still cannot reuse the stored session.
+	resetProcessCredentialCache()
+	_, err = newManager().GetCachedCredentials(ctx, "runner")
+	require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound)
+	assert.Equal(t, []string{"job-a"}, sts.exchanged())
 }

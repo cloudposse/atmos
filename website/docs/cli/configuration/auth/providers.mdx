@@ -226,8 +226,35 @@ auth:
 
 As with GitHub OIDC, the default writes credentials and config files under the runner's Atmos XDG configuration directory.
 Atmos does not reuse a session written by an earlier process for identities rooted in an OIDC provider: each command exchanges the current job's token.
-The files themselves stay on disk until logout, so on shared or persistent runners, including shell executors, set [credentials.delivery](/cli/configuration/auth/identities#aws-credential-delivery)
-to `env` on the target identity when the command needs only one session.
+
+:::warning Shared and persistent runners
+The credentials and config files stay on disk until logout, in a location that depends only on the
+[realm](/stacks/auth#credential-realm-isolation) and the provider and identity names, not on the job. On runners where jobs share a
+home directory, such as the shell executor, this has two consequences:
+
+- Another job running as the same user can read a session that is still valid directly from the files,
+  without presenting its own token to AWS STS.
+- Concurrent jobs that use the same realm and identity write to the same profile, so one job can replace
+  or remove the session another job is still using.
+
+To avoid this, choose one of these options:
+
+- Run jobs on isolated runners that give each job its own home directory, such as the Docker or
+  Kubernetes executors.
+- Set [credentials.delivery](/cli/configuration/auth/identities#aws-credential-delivery) to `env` on the
+  target identity when the command needs only one session. No profile files are written for the handoff.
+- Give each job its own realm, so that both the files it writes and the ones it removes are its own:
+
+  ```yaml
+  deploy:
+    variables:
+      ATMOS_AUTH_REALM: "job-${CI_JOB_ID}"
+  ```
+
+  A per-job realm stops jobs from overwriting each other's sessions. It doesn't stop another job running
+  as the same user from reading the files, so use isolated runners when jobs must not see each other's
+  credentials.
+:::
 
 </TabItem>
 <TabItem value="azure" label="Azure">

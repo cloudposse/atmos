@@ -20,6 +20,7 @@ import (
 	xterm "golang.org/x/term"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/component"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/diagnostics"
@@ -794,6 +795,11 @@ const kubeconfigEnvVar = "KUBECONFIG"
 // The prepared KUBECONFIG is kept. It is a path list that already holds the paths of a global
 // `env.KUBECONFIG` next to the identity's kubeconfig files, so replacing it with the global value
 // would remove the identity's clusters from the shell.
+//
+// AWS credential-source variables owned by credential delivery (session keys and profile
+// selectors) are never taken from the global env either. The global env was already merged into
+// the base environment before preparation, so the prepared values are what Atmos checked;
+// reapplying the global values here could select a different session, or break the delivered one.
 func authShellEnv(sanitizedEnv []string, identityName string, shellLevel int, globalEnv map[string]string) []string {
 	shellEnv := append([]string{}, sanitizedEnv...)
 	shellEnv = envpkg.UpdateEnvVar(shellEnv, "ATMOS_IDENTITY", identityName)
@@ -803,6 +809,9 @@ func authShellEnv(sanitizedEnv []string, identityName string, shellLevel int, gl
 	_, preparedKubeconfig := envpkg.SliceToMap(shellEnv)[kubeconfigEnvVar]
 	for k, v := range globalEnv {
 		if preparedKubeconfig && k == kubeconfigEnvVar {
+			continue
+		}
+		if awsCloud.IsEnvDeliveryManagedKey(k) {
 			continue
 		}
 		shellEnv = envpkg.UpdateEnvVar(shellEnv, k, v)

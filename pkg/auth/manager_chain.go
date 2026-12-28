@@ -63,7 +63,7 @@ func (m *manager) authenticateChain(ctx context.Context, identityName string) (t
 	// The key includes a fingerprint of each step's effective configuration; a chain whose
 	// configuration cannot be fingerprinted (empty key) also bypasses the cache.
 	cacheKey := m.chainCacheKey()
-	skipProcessCache := (len(m.chain) == 1 && m.chainRootIsStandalone()) || m.chainRootHasPrivateCache() || cacheKey == ""
+	skipProcessCache := m.chainSkipsProcessCache(cacheKey)
 	if !skipProcessCache {
 		if cached := m.cachedChainCredentials(cacheKey); cached != nil {
 			return cached, nil
@@ -103,6 +103,28 @@ func (m *manager) authenticateChain(ctx context.Context, identityName string) (t
 	}
 
 	return creds, nil
+}
+
+// chainSkipsProcessCache reports whether the current chain must bypass the process credential cache.
+func (m *manager) chainSkipsProcessCache(cacheKey string) bool {
+	return (len(m.chain) == 1 && m.chainRootIsStandalone()) || m.chainRootHasPrivateCache() || cacheKey == ""
+}
+
+// processCachedIdentityCredentials passively returns valid credentials this process already
+// authenticated for the identity's chain, or nil. It never authenticates and never reads
+// persisted storage, so a session stored by another process cannot satisfy it.
+// Authentication policy must be enforced before calling this helper.
+func (m *manager) processCachedIdentityCredentials(identityName string) types.ICredentials {
+	chain, err := m.buildAuthenticationChain(identityName)
+	if err != nil {
+		return nil
+	}
+	m.chain = chain
+	cacheKey := m.chainCacheKey()
+	if m.chainSkipsProcessCache(cacheKey) {
+		return nil
+	}
+	return m.cachedChainCredentials(cacheKey)
 }
 
 // cachedChainCredentials returns a valid process cache entry and removes expired ones.
