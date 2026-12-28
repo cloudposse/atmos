@@ -14,6 +14,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/filelock"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/stack/imports/cachepaths"
 )
 
 // A cached source repo lives in its own directory, <base>/<name>.clones/, which holds one directory per
@@ -34,7 +35,7 @@ import (
 // take its own lease, also when it does not share the lock because it runs on another host.
 const (
 	// SourceClonesDirSuffix names the per-source directory that holds the versions.
-	sourceClonesDirSuffix = ".clones"
+	sourceClonesDirSuffix = cachepaths.ClonesDirSuffix
 	// LegacySourceDirSuffix names the single clone directory used by earlier Atmos versions.
 	legacySourceDirSuffix = ".source"
 	// SourceVersionPrefix starts the name of every version directory, complete or not.
@@ -44,9 +45,9 @@ const (
 	// SourcePointerTempPrefix starts the name of a pointer file that is being written.
 	sourcePointerTempPrefix = "current-"
 	// SourceLockName is the lock file of the per-source directory. It is never removed.
-	sourceLockName = "lock"
+	sourceLockName = cachepaths.LockName
 	// SourceLeasesDirName is the directory that holds the leases of each version.
-	sourceLeasesDirName = "leases"
+	sourceLeasesDirName = cachepaths.LeasesDirName
 	// SourceTrashPrefix starts the name of a version that is being removed.
 	sourceTrashPrefix = "trash-"
 	// SourceClonesDirPerm is the mode of the per-source directory.

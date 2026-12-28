@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/filelock"
+	importcachepaths "github.com/cloudposse/atmos/pkg/stack/imports/cachepaths"
 )
 
 func TestArchiveRoot_RoundTrip(t *testing.T) {
@@ -430,4 +432,35 @@ func TestExtractToRoot_SkipsExcludedEntryWithLeadingSlash(t *testing.T) {
 
 	assert.NoFileExists(t, filepath.Join(root, "terraform", "registry", "tls", "proxy-key.pem"))
 	assert.FileExists(t, filepath.Join(root, "terraform", "registry", "providers", "p.zip"))
+}
+
+// TestArchiveRoot_ExcludesRunStateOfRemoteImports verifies that the cached remote imports are archived without
+// the lock and lease files, one of which is locked here as it is while Atmos saves the cache.
+func TestArchiveRoot_ExcludesRunStateOfRemoteImports(t *testing.T) {
+	src := t.TempDir()
+	clones := filepath.Join(src, "stack-imports", "abc"+importcachepaths.ClonesDirSuffix)
+	lease := filepath.Join(clones, importcachepaths.LeasesDirName, "v-1", "lease-1")
+	for _, file := range []string{
+		filepath.Join(clones, "current"),
+		filepath.Join(clones, "v-1", "stacks", "a.yaml"),
+		filepath.Join(clones, importcachepaths.LockName),
+		lease,
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o755))
+		require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
+	}
+	unlock, err := filelock.New(lease).Exclusive(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(unlock)
+
+	var buf bytes.Buffer
+	require.NoError(t, archiveRoot(&buf, src, nil, nil))
+	dst := t.TempDir()
+	require.NoError(t, extractToRoot(&buf, dst, nil))
+
+	restored := filepath.Join(dst, "stack-imports", "abc"+importcachepaths.ClonesDirSuffix)
+	assert.FileExists(t, filepath.Join(restored, "current"))
+	assert.FileExists(t, filepath.Join(restored, "v-1", "stacks", "a.yaml"))
+	assert.NoFileExists(t, filepath.Join(restored, importcachepaths.LockName))
+	assert.NoDirExists(t, filepath.Join(restored, importcachepaths.LeasesDirName))
 }

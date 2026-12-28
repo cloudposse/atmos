@@ -123,6 +123,8 @@ func TestRemoteImporter_GitSubdir_CachedCloneHasNoCredentials(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"https://github.com/acme/infrastructure.git"}, origin.Config().URLs)
 
+	// Windows does not let another handle read the lease file while the importer holds its lock.
+	releaseImporterLeases(importer)
 	files := readSourceCacheFiles(t, baseDir)
 	require.NotEmpty(t, files)
 	for path, data := range files {

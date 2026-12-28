@@ -44,6 +44,9 @@ apart (and is a no-op on Windows); it did not cover readers.
 - `RemoteImporter.ClearCache` removes source versions under each source's lock and keeps the ones other runs still
   use or that were replaced in the last 10 minutes. It returns an error when something could not be removed, or when an
   unfinished clone is left whose run seems to have ended. `FileCache.Clear` has a new option, `WithSkipDirs`, to leave those directories out of its walk.
+- `pkg/ci/cache/archive.go`: the CI cache leaves out the lock and lease files of running processes, which mean nothing
+  in an archive and cannot be read on Windows while they are locked. Their names are in the new package
+  `pkg/stack/imports/cachepaths`.
 - `pkg/downloader/url_utils.go`: removing the `sshkey` parameter keeps the order of the other query parameters, so a
   URL with and without `sshkey` uses the same cached clone.
 - `pkg/downloader/clone_remote.go`: a clone whose `.git` directory cannot be inspected is reported as an error and is
