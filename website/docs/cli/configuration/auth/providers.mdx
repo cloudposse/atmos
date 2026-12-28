@@ -225,7 +225,8 @@ auth:
 </dl>
 
 As with GitHub OIDC, the default writes credentials and config files under the runner's Atmos XDG configuration directory.
-On shared or persistent runners, including shell executors, set [credentials.delivery](/cli/configuration/auth/identities#aws-credential-delivery)
+Atmos does not reuse a session written by an earlier process for identities rooted in an OIDC provider: each command exchanges the current job's token.
+The files themselves stay on disk until logout, so on shared or persistent runners, including shell executors, set [credentials.delivery](/cli/configuration/auth/identities#aws-credential-delivery)
 to `env` on the target identity when the command needs only one session.
 
 </TabItem>

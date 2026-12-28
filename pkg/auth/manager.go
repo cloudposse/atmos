@@ -529,6 +529,18 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 		return nil, err
 	}
 
+	// Ambient chains must always re-resolve from the environment, as findFirstValidCachedCredentials
+	// already enforces during authentication. A session stored by an earlier process may belong to
+	// another CI job sharing this runner and realm, so it must not let a caller skip authentication.
+	// Callers authenticate instead; a session from this process returns through the process cache.
+	if m.identityChainRootIsAmbient(identityName) {
+		return nil, errUtils.Build(errUtils.ErrNoCredentialsFound).
+			WithExplanationf("Identity %q is rooted in an ambient provider, so stored sessions are not reused across processes", identityName).
+			WithHint("Authenticate in the current process, for example with `atmos auth exec` or `atmos auth env --login`.").
+			WithContext(logKeyIdentity, identityName).
+			Err()
+	}
+
 	// Retrieve credentials with automatic fallback from keyring to identity storage.
 	creds, err := m.loadCredentialsWithFallback(ctx, identityName)
 	if err != nil {
