@@ -264,6 +264,9 @@ func fetchPlatformArchive(ctx context.Context, fetch proxy.Fetcher, req *platfor
 		log.Debug("Provider mirror: skipping platform", "provider", req.coord.typ, "version", req.version, "os", p.OS, "arch", p.Arch, "error", err)
 		return platformArchiveResult{err: err}
 	}
+	if dl.Filename == "" {
+		return platformArchiveResult{err: fmt.Errorf("%w: no filename in %s", ErrInvalidProviderPath, dlURL)}
+	}
 	entry := mirrorArchive{URL: dl.Filename}
 	if dl.Shasum != "" {
 		entry.Hashes = []string{"zh:" + dl.Shasum}

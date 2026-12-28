@@ -184,6 +184,13 @@ func TestFetchPlatformArchives_ReportsIncompleteResult(t *testing.T) {
 	require.ErrorIs(t, err, errUtils.ErrRedirectDowngrade)
 	assert.Empty(t, archives)
 
+	// A response without a filename is no usable platform.
+	archives, err = fetchPlatformArchives(t.Context(), func(context.Context, proxy.UpstreamRequest) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"shasum":"abc"}`))}, nil
+	}, req, platforms)
+	require.ErrorIs(t, err, ErrInvalidProviderPath)
+	assert.Empty(t, archives)
+
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err = fetchPlatformArchives(ctx, func(ctx context.Context, _ proxy.UpstreamRequest) (*http.Response, error) {

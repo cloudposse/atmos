@@ -102,7 +102,7 @@ func (d *discovery) fetchServices(ctx context.Context, fetch proxy.Fetcher, host
 // absoluteBase resolves a (possibly relative) service URL against the discovery
 // document URL and ensures a trailing slash so endpoint segments can be appended
 // directly. Only https service URLs are accepted; anything else (http, other schemes,
-// unparseable values) reports false so the caller keeps the conventional https path.
+// unparseable values, a query or fragment) reports false so the caller keeps the conventional https path.
 func absoluteBase(discoveryURL, p string) (string, bool) {
 	if p == "" {
 		return "", false
@@ -116,7 +116,9 @@ func absoluteBase(discoveryURL, p string) (string, bool) {
 		return "", false
 	}
 	resolved := docURL.ResolveReference(ref)
-	if !strings.EqualFold(resolved.Scheme, "https") || resolved.Host == "" {
+	// Endpoint paths are appended to the URL, so it cannot have a query or a fragment.
+	hasExtra := resolved.RawQuery != "" || resolved.Fragment != ""
+	if !strings.EqualFold(resolved.Scheme, "https") || resolved.Host == "" || hasExtra {
 		return "", false
 	}
 	base := resolved.String()

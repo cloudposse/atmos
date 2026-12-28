@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
@@ -50,8 +51,8 @@ func resolveRoot(cfg *schema.TerraformCacheConfig) (string, error) {
 
 // ensureLayout creates the cache root and its standard subdirectories with owner-only
 // permissions. Directories created by earlier versions with wider permissions are
-// narrowed too. When that fails and other users still have access, for example because the
-// directory belongs to another user, a warning is shown and the run continues.
+// narrowed too. When that is not possible and other users still have access, for example because
+// the directory belongs to another user, a warning is shown and the run continues.
 func ensureLayout(root string) error {
 	defer perf.Track(nil, "tfcache.ensureLayout")()
 
@@ -61,7 +62,7 @@ func ensureLayout(root string) error {
 		if err := os.MkdirAll(path, layoutDirPerm); err != nil {
 			return fmt.Errorf("%w: creating cache layout %q: %w", errUtils.ErrInvalidConfig, dir, err)
 		}
-		if err := chmodLayoutDir(path, layoutDirPerm); err != nil {
+		if err := narrowLayoutDir(path); err != nil {
 			log.Debug("Could not narrow Terraform registry cache directory permissions", "path", path, "error", err)
 			if !ownerOnly(path) {
 				shared = append(shared, dir)
@@ -74,8 +75,25 @@ func ensureLayout(root string) error {
 	return nil
 }
 
-// ownerOnly reports whether only the owner of the directory at path has access to it.
+// narrowLayoutDir gives only the owner access to the layout directory at path. A symlink is left as it
+// is: its target can be a directory outside the cache that others use.
+func narrowLayoutDir(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: %s is a symlink", errUtils.ErrInvalidConfig, path)
+	}
+	return chmodLayoutDir(path, layoutDirPerm)
+}
+
+// ownerOnly reports whether only the owner of the directory at path has access to it. Windows does not
+// report access in the permission bits, so it counts as owner-only there.
 func ownerOnly(path string) bool {
+	if runtime.GOOS == "windows" {
+		return true
+	}
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().Perm()&otherUsersPerm == 0
 }

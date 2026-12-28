@@ -68,6 +68,23 @@ func TestEnsureLayout_WarnsWhenPermissionsCannotBeNarrowed(t *testing.T) {
 	assert.Contains(t, words, "components.terraform.cache.location")
 }
 
+func TestEnsureLayout_LeavesSymlinkTargetUnchanged(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not meaningful on Windows")
+	}
+	root, target := t.TempDir(), t.TempDir()
+	require.NoError(t, os.Chmod(target, 0o755))
+	require.NoError(t, os.Symlink(target, filepath.Join(root, "modules")))
+	stderr := captureUI(t)
+
+	require.NoError(t, ensureLayout(root))
+
+	info, err := os.Stat(target)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm(), "a directory outside the cache must not be changed")
+	assert.Contains(t, strings.Join(strings.Fields(stderr.String()), " "), "the permissions of modules")
+}
+
 func TestNewUpstreamClient_StrictRedirects(t *testing.T) {
 	check := newUpstreamClient().HTTPClient().CheckRedirect
 	require.NotNil(t, check)
