@@ -35,6 +35,10 @@ var processCredentialCache sync.Map // key: "realm:chain#config-fingerprint" str
 // processCachedCreds holds credentials cached in-memory for the current process.
 type processCachedCreds struct {
 	credentials types.ICredentials
+	// delivered is set once the target identity's post-authentication (for example the profile
+	// write) has completed for these credentials. Passive lookups only serve delivered entries,
+	// so another manager never sees a session as ready while its publication is still pending.
+	delivered bool
 }
 
 // resetProcessCredentialCache clears the process-level credential cache.
@@ -64,6 +68,7 @@ func (m *manager) authenticateChain(ctx context.Context, identityName string) (t
 	// configuration cannot be fingerprinted (empty key) also bypasses the cache.
 	cacheKey := m.chainCacheKey()
 	skipProcessCache := m.chainSkipsProcessCache(cacheKey)
+	m.lastChainEntry = nil
 	if !skipProcessCache {
 		if cached := m.cachedChainCredentials(cacheKey); cached != nil {
 			return cached, nil
@@ -97,9 +102,9 @@ func (m *manager) authenticateChain(ctx context.Context, identityName string) (t
 	// Ambient identities return nil credentials by design. Do not cache them:
 	// authentication is a no-op, and a later cache hit must not dereference nil.
 	if creds != nil && !skipProcessCache {
-		processCredentialCache.Store(cacheKey, &processCachedCreds{
-			credentials: creds,
-		})
+		entry := &processCachedCreds{credentials: creds}
+		processCredentialCache.Store(cacheKey, entry)
+		m.lastChainEntry = entry
 	}
 
 	return creds, nil
@@ -131,11 +136,24 @@ func (m *manager) processCachedIdentityCredentials(identityName string) types.IC
 	if !ok {
 		return nil
 	}
-	creds := entry.(*processCachedCreds).credentials
-	if creds == nil || creds.IsExpired() {
+	cached := entry.(*processCachedCreds)
+	creds := cached.credentials
+	if !cached.delivered || creds == nil || creds.IsExpired() {
 		return nil
 	}
 	return creds
+}
+
+// markProcessCacheDelivered records that the chain entry this manager last stored or served
+// completed post-authentication. CompareAndSwap replaces only that same entry, so a concurrent
+// authentication that stored newer credentials is not marked on their behalf.
+func (m *manager) markProcessCacheDelivered() {
+	entry := m.lastChainEntry
+	key := m.chainCacheKey()
+	if entry == nil || key == "" {
+		return
+	}
+	processCredentialCache.CompareAndSwap(key, entry, &processCachedCreds{credentials: entry.credentials, delivered: true})
 }
 
 // forgetProcessCachedIdentity removes the process cache entry of the identity's own chain. The
@@ -160,9 +178,11 @@ func (m *manager) cachedChainCredentials(key string) types.ICredentials {
 	if !ok {
 		return nil
 	}
-	creds := entry.(*processCachedCreds).credentials
+	cached := entry.(*processCachedCreds)
+	creds := cached.credentials
 	if valid, _ := m.isCredentialValid("process-cache", creds); valid {
 		log.Debug("Using process-cached credentials for chain", logKeyChain, m.chain)
+		m.lastChainEntry = cached
 		return creds
 	}
 	processCredentialCache.Delete(key)

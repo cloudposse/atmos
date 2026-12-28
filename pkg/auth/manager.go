@@ -87,7 +87,10 @@ func isInteractive() bool {
 
 // manager implements the AuthManager interface.
 type manager struct {
-	operationScope  *identityOperationScope
+	operationScope *identityOperationScope
+	// lastChainEntry is the process cache entry the last authenticateChain call stored or served,
+	// marked delivered once post-authentication completes.
+	lastChainEntry  *processCachedCreds
 	config          *schema.AuthConfig
 	providers       map[string]types.Provider
 	identities      map[string]types.Identity
@@ -351,6 +354,7 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 			processCredentialCache.Delete(m.chainCacheKey())
 			return nil, err
 		}
+		m.markProcessCacheDelivered()
 		m.recordExternalStepDigest(identityName, finalCreds)
 
 		// Trigger linked integrations (non-fatal).

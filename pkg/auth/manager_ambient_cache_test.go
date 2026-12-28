@@ -322,7 +322,7 @@ func TestAmbientChainPassiveLookupIgnoresRefreshMargin(t *testing.T) {
 			entry, _ := processCredentialCache.Load(key)
 			short := *entry.(*processCachedCreds).credentials.(*types.AWSCredentials)
 			short.Expiration = time.Now().Add(tc.remaining).UTC().Format(time.RFC3339)
-			processCredentialCache.Store(key, &processCachedCreds{credentials: &short})
+			processCredentialCache.Store(key, &processCachedCreds{credentials: &short, delivered: true})
 
 			t.Setenv("ATMOS_OIDC_TOKEN", "")
 			_, err = newManager().GetCachedCredentials(ctx, "runner")
@@ -335,8 +335,8 @@ func TestAmbientChainPassiveLookupIgnoresRefreshMargin(t *testing.T) {
 	}
 }
 
-// seedProcessSession stores a session in the process cache for the identity's chain, as an
-// earlier authentication in this process would.
+// seedProcessSession stores a delivered session in the process cache for the identity's chain, as
+// an earlier, completed authentication in this process would.
 func seedProcessSession(t *testing.T, m types.AuthManager, identity string, creds types.ICredentials) {
 	t.Helper()
 	mm, ok := m.(*manager)
@@ -346,7 +346,7 @@ func seedProcessSession(t *testing.T, m types.AuthManager, identity string, cred
 	mm.chain = chain
 	key := mm.chainCacheKey()
 	require.NotEmpty(t, key)
-	processCredentialCache.Store(key, &processCachedCreds{credentials: creds})
+	processCredentialCache.Store(key, &processCachedCreds{credentials: creds, delivered: true})
 	t.Cleanup(func() { processCredentialCache.Delete(key) })
 }
 
@@ -420,4 +420,33 @@ func TestPassiveProcessHitBindsIdentityForWhoami(t *testing.T) {
 	info, err := newManager().GetCachedCredentials(context.Background(), "downstream")
 	require.NoError(t, err)
 	assert.NotEmpty(t, info.Environment["AWS_PROFILE"], "whoami environment must resolve on a fresh manager")
+}
+
+// TestPassiveLookupWaitsForDelivery verifies that a chain session cached before the target's
+// post-authentication completes (for example while its profile is still being written) is not
+// served to a passive check on another manager until delivery finishes.
+func TestPassiveLookupWaitsForDelivery(t *testing.T) {
+	_, newManager := setupAmbientCacheTest(t, nil)
+	ctx := context.Background()
+	t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
+
+	// Run only the chain step of an authentication, as a concurrent manager would be mid-way.
+	authenticating, ok := newManager().(*manager)
+	require.True(t, ok)
+	chain, err := authenticating.buildAuthenticationChain("runner")
+	require.NoError(t, err)
+	authenticating.chain = chain
+	_, err = authenticating.authenticateChain(ctx, "runner")
+	require.NoError(t, err)
+	_, cached := processCredentialCache.Load(authenticating.chainCacheKey())
+	require.True(t, cached, "precondition: the chain session is in the process cache")
+
+	_, err = newManager().GetCachedCredentials(ctx, "runner")
+	require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound, "an undelivered session must not be served")
+
+	// Once an authentication completes delivery, passive checks see the session.
+	_, err = newManager().Authenticate(ctx, "runner")
+	require.NoError(t, err)
+	_, err = newManager().GetCachedCredentials(ctx, "runner")
+	require.NoError(t, err)
 }
