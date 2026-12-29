@@ -21,8 +21,9 @@ const (
 
 // ResolveCredentialDelivery defaults omitted settings to named profiles.
 func ResolveCredentialDelivery(name string, credentials map[string]any) (CredentialDelivery, error) {
+	// An empty value (`delivery:` or `delivery: null`) means unset, as in the rest of atmos.yaml.
 	raw, exists := credentials["delivery"]
-	if !exists {
+	if !exists || raw == nil {
 		return DeliveryProfile, nil
 	}
 	value, _ := raw.(string)

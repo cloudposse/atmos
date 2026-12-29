@@ -25,6 +25,11 @@ func TestUnsupportedCredentialDelivery(t *testing.T) {
 			identity, err := registry.NewIdentity("target", &schema.Identity{Kind: kind, Credentials: map[string]any{"delivery": "profile"}})
 			require.NoError(t, err)
 			require.ErrorIs(t, identity.Validate(), errUtils.ErrInvalidCredentialDelivery)
+
+			// An empty value means unset, so it is not reported as an unsupported setting.
+			empty, err := registry.NewIdentity("target", &schema.Identity{Kind: kind, Credentials: map[string]any{"delivery": nil}})
+			require.NoError(t, err)
+			assert.NotErrorIs(t, empty.Validate(), errUtils.ErrInvalidCredentialDelivery)
 		})
 	}
 }

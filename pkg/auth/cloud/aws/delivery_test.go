@@ -21,6 +21,7 @@ func TestResolveCredentialDelivery(t *testing.T) {
 	}{
 		{"nil", nil, DeliveryProfile},
 		{"absent", map[string]any{}, DeliveryProfile},
+		{"explicit null", map[string]any{"delivery": nil}, DeliveryProfile},
 		{"profile", map[string]any{"delivery": "profile"}, DeliveryProfile},
 		{"env", map[string]any{"delivery": "env"}, DeliveryEnv},
 		{"trim", map[string]any{"delivery": " env "}, DeliveryEnv},
@@ -31,7 +32,7 @@ func TestResolveCredentialDelivery(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
-	for _, value := range []any{"ENV", " ", "unknown", false, 1, map[string]any{}, nil} {
+	for _, value := range []any{"ENV", " ", "unknown", false, 1, map[string]any{}} {
 		_, err := ResolveCredentialDelivery("deploy", map[string]any{"delivery": value})
 		require.ErrorIs(t, err, errUtils.ErrInvalidCredentialDelivery)
 		assert.Equal(t, []string{"Set credentials.delivery to profile or env."}, errUtils.AllHints(err))

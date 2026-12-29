@@ -18,6 +18,8 @@ func TestCredentialDeliverySchema(t *testing.T) {
 	}
 	require.NoError(t, credentials.Validate("!env CREDENTIALS_CONFIG"))
 	require.NoError(t, credentials.Validate(map[string]any{"region": "eu-west-1"}))
+	// An empty value means unset; the runtime resolves it to the default profile delivery.
+	require.NoError(t, credentials.Validate(map[string]any{"delivery": nil}))
 	for _, value := range []any{true, 123, "ENV", "other"} {
 		require.Error(t, credentials.Validate(map[string]any{"delivery": value}))
 	}
