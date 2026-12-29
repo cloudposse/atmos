@@ -80,7 +80,7 @@ jobs:
           go-version-file: "go.mod"
 
       - name: Set up Atmos
-        uses: cloudposse/github-action-setup-atmos@ad511faf93143d80f9f73ebdbc00dbdcea6d6bb0 # v3.7.0
+        uses: cloudposse/github-action-setup-atmos@0f4e8270f912595d1fc45c4fe1cd47c8de155f31 # v3.8.0
         with:
           atmos-version: ${{ env.ATMOS_BOOTSTRAP_VERSION }}
           install-wrapper: false
@@ -131,7 +131,7 @@ jobs:
           go-version-file: "go.mod"
 
       - name: Set up Atmos
-        uses: cloudposse/github-action-setup-atmos@ad511faf93143d80f9f73ebdbc00dbdcea6d6bb0 # v3.7.0
+        uses: cloudposse/github-action-setup-atmos@0f4e8270f912595d1fc45c4fe1cd47c8de155f31 # v3.8.0
         with:
           atmos-version: ${{ env.ATMOS_BOOTSTRAP_VERSION }}
           install-wrapper: false

@@ -126,14 +126,19 @@ The command uses standard Unix exit codes for automation:
 
 <dl>
   <dt>`0`</dt>
-  <dd>Success.</dd>
+  <dd>The run finished. It does not mean every tool call succeeded: check `tool_calls` in the JSON output (see below).</dd>
 
   <dt>`1`</dt>
   <dd>AI error (API failure, invalid response, configuration error).</dd>
 
   <dt>`2`</dt>
-  <dd>Tool execution error.</dd>
+  <dd>Tool error: the AI was still calling tools when it reached the tool-call limit ([`max_tool_iterations`](/cli/configuration/ai), default `25`).</dd>
 </dl>
+
+A failed tool call does not end the run. Atmos sends the error back to the AI, which can
+correct the call or try another tool. This includes a call to a tool that does not exist:
+the AI gets the names of the available tools. When the AI recovers and finishes, the command
+exits with `0`, and the failed calls are still listed in `tool_calls` with `success: false`.
 
 ## Output Formats
 
@@ -263,10 +268,15 @@ EOF
 
 <Terminal title="ci/cd examples">
 ```bash
-# Validate configuration in pipeline
+# Validate configuration in pipeline.
+# success is true when no execution error was reported, even if some tool calls failed
+# or the answer was cut off at the provider's token limit, so a gate checks both.
+# metadata.stop_reason is set only when the AI can call tools: it is missing with --no-tools
+# and when no tools are available, and then this gate cannot detect a cut-off answer.
+# The gate passes only a confirmed success, so missing or invalid JSON also fails it.
 atmos ai exec "Check for security issues" --format json > security.json
-if jq -e '.success == false' security.json; then
-  echo "Security issues found"
+if ! jq -e '.success == true and .metadata.stop_reason != "max_tokens" and ([.tool_calls[]? | select(.success == false)] | length == 0)' security.json > /dev/null; then
+  echo "The security check did not complete"
   exit 1
 fi
 
@@ -354,9 +364,17 @@ jq -s '.' reports/*.json > aggregated-report.json
 ```bash
 #!/bin/bash
 
-# Check exit code
-if ! atmos ai exec "Validate configuration" --format json; then
-  echo "Validation failed with exit code $?"
+# A nonzero exit code means the run itself failed.
+# Exit code 0 only means the run finished: failed tool calls are still listed in
+# tool_calls, so a gate also checks the JSON before it accepts the result.
+# A run without tools (--no-tools, or no tools available) has no metadata.stop_reason,
+# so the max_tokens check cannot detect a cut-off answer for it.
+if ! atmos ai exec "Validate configuration" --format json > validation.json; then
+  echo "The validation run failed"
+  exit 1
+fi
+if ! jq -e '.success == true and .metadata.stop_reason != "max_tokens" and ([.tool_calls[]? | select(.success == false)] | length == 0)' validation.json > /dev/null; then
+  echo "The validation did not complete"
   exit 1
 fi
 
@@ -431,7 +449,10 @@ curl -X POST $SLACK_WEBHOOK -d "{\"text\":\"$response\"}"
 **Ticket Creation:**
 ```bash
 analysis=$(atmos ai exec "Identify issues in prod" --format json)
-if echo "$analysis" | jq -e '.success == true'; then
+# Publish only when the run succeeded, the answer was not cut off at the token limit,
+# and every tool call succeeded. A run without tools has no metadata.stop_reason, so the
+# token-limit check applies only when the AI could call tools.
+if echo "$analysis" | jq -e '.success == true and .metadata.stop_reason != "max_tokens" and ([.tool_calls[]? | select(.success == false)] | length == 0)'; then
   issues=$(echo "$analysis" | jq -r '.response')
   # Create ticket with issues
   gh issue create --title "Infrastructure Issues" --body "$issues"
@@ -456,7 +477,7 @@ fi
 1. **Use `--format json` for automation** - Provides structured, parseable output
 2. **Set `--no-tools` for simple queries** - Faster execution when tools aren't needed
 3. **Use `--session` for multi-turn workflows** - Maintains context across calls
-4. **Check exit codes in scripts** - Handle errors appropriately
+4. **Check exit codes and the JSON in scripts** - A nonzero exit code means the run failed; after exit code `0`, check `success` and `tool_calls` before treating the task as done
 5. **Disable tool confirmation in CI/CD** - Set `ai.tools.mode: allow` in config (use `yolo` only in isolated runners). The older `require_confirmation: false` and `yolo_mode: true` settings are deprecated aliases for these modes
 6. **Use `--output` for file persistence** - Avoid shell redirection issues
 7. **Parse JSON with jq** - Robust handling of structured output

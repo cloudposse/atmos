@@ -65,3 +65,51 @@ func TestRetryAfterRespectsRemainingBudgetAndAttempts(t *testing.T) {
 		})
 	}
 }
+
+// TestBackoffDoesNotWaitPastTheElapsedBudget verifies that an ordinary backoff delay (no server
+// cooldown) that cannot fit the remaining max_elapsed_time ends the run at once with the budget
+// error and the last failure, instead of holding the caller for a wait no attempt can follow.
+func TestBackoffDoesNotWaitPastTheElapsedBudget(t *testing.T) {
+	clock := &cooldownClock{}
+	config := schema.RetryConfig{
+		MaxAttempts:     new(5),
+		InitialDelay:    new(time.Minute),
+		BackoffStrategy: schema.BackoffConstant,
+		MaxElapsedTime:  new(90 * time.Second),
+	}
+	failure := errors.New("connection reset")
+	attempts := 0
+	err := New(config, WithClock(clock)).Execute(t.Context(), func() error { attempts++; clock.elapsed += 10 * time.Second; return failure })
+
+	require.ErrorIs(t, err, failure)
+	var timeout MaxElapsedTimeError
+	require.ErrorAs(t, err, &timeout)
+	// The first one-minute wait fits (10s spent, 80s left); the second does not (80s spent, 10s left).
+	require.Equal(t, 2, attempts)
+	require.Equal(t, []time.Duration{time.Minute}, clock.waits)
+}
+
+// TestBackoffEndingExactlyAtTheBudgetStillRuns verifies the boundary of the check above: an
+// ordinary delay that ends exactly at max_elapsed_time is waited out, because an attempt may still
+// start at that moment.
+func TestBackoffEndingExactlyAtTheBudgetStillRuns(t *testing.T) {
+	clock := &cooldownClock{}
+	config := schema.RetryConfig{
+		MaxAttempts:     new(2),
+		InitialDelay:    new(time.Minute),
+		BackoffStrategy: schema.BackoffConstant,
+		MaxElapsedTime:  new(time.Minute),
+	}
+	attempts := 0
+	err := New(config, WithClock(clock)).Execute(t.Context(), func() error {
+		attempts++
+		if attempts == 1 {
+			return errors.New("connection reset")
+		}
+		return nil
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, 2, attempts)
+	require.Equal(t, []time.Duration{time.Minute}, clock.waits)
+}

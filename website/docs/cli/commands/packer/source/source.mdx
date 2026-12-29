@@ -154,7 +154,16 @@ source:
 
   All fields are optional. Recommended: `max_attempts`, `initial_delay`, `max_delay`, `backoff_strategy` (`exponential`, `linear`, `constant`). Additional options: `multiplier`, `random_jitter`, `max_elapsed_time`.
 
-  When `retry` is omitted, git downloads still retry transient transport failures — a DNS lookup that fails, a connection refused or reset, a timeout, or a TLS handshake error — up to 3 attempts in total, with exponential backoff (1s initial delay, 8s maximum, multiplier 2.0, 20% random jitter — each overridable through the matching `retry` field). Missing refs are never retried. Authentication failures fail fast, except when Atmos brokered the credential itself (for example a GitHub App installation token), where a short post-issue retry window applies. Set `max_attempts: 1` to disable retrying entirely.
+  When `retry` is omitted, remote downloads retry transient failures with these defaults:
+
+  - Up to 3 attempts per request.
+  - Exponential backoff from `1s` to `8s` (multiplier `2.0`, 20% jitter).
+
+  A `retry` block replaces these defaults as a whole, so set every field you need. Set `max_attempts: 1` to turn these retries off. See [vendor source retries](/vendor/config/sources#retry) for which failures are retried.
+
+  :::note
+  Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only.
+  :::
   </dd>
 </dl>
 

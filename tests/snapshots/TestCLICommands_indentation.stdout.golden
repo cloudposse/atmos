@@ -104,6 +104,8 @@ settings:
         color: true
         no_color: false
         tab_width: 4
+        mask:
+            enabled: true
         help:
             filter: true
     experimental: warn

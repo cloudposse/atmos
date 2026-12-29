@@ -103,13 +103,15 @@ if result.exit_code != 0:
     fail("The AI assistant reported a failure (exit code " + str(result.exit_code) + "):\n" + result.stderr)
 
 report = json.decode(result.stdout)
-if not report["success"]:
-    fail("The prompt did not succeed.")
+failed_calls = [call for call in report.get("tool_calls", []) if not call["success"]]
+if not report["success"] or failed_calls or report["metadata"].get("stop_reason") == "max_tokens":
+    fail("The prompt did not complete.")
 ui.success("The AI assistant completed the prompt.")
 ```
 
-The `exec` command exits with `1` on an AI error and `2` on a tool execution error, so `check = False` lets the script
-decide how to react.
+The `exec` command exits with `1` on an AI error and `2` when the AI reaches the tool-call limit, so `check = False` lets the script
+decide how to react. `metadata.stop_reason` is set only when the AI can call tools, so with `--no-tools`, or when no tools are
+available, the script cannot tell whether the answer was cut off at the token limit.
 
 ### Install a skill
 

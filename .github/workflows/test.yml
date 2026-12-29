@@ -783,6 +783,10 @@ jobs:
         if: matrix.flavor.target == 'linux'
         shell: bash
         env:
+          # Exercise local migration, recovery and verification in the native
+          # coverage profile. The wizard uses only the built-in terraform_data
+          # resource and the synthetic HCP fixture, never a cloud backend.
+          ATMOS_MIGRATION_LOCAL_E2E: "1"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Use the GitHub token for downloading the Packer plugins
           PACKER_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1255,7 +1259,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           # This job was skipped in the only sampled run (upstream test matrix
           # had a failed shard), so there's no observed egress data to build an

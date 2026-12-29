@@ -13,6 +13,7 @@ var (
 	ErrAISkillSourceRecovery                 = errors.New("skill transaction requires recovery")
 	ErrDownloadPackage                       = errors.New("failed to download package")
 	ErrDownloadFile                          = errors.New("failed to download file")
+	ErrDownloadRetryCleanup                  = errors.New("failed to remove a partial download before retrying")
 	ErrInvalidClientMode                     = errors.New("invalid client mode for operation")
 	ErrInvalidErrorMode                      = errors.New("invalid error mode")
 	ErrParseFile                             = errors.New("failed to parse file")
@@ -415,6 +416,7 @@ var (
 	ErrGitArtifactWrite            = errors.New("failed to write provision artifact")
 	ErrUnsafeForkCheckout          = errors.New("refusing to clone untrusted fork content in an elevated CI event")
 	ErrGitArtifactRead             = errors.New("failed to read provision artifact")
+	ErrGitRemoteCredentials        = errors.New("failed to remove credentials from the git remote URL")
 
 	// I/O and output errors.
 	ErrBuildIOConfig        = errors.New("failed to build I/O config")

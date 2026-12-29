@@ -1,0 +1,47 @@
+---
+title: Migrate to Atmos
+sidebar_label: Migration Guides
+slug: /migrate
+hide_table_of_contents: true
+description: Choose a migration guide for your current tools, keep existing deployments working, and verify the first change before moving another environment.
+---
+
+Start with one deployment you know well. Record how you run it today and what you expect to see. Choose a guide below, then compare the result in Atmos before moving the next environment.
+
+## Bring Terraform projects into Atmos
+
+- [Native Terraform](/migration/native-terraform) — Turn an existing root module into an Atmos component and supply its inputs from a stack.
+- [Terraform CLI workspaces](/migration/terraform-workspaces) — Move environment settings into stack files while keeping the existing workspace and state.
+- [Terragrunt](/migration/terragrunt) — Map units, shared configuration and dependencies to Atmos. To keep your current files, [run Terragrunt units in place](/components/terraform/terragrunt).
+- [Terramate](/migration/terramate) — Compare how each tool organizes stacks and generates configuration.
+- [Fogg](/migration/fogg) — Preserve module addresses, provider settings and state as you replace the wrapper.
+
+### Do you use HCP Terraform?
+
+[Migrating from HCP Terraform (Terraform Cloud)](/migrate/hcp-terraform) walks through moving one hosted workspace to S3, checking for changes and handing off runs. It also covers Terraform Enterprise and HCP Stack deployments.
+
+A Terraform CLI workspace selects state within a backend. An HCP Terraform workspace can also manage runs, variables and access. The CLI workspace guide covers state selection only.
+
+If your project uses `.tfcomponent.hcl` and `.tfdeploy.hcl`, see [Using Terraform Stacks HCL with Atmos](/components/terraform/hcl-stacks). Reading these files does not transfer ownership of an HCP deployment. Keep HCP as the only writer while it manages the deployment.
+
+## Bring CloudFormation stacks into Atmos
+
+[Moving from Rain](/migration/rain) explains how to keep your templates and replace Rain directives and commands with Atmos equivalents.
+
+## Move automation and authentication
+
+- [Makefiles](/migration/makefile) — Start with a target your team runs frequently.
+- [Justfiles](/migration/justfile) — Move recipes into Atmos tasks.
+- [Taskfile.yml](/migration/taskfile) — Migrate go-task workflows one task at a time.
+- [Legacy Terraform GitHub Actions](/ci/migrate-legacy-actions) — Move plan and apply workflows to Atmos native CI.
+- [Leapp](/tutorials/migrating-from-leapp) — Configure AWS IAM Identity Center access with Atmos Auth.
+
+## Change an existing Atmos project
+
+[Rename a stack or component](/tutorials/atmos-component-migrations-in-yaml) while preserving the original state location. If you intend to move Terraform state, review the [tfmigrate commands](/cli/commands/terraform/migrate) before applying changes.
+
+## Verify the first deployment
+
+For Terraform or OpenTofu, compare the account, backend, workspace and resource addresses with the original deployment. Run a plan with the same inputs. If it proposes creating resources you already own, stop and check the state location before applying anything.
+
+For a task or CI workflow, compare inputs, outputs and exit status on a safe test case. Check that the old and new automation cannot both deploy the same change.

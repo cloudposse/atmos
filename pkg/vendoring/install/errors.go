@@ -9,6 +9,9 @@ import "errors"
 var (
 	// ErrMixinEmpty indicates a local-file mixin was declared with an empty uri.
 	ErrMixinEmpty = errors.New("mixin URI cannot be empty")
+	// ErrMixinFilenameOutsideComponent indicates a mixin filename that leaves the component
+	// directory, such as "../context.tf".
+	ErrMixinFilenameOutsideComponent = errors.New("mixin filename must name a path inside the component directory")
 	// ErrLockDriftBlocked indicates vendor.lock.enforcement: strict rejected a pull because one or
 	// more packages have drifted from their vendor.lock.yaml receipt and --refresh-lock was not
 	// passed to explicitly re-resolve them.

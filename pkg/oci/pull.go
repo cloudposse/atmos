@@ -176,7 +176,8 @@ func processImageWithFS(ctx context.Context, atmosConfig *schema.AtmosConfigurat
 		if !observed(ctx) {
 			log.Error("Failed to get image descriptor", "image", imageName, "error", err)
 		}
-		return fmt.Errorf("%w '%s': %s", errUtils.ErrGetImageDescriptor, imageName, err)
+		// Wrap with %w so callers can still read the registry's HTTP status (a retry decides on it).
+		return fmt.Errorf("%w '%s': %w", errUtils.ErrGetImageDescriptor, imageName, err)
 	}
 
 	if !observed(ctx) {

@@ -4,6 +4,9 @@ This reference is the agent's decision guide for users coming from a `terraform.
 setup. For the full user-facing prose tutorial, see
 [atmos.tools/migration/terraform-workspaces](https://atmos.tools/migration/terraform-workspaces).
 
+If HCP Terraform (Terraform Cloud) or Terraform Enterprise manages the workspace, start with
+[from-hcp-terraform.md](from-hcp-terraform.md). Confirm who owns state and runs before changing a backend.
+
 ## The Two Migration Paths
 
 There are two paths, and choosing wrong costs the user state. Identify which one fits their
@@ -127,30 +130,30 @@ This requires a one-time state migration per workspace. Walk the user through it
 is the highest-risk step in the whole migration.
 
 1. **Export state from each workspace:**
-   ```bash
-   terraform workspace select prod
-   terraform state pull > prod.tfstate
-   ```
+    ```bash
+    terraform workspace select prod
+    terraform state pull > prod.tfstate
+    ```
 2. **Configure the new per-stack backend in Atmos:**
-   ```yaml
-   # stacks/prod.yaml
-   terraform:
-     backend_type: s3
-     backend:
-       s3:
-         bucket: terraform-state-prod   # Dedicated bucket
-         key: vpc.tfstate
-         region: us-east-1
-   ```
+    ```yaml
+    # stacks/prod.yaml
+    terraform:
+      backend_type: s3
+      backend:
+        s3:
+          bucket: terraform-state-prod   # Dedicated bucket
+          key: vpc.tfstate
+          region: us-east-1
+    ```
 3. **Initialize the new backend and push state:**
-   ```bash
-   atmos terraform init vpc -s prod
-   terraform state push prod.tfstate
-   ```
+    ```bash
+    atmos terraform init vpc -s prod
+    terraform state push prod.tfstate
+    ```
 4. **Verify with a plan -- it must show zero changes:**
-   ```bash
-   atmos terraform plan vpc -s prod
-   ```
+    ```bash
+    atmos terraform plan vpc -s prod
+    ```
 5. Repeat for each workspace.
 
 If the team moves all environments to separate backends, they can delete the old workspaces from

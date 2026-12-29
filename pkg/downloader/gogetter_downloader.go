@@ -14,6 +14,7 @@ import (
 	httpClient "github.com/cloudposse/atmos/pkg/http"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/policy/guard"
+	"github.com/cloudposse/atmos/pkg/retry"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
 
@@ -52,6 +53,8 @@ type goGetterClientFactory struct {
 	onRetry     func(int)
 	retryConfig *schema.RetryConfig
 	httpClient  *http.Client // Optional custom HTTP client for testing.
+	// retryClock replaces the wall clock for retry backoff; tests inject one so they never sleep.
+	retryClock retry.Clock
 }
 
 // NewClient creates a new `go-getter` client.
@@ -107,6 +110,12 @@ func (f *goGetterClientFactory) NewClient(ctx context.Context, src, dest string,
 			"oci":   &OCIGetter{AtmosConfig: f.atmosConfig},
 			// "gcs": &getter.GCSGetter{},
 		},
+	}
+
+	// Wrap remote getters in the retry policy first, so the policy guard below checks a source
+	// once per download instead of once per attempt.
+	if err := f.applySourceRetry(ctx, client.Getters, capture); err != nil {
+		return nil, err
 	}
 
 	if guarded {
@@ -215,7 +224,14 @@ func applyForcedGitDetection(ctx context.Context, atmosConfig *schema.AtmosConfi
 // GoGetterOption configures the go-getter downloader.
 type GoGetterOption func(*goGetterClientFactory)
 
-// WithRetryConfig sets the retry configuration for git operations.
+// WithRetryConfig sets the retry configuration for remote downloads: Git, and (from the
+// vendor.retry_all_sources edition on) every other remote getter except local file copies.
+//
+// Callers that pass a retry policy must give Fetch a destination they own exclusively, such as a
+// private staging directory. Before another non-Git attempt, the downloader removes what the failed
+// attempt left at the destination, deleting by path: when the destination was absent or empty at
+// the start, it cannot tell partial output from files another writer added in the meantime. A
+// destination that already held content is downloaded once, without retries.
 func WithRetryConfig(retryConfig *schema.RetryConfig) GoGetterOption {
 	return func(f *goGetterClientFactory) {
 		f.retryConfig = retryConfig
@@ -243,7 +259,7 @@ func NewGoGetterDownloader(atmosConfig *schema.AtmosConfiguration, opts ...GoGet
 	return NewFileDownloader(factory)
 }
 
-// WithRetryObserver reports actual git retries without owning terminal output.
+// WithRetryObserver reports actual download retries without owning terminal output.
 func WithRetryObserver(fn func(int)) GoGetterOption {
 	return func(f *goGetterClientFactory) { f.onRetry = fn }
 }

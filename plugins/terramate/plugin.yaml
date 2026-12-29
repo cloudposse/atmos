@@ -2,7 +2,7 @@ apiVersion: atmos/v1
 kind: AtmosPluginConfig
 metadata:
   name: cloudposse/terramate
-  version: 0.1.1
+  version: 0.1.2
   display_name: Terramate
   description: >-
     Discover Terramate stacks using an MPL-2.0 loader derived from Terramate.

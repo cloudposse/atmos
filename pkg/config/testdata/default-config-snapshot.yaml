@@ -39,6 +39,7 @@ settings.pro.base_url: https://atmos-pro.com
 settings.pro.endpoint: api/v1
 settings.terminal.color: true
 settings.terminal.help.filter: true
+settings.terminal.mask.enabled: true
 settings.terminal.no_color: false
 settings.terminal.pager: "false"
 settings.terminal.speed: 0

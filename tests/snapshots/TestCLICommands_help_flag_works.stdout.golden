@@ -54,6 +54,7 @@ BUILT-IN COMMANDS
       list [command]                         List available stacks and components
       lsp [command] [EXPERIMENTAL]           Language Server Protocol commands
       mcp [command] [EXPERIMENTAL]           Manage MCP servers and external server connections
+      migrate [command]                      Assess a source and guide supported migrations
       packer [command]                       Manage packer-based machine images for multiple platforms
       plugin [command] [EXPERIMENTAL]        Create, install, and manage Atmos plugins
       policy [command]                       Validate, inspect, and test policies offline

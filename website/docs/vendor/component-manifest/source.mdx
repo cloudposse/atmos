@@ -71,6 +71,10 @@ spec:
   <dd>
     Optional retry configuration for handling transient network errors during download operations. This is useful for unreliable networks or when hitting rate limits.
 
+    The policy applies to every remote source (Git, HTTP and HTTPS, S3, Mercurial and OCI) and retries transient failures (Git decides from its error text). Projects pinned to an [edition](/cli/configuration/edition) earlier than `2026-12-14` retry Git sources only. See [vendor source retries](/vendor/config/sources#retry) for which failures count.
+
+    A field the source leaves out takes its value from the global [`vendor.retry`](/cli/configuration/vendor). The "when unset" notes below apply when neither sets the field.
+
     ```yaml
     retry:
       max_attempts: 5
@@ -84,25 +88,25 @@ spec:
 
     <dl>
       <dt>`max_attempts`</dt>
-      <dd>Maximum number of retry attempts. Default: `3`</dd>
+      <dd>Maximum number of attempts per request, including the first one. `1` turns off policy retries. When unset while other fields are set, attempts are limited only by `max_elapsed_time` and the fetch timeout.</dd>
 
       <dt>`initial_delay`</dt>
-      <dd>Initial delay before the first retry. Default: `2s`</dd>
+      <dd>Initial delay before the first retry. When unset, retries start without a delay.</dd>
 
       <dt>`max_delay`</dt>
-      <dd>Maximum delay between retries. Default: `30s`</dd>
+      <dd>Maximum delay between retries, before `random_jitter` is applied. When unset, the delay is not capped.</dd>
 
       <dt>`backoff_strategy`</dt>
-      <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`. Default: `exponential`</dd>
+      <dd>Strategy for increasing delay between retries. Values: `exponential`, `linear`, `constant`. When unset, every retry waits the same `initial_delay` (`constant`).</dd>
 
       <dt>`multiplier`</dt>
       <dd>Multiplier for exponential backoff. Default: `2.0`</dd>
 
       <dt>`random_jitter`</dt>
-      <dd>Random jitter factor (0.0-1.0) to add randomness to delays. Default: `0.1`</dd>
+      <dd>Random jitter factor (0.0-1.0) to add randomness to delays. When unset, no jitter is added.</dd>
 
       <dt>`max_elapsed_time`</dt>
-      <dd>Maximum total time for all retry attempts. Default: `5m`</dd>
+      <dd>Stop retrying once this much time has passed since the first attempt. An attempt already running is not interrupted. When unset, only the fetch timeout applies.</dd>
     </dl>
   </dd>
 

@@ -34,7 +34,7 @@ func preparePlugins(command *cobra.Command, config *schema.AtmosConfiguration) e
 	// Plugin policy rules see the profiles this invocation applied as input.profiles.
 	guard.SetActiveProfiles(config.ActiveProfiles)
 	for current := command; current != nil; current = current.Parent() {
-		if isTopLevelCommand(current) && (current.Name() == "plugin" || current.Name() == "version") {
+		if isTopLevelCommand(current) && (current.Name() == "plugin" || current.Name() == "version" || current.Name() == "migrate") {
 			return nil
 		}
 	}

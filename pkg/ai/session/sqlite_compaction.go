@@ -246,7 +246,8 @@ func insertSummary(ctx context.Context, db sqlExecer, summary *Summary) error {
 	query := `INSERT INTO message_summaries (id, session_id, provider, original_message_ids, message_range, summary_content, token_count, compacted_at)
 	          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 
-	_, err = db.ExecContext(ctx, query,
+	_, err = db.ExecContext(
+		ctx, query,
 		summary.ID,
 		summary.SessionID,
 		summary.Provider,
@@ -394,7 +395,8 @@ func insertContext(ctx context.Context, db sqlExecer, item *ContextItem) error {
 	query := `INSERT INTO session_context (session_id, context_type, context_key, context_value)
 	          VALUES (?, ?, ?, ?)`
 
-	_, err := db.ExecContext(ctx, query,
+	_, err := db.ExecContext(
+		ctx, query,
 		item.SessionID,
 		item.ContextType,
 		item.ContextKey,
