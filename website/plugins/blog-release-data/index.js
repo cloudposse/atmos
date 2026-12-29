@@ -8,7 +8,7 @@
  *    that introduced the blog post file
  * 3. Falls back to 'unreleased' if neither method succeeds
  */
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const matter = require('gray-matter');
@@ -21,13 +21,8 @@ const { normalizeUrl } = require('@docusaurus/utils');
  */
 function getFileOriginCommit(filePath) {
   try {
-    const sha = execSync(
-      `git log --follow --diff-filter=A --format="%H" -- "${filePath}"`,
-      {
-        encoding: 'utf8',
-        stdio: ['pipe', 'pipe', 'pipe'],
-      }
-    ).trim().split('\n')[0];
+    const sha = execFileSync('git', ['log', '--follow', '--diff-filter=A', '-1', '--format=%H', '--', filePath],
+      { encoding: 'utf8', stdio: 'pipe' }).trim();
     return sha || null;
   } catch (e) {
     console.warn(`[blog-release-data] Failed to get origin commit for ${filePath}: ${e.message}`);
@@ -43,13 +38,8 @@ function getFileOriginCommit(filePath) {
  */
 function getFirstStableRelease(sha) {
   try {
-    const tags = execSync(
-      `git tag --contains ${sha} --sort=version:refname`,
-      {
-        encoding: 'utf8',
-        stdio: ['pipe', 'pipe', 'pipe'],
-      }
-    ).trim().split('\n').filter(Boolean);
+    const tags = execFileSync('git', ['tag', '--contains', sha, '--sort=version:refname'],
+      { encoding: 'utf8', stdio: 'pipe' }).trim().split('\n');
 
     // Find the first stable release (matches vX.Y.Z exactly, no suffixes).
     const stableRelease = tags.find((t) => /^v\d+\.\d+\.\d+$/.test(t)) || null;
@@ -60,29 +50,28 @@ function getFirstStableRelease(sha) {
   }
 }
 
-/**
- * Determines the release version for a blog post.
- * @param {string} filePath - Absolute path to the blog post file.
- * @param {object} frontmatter - Parsed frontmatter from the blog post.
- * @returns {string} - The release version or 'unreleased'.
- */
-function determineRelease(filePath, frontmatter) {
-  // 1. Frontmatter takes precedence (allows manual overrides).
-  if (frontmatter.release) {
-    return frontmatter.release;
+// A badge alone is not evidence of a shipped implementation. Only accept a
+// squash PR adding the post alongside runtime code, with the exact post at
+// the containing tag. Docs-only, cherry-picked and conflicting overrides wait.
+function implementationEvidence(filePath, origin, tag, source) {
+  if (!origin || !/^v\d+\.\d+\.\d+$/.test(tag)) return null;
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: 'pipe' });
+  try {
+    const [subject, ...files] = git('show', '--format=%s', '--name-only', '--no-renames', origin).split('\n');
+    const pr = subject.match(/\(#([1-9]\d*)\)$/);
+    const runtime = files.filter((f) => /^(cmd|pkg|internal)\/.+\.go$/.test(f) &&
+      !/_test\.go$|\/(testdata|mocks?|fixtures)\//.test(f));
+    if (!pr || !runtime.length) return null;
+    // A revert can leave the original introduction in the tag's ancestry.
+    // Require runtime changes to survive relative to the pre-PR tree.
+    const root = git('rev-parse', '--show-toplevel').trim();
+    if (!git('-C', root, 'diff', '--name-only', '--diff-filter=AM', origin + '^', tag, '--', ...runtime).trim()) return null;
+    const relative = path.relative(root, filePath).split(path.sep).join('/');
+    if (!files.includes(relative) || git('show', tag + ':' + relative) !== source) return null;
+    return { tag, commit: git('rev-parse', tag + '^{commit}').trim(), pr: Number(pr[1]) };
+  } catch {
+    return null;
   }
-
-  // 2. Try git-based detection.
-  const sha = getFileOriginCommit(filePath);
-  if (sha) {
-    const release = getFirstStableRelease(sha);
-    if (release) {
-      return release;
-    }
-  }
-
-  // 3. Fall back to unreleased.
-  return 'unreleased';
 }
 
 /**
@@ -152,6 +141,8 @@ module.exports = function blogReleaseDataPlugin(context, options) {
     async loadContent() {
       const blogDir = path.join(context.siteDir, 'blog');
       const releaseMap = {};
+      const evidence = {};
+      const seen = new Set();
 
       // Read all .mdx and .md files in the blog directory, including nested ones.
       const files = collectBlogFiles(blogDir, blogDir);
@@ -161,7 +152,17 @@ module.exports = function blogReleaseDataPlugin(context, options) {
         const content = fs.readFileSync(filePath, 'utf-8');
         const { data: frontmatter } = matter(content);
 
-        const release = determineRelease(filePath, frontmatter);
+        const origin = getFileOriginCommit(filePath);
+        const detected = origin && getFirstStableRelease(origin);
+        const release = frontmatter.release || detected || 'unreleased';
+        const key = getBlogPermalink(file, frontmatter).replace(/\/$/, '');
+        if (seen.has(key)) {
+          delete evidence[key];
+        } else if (!frontmatter.draft && !frontmatter.unlisted && detected && release === detected) {
+          const match = implementationEvidence(filePath, origin, detected, content);
+          if (match) evidence[key] = match;
+        }
+        seen.add(key);
         addToReleaseMap(releaseMap, file, frontmatter, release);
       }
 
@@ -171,12 +172,18 @@ module.exports = function blogReleaseDataPlugin(context, options) {
       const unreleased = entries.filter(([, v]) => v === 'unreleased').length;
       console.log(`[blog-release-data] Processed ${files.length} blog posts: ${released} released, ${unreleased} unreleased`);
 
-      return { releaseMap };
+      return { releaseMap, evidence };
     },
 
     async contentLoaded({ content, actions }) {
       const { setGlobalData } = actions;
-      setGlobalData(content);
+      setGlobalData({ releaseMap: content.releaseMap });
+    },
+
+    async postBuild({ outDir, content }) {
+      const dir = path.join(outDir, 'changelog');
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.writeFile(path.join(dir, 'releases.json'), JSON.stringify({ version: 1, entries: content.evidence }));
     },
   };
 };
