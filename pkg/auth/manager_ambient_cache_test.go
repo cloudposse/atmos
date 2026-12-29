@@ -489,3 +489,62 @@ func TestFailedDeliveryKeepsOtherManagersSession(t *testing.T) {
 		})
 	}
 }
+
+// TestActiveRefreshKeepsDeliveredSessionForPassiveLookups covers a delivered session inside the
+// refresh margin: an active lookup re-authenticates, and if that renewal fails, an inherited hook's
+// passive lookup must still receive the unexpired session.
+func TestActiveRefreshKeepsDeliveredSessionForPassiveLookups(t *testing.T) {
+	_, newManager := setupAmbientCacheTest(t, nil)
+	ctx := context.Background()
+
+	session := testSession("near-expiry")
+	session.Expiration = time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
+	require.Less(t, time.Minute, minCredentialValidityBuffer, "precondition: the session is inside the refresh margin")
+	seedProcessSession(t, newManager(), "runner", session)
+
+	// The renewal fails because no OIDC token is available.
+	t.Setenv("ATMOS_OIDC_TOKEN", "")
+	_, err := newManager().Authenticate(ctx, "runner")
+	require.Error(t, err, "precondition: the renewal fails")
+
+	info, err := newManager().GetCachedCredentials(ctx, "runner")
+	require.NoError(t, err, "the delivered, unexpired session must stay passively available")
+	assert.Equal(t, "near-expiry", info.Credentials.(*types.AWSCredentials).AccessKeyID)
+}
+
+// TestLogoutPreventsPrePublisherRestore covers a logout that removes a chain entry while another
+// manager is still delivering it. Whether or not a third manager's delivery failed first, the
+// pending publisher must not restore the logged-out session.
+func TestLogoutPreventsPrePublisherRestore(t *testing.T) {
+	for name, failureFirst := range map[string]bool{"without failure": false, "after failure": true} {
+		t.Run(name, func(t *testing.T) {
+			_, newManager := setupAmbientCacheTest(t, nil)
+			ctx := context.Background()
+			t.Setenv("ATMOS_OIDC_TOKEN", "job-a")
+
+			chainStep := func() *manager {
+				m, ok := newManager().(*manager)
+				require.True(t, ok)
+				chain, err := m.buildAuthenticationChain("runner")
+				require.NoError(t, err)
+				m.chain = chain
+				_, err = m.authenticateChain(ctx, "runner")
+				require.NoError(t, err)
+				return m
+			}
+			publisher, failing := chainStep(), chainStep()
+			require.Same(t, publisher.lastChainEntry, failing.lastChainEntry, "precondition: the managers share the entry")
+
+			if failureFirst {
+				failing.discardUndeliveredChainEntry()
+			}
+			logout, ok := newManager().(*manager)
+			require.True(t, ok)
+			logout.forgetProcessCachedIdentity("runner")
+			publisher.markProcessCacheDelivered()
+
+			_, err := newManager().GetCachedCredentials(ctx, "runner")
+			require.ErrorIs(t, err, errUtils.ErrNoCredentialsFound, "a logged-out session must not be restored")
+		})
+	}
+}
