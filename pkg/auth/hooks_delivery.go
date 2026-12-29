@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
+	authregistry "github.com/cloudposse/atmos/pkg/auth/registry"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -67,12 +67,14 @@ func lookupIdentity(identities map[string]schema.Identity, name string) (string,
 	return "", schema.Identity{}, false
 }
 
-// usesEnvDelivery reports an AWS identity configured for environment delivery. Invalid values are
-// left to identity validation, which reports them with a dedicated error.
-func usesEnvDelivery(name string, identity schema.Identity) bool {
-	if !strings.HasPrefix(identity.Kind, "aws/") {
+// usesEnvDelivery reports an identity configured to hand its session to the child as environment
+// variables. The check asks the identity itself (see types.SessionEnvironmentDeliverer), so the shared
+// auth package needs no knowledge of provider-specific delivery settings. An identity that cannot be
+// constructed is left to identity validation, which reports it with a dedicated error.
+func usesEnvDelivery(name string, config schema.Identity) bool {
+	identity, err := authregistry.NewIdentity(name, &config)
+	if err != nil {
 		return false
 	}
-	mode, err := awsCloud.ResolveCredentialDelivery(name, identity.Credentials)
-	return err == nil && mode == awsCloud.DeliveryEnv
+	return deliversSessionInEnvironment(identity)
 }

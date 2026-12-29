@@ -87,10 +87,7 @@ func isInteractive() bool {
 
 // manager implements the AuthManager interface.
 type manager struct {
-	operationScope *identityOperationScope
-	// lastChainEntry is the process cache entry the last authenticateChain call stored or served,
-	// marked delivered once post-authentication completes.
-	lastChainEntry  *processCachedCreds
+	operationScope  *identityOperationScope
 	config          *schema.AuthConfig
 	providers       map[string]types.Provider
 	identities      map[string]types.Identity
@@ -347,14 +344,40 @@ func (m *manager) authenticateResolvedIdentity(ctx context.Context, identityName
 	}
 
 	// Call post-authentication hook on the identity (now part of Identity interface).
-	if _, exists := m.identities[identityName]; exists {
-		if err := m.postAuthenticateIdentity(ctx, identityName, finalCreds); err != nil {
-			// The chain session is already in the process cache. Without completed delivery (for
-			// example a failed profile write), a passive check must not report it as ready.
-			m.discardUndeliveredChainEntry()
-			return nil, err
+	if identity, exists := m.identities[identityName]; exists {
+		// Get the root provider name from the authentication chain.
+		// The chain is [provider, identity1, identity2, ..., targetIdentity].
+		// We use the first element (root provider) for file storage to ensure
+		// consistent directory structure regardless of identity chaining.
+		rootProviderName := m.chain[0]
+
+		// Get or create auth context in stackInfo.
+		var authContext *schema.AuthContext
+		if m.stackInfo != nil {
+			if m.stackInfo.AuthContext == nil {
+				m.stackInfo.AuthContext = &schema.AuthContext{}
+			}
+			authContext = m.stackInfo.AuthContext
 		}
-		m.markProcessCacheDelivered()
+
+		if err := identity.PostAuthenticate(ctx, &types.PostAuthenticateParams{
+			AuthContext:  authContext,
+			StackInfo:    m.stackInfo,
+			ProviderName: rootProviderName,
+			IdentityName: identityName,
+			Credentials:  finalCreds,
+			Manager:      m,
+			Realm:        m.identityCredentialRealm(identityName),
+		}); err != nil {
+			// Keep structured details and hints from the identity error. Emulator
+			// identities use those hints to tell the user how to start the selected
+			// emulator when it is not running.
+			wrappedErr := errUtils.Build(errUtils.ErrAuthenticationFailed).
+				WithCause(err).
+				WithExplanation("Post-authentication failed.").
+				Err()
+			return nil, wrappedErr
+		}
 		m.recordExternalStepDigest(identityName, finalCreds)
 
 		// Trigger linked integrations (non-fatal).
@@ -504,26 +527,6 @@ func (m *manager) GetCachedCredentials(ctx context.Context, identityName string)
 
 	if err := m.enforceAuthPolicy(ctx, identityName, nil); err != nil {
 		return nil, err
-	}
-
-	// A session this process already authenticated (the process cache) is returned first, for every
-	// chain, so an inherited hook after component authentication still receives it, including with
-	// env delivery, whose session lives only in memory. The session is adopted by this manager's
-	// identity without publishing anything: the passive check never rewrites profiles this process
-	// already wrote, and never needs another token exchange.
-	if info, found, err := m.processCachedWhoami(ctx, identityName); found || err != nil {
-		return info, err
-	}
-
-	// Ambient chains must always re-resolve from the environment, as findFirstValidCachedCredentials
-	// already enforces during authentication. A session stored by an earlier process may belong to
-	// another CI job sharing this runner and realm, so it must not let a caller skip authentication.
-	if m.identityChainRootIsAmbient(identityName) {
-		return nil, errUtils.Build(errUtils.ErrNoCredentialsFound).
-			WithExplanationf("Identity %q is rooted in an ambient provider, so stored sessions are not reused across processes", identityName).
-			WithHint("Authenticate in the current process, for example with `atmos auth exec` or `atmos auth env --login`.").
-			WithContext(logKeyIdentity, identityName).
-			Err()
 	}
 
 	// Retrieve credentials with automatic fallback from keyring to identity storage.

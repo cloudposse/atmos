@@ -533,15 +533,6 @@ func (i *assumeRoleIdentity) SetManagerAndProvider(manager types.AuthManager, ro
 	i.rootProviderName = rootProviderName
 }
 
-// AdoptSession installs an approved, process-cached session for credential delivery without
-// publishing profile files. Implements the manager's optional sessionAdopter interface.
-func (i *assumeRoleIdentity) AdoptSession(params *types.PostAuthenticateParams) error {
-	if params == nil {
-		return errUtils.ErrNilParam
-	}
-	return i.delivery.adopt(i.config, params)
-}
-
 // PostAuthenticate sets up AWS files and populates auth context after authentication.
 func (i *assumeRoleIdentity) PostAuthenticate(ctx context.Context, params *types.PostAuthenticateParams) error {
 	// Guard against nil parameters to avoid panics.
@@ -694,6 +685,11 @@ func (i *assumeRoleIdentity) LoadCredentials(ctx context.Context) (types.ICreden
 }
 
 // Logout removes identity-specific credential storage.
+// DeliversSessionInEnvironment implements types.SessionEnvironmentDeliverer.
+func (i *assumeRoleIdentity) DeliversSessionInEnvironment() bool {
+	return i.delivery.inEnvironment(i.name, i.config)
+}
+
 func (i *assumeRoleIdentity) Logout(ctx context.Context) error {
 	defer perf.Track(nil, "aws.assumeRoleIdentity.Logout")()
 

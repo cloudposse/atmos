@@ -24,6 +24,21 @@ func deliveryMode(name string, config *schema.Identity) (awsCloud.CredentialDeli
 	return awsCloud.ResolveCredentialDelivery(name, config.Credentials)
 }
 
+// The AWS identities that support credentials.delivery report it through the shared capability.
+var (
+	_ types.SessionEnvironmentDeliverer = (*assumeRoleIdentity)(nil)
+	_ types.SessionEnvironmentDeliverer = (*assumeRootIdentity)(nil)
+	_ types.SessionEnvironmentDeliverer = (*permissionSetIdentity)(nil)
+	_ types.SessionEnvironmentDeliverer = (*userIdentity)(nil)
+)
+
+// inEnvironment reports whether the configuration selects env delivery. Invalid values report false
+// and are left to identity validation, which reports them with a dedicated error.
+func (d *identityDelivery) inEnvironment(name string, config *schema.Identity) bool {
+	mode, err := deliveryMode(name, config)
+	return err == nil && mode == awsCloud.DeliveryEnv
+}
+
 // environment returns nil for identities using their existing profile environment.
 func (d *identityDelivery) environment(name string, config *schema.Identity, environ map[string]string) (map[string]string, error) {
 	mode, err := deliveryMode(name, config)
@@ -116,32 +131,6 @@ func (d *identityDelivery) credentialsExist(name string, config *schema.Identity
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.session != nil, true, nil
-}
-
-// adopt installs an approved session for env delivery without publishing anything: no profile
-// files, auth context or stack environment are written. Profile delivery needs no adoption, since
-// the session that authenticated it already published the profile. It lets a fresh identity
-// instance hand a process-cached session to child processes.
-func (d *identityDelivery) adopt(config *schema.Identity, p *types.PostAuthenticateParams) error {
-	mode, err := deliveryMode(p.IdentityName, config)
-	if err != nil || mode == awsCloud.DeliveryProfile {
-		return err
-	}
-	session, _ := p.Credentials.(*types.AWSCredentials)
-	options := awsCloud.DeliveryEnvironment{Mode: mode, Session: session, Profile: p.IdentityName}
-	if err := options.ValidateSession(); err != nil {
-		return err
-	}
-	// Resolve the region as setup does: a component-selected region overrides the session's.
-	region := session.Region
-	if override := awsCloud.ComponentRegionOverride(p.StackInfo, p.IdentityName); override != "" {
-		region = override
-	}
-	snapshot := *session
-	d.mu.Lock()
-	d.session, d.region = &snapshot, region
-	d.mu.Unlock()
-	return nil
 }
 
 // clear discards the env-mode session so a logged-out identity cannot hand it out again.

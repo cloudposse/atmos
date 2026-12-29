@@ -186,18 +186,6 @@ than once per identity. A request that times out, fails on the network, or gets 
 is retried with exponential backoff, up to four attempts in total.
 :::
 
-:::note Each Atmos command exchanges its own token
-For identities rooted in an OIDC provider, Atmos does not reuse a session that an earlier
-Atmos process wrote to the profile files. A later command such as `atmos auth exec` exchanges
-the job's token again instead of skipping authentication. If you split login and execution
-across separate Atmos commands, make the OIDC token available to every command that
-authenticates (for example, run each in a job step with `id-token: write`). With the default
-`profile` delivery, you can alternatively log in once and let non-Atmos tools read the published
-profile through the variables `atmos auth env` exported. With `env` delivery, the session exists
-only in the process that authenticated it, so use `eval $(atmos auth env --identity <name> --login)`
-to authenticate and export in one invocation.
-:::
-
 ## GitLab CI/CD OIDC
 
 Request a job ID token in `.gitlab-ci.yml`. Match its audience to the audience registered in AWS.
@@ -237,15 +225,14 @@ auth:
 </dl>
 
 As with GitHub OIDC, the default writes credentials and config files under the runner's Atmos XDG configuration directory.
-Atmos does not reuse a session written by an earlier process for identities rooted in an OIDC provider: each command exchanges the current job's token.
 
 :::warning Shared and persistent runners
 The credentials and config files stay on disk until logout, in a location that depends only on the
 [realm](/stacks/auth#credential-realm-isolation) and the provider and identity names, not on the job. On runners where jobs share a
 home directory, such as the shell executor, this has two consequences:
 
-- Another job running as the same user can read a session that is still valid directly from the files,
-  without presenting its own token to AWS STS.
+- Another job running as the same user can use a session that is still valid, either by reading the
+  files directly or through a later Atmos command, without presenting its own token to AWS STS.
 - Concurrent jobs that use the same realm and identity write to the same profile, so one job can replace
   or remove the session another job is still using.
 

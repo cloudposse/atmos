@@ -48,6 +48,8 @@ Both modes disable instance metadata with `AWS_EC2_METADATA_DISABLED=true` and s
 
 Delivery controls the child process environment only. Use profile delivery for in-process AWS lookups, stores, CloudFormation, and Terraform state and output functions that depend on shared files.
 
+[Hook steps](/steps/identity#hook-steps) that inherit the component's identity don't authenticate; they only look up stored credentials. An environment-delivered session exists only in the process that authenticated it, so such a step runs without the identity. Set `identity` explicitly on hook steps that need AWS access when the identity uses environment delivery, or use profile delivery.
+
 :::warning Explicit exports contain secrets
 For environment delivery, run `atmos auth env --login --identity deploy` to obtain a session in the same invocation.
 The output contains raw keys. Keep it out of logs. The GitHub format (`--format github`) writes them to `$GITHUB_ENV`.

@@ -4,35 +4,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
-	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/auth/credentials"
 	"github.com/cloudposse/atmos/pkg/auth/types"
 	log "github.com/cloudposse/atmos/pkg/logger"
 )
 
-// usesAWSSessionEnvironment distinguishes session handoff from profile-backed identities.
-func (m *manager) usesAWSSessionEnvironment(name string) bool {
-	if m.config == nil {
-		return false
-	}
-	cfg := m.config.Identities[name]
-	if !strings.HasPrefix(cfg.Kind, "aws/") {
-		return false
-	}
-	mode, err := awsCloud.ResolveCredentialDelivery(name, cfg.Credentials)
-	return err == nil && mode == awsCloud.DeliveryEnv
+// deliversSessionInEnvironment reports whether the identity hands its session to child processes
+// as environment variables (see types.SessionEnvironmentDeliverer), instead of through stored files.
+func deliversSessionInEnvironment(identity types.Identity) bool {
+	deliverer, ok := identity.(types.SessionEnvironmentDeliverer)
+	return ok && deliverer.DeliversSessionInEnvironment()
 }
 
 // loadCredentialsWithFallback performs a passive lookup before a runner decides to authenticate.
 // A keyring hit may be long-lived IAM keys. Only the target's current session is ready for env delivery.
 func (m *manager) loadCredentialsWithFallback(ctx context.Context, identityName string) (types.ICredentials, error) {
-	if m.usesAWSSessionEnvironment(identityName) {
-		if identity, ok := m.identities[identityName]; ok {
-			return identity.LoadCredentials(ctx)
-		}
+	if identity, ok := m.identities[identityName]; ok && deliversSessionInEnvironment(identity) {
+		return identity.LoadCredentials(ctx)
 	}
 	loaded, err := m.loadCredentialsWithSource(ctx, identityName)
 	return loaded.creds, err

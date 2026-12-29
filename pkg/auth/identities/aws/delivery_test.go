@@ -70,6 +70,28 @@ func TestAWSIdentityDelivery(t *testing.T) {
 	}
 }
 
+// TestDeliversSessionInEnvironment verifies that each AWS identity reports its configured delivery
+// through the shared capability, so the auth manager needs no AWS-specific checks.
+func TestDeliversSessionInEnvironment(t *testing.T) {
+	for kind, newIdentity := range map[string]func(string, *schema.Identity) (types.Identity, error){
+		"aws/user": NewUserIdentity, "aws/permission-set": NewPermissionSetIdentity, "aws/assume-role": NewAssumeRoleIdentity, "aws/assume-root": NewAssumeRootIdentity,
+	} {
+		for delivery, want := range map[string]bool{"": false, "profile": false, "env": true, "wrong": false} {
+			t.Run(kind+"/"+delivery, func(t *testing.T) {
+				config := &schema.Identity{Kind: kind, Via: &schema.IdentityVia{Provider: "provider"}, Credentials: map[string]any{}}
+				if delivery != "" {
+					config.Credentials["delivery"] = delivery
+				}
+				identity, err := newIdentity("target", config)
+				require.NoError(t, err)
+				deliverer, ok := identity.(types.SessionEnvironmentDeliverer)
+				require.True(t, ok, "AWS identities implement the delivery capability")
+				assert.Equal(t, want, deliverer.DeliversSessionInEnvironment())
+			})
+		}
+	}
+}
+
 // TestEnvDeliveryIdentityEnvironment verifies that env-mode Environment() applies identity env settings
 // like profile mode, keeps the session authoritative, and leaves PrepareEnvironment unchanged.
 func TestEnvDeliveryIdentityEnvironment(t *testing.T) {

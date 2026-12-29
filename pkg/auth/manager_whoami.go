@@ -146,7 +146,7 @@ func (m *manager) buildWhoamiInfoFromEnvironment(identityName string) *types.Who
 
 // whoamiEnvironment keeps raw session keys out of serializable identity metadata.
 func (m *manager) whoamiEnvironment(name string, identity types.Identity) map[string]string {
-	if m.usesAWSSessionEnvironment(name) {
+	if deliversSessionInEnvironment(identity) {
 		return nil
 	}
 	env, err := identity.Environment()

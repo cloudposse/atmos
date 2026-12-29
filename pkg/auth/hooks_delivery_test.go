@@ -102,6 +102,14 @@ func TestCheckRequiredIdentityDelivery(t *testing.T) {
 			},
 		},
 		{
+			name:    "a delivery setting on an identity without the capability is ignored",
+			primary: "deploy",
+			identities: map[string]schema.Identity{
+				"deploy":  {Kind: "unknown/kind", Credentials: map[string]any{"delivery": "env"}},
+				"network": {Kind: "aws/assume-role", Required: true},
+			},
+		},
+		{
 			name:    "invalid delivery is left to identity validation",
 			primary: "deploy",
 			identities: map[string]schema.Identity{

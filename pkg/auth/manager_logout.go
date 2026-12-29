@@ -68,10 +68,6 @@ func (m *manager) logoutIdentity(ctx context.Context, identityName string, delet
 	// spec.files.base_path in a fresh process; otherwise cleanup targets the default location.
 	_ = m.ensureIdentityHasManager(identityName)
 
-	// Drop this process's cached session for the identity, so a later passive check cannot
-	// adopt the logged-out session again. This applies whether or not identity cleanup succeeds.
-	m.forgetProcessCachedIdentity(identityName)
-
 	// Step 3: Call identity-specific cleanup (each identity type handles its own file cleanup).
 	if err := identity.Logout(ctx); err != nil {
 		// ErrLogoutNotSupported is a successful no-op (exit 0).

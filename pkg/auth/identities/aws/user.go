@@ -949,15 +949,6 @@ func (i *userIdentity) AuthenticateStandalone(ctx context.Context) (types.ICrede
 	return credentials, nil
 }
 
-// AdoptSession installs an approved, process-cached session for credential delivery without
-// publishing profile files. Implements the manager's optional sessionAdopter interface.
-func (i *userIdentity) AdoptSession(params *types.PostAuthenticateParams) error {
-	if params == nil {
-		return errUtils.ErrNilParam
-	}
-	return i.delivery.adopt(i.config, params)
-}
-
 // PostAuthenticate sets up AWS files and populates auth context after authentication.
 func (i *userIdentity) PostAuthenticate(ctx context.Context, params *types.PostAuthenticateParams) error {
 	// Guard against nil parameters to avoid panics.
@@ -1052,6 +1043,11 @@ func (i *userIdentity) LoadCredentials(ctx context.Context) (types.ICredentials,
 }
 
 // Logout removes identity-specific credential storage.
+// DeliversSessionInEnvironment implements types.SessionEnvironmentDeliverer.
+func (i *userIdentity) DeliversSessionInEnvironment() bool {
+	return i.delivery.inEnvironment(i.name, i.config)
+}
+
 func (i *userIdentity) Logout(ctx context.Context) error {
 	defer perf.Track(nil, "aws.userIdentity.Logout")()
 

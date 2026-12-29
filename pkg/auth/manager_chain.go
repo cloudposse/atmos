@@ -35,15 +35,6 @@ var processCredentialCache sync.Map // key: "realm:chain#config-fingerprint" str
 // processCachedCreds holds credentials cached in-memory for the current process.
 type processCachedCreds struct {
 	credentials types.ICredentials
-	// delivered is set once the target identity's post-authentication (for example the profile
-	// write) has completed for these credentials. Passive lookups only serve delivered entries,
-	// so another manager never sees a session as ready while its publication is still pending.
-	delivered bool
-	// failedDelivery, when set, marks this entry as the placeholder left by a manager whose
-	// post-authentication failed for that original entry. Neither passive nor active lookups
-	// serve it. It lets another manager that delivered the same entry restore the session, while
-	// a logout, which deletes the key, leaves nothing that a pre-logout publisher can restore.
-	failedDelivery *processCachedCreds
 }
 
 // resetProcessCredentialCache clears the process-level credential cache.
@@ -72,8 +63,7 @@ func (m *manager) authenticateChain(ctx context.Context, identityName string) (t
 	// The key includes a fingerprint of each step's effective configuration; a chain whose
 	// configuration cannot be fingerprinted (empty key) also bypasses the cache.
 	cacheKey := m.chainCacheKey()
-	skipProcessCache := m.chainSkipsProcessCache(cacheKey)
-	m.lastChainEntry = nil
+	skipProcessCache := (len(m.chain) == 1 && m.chainRootIsStandalone()) || m.chainRootHasPrivateCache() || cacheKey == ""
 	if !skipProcessCache {
 		if cached := m.cachedChainCredentials(cacheKey); cached != nil {
 			return cached, nil
@@ -107,99 +97,12 @@ func (m *manager) authenticateChain(ctx context.Context, identityName string) (t
 	// Ambient identities return nil credentials by design. Do not cache them:
 	// authentication is a no-op, and a later cache hit must not dereference nil.
 	if creds != nil && !skipProcessCache {
-		entry := &processCachedCreds{credentials: creds}
-		processCredentialCache.Store(cacheKey, entry)
-		m.lastChainEntry = entry
+		processCredentialCache.Store(cacheKey, &processCachedCreds{
+			credentials: creds,
+		})
 	}
 
 	return creds, nil
-}
-
-// chainSkipsProcessCache reports whether the current chain must bypass the process credential cache.
-func (m *manager) chainSkipsProcessCache(cacheKey string) bool {
-	return (len(m.chain) == 1 && m.chainRootIsStandalone()) || m.chainRootHasPrivateCache() || cacheKey == ""
-}
-
-// processCachedIdentityCredentials passively returns valid credentials this process already
-// authenticated for the identity's chain, or nil. It never authenticates and never reads
-// persisted storage, so a session stored by another process cannot satisfy it.
-// Authentication policy must be enforced before calling this helper.
-func (m *manager) processCachedIdentityCredentials(identityName string) types.ICredentials {
-	chain, err := m.buildAuthenticationChain(identityName)
-	if err != nil {
-		return nil
-	}
-	m.chain = chain
-	cacheKey := m.chainCacheKey()
-	if m.chainSkipsProcessCache(cacheKey) {
-		return nil
-	}
-	// A passive lookup accepts any unexpired session, like the stored-credential path of
-	// GetCachedCredentials. The refresh margin of cachedChainCredentials is for callers that can
-	// reacquire credentials; a passive caller such as an inherited hook cannot.
-	entry, ok := processCredentialCache.Load(cacheKey)
-	if !ok {
-		return nil
-	}
-	cached := entry.(*processCachedCreds)
-	creds := cached.credentials
-	if !cached.delivered || creds == nil || creds.IsExpired() {
-		return nil
-	}
-	return creds
-}
-
-// markProcessCacheDelivered records that the chain entry this manager last stored or served
-// completed post-authentication. CompareAndSwap replaces only that same entry, so a concurrent
-// authentication that stored newer credentials is not marked on their behalf. If another manager
-// sharing the entry failed first, it left a failed-delivery placeholder for that entry, which is
-// replaced by the delivered session. Once a logout or a newer authentication replaced or removed
-// the key, nothing is restored.
-func (m *manager) markProcessCacheDelivered() {
-	entry := m.lastChainEntry
-	key := m.chainCacheKey()
-	if entry == nil || key == "" {
-		return
-	}
-	delivered := &processCachedCreds{credentials: entry.credentials, delivered: true}
-	if processCredentialCache.CompareAndSwap(key, entry, delivered) {
-		return
-	}
-	current, ok := processCredentialCache.Load(key)
-	if !ok {
-		return
-	}
-	if placeholder := current.(*processCachedCreds); placeholder.failedDelivery == entry {
-		processCredentialCache.CompareAndSwap(key, placeholder, delivered)
-	}
-}
-
-// discardUndeliveredChainEntry withdraws the chain entry this manager last stored or served after
-// its post-authentication failed. It replaces only that same entry and only while it is
-// undelivered, so another manager's successful delivery, or a newer entry, stays in the process
-// cache. The replacement is a failed-delivery placeholder that no lookup serves.
-func (m *manager) discardUndeliveredChainEntry() {
-	entry := m.lastChainEntry
-	key := m.chainCacheKey()
-	if entry == nil || entry.delivered || key == "" {
-		return
-	}
-	processCredentialCache.CompareAndSwap(key, entry, &processCachedCreds{failedDelivery: entry})
-}
-
-// forgetProcessCachedIdentity removes the process cache entry of the identity's own chain. The
-// manager's current chain is restored, so logout does not change which chain later calls use.
-func (m *manager) forgetProcessCachedIdentity(identityName string) {
-	chain, err := m.buildAuthenticationChain(identityName)
-	if err != nil {
-		return
-	}
-	previous := m.chain
-	m.chain = chain
-	if key := m.chainCacheKey(); key != "" {
-		processCredentialCache.Delete(key)
-	}
-	m.chain = previous
 }
 
 // cachedChainCredentials returns a valid process cache entry and removes expired ones.
@@ -209,22 +112,13 @@ func (m *manager) cachedChainCredentials(key string) types.ICredentials {
 	if !ok {
 		return nil
 	}
-	cached := entry.(*processCachedCreds)
-	if cached.failedDelivery != nil {
-		return nil
-	}
-	creds := cached.credentials
+	creds := entry.(*processCachedCreds).credentials
 	if valid, _ := m.isCredentialValid("process-cache", creds); valid {
 		log.Debug("Using process-cached credentials for chain", logKeyChain, m.chain)
-		m.lastChainEntry = cached
 		return creds
 	}
-	// A session inside the refresh margin but not yet expired stays cached: passive consumers such
-	// as inherited hooks may still use it until a successful re-authentication replaces it.
-	if creds == nil || creds.IsExpired() {
-		processCredentialCache.CompareAndDelete(key, cached)
-	}
-	log.Debug("Process-cached credentials expired or near expiry, re-authenticating", logKeyChain, m.chain)
+	processCredentialCache.Delete(key)
+	log.Debug("Process-cached credentials expired, re-authenticating", logKeyChain, m.chain)
 	return nil
 }
 
