@@ -27,8 +27,11 @@ Let's Encrypt uses a separate host for each issuing certificate (`ye2`, `ye`, `x
 - Read the certificate chains of `github.com`, `api.github.com`, `codeload.github.com` and
   `raw.githubusercontent.com`: every revocation list URL is on a `*.c.lencr.org` host over HTTP.
 - `node --test .github/actions/harden-runner/runtime/*.test.cjs` passes.
-- Not yet confirmed on a Windows runner at the time of writing. The PR's Windows acceptance tests are the check.
+- With the entry, all 10 Windows acceptance shards pass in CI. The runner's firewall log shows the revocation hosts
+  being allowed in shard 9, where `TestLiveGitHubCanary_AuthenticatedVendorPull` had failed.
+- On the same day, three PRs and two merge queue runs without the entry failed shards 2 and 9 with
+  `CRYPT_E_REVOCATION_OFFLINE`.
 
 ## Follow-ups
 
-None.
+- Open PRs must merge `main` after this lands. Rerunning their existing CI runs keeps the old allowlist.
