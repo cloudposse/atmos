@@ -83,6 +83,7 @@ backend, skipping `terraform init` and provider downloads entirely.
 - `local`
 - `gcs` (Google Cloud Storage)
 - `azurerm` (Azure)
+- `http` (e.g. GitLab-managed Terraform state)
 
 ### Examples
 
@@ -145,7 +146,7 @@ key: !terraform.output security '.users["github-dependabot"].access_key_id'
 
 - Requires Terraform initialization (downloads providers) -- **slow**
 - Results are cached per execution
-- **Prefer `!terraform.state`** for supported backends (s3, local, gcs, azurerm)
+- **Prefer `!terraform.state`** for supported backends (s3, local, gcs, azurerm, http)
 
 ## `!store`
 

@@ -23,6 +23,7 @@ The `!terraform.state` YAML function supports the following backend types:
 - `s3` ([Terraform](https://developer.hashicorp.com/terraform/language/settings/backends/s3) and [OpenTofu](https://opentofu.org/docs/language/settings/backends/s3))
 - `gcs` ([Terraform](https://developer.hashicorp.com/terraform/language/settings/backends/gcs) and [OpenTofu](https://opentofu.org/docs/language/settings/backends/gcs))
 - `azurerm` ([Terraform](https://developer.hashicorp.com/terraform/language/settings/backends/azurerm) and [OpenTofu](https://opentofu.org/docs/language/settings/backends/azurerm))
+- `http` ([Terraform](https://developer.hashicorp.com/terraform/language/settings/backends/http) and [OpenTofu](https://opentofu.org/docs/language/settings/backends/http))
 
 As support for new backend types is added, this document will be updated accordingly.
 
@@ -531,6 +532,54 @@ The GCS backend supports multiple authentication methods:
 The `impersonate_service_account` parameter is parsed but not yet implemented. This feature is planned for a future release.
 :::
 
+## Using `!terraform.state` with HTTP backend
+
+The HTTP backend support allows you to read Terraform state from a REST endpoint, for example
+[GitLab-managed Terraform state](https://docs.gitlab.com/user/infrastructure/iac/terraform_state/). Here's an example configuration:
+
+<File title="stacks/dev.yaml">
+```yaml
+terraform:
+  backend_type: http
+  backend:
+    http:
+      address: 'https://gitlab.example.com/api/v4/projects/42/terraform/state/{{ .stack }}-{{ .atmos_component }}'
+      username: atmos
+      password: !env GITLAB_TOKEN
+
+components:
+  terraform:
+    my_component:
+      vars:
+        # Read state from another component
+        vpc_id: !terraform.state vpc vpc_id
+```
+</File>
+
+If the endpoint answers with the status 404 or 204, or with an empty body, the component is not provisioned yet.
+
+### HTTP Backend Configuration Parameters
+
+The parameters work as in Terraform and OpenTofu. When a parameter is not set, the environment variable in parentheses is used.
+
+- `address` (`TF_HTTP_ADDRESS`): The URL of the state
+- `username` (`TF_HTTP_USERNAME`) and `password` (`TF_HTTP_PASSWORD`): Optional credentials for HTTP basic authentication
+- `client_ca_certificate_pem` (`TF_HTTP_CLIENT_CA_CERTIFICATE_PEM`): Optional CA certificates to verify the server with
+- `client_certificate_pem` (`TF_HTTP_CLIENT_CERTIFICATE_PEM`) and `client_private_key_pem` (`TF_HTTP_CLIENT_PRIVATE_KEY_PEM`): Optional client certificate and key for mutual TLS
+- `skip_cert_verification`: Optional, set to `true` to not verify the certificate of the server
+
+The environment variables can also be set in the `env` section of the component whose state is read. The `env` section takes precedence
+over the environment Atmos runs in. An empty string there turns off the value from that environment, `null` does not.
+
+The function only reads the state, so it ignores the parameters for updates and locking. It also ignores the `retry_*` parameters:
+like with the `s3`, `gcs`, and `azurerm` backends, temporary failures are retried twice. The `headers` parameter of OpenTofu is not
+supported and causes an error.
+
+:::note
+If the server redirects to another host, or from `https` to `http`, Atmos follows the redirect without the username and
+the password. On another host, the client certificate and `skip_cert_verification` still apply.
+:::
+
 ## Using `!terraform.state` with `static` remote state backend
 
 Atmos supports [brownfield configuration by using the remote state of type `static`](/components/terraform/brownfield/#hacking-remote-state-with-static-backends).
@@ -703,7 +752,7 @@ If you're rolling out [Atmos auth](/stacks/auth) across components, prefer it. T
 
 ### Coverage
 
-The env overlay applies to the **S3** backend reader. The `gcs` and `azurerm` backend readers do not yet honor `componentSections.env` — track follow-up work in [cloudposse/atmos](https://github.com/cloudposse/atmos/issues) if you need this behavior for those backends.
+The env overlay applies to the **S3** backend reader. The [`http`](#http-backend-configuration-parameters) backend reader honors its `TF_HTTP_*` variables in the same section. The `gcs` and `azurerm` backend readers do not yet honor `componentSections.env` — track follow-up work in [cloudposse/atmos](https://github.com/cloudposse/atmos/issues) if you need this behavior for those backends.
 
 ## Considerations
 

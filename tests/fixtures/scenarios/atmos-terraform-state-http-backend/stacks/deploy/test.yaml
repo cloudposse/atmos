@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://atmos.tools/schemas/atmos/atmos-manifest/1.0/atmos-manifest.json
+
+# Test fixture for !terraform.state with the `http` backend.
+# The test sets the environment variables to the address and the password of a local HTTP server.
+# See: https://github.com/cloudposse/atmos/issues/1384
+
+vars:
+  stage: test
+
+terraform:
+  backend_type: http
+  backend:
+    http:
+      address: '{{ env "ATMOS_TEST_HTTP_BACKEND_URL" }}/{{ .stack }}-{{ regexp.Replace "/" "_" .atmos_component }}'
+      lock_address: '{{ env "ATMOS_TEST_HTTP_BACKEND_URL" }}/{{ .stack }}-{{ regexp.Replace "/" "_" .atmos_component }}/lock'
+      unlock_address: '{{ env "ATMOS_TEST_HTTP_BACKEND_URL" }}/{{ .stack }}-{{ regexp.Replace "/" "_" .atmos_component }}/lock'
+      lock_method: 'POST'
+      unlock_method: 'DELETE'
+      retry_wait_min: '3'
+      username: atmos
+      password: !env ATMOS_TEST_HTTP_BACKEND_PASSWORD
+
+components:
+  terraform:
+    network/vpc:
+      metadata:
+        component: mock
+
+    network/dns:
+      metadata:
+        component: mock
+
+    app:
+      metadata:
+        component: mock
+      vars:
+        foo: !terraform.state network/vpc vpc_id
+        bar: !terraform.state network/vpc test .subnet_ids[1]
+        # The state of this component does not exist yet.
+        baz: !terraform.state network/dns .zone_id // "not-provisioned"

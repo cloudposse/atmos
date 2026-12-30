@@ -66,7 +66,7 @@ func ExtractComponentEnvOverlay(sections *map[string]any, whitelist []string) ma
 	}
 	overlay := make(map[string]string, len(whitelist))
 	for _, k := range whitelist {
-		if v, present := envSection[k]; present {
+		if v := envSection[k]; v != nil {
 			overlay[k] = fmt.Sprintf("%v", v)
 		}
 	}
@@ -258,7 +258,7 @@ func GetTerraformBackend(
 
 	readBackendStateFunc := GetTerraformBackendReadFunc(backendType)
 	if readBackendStateFunc == nil {
-		return nil, fmt.Errorf("%w: `%s`\nsupported backends: `local`, `s3`, `gcs`, `azurerm`", errUtils.ErrUnsupportedBackendType, backendType)
+		return nil, fmt.Errorf("%w: `%s`\nsupported backends: `local`, `s3`, `gcs`, `azurerm`, `http`", errUtils.ErrUnsupportedBackendType, backendType)
 	}
 
 	content, err := readBackendStateFunc(atmosConfig, componentSections, authContext)

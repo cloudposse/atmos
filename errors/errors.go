@@ -334,6 +334,12 @@ var (
 	ErrStorageAccountRequired = errors.New("storage_account_name is required for azurerm backend")
 	ErrAzurePermissionDenied  = errors.New("permission denied accessing Azure blob")
 
+	// HTTP backend specific errors.
+	ErrHTTPAddressRequired = errors.New("address is required for http backend")
+	ErrInvalidHTTPAddress  = errors.New("address for http backend must be a valid http or https URL")
+	ErrGetStateFromHTTP    = errors.New("failed to get state from HTTP backend")
+	ErrReadHTTPStateBody   = errors.New("failed to read HTTP state body")
+
 	// Azure authentication errors.
 	ErrAzureOIDClaimNotFound      = errors.New("oid claim not found in token")
 	ErrAzureUsernameClaimNotFound = errors.New("no username claim found in token (tried upn, unique_name, email)")

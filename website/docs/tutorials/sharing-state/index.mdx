@@ -70,7 +70,7 @@ components:
 
 **Why `!terraform.state` is recommended:**
 - **Avoids Terraform initialization overhead** when reading outputs
-- **No provider downloads** - reads state files directly from backends (S3, GCS, Azure, local)
+- **No provider downloads** - reads state files directly from backends (S3, GCS, Azure, HTTP, local)
 - **Same syntax** as `!terraform.output` - easy migration
 - **Automatic caching** - repeated calls are served from memory
 

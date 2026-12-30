@@ -181,6 +181,7 @@ const (
 	BackendTypeS3                     = "s3"
 	BackendTypeAzurerm                = "azurerm"
 	BackendTypeGCS                    = "gcs"
+	BackendTypeHTTP                   = "http"
 	BackendTypeCloud                  = "cloud"
 	ComponentPathSectionName          = "component_path"
 	InheritsSectionName               = "inherits"
