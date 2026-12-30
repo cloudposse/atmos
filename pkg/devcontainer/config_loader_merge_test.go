@@ -427,19 +427,24 @@ func TestMergeSpecMaps_TopLevelIsolation(t *testing.T) {
 	assert.Equal(t, map[string]any{"image": "alpine:latest"}, single)
 }
 
-// The tests below document the CURRENT behavior of mergeSpecMaps for nested values.
-// Nested maps and slices are not copied: the merge writes into nested maps that belong
-// to the caller and the result shares nested maps and slices with the inputs.
-// This is NOT a guaranteed contract. It is recorded here so that a change of the merge
-// implementation changes it deliberately and not by accident.
+// The tests below pin the isolation of nested values. Full isolation is the defined
+// contract of the native deep merge in pkg/merge, which deep-copies every value it takes
+// from an input: the call does not change the inputs, changes of the result do not reach
+// the inputs, and changes of the inputs do not reach the result.
+// The previous mergo-based code did not have this property. It started from a shallow copy
+// of the first map, so it wrote into the nested maps of the caller (the first list item,
+// and a nested map first introduced by a middle item), and the result shared nested maps
+// and slices with the inputs. The callers pass maps taken from the loaded configuration,
+// so that code changed the loaded configuration on every load.
 
-func TestMergeSpecMaps_CurrentBehavior_MergeWritesIntoNestedMapsOfInputs(t *testing.T) {
-	t.Run("nested maps of the first map receive the keys of later maps", func(t *testing.T) {
+func TestMergeSpecMaps_MergeDoesNotModifyNestedValuesOfInputs(t *testing.T) {
+	t.Run("nested maps of the first map do not receive the keys of later maps", func(t *testing.T) {
 		first := map[string]any{
 			"containerenv": map[string]any{
 				"A":    "1",
 				"deep": map[string]any{"x": 1},
 			},
+			"runargs": []any{"--init", "--rm"},
 		}
 		second := map[string]any{
 			"containerenv": map[string]any{
@@ -447,49 +452,63 @@ func TestMergeSpecMaps_CurrentBehavior_MergeWritesIntoNestedMapsOfInputs(t *test
 				"B":    "3",
 				"deep": map[string]any{"y": 2},
 			},
+			"runargs": []any{"--network=host"},
 		}
 
-		_, err := mergeSpecMaps([]map[string]any{first, second}, "test")
+		result, err := mergeSpecMaps([]map[string]any{first, second}, "test")
 		require.NoError(t, err)
-
-		// The first input was modified in place, at every nested level.
-		assert.Equal(t, map[string]any{
+		require.Equal(t, map[string]any{
 			"containerenv": map[string]any{
 				"A":    "2",
 				"B":    "3",
 				"deep": map[string]any{"x": 1, "y": 2},
 			},
+			"runargs": []any{"--network=host"},
+		}, result)
+
+		// Both inputs were only read, at every nested level.
+		assert.Equal(t, map[string]any{
+			"containerenv": map[string]any{
+				"A":    "1",
+				"deep": map[string]any{"x": 1},
+			},
+			"runargs": []any{"--init", "--rm"},
 		}, first)
-		// The later input was only read.
 		assert.Equal(t, map[string]any{
 			"containerenv": map[string]any{
 				"A":    "2",
 				"B":    "3",
 				"deep": map[string]any{"y": 2},
 			},
+			"runargs": []any{"--network=host"},
 		}, second)
 	})
 
-	t.Run("a nested map first set by a middle map receives the keys of the last map", func(t *testing.T) {
+	t.Run("a nested map first set by a middle map does not receive the keys of the last map", func(t *testing.T) {
 		first := map[string]any{"image": "alpine:latest"}
 		middle := map[string]any{"containerenv": map[string]any{"A": "1"}}
 		last := map[string]any{"containerenv": map[string]any{"A": "2", "B": "3"}}
 
-		_, err := mergeSpecMaps([]map[string]any{first, middle, last}, "test")
+		result, err := mergeSpecMaps([]map[string]any{first, middle, last}, "test")
 		require.NoError(t, err)
+		require.Equal(t, map[string]any{
+			"image":        "alpine:latest",
+			"containerenv": map[string]any{"A": "2", "B": "3"},
+		}, result)
 
 		assert.Equal(t, map[string]any{"image": "alpine:latest"}, first)
-		assert.Equal(t, map[string]any{"containerenv": map[string]any{"A": "2", "B": "3"}}, middle)
+		assert.Equal(t, map[string]any{"containerenv": map[string]any{"A": "1"}}, middle)
 		assert.Equal(t, map[string]any{"containerenv": map[string]any{"A": "2", "B": "3"}}, last)
 	})
 }
 
-func TestMergeSpecMaps_CurrentBehavior_ResultSharesNestedValuesWithInputs(t *testing.T) {
+func TestMergeSpecMaps_NestedValuesAreIsolatedFromInputs(t *testing.T) {
 	newInputs := func() (map[string]any, map[string]any) {
 		first := map[string]any{
 			"containerenv": map[string]any{"A": "1"},
 			"build":        map[string]any{"context": "."},
 			"runargs":      []any{"--init", "--rm"},
+			"mounts":       []any{map[string]any{"type": "bind"}},
 		}
 		second := map[string]any{
 			"containerenv": map[string]any{"B": "2"},
@@ -498,35 +517,36 @@ func TestMergeSpecMaps_CurrentBehavior_ResultSharesNestedValuesWithInputs(t *tes
 		}
 		return first, second
 	}
+	merged := func() map[string]any {
+		return map[string]any{
+			"containerenv": map[string]any{"A": "1", "B": "2"},
+			"build":        map[string]any{"context": "."},
+			"runargs":      []any{"--init", "--rm"},
+			"mounts":       []any{map[string]any{"type": "bind"}},
+			"features":     map[string]any{"git": "latest"},
+			"forwardports": []any{8080, 3000},
+		}
+	}
 
-	t.Run("changing nested values of the result changes the inputs", func(t *testing.T) {
+	t.Run("changing nested values of the result does not change the inputs", func(t *testing.T) {
 		first, second := newInputs()
 		result, err := mergeSpecMaps([]map[string]any{first, second}, "test")
 		require.NoError(t, err)
+		require.Equal(t, merged(), result)
 
 		result["containerenv"].(map[string]any)["R"] = "result"
 		result["build"].(map[string]any)["R"] = "result"
 		result["features"].(map[string]any)["R"] = "result"
 		result["runargs"].([]any)[0] = "result"
 		result["forwardports"].([]any)[0] = "result"
+		result["mounts"].([]any)[0].(map[string]any)["R"] = "result"
 
-		// Maps that exist in the first input are the same maps as in the result,
-		// including the one that was merged with the later input.
-		assert.Equal(t, map[string]any{
-			"containerenv": map[string]any{"A": "1", "B": "2", "R": "result"},
-			"build":        map[string]any{"context": ".", "R": "result"},
-			"runargs":      []any{"result", "--rm"},
-		}, first)
-		// A later input shares the values that only it provides (map and slices),
-		// but not a nested map that was merged into an existing one.
-		assert.Equal(t, map[string]any{
-			"containerenv": map[string]any{"B": "2"},
-			"features":     map[string]any{"git": "latest", "R": "result"},
-			"forwardports": []any{"result", 3000},
-		}, second)
+		expectedFirst, expectedSecond := newInputs()
+		assert.Equal(t, expectedFirst, first)
+		assert.Equal(t, expectedSecond, second)
 	})
 
-	t.Run("changing nested values of the inputs changes the result", func(t *testing.T) {
+	t.Run("changing nested values of the inputs does not change the result", func(t *testing.T) {
 		first, second := newInputs()
 		result, err := mergeSpecMaps([]map[string]any{first, second}, "test")
 		require.NoError(t, err)
@@ -534,17 +554,34 @@ func TestMergeSpecMaps_CurrentBehavior_ResultSharesNestedValuesWithInputs(t *tes
 		first["containerenv"].(map[string]any)["F"] = "first"
 		first["build"].(map[string]any)["F"] = "first"
 		first["runargs"].([]any)[1] = "first"
+		first["mounts"].([]any)[0].(map[string]any)["F"] = "first"
 		second["containerenv"].(map[string]any)["S"] = "second"
 		second["features"].(map[string]any)["S"] = "second"
 		second["forwardports"].([]any)[1] = "second"
 
+		assert.Equal(t, merged(), result)
+	})
+
+	t.Run("a single map is isolated in both directions too", func(t *testing.T) {
+		single := map[string]any{
+			"containerenv": map[string]any{"A": "1"},
+			"runargs":      []any{"--init", "--rm"},
+		}
+		result, err := mergeSpecMaps([]map[string]any{single}, "test")
+		require.NoError(t, err)
+
+		result["containerenv"].(map[string]any)["R"] = "result"
+		result["runargs"].([]any)[0] = "result"
 		assert.Equal(t, map[string]any{
-			// The change of the later input's merged map ("S") is not visible.
-			"containerenv": map[string]any{"A": "1", "B": "2", "F": "first"},
-			"build":        map[string]any{"context": ".", "F": "first"},
-			"runargs":      []any{"--init", "first"},
-			"features":     map[string]any{"git": "latest", "S": "second"},
-			"forwardports": []any{8080, "second"},
+			"containerenv": map[string]any{"A": "1"},
+			"runargs":      []any{"--init", "--rm"},
+		}, single)
+
+		single["containerenv"].(map[string]any)["S"] = "single"
+		single["runargs"].([]any)[1] = "single"
+		assert.Equal(t, map[string]any{
+			"containerenv": map[string]any{"A": "1", "R": "result"},
+			"runargs":      []any{"result", "--rm"},
 		}, result)
 	})
 }
