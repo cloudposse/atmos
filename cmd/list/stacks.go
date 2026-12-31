@@ -3,6 +3,8 @@ package list
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -496,7 +498,7 @@ func renderStacksTable(atmosConfig *schema.AtmosConfiguration, stacks []map[stri
 		return fmt.Errorf("error creating column selector: %w", err)
 	}
 
-	sorters, err := buildStackSorters(opts.Sort)
+	sorters, err := prepareStackSort(stacks, opts.Sort)
 	if err != nil {
 		return fmt.Errorf("error parsing sort specification: %w", err)
 	}
@@ -677,16 +679,19 @@ func buildAllowedStacksSet(stacks []map[string]any) map[string]bool {
 	return allowedStacks
 }
 
-// buildStackSorters creates sorters from sort specification.
-func buildStackSorters(sortSpec string) ([]*listSort.Sorter, error) {
-	defer perf.Track(nil, "list.stacks.buildStackSorters")()
+// prepareStackSort orders raw stacks by name before projection, since custom
+// columns can rename or omit Stack. Explicit sorts use the displayed headers.
+func prepareStackSort(stacks []map[string]any, sortSpec string) ([]*listSort.Sorter, error) {
+	defer perf.Track(nil, "list.stacks.prepareStackSort")()
 
-	if sortSpec == "" {
-		// Default sort: by stack ascending.
-		return []*listSort.Sorter{
-			listSort.NewSorter("Stack", listSort.Ascending),
-		}, nil
+	if sortSpec != "" {
+		return listSort.ParseSortSpec(sortSpec)
 	}
 
-	return listSort.ParseSortSpec(sortSpec)
+	slices.SortStableFunc(stacks, func(a, b map[string]any) int {
+		left, _ := a["stack"].(string)
+		right, _ := b["stack"].(string)
+		return strings.Compare(left, right)
+	})
+	return nil, nil
 }

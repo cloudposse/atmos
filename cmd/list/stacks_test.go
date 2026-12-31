@@ -333,8 +333,8 @@ func TestResolveStacksEvalSections(t *testing.T) {
 	}
 }
 
-// TestBuildStackSorters tests sorter building.
-func TestBuildStackSorters(t *testing.T) {
+// TestPrepareStackSort tests sorter building.
+func TestPrepareStackSort(t *testing.T) {
 	testCases := []struct {
 		name        string
 		sortSpec    string
@@ -344,7 +344,7 @@ func TestBuildStackSorters(t *testing.T) {
 		{
 			name:      "Empty sort (default)",
 			sortSpec:  "",
-			expectLen: 1, // Default sort by stack ascending
+			expectLen: 0, // Default sorting happens before column extraction.
 		},
 		{
 			name:      "Single sort field ascending",
@@ -370,7 +370,7 @@ func TestBuildStackSorters(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := buildStackSorters(tc.sortSpec)
+			result, err := prepareStackSort(nil, tc.sortSpec)
 
 			if tc.expectError {
 				assert.Error(t, err)
@@ -543,6 +543,39 @@ func TestApplyConfigDefaultedFormat(t *testing.T) {
 			opts := &StacksOptions{Format: tt.optsFormat, Columns: tt.columns}
 			applyConfigDefaultedFormat(opts, tt.configFormat)
 			assert.Equal(t, tt.want, opts.Format)
+		})
+	}
+}
+
+func TestRenderStacksTableColumnOrdering(t *testing.T) {
+	for _, tc := range []struct {
+		name, column, sort, want, wantError string
+	}{
+		{name: "default", want: "Stack\ndev\nprod\n"},
+		{name: "template alias", column: "Name={{ .stack }}", want: "Name\ndev\nprod\n"},
+		{name: "field alias", column: "MyStack=stack", want: "MyStack\ndev\nprod\n"},
+		{name: "stack omitted", column: "Component=component", want: "Component\nzeta\nalpha\n"},
+		{name: "explicit alias", column: "Name=stack", sort: "Name:desc", want: "Name\nprod\ndev\n"},
+		{name: "explicit missing header", column: "Name=stack", sort: "Stack:asc", wantError: `column "Stack" not found`},
+		{name: "invalid order", column: "Name=stack", sort: "Name:invalid", wantError: "invalid sort order"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout := captureEditionsOutput(t)
+			stacks := []map[string]any{
+				{"stack": "prod", "component": "alpha"},
+				{"stack": "dev", "component": "zeta"},
+			}
+			opts := &StacksOptions{Format: "csv", Sort: tc.sort}
+			if tc.column != "" {
+				opts.Columns = []string{tc.column}
+			}
+			err := renderStacksTable(&schema.AtmosConfiguration{}, stacks, opts)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, stdout.String())
 		})
 	}
 }
