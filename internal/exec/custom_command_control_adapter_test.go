@@ -72,9 +72,8 @@ func TestExecuteCustomCommandControlStep_RunsScriptChildAndStoresResult(t *testi
 }
 
 // TestStoreCustomCommandControlResult_StoresMetadataAndErrors verifies a failed child's
-// stdout/stderr/status/error all land in the *provided* executor's variables -- unlike
-// storeWorkflowControlResult (workflow_control_adapter.go), which reaches for a package-level
-// stepExecutorState global instead of taking one as a parameter.
+// stdout/stderr/status/error all land in the *provided* executor's variables, as
+// storeWorkflowControlResult (workflow_control_adapter.go) does for a workflow run's executor.
 func TestStoreCustomCommandControlResult_StoresMetadataAndErrors(t *testing.T) {
 	executor := stepPkg.NewStepExecutor()
 	errBoom := errors.New("boom")

@@ -144,9 +144,8 @@ func TestIsKnownWorkflowError(t *testing.T) {
 	}
 }
 
-func TestExecuteExtendedStepInitializesExecutorAndLoadsEnv(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+func TestExecuteExtendedStepLoadsEnvIntoTheRunExecutor(t *testing.T) {
+	executor := stepPkg.NewStepExecutor()
 
 	step := &schema.WorkflowStep{
 		Name:  "blank",
@@ -159,15 +158,15 @@ func TestExecuteExtendedStepInitializesExecutorAndLoadsEnv(t *testing.T) {
 		&schema.WorkflowDefinition{Output: "none"},
 		[]string{"ATMOS_TEST_EXTENDED_ENV=loaded", "malformed"},
 		extendedStepOptions{
+			Executor:   executor,
 			DryRun:     true,
 			FinalStack: "plat-ue2-dev",
 		},
 	)
 	require.NoError(t, err)
-	require.NotNil(t, stepExecutorState)
-	assert.Equal(t, "loaded", stepExecutorState.Variables().Env["ATMOS_TEST_EXTENDED_ENV"])
-	assert.Equal(t, "plat-ue2-dev", stepExecutorState.Variables().Flags["stack"])
-	_, ok := stepExecutorState.GetResult("blank")
+	assert.Equal(t, "loaded", executor.Variables().Env["ATMOS_TEST_EXTENDED_ENV"])
+	assert.Equal(t, "plat-ue2-dev", executor.Variables().Flags["stack"])
+	_, ok := executor.GetResult("blank")
 	assert.True(t, ok)
 }
 
@@ -785,26 +784,6 @@ func TestCheckAndGenerateWorkflowStepNames_Coverage(t *testing.T) {
 	}
 }
 
-// TestPrepareStepEnvironment tests the prepareStepEnvironment function.
-func TestPrepareStepEnvironment_NoIdentity(t *testing.T) {
-	// When no identity is specified, should return base environment with workflow/step env merged.
-	baseEnv := []string{"BASE_VAR=base-value"}
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, nil, nil, nil, true)
-
-	assert.NoError(t, err)
-	// Should return the base environment.
-	assert.Contains(t, env, "BASE_VAR=base-value")
-}
-
-// TestPrepareStepEnvironment_NilAuthManager tests prepareStepEnvironment with nil auth manager.
-func TestPrepareStepEnvironment_NilAuthManager(t *testing.T) {
-	baseEnv := []string{"BASE_VAR=base-value"}
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "some-identity", "step1", nil, nil, nil, nil, true)
-
-	assert.ErrorIs(t, err, errUtils.ErrAuthManager)
-	assert.Nil(t, env)
-}
-
 func TestExecuteWorkflowControlStepUsesResolvedIdentityFallback(t *testing.T) {
 	showSummary := false
 	ctrl := gomock.NewController(t)
@@ -837,6 +816,7 @@ func TestExecuteWorkflowControlStepUsesResolvedIdentityFallback(t *testing.T) {
 	}
 
 	err := executeWorkflowControlStep(context.Background(), &workflowControlContext{
+		stepExecutor:        stepPkg.NewStepExecutor(),
 		workflowDefinition:  &schema.WorkflowDefinition{},
 		dryRun:              true,
 		commandLineIdentity: "parent-id",
@@ -935,167 +915,6 @@ func TestErrNoWorkflowFilesToSelect(t *testing.T) {
 func TestErrNonTTYWorkflowSelection(t *testing.T) {
 	assert.Error(t, ErrNonTTYWorkflowSelection)
 	assert.Contains(t, ErrNonTTYWorkflowSelection.Error(), "TTY")
-}
-
-// TestPrepareStepEnvironment_WithBaseEnv tests prepareStepEnvironment with base env variables.
-// Note: The caller (ExecuteWorkflow) is now responsible for merging global env into baseEnv.
-func TestPrepareStepEnvironment_WithBaseEnv(t *testing.T) {
-	// Simulate baseEnv that already includes global env (as caller would construct).
-	baseEnv := []string{
-		"GLOBAL_VAR_1=value1",
-		"GLOBAL_VAR_2=value2",
-	}
-
-	// When no identity is specified, should return base environment.
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, nil, nil, nil, true)
-
-	assert.NoError(t, err)
-	assert.NotEmpty(t, env)
-
-	// Check that base env vars are included.
-	assert.Contains(t, env, "GLOBAL_VAR_1=value1")
-	assert.Contains(t, env, "GLOBAL_VAR_2=value2")
-}
-
-// TestPrepareStepEnvironment_EmptyBaseEnv tests prepareStepEnvironment with empty base env.
-func TestPrepareStepEnvironment_EmptyBaseEnv(t *testing.T) {
-	baseEnv := []string{}
-
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, nil, nil, nil, true)
-
-	assert.NoError(t, err)
-	// With empty baseEnv and no workflow/step env, should return empty.
-	assert.Empty(t, env)
-}
-
-// TestPrepareStepEnvironment_WithWorkflowEnv tests prepareStepEnvironment with workflow-level env.
-func TestPrepareStepEnvironment_WithWorkflowEnv(t *testing.T) {
-	baseEnv := []string{"BASE_VAR=base-value"}
-	workflowEnv := map[string]string{
-		"WORKFLOW_VAR": "workflow-value",
-	}
-
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, nil, nil, true)
-
-	assert.NoError(t, err)
-	assert.NotEmpty(t, env)
-
-	// Check that base env and workflow env vars are included.
-	assert.Contains(t, env, "BASE_VAR=base-value")
-	assert.Contains(t, env, "WORKFLOW_VAR=workflow-value")
-}
-
-func TestPrepareStepEnvironment_PreservesToolchainPathWithWorkflowPathOverride(t *testing.T) {
-	separator := string(os.PathListSeparator)
-	systemPath := strings.Join([]string{"/usr/local/bin", "/usr/bin"}, separator)
-	baseEnv := []string{
-		"PATH=" + systemPath,
-		"PATH=" + strings.Join([]string{"/toolchain/bat", systemPath}, separator),
-	}
-	workflowEnv := map[string]string{
-		"PATH": strings.Join([]string{"/workspace/.context/bin", systemPath}, separator),
-	}
-
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, nil, nil, true)
-
-	require.NoError(t, err)
-	assert.Contains(t, env, "PATH="+strings.Join([]string{
-		"/workspace/.context/bin",
-		"/toolchain/bat",
-		systemPath,
-	}, separator))
-}
-
-// TestPrepareStepEnvironment_WithStepEnv tests prepareStepEnvironment with step-level env.
-func TestPrepareStepEnvironment_WithStepEnv(t *testing.T) {
-	baseEnv := []string{"BASE_VAR=base-value"}
-	stepEnv := map[string]string{
-		"STEP_VAR": "step-value",
-	}
-
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, nil, nil, stepEnv, true)
-
-	assert.NoError(t, err)
-	assert.NotEmpty(t, env)
-
-	// Check that base env and step env vars are included.
-	assert.Contains(t, env, "BASE_VAR=base-value")
-	assert.Contains(t, env, "STEP_VAR=step-value")
-}
-
-// TestPrepareStepEnvironment_StepOverridesWorkflow tests that step env overrides workflow env.
-func TestPrepareStepEnvironment_StepOverridesWorkflow(t *testing.T) {
-	baseEnv := []string{"BASE_VAR=base-value"}
-	workflowEnv := map[string]string{
-		"MY_VAR": "workflow-value",
-	}
-	stepEnv := map[string]string{
-		"MY_VAR": "step-value",
-	}
-
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, nil, stepEnv, true)
-
-	assert.NoError(t, err)
-
-	// Check that step value is present (not workflow value).
-	assert.Contains(t, env, "MY_VAR=step-value")
-	assert.NotContains(t, env, "MY_VAR=workflow-value")
-}
-
-func TestPrepareStepEnvironment_PersistentEnvPrecedence(t *testing.T) {
-	baseEnv := []string{"BASE_VAR=base-value"}
-	workflowEnv := map[string]string{
-		"MY_VAR": "workflow-value",
-	}
-	persistentEnv := map[string]string{
-		"MY_VAR": "env-step-value",
-	}
-	stepEnv := map[string]string{
-		"MY_VAR": "step-value",
-	}
-
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, persistentEnv, stepEnv, true)
-
-	require.NoError(t, err)
-	assert.Contains(t, env, "MY_VAR=step-value")
-	assert.NotContains(t, env, "MY_VAR=workflow-value")
-	assert.NotContains(t, env, "MY_VAR=env-step-value")
-}
-
-func TestPrepareStepEnvironment_PersistentEnvOverridesWorkflow(t *testing.T) {
-	baseEnv := []string{"BASE_VAR=base-value"}
-	workflowEnv := map[string]string{
-		"MY_VAR": "workflow-value",
-	}
-	persistentEnv := map[string]string{
-		"MY_VAR": "env-step-value",
-	}
-
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, persistentEnv, nil, true)
-
-	require.NoError(t, err)
-	assert.Contains(t, env, "MY_VAR=env-step-value")
-	assert.NotContains(t, env, "MY_VAR=workflow-value")
-}
-
-// TestPrepareStepEnvironment_MergesWorkflowAndStep tests that different keys are merged.
-func TestPrepareStepEnvironment_MergesWorkflowAndStep(t *testing.T) {
-	baseEnv := []string{"BASE_VAR=base-value"}
-	workflowEnv := map[string]string{
-		"WORKFLOW_VAR": "workflow-value",
-	}
-	stepEnv := map[string]string{
-		"STEP_VAR": "step-value",
-	}
-
-	env, err := prepareStepEnvironment(t.Context(), baseEnv, "", "step1", nil, workflowEnv, nil, stepEnv, true)
-
-	assert.NoError(t, err)
-
-	// Check that base, workflow, and step vars are all present.
-	assert.Contains(t, env, "BASE_VAR=base-value")
-	assert.Contains(t, env, "WORKFLOW_VAR=workflow-value")
-	assert.Contains(t, env, "STEP_VAR=step-value")
 }
 
 // TestShellFieldsParsing tests that shell.Fields correctly parses various command patterns.
@@ -1261,6 +1080,7 @@ func TestExecuteWorkflow_SkipsStepWhenConditionIsFalse(t *testing.T) {
 }
 
 func TestExecuteWorkflowContinuesWithFailureConditionAfterStepError(t *testing.T) {
+	captureStepExecutor(t)
 	stacksPath := "../../tests/fixtures/scenarios/workflows"
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
 	t.Setenv("ATMOS_BASE_PATH", stacksPath)
@@ -1305,7 +1125,7 @@ func TestExecuteWorkflowContinuesWithFailureConditionAfterStepError(t *testing.T
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errUtils.ErrWorkflowStepFailed)
 	assert.Equal(t, 7, errUtils.GetExitCode(err))
-	_, stored := stepExecutorState.GetResult("fail-step")
+	_, stored := capturedStepExecutor.GetResult("fail-step")
 	assert.False(t, stored)
 	formattedErr := errUtils.Format(err, errUtils.DefaultFormatterConfig())
 	assert.Contains(t, strings.ReplaceAll(formattedErr, "\n", ""), "fail-step")
@@ -1736,6 +1556,7 @@ func TestExecuteWorkflow_WithStepStack(t *testing.T) {
 
 // TestExecuteWorkflow_DryRunShell tests ExecuteWorkflow with dry run for shell commands.
 func TestExecuteWorkflow_DryRunShell(t *testing.T) {
+	captureStepExecutor(t)
 	stacksPath := "../../tests/fixtures/scenarios/workflows"
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
 	t.Setenv("ATMOS_BASE_PATH", stacksPath)
@@ -1758,7 +1579,7 @@ func TestExecuteWorkflow_DryRunShell(t *testing.T) {
 	// Dry run should not execute the command.
 	err = ExecuteWorkflow(atmosConfig, "test-dryrun", "/path/to/workflow.yaml", workflowDef, true, "", "", "")
 	require.NoError(t, err)
-	result, stored := stepExecutorState.GetResult("step1")
+	result, stored := capturedStepExecutor.GetResult("step1")
 	require.True(t, stored)
 	assert.Empty(t, result.Value)
 	assert.Equal(t, "", result.Metadata["stdout"])
@@ -2240,8 +2061,7 @@ func TestExecuteWorkflow_MultipleStepsWithMixedTypes(t *testing.T) {
 // pkg/runner/step's resolver) and silently ignored the workflow-level
 // default, falling back to the process cwd instead.
 func TestExecuteWorkflow_WorkflowLevelWorkingDirectoryAppliesToExtendedStepTypes(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	basePath := t.TempDir()
 	subDir := filepath.Join(basePath, "sub")
@@ -2292,8 +2112,7 @@ func TestExecuteWorkflow_WorkflowLevelWorkingDirectoryAppliesToExtendedStepTypes
 // own accumulation of exported `type: env` values (persistentEnv) reaches a
 // later step's subprocess, not just the step that declared the vars.
 func TestExecuteWorkflow_EnvStepPersistsToLaterSteps(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	stacksPath := "../../tests/fixtures/scenarios/workflows"
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)
@@ -2334,8 +2153,7 @@ func TestExecuteWorkflow_EnvStepPersistsToLaterSteps(t *testing.T) {
 // process environment (it stays template-only), so the accumulation gate at
 // ExecuteWorkflow's env-step handling must not fire.
 func TestExecuteWorkflow_EnvStepExportFalseDoesNotPersistToProcess(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	stacksPath := "../../tests/fixtures/scenarios/workflows"
 	t.Setenv("ATMOS_CLI_CONFIG_PATH", stacksPath)

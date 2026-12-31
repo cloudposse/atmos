@@ -46,8 +46,7 @@ func TestWorkflowLegacyStepOutputAvailableToMarkdown(t *testing.T) {
 
 	for _, stepType := range []string{"shell", "atmos"} {
 		t.Run(stepType, func(t *testing.T) {
-			ResetStepExecutorState()
-			t.Cleanup(ResetStepExecutorState)
+			captureStepExecutor(t)
 
 			exePath, err := os.Executable()
 			require.NoError(t, err)
@@ -93,7 +92,7 @@ func TestWorkflowLegacyStepOutputAvailableToMarkdown(t *testing.T) {
 			)
 			require.NoError(t, err)
 
-			producer, ok := stepExecutorState.GetResult("produce")
+			producer, ok := capturedStepExecutor.GetResult("produce")
 			require.True(t, ok)
 			assert.Equal(t, "produced", producer.Value)
 			assert.Equal(t, "produced", producer.Metadata["stdout"])
@@ -101,7 +100,7 @@ func TestWorkflowLegacyStepOutputAvailableToMarkdown(t *testing.T) {
 			assert.Equal(t, 0, producer.Metadata["exit_code"])
 			assert.Equal(t, "produced:warning", producer.Outputs["summary"])
 
-			rendered, ok := stepExecutorState.GetResult("render")
+			rendered, ok := capturedStepExecutor.GetResult("render")
 			require.True(t, ok)
 			assert.Equal(t, expected, rendered.Value)
 		})
@@ -109,8 +108,7 @@ func TestWorkflowLegacyStepOutputAvailableToMarkdown(t *testing.T) {
 }
 
 func TestWorkflowShellStepStoresOnlySuccessfulRetryOutput(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	attemptsFile := filepath.Join(t.TempDir(), "attempts.txt")
 	maxAttempts := 2
@@ -148,7 +146,7 @@ func TestWorkflowShellStepStoresOnlySuccessfulRetryOutput(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	result, ok := stepExecutorState.GetResult("produce")
+	result, ok := capturedStepExecutor.GetResult("produce")
 	require.True(t, ok)
 	assert.Equal(t, "attempt-2", result.Value)
 	assert.Equal(t, "attempt-2", result.Metadata["stdout"])
@@ -162,8 +160,7 @@ func TestWorkflowShellStepStoresOnlySuccessfulRetryOutput(t *testing.T) {
 func TestWorkflowOutputEvaluationFailureDoesNotRetryCommand(t *testing.T) {
 	for _, stepType := range []string{"shell", "atmos"} {
 		t.Run(stepType, func(t *testing.T) {
-			ResetStepExecutorState()
-			t.Cleanup(ResetStepExecutorState)
+			captureStepExecutor(t)
 
 			attemptsFile := filepath.Join(t.TempDir(), "attempts.txt")
 			producerCommand := workflowOutputAttemptHelperCommand(t, attemptsFile)
@@ -207,7 +204,7 @@ func TestWorkflowOutputEvaluationFailureDoesNotRetryCommand(t *testing.T) {
 			attempts, readErr := os.ReadFile(attemptsFile)
 			require.NoError(t, readErr)
 			assert.Equal(t, "1", strings.TrimSpace(string(attempts)))
-			_, stored := stepExecutorState.GetResult("produce")
+			_, stored := capturedStepExecutor.GetResult("produce")
 			assert.False(t, stored)
 		})
 	}
@@ -216,8 +213,7 @@ func TestWorkflowOutputEvaluationFailureDoesNotRetryCommand(t *testing.T) {
 func TestWorkflowContainerShellOutputAvailableToMarkdown(t *testing.T) {
 	for _, mode := range []string{"step", "workflow"} {
 		t.Run(mode, func(t *testing.T) {
-			ResetStepExecutorState()
-			t.Cleanup(ResetStepExecutorState)
+			captureStepExecutor(t)
 			testhelpers.InstallFakeContainerRuntime(t, testhelpers.FakeContainerRuntimeSpec{
 				Name: string(container.TypeDocker),
 				Mode: testhelpers.FakeContainerRuntimeWorkflowEnv,
@@ -260,12 +256,12 @@ func TestWorkflowContainerShellOutputAvailableToMarkdown(t *testing.T) {
 			)
 			require.NoError(t, err)
 
-			producerResult, ok := stepExecutorState.GetResult("produce")
+			producerResult, ok := capturedStepExecutor.GetResult("produce")
 			require.True(t, ok)
 			assert.Equal(t, "container stdout", producerResult.Value)
 			assert.Equal(t, "container stdout\n", producerResult.Metadata["stdout"])
 			assert.Equal(t, "container stdout", producerResult.Outputs["summary"])
-			rendered, ok := stepExecutorState.GetResult("render")
+			rendered, ok := capturedStepExecutor.GetResult("render")
 			require.True(t, ok)
 			assert.Equal(t, "container=container stdout", rendered.Value)
 		})
@@ -379,8 +375,7 @@ func TestExecuteWorkflowRejectsUnknownOutputMode(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ResetStepExecutorState()
-			t.Cleanup(ResetStepExecutorState)
+			captureStepExecutor(t)
 			tmpDir := t.TempDir()
 
 			err := ExecuteWorkflow(schema.AtmosConfiguration{BasePath: tmpDir}, "bad-output", filepath.Join(tmpDir, "workflow.yaml"), &tt.def, false, "", "", "")
@@ -391,8 +386,7 @@ func TestExecuteWorkflowRejectsUnknownOutputMode(t *testing.T) {
 }
 
 func TestExecuteWorkflowEnforcesShellStepTimeout(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 	exePath, err := os.Executable()
 	require.NoError(t, err)
 	tmpDir := t.TempDir()
