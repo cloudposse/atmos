@@ -96,11 +96,12 @@ func cacheResolvedPaths(cfg *cachepkg.Config) []string {
 }
 
 // cacheResolvedExcludes returns the absolute directories that must never be
-// cached.
+// cached: the default exclusions plus the Terraform registry cache certificate
+// directory at its configured location when it lies under the cache root.
 func cacheResolvedExcludes(cfg *cachepkg.Config) []string {
-	defaults := cachepkg.DefaultExcludedPaths()
-	out := make([]string, 0, len(defaults))
-	for _, ex := range defaults {
+	excludes := cfg.ExcludedPaths()
+	out := make([]string, 0, len(excludes))
+	for _, ex := range excludes {
 		out = append(out, filepath.Join(cfg.Root, ex))
 	}
 	return out
