@@ -336,3 +336,15 @@ func TestMergeDefaultConfig(t *testing.T) {
 	err = mergeDefaultConfig(v)
 	assert.NoError(t, err, "should not return error if config type is yaml")
 }
+
+// TestMergeDefaultConfigKeepsMaskingEnabled verifies that the built-in defaults used when no
+// atmos.yaml exists keep masking on, since startup honors settings.terminal.mask.enabled.
+func TestMergeDefaultConfigKeepsMaskingEnabled(t *testing.T) {
+	t.Parallel()
+
+	v := viper.New()
+	v.SetConfigType("yaml")
+	setDefaultConfiguration(v)
+	require.NoError(t, mergeDefaultConfig(v))
+	assert.True(t, v.GetBool("settings.terminal.mask.enabled"))
+}
