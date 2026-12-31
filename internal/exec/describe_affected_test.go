@@ -1824,9 +1824,57 @@ func TestResolveBaseFromCI(t *testing.T) {
 		describe := &DescribeAffectedCmdArgs{
 			CLIConfig: &schema.AtmosConfiguration{},
 		}
-		resolveBaseFromCI(describe)
+		resolveBaseFromCI(describe, false)
 		assert.Empty(t, describe.Ref)
 		assert.Empty(t, describe.SHA)
+	})
+
+	t.Run("ci disabled still records the PR head SHA without selecting a base", func(t *testing.T) {
+		ci.Reset()
+		t.Cleanup(ci.Reset)
+		ci.Register(githubCI.NewProvider())
+
+		t.Setenv("GITHUB_ACTIONS", "true")
+		t.Setenv("GITHUB_EVENT_NAME", "pull_request")
+		t.Setenv("GITHUB_BASE_REF", "main")
+
+		eventPayload := `{"action": "synchronize", "pull_request": {"head": {"sha": "headsha123456789012345678901234567890ab"}, "base": {"ref": "main", "sha": "abc123def456789012345678901234567890abcd"}}}`
+		eventPath := filepath.Join(t.TempDir(), "event.json")
+		require.NoError(t, os.WriteFile(eventPath, []byte(eventPayload), 0o644))
+		t.Setenv("GITHUB_EVENT_PATH", eventPath)
+
+		describe := &DescribeAffectedCmdArgs{CLIConfig: &schema.AtmosConfiguration{}}
+		finalizeDescribeAffectedArgs(pflag.NewFlagSet("test", pflag.ContinueOnError), describe)
+		assert.Equal(t, "headsha123456789012345678901234567890ab", describe.HeadSHAOverride)
+		assert.Empty(t, describe.Ref)
+		assert.Empty(t, describe.SHA)
+		assert.Empty(t, describe.CIEventType)
+	})
+
+	t.Run("explicit base keeps the caller's base and still records the PR head SHA", func(t *testing.T) {
+		ci.Reset()
+		t.Cleanup(ci.Reset)
+		ci.Register(githubCI.NewProvider())
+
+		t.Setenv("GITHUB_ACTIONS", "true")
+		t.Setenv("GITHUB_EVENT_NAME", "pull_request")
+		t.Setenv("GITHUB_BASE_REF", "main")
+
+		eventPayload := `{"action": "synchronize", "pull_request": {"head": {"sha": "headsha123456789012345678901234567890ab"}, "base": {"ref": "main", "sha": "abc123def456789012345678901234567890abcd"}}}`
+		eventPath := filepath.Join(t.TempDir(), "event.json")
+		require.NoError(t, os.WriteFile(eventPath, []byte(eventPayload), 0o644))
+		t.Setenv("GITHUB_EVENT_PATH", eventPath)
+
+		describe := &DescribeAffectedCmdArgs{
+			CLIConfig: &schema.AtmosConfiguration{},
+			Ref:       "refs/heads/custom",
+		}
+		resolveBaseFromCI(describe, true)
+		assert.Equal(t, "headsha123456789012345678901234567890ab", describe.HeadSHAOverride)
+		assert.Equal(t, "refs/heads/custom", describe.Ref)
+		assert.Empty(t, describe.SHA)
+		assert.Empty(t, describe.CIEventType)
+		assert.Empty(t, describe.TargetBranch)
 	})
 
 	t.Run("GitHub Actions PR event detected", func(t *testing.T) {
@@ -1859,7 +1907,7 @@ func TestResolveBaseFromCI(t *testing.T) {
 		describe := &DescribeAffectedCmdArgs{
 			CLIConfig: &schema.AtmosConfiguration{},
 		}
-		resolveBaseFromCI(describe)
+		resolveBaseFromCI(describe, false)
 		assert.Equal(t, "pull_request", describe.CIEventType)
 		assert.Equal(t, "headsha123456789012345678901234567890ab", describe.HeadSHAOverride)
 		assert.Equal(t, "main", describe.TargetBranch)
@@ -1888,7 +1936,7 @@ func TestResolveBaseFromCI(t *testing.T) {
 		describe := &DescribeAffectedCmdArgs{
 			CLIConfig: &schema.AtmosConfiguration{},
 		}
-		resolveBaseFromCI(describe)
+		resolveBaseFromCI(describe, false)
 		assert.Empty(t, describe.Ref)
 		assert.Equal(t, "abc123def456789012345678901234567890abcd", describe.SHA)
 	})
@@ -1907,7 +1955,7 @@ func TestResolveBaseFromCI(t *testing.T) {
 		describe := &DescribeAffectedCmdArgs{
 			CLIConfig: &schema.AtmosConfiguration{},
 		}
-		resolveBaseFromCI(describe)
+		resolveBaseFromCI(describe, false)
 		// Should not populate anything on error.
 		assert.Empty(t, describe.Ref)
 		assert.Empty(t, describe.SHA)
@@ -1925,7 +1973,7 @@ func TestResolveBaseFromCI(t *testing.T) {
 		describe := &DescribeAffectedCmdArgs{
 			CLIConfig: &schema.AtmosConfiguration{},
 		}
-		resolveBaseFromCI(describe)
+		resolveBaseFromCI(describe, false)
 		// workflow_dispatch returns default ref, not nil.
 		assert.Equal(t, "refs/remotes/origin/HEAD", describe.Ref)
 	})
@@ -2909,7 +2957,7 @@ func TestDescribeAffectedCIBaseE2E(t *testing.T) {
 		describe := &DescribeAffectedCmdArgs{
 			CLIConfig: &schema.AtmosConfiguration{CI: schema.CIConfig{Enabled: true}},
 		}
-		resolveBaseFromCI(describe)
+		resolveBaseFromCI(describe, false)
 		assert.Equal(t, shas["fork"], describe.SHA,
 			"merged-PR base must be the fork point, not the PR's previous commit")
 		assert.Equal(t, shas["head"], describe.HeadSHAOverride)

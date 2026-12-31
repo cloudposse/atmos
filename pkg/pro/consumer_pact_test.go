@@ -1177,7 +1177,9 @@ func TestPact_UploadExecMetadata_DescribeAffected(t *testing.T) {
 						"system_cpu_time_ms": matchers.Like(80),
 					},
 					"data": body{
-						"version": 1,
+						"version":  2,
+						"head_sha": matchers.Like("9fceb02"),
+						"base_sha": matchers.Like("a1b2c3d"),
 						"stacks": matchers.EachLike(body{
 							"component":              matchers.Like("vpc"),
 							"stack":                  matchers.Like("plat-use2-dev"),
@@ -1201,7 +1203,9 @@ func TestPact_UploadExecMetadata_DescribeAffected(t *testing.T) {
 		ExecuteTest(t, func(config consumer.MockServerConfig) error {
 			client := newPactClient(config)
 			data, err := json.Marshal(map[string]any{
-				"version": 1,
+				"version":  2,
+				"head_sha": "9fceb02",
+				"base_sha": "a1b2c3d",
 				"stacks": []schema.Affected{
 					{Component: "vpc", ComponentType: "terraform", Stack: "plat-use2-dev", Affected: "component", Dependents: []schema.Dependent{}},
 				},
@@ -1258,7 +1262,9 @@ func TestPact_UploadExecMetadata_DescribeAffected_BlobURL(t *testing.T) {
 				JSONBody(body{
 					"execution_id": matchers.Like(executionID),
 					"data": body{
-						"version": 1,
+						"version":  2,
+						"head_sha": matchers.Like("9fceb02"),
+						"base_sha": matchers.Like("a1b2c3d"),
 						"stacks": matchers.EachLike(body{
 							"component":              matchers.Like("vpc"),
 							"stack":                  matchers.Like("plat-use2-dev"),
@@ -1319,7 +1325,9 @@ func TestPact_UploadExecMetadata_DescribeAffected_BlobURL(t *testing.T) {
 			client.MaxPayloadBytes = 1 // Forces the out-of-band path regardless of envelope size.
 
 			data, err := json.Marshal(map[string]any{
-				"version": 1,
+				"version":  2,
+				"head_sha": "9fceb02",
+				"base_sha": "a1b2c3d",
 				"stacks": []schema.Affected{
 					{Component: "vpc", ComponentType: "terraform", Stack: "plat-use2-dev", Affected: "component", Dependents: []schema.Dependent{}},
 				},

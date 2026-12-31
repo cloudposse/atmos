@@ -317,7 +317,7 @@ func stubDescribeAffectedExec(atmosConfig *schema.AtmosConfiguration) describeAf
 func TestExecuteInner_ReturnsAffected(t *testing.T) {
 	d := stubDescribeAffectedExec(&schema.AtmosConfiguration{})
 
-	affected, err := d.executeInner(&DescribeAffectedCmdArgs{
+	affected, _, err := d.executeInner(&DescribeAffectedCmdArgs{
 		Format:           "matrix",
 		GithubOutputFile: t.TempDir() + "/github_output",
 		CLIConfig:        &schema.AtmosConfiguration{},
@@ -332,7 +332,7 @@ func TestExecuteInner_ReturnsAffected(t *testing.T) {
 // TestExecute_AttachesAffectedAsStructuredData is the regression test for
 // research.md Decision 22: describe affected's execution record must carry
 // its already-computed affected-stacks list as structured Data
-// ({"version": 1, "stacks": [...]}), unconditionally — not gated on
+// ({"version": 2, "head_sha", "base_sha", "stacks": [...]}), unconditionally — not gated on
 // --upload, since the list is already computed for every invocation
 // (unlike list instances, research.md Decision 23).
 func TestExecute_AttachesAffectedAsStructuredData(t *testing.T) {
@@ -379,7 +379,7 @@ func TestExecute_AttachesAffectedAsStructuredData(t *testing.T) {
 			require.NotNil(t, received[0].Data)
 			var decoded map[string]any
 			require.NoError(t, json.Unmarshal(received[0].Data, &decoded))
-			assert.Equal(t, float64(1), decoded["version"])
+			assert.Equal(t, float64(2), decoded["version"])
 			stacks, ok := decoded["stacks"].([]any)
 			require.True(t, ok, "data.stacks must be an array")
 			require.Len(t, stacks, 1)
