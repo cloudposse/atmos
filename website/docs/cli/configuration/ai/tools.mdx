@@ -329,7 +329,7 @@ Only the first word is checked, so treat the denylist as a guard rail, not a san
   <dd>Validate a YAML file against a JSON Schema with line numbers, no LSP required. Read-only.</dd>
 
   <dt>`web_search`</dt>
-  <dd>Search the web via DuckDuckGo or Google. Requires confirmation by default.</dd>
+  <dd>Search the web via DuckDuckGo, Google Custom Search, or SearchApi. Requires confirmation by default.</dd>
 </dl>
 
 All file operations include **path traversal protection** -- files can only be accessed within configured directories.
@@ -346,6 +346,8 @@ ai:
     # google_api_key: !env "GOOGLE_API_KEY"
     # google_cse_id: !env "GOOGLE_CSE_ID"
     # google_base_url: "https://www.googleapis.com/customsearch/v1"
+    # SearchApi (optional, used when Google Custom Search is not configured)
+    # searchapi_api_key: !env "SEARCHAPI_API_KEY"
 ```
 </File>
 

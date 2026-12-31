@@ -384,6 +384,11 @@ func NewSearchEngine(atmosConfig *schema.AtmosConfiguration) SearchEngine {
 		)
 	}
 
+	// Check for SearchApi configuration.
+	if atmosConfig != nil && strings.TrimSpace(atmosConfig.AI.WebSearch.SearchAPIKey) != "" {
+		return NewSearchAPIEngine(atmosConfig.AI.WebSearch.SearchAPIKey)
+	}
+
 	// Default to DuckDuckGo (no API key required).
 	return NewDuckDuckGoEngine()
 }
