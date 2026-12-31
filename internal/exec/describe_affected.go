@@ -260,7 +260,7 @@ func resolveAffectedSelectors(a *DescribeAffectedCmdArgs) error {
 
 // resolveAffectedFlatten rejects --flatten combinations that cannot be honored. Flattening lifts
 // dependents into the top-level list, so it needs --include-dependents, and the Atmos Pro upload is
-// always the unflattened affected set. Upload is checked first because it forces IncludeDependents on.
+// always the unflattened affected set. Upload is checked first because it includes dependents by default.
 //
 // A flatten request that came from ATMOS_DESCRIBE_AFFECTED_FLATTEN is ambient rather than a request
 // for this run, so it is dropped with a warning instead of failing the command.
@@ -380,9 +380,10 @@ func SetDescribeAffectedFlagValueInCliArgs(flags *pflag.FlagSet, describe *Descr
 		resolveBaseFromCI(describe)
 	}
 
-	// When uploading, always include dependents and settings for all affected components.
+	// When uploading, include dependents unless --include-dependents=false was passed, and always
+	// include settings: Atmos Pro reads settings.pro of every uploaded component.
 	if describe.Upload {
-		describe.IncludeDependents = true
+		describe.IncludeDependents = describe.IncludeDependents || !flags.Changed(flagsPkg.FlagIncludeDependents)
 		describe.IncludeSettings = true
 	}
 	if describe.Format == "" {
