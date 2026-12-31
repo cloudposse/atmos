@@ -176,6 +176,28 @@ func TestSDKClient_ResolveTOTPIsNeverCached(t *testing.T) {
 	assert.Equal(t, 1, fake.resolveAllCalls, "only the ordinary reference is batched")
 }
 
+func TestSDKClient_ResolveOTPSpellingIsNeverCached(t *testing.T) {
+	fake := newBatchFake()
+	// `attribute=otp` is the other documented spelling of the one-time code.
+	const refOTP = "op://vault/item/code?attribute=otp"
+	client := newTestSDKClient(fake)
+	ctx := context.Background()
+
+	fake.resolveVal[refOTP] = "111111"
+	got, err := client.Resolve(ctx, refOTP)
+	require.NoError(t, err)
+	assert.Equal(t, "111111", got)
+
+	fake.resolveVal[refOTP] = "222222"
+	got, err = client.Resolve(ctx, refOTP)
+	require.NoError(t, err)
+	assert.Equal(t, "222222", got, "the second read returns the new code, not a cached one")
+
+	require.NoError(t, client.Prefetch(ctx, []string{refOTP}))
+	assert.Empty(t, fake.lastResolveAll, "an otp reference is not batched")
+	assert.Equal(t, 2, fake.resolveCalls)
+}
+
 func TestSDKClient_ResolveDoesNotCacheTransportErrors(t *testing.T) {
 	fake := newBatchFake()
 	fake.resolveErr = errors.New("connection reset")

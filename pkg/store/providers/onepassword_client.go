@@ -599,15 +599,20 @@ func fieldMatches(label, id, field string) bool {
 	return strings.EqualFold(label, field) || strings.EqualFold(id, field)
 }
 
-// isOPTOTP reports whether the reference asks for the item's generated TOTP code
-// (`?attribute=totp`). The code changes every period, so it is never cached or batched.
+// isOPTOTP reports whether the reference asks for the item's generated one-time code. The
+// secret reference syntax spells that `?attribute=totp` or `?attribute=otp`. The code changes
+// every period, so it is never cached or batched.
 func isOPTOTP(reference string) bool {
 	i := strings.IndexByte(reference, '?')
 	if i < 0 {
 		return false
 	}
 	query, err := url.ParseQuery(reference[i+1:])
-	return err == nil && strings.EqualFold(query.Get("attribute"), "totp")
+	if err != nil {
+		return false
+	}
+	attribute := strings.ToLower(query.Get("attribute"))
+	return attribute == "totp" || attribute == "otp"
 }
 
 // isOPNotFound reports whether a 1Password error message indicates a missing vault/item/field.
