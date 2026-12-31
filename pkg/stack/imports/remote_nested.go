@@ -12,6 +12,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth/broker"
+	"github.com/cloudposse/atmos/pkg/cache"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	"github.com/cloudposse/atmos/pkg/duration"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -156,14 +157,33 @@ func (r *RemoteImporter) resolveSourceSubdirWithRemoteBase(originalURI, sourceUR
 //   - Across runs: the persisted clone is reused only when ttl is set and the clone is
 //     still fresh per its recorded UpdatedAt. With no ttl, the clone is re-fetched once
 //     per run (mutable refs like `main` stay fresh) while still deduped within the run.
+//
+// The clone is fetched from the detected URL, which may carry an injected token, but the cache
+// directory name, the in-process dedup key, the ready marker and the clone's remote URL all use
+// the same URL without credentials, so no token is stored in the cache.
 func (r *RemoteImporter) ensureSourceDir(sourceURI, ttl string) (string, error) {
 	// OCI sources authenticate through go-containerregistry (docker keychain, ghcr.io token), never
 	// through the git/GitHub credential brokers or the git detector, so they skip that setup.
 	if !IsOCIURI(sourceURI) {
 		sourceURI = r.prepareGitSource(sourceURI)
 	}
-	destDir := filepath.Join(r.cache.BaseDir(), uriToTempName(sourceURI)+".source")
-	return r.reuseOrFetchSourceDir(sourceURI, destDir, ttl)
+	src := cachedSource{fetchURI: sourceURI, cacheURI: downloader.StripURLCredentials(sourceURI)}
+	destDir := sourceCacheDir(r.cache.BaseDir(), src.cacheURI)
+	return r.reuseOrFetchSourceDir(src, destDir, ttl)
+}
+
+// cachedSource is a remote source repo cached by ensureSourceDir.
+type cachedSource struct {
+	// fetchURI is the URL the clone is fetched from. It may carry credentials.
+	fetchURI string
+	// cacheURI is fetchURI without credentials. It names the cache directory and is the only form
+	// written to disk.
+	cacheURI string
+}
+
+// sourceCacheDir returns the cache directory for the source repo identified by uri.
+func sourceCacheDir(baseDir, uri string) string {
+	return filepath.Join(baseDir, uriToTempName(uri)+".source")
 }
 
 // prepareGitSource provisions credentials for a git source and returns the detected source URI.
@@ -183,12 +203,12 @@ func (r *RemoteImporter) prepareGitSource(sourceURI string) string {
 
 // reuseOrFetchSourceDir returns the cached source directory at destDir when it can be reused
 // (within this run, or across runs while its ttl is fresh) and fetches sourceURI into it otherwise.
-func (r *RemoteImporter) reuseOrFetchSourceDir(sourceURI, destDir, ttl string) (string, error) {
+func (r *RemoteImporter) reuseOrFetchSourceDir(src cachedSource, destDir, ttl string) (string, error) {
 	r.sourceMu.Lock()
 	defer r.sourceMu.Unlock()
 
 	// Within-run dedup: already fetched this process -> reuse, ignoring TTL.
-	if r.sessionFetched[sourceURI] {
+	if r.sessionFetched[src.cacheURI] {
 		if _, err := os.Stat(destDir); err == nil {
 			return destDir, nil
 		}
@@ -196,36 +216,89 @@ func (r *RemoteImporter) reuseOrFetchSourceDir(sourceURI, destDir, ttl string) (
 
 	// Cross-run reuse: only when a TTL is configured and the persisted clone is fresh.
 	if sourceCacheFresh(destDir, ttl) {
-		r.sessionFetched[sourceURI] = true
+		r.sessionFetched[src.cacheURI] = true
 		return destDir, nil
 	}
 
-	if err := r.fetchSourceDir(sourceURI, destDir); err != nil {
+	if err := r.fetchSourceDir(src, destDir); err != nil {
 		return "", err
 	}
-	r.sessionFetched[sourceURI] = true
+	r.sessionFetched[src.cacheURI] = true
 	return destDir, nil
 }
 
-// fetchSourceDir clones sourceURI into a temp dir, writes the freshness marker, and
-// atomically swaps it into destDir.
-func (r *RemoteImporter) fetchSourceDir(sourceURI, destDir string) error {
+// fetchSourceDir clones the source into a temp dir, removes credentials from the clone's
+// remote URL, writes the freshness marker, and atomically swaps it into destDir.
+//
+// Each fetch clones into a new temp dir, and the downloader sets the remote from the URL it is
+// given, so a cached clone's own remote is never fetched from again and needs no credentials.
+func (r *RemoteImporter) fetchSourceDir(src cachedSource, destDir string) error {
 	tempDir, err := os.MkdirTemp(r.cache.BaseDir(), filepath.Base(destDir)+"-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tempDir)
 
-	if err := r.downloader.Fetch(sourceURI, tempDir, downloader.ClientModeDir, defaultDownloadTimeout); err != nil {
+	if err := r.downloader.Fetch(src.fetchURI, tempDir, downloader.ClientModeDir, defaultDownloadTimeout); err != nil {
 		return err
 	}
-	if err := writeSourceMetadata(tempDir, sourceURI); err != nil {
+	if err := downloader.StripCloneRemoteCredentials(tempDir); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(destDir); err != nil {
+	if err := writeSourceMetadata(tempDir, src.cacheURI); err != nil {
 		return err
 	}
-	return os.Rename(tempDir, destDir)
+	if err := installSourceDir(tempDir, destDir); err != nil {
+		return err
+	}
+	removeCredentialKeyedSourceDir(r.cache.BaseDir(), src, destDir)
+	return nil
+}
+
+// installSourceDir swaps the fetched clone at tempDir into destDir. Other Atmos processes may
+// refresh the same source at the same time, so the swap holds a file lock next to destDir when
+// one can be taken (it is a no-op on Windows). If another process still installs its clone first,
+// that complete clone is kept and this one is discarded.
+func installSourceDir(tempDir, destDir string) error {
+	swap := func() error {
+		if err := os.RemoveAll(destDir); err != nil {
+			return err
+		}
+		err := os.Rename(tempDir, destDir)
+		if err != nil && sourceDirComplete(destDir) {
+			return nil
+		}
+		return err
+	}
+
+	locked := false
+	err := cache.NewFileLock(destDir).WithLock(func() error {
+		locked = true
+		return swap()
+	})
+	if !locked {
+		// The lock could not be taken in time; swap without it.
+		return swap()
+	}
+	return err
+}
+
+// sourceDirComplete reports whether dir holds a complete cached clone (its ready marker exists).
+func sourceDirComplete(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, sourceReadyFileName))
+	return err == nil
+}
+
+// removeCredentialKeyedSourceDir removes, best effort, the clone that earlier Atmos versions cached
+// for this source under a directory named from the URL with credentials. That clone kept the
+// credentials in its ready marker and remote URL, and is never read again.
+func removeCredentialKeyedSourceDir(baseDir string, src cachedSource, destDir string) {
+	if src.fetchURI == src.cacheURI {
+		return
+	}
+	if oldDir := sourceCacheDir(baseDir, src.fetchURI); oldDir != destDir {
+		_ = os.RemoveAll(oldDir)
+	}
 }
 
 // sourceCacheFresh reports whether a persisted clone at destDir may be reused across
@@ -246,9 +319,10 @@ func sourceCacheFresh(destDir, ttl string) bool {
 	return true
 }
 
-// writeSourceMetadata records the source URI and current time in the ready marker.
+// writeSourceMetadata records the source URI, without credentials, and the current time in the
+// ready marker.
 func writeSourceMetadata(dir, sourceURI string) error {
-	meta := sourceMetadata{SourceURI: sourceURI, UpdatedAt: time.Now()}
+	meta := sourceMetadata{SourceURI: downloader.StripURLCredentials(sourceURI), UpdatedAt: time.Now()}
 	data, err := json.Marshal(meta)
 	if err != nil {
 		return err

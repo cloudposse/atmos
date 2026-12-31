@@ -149,7 +149,7 @@ func (r *RemoteImporter) downloadCacheFresh(uri, ttl string) bool {
 // A write failure is non-critical: the next Download call will just treat the entry as
 // stale and re-fetch, matching GetOrFetch's own best-effort cache-write handling.
 func (r *RemoteImporter) writeDownloadMeta(uri string) {
-	data, err := json.Marshal(sourceMetadata{SourceURI: uri, UpdatedAt: time.Now()})
+	data, err := json.Marshal(sourceMetadata{SourceURI: downloader.StripURLCredentials(uri), UpdatedAt: time.Now()})
 	if err != nil {
 		return
 	}

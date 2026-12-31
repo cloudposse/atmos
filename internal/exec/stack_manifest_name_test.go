@@ -334,13 +334,14 @@ func TestDescribeStacks_NameTemplateWorkspace(t *testing.T) {
 
 	result := describeStacksHelper(t, &atmosConfig)
 
-	// The workspace should be based on the templated stack name.
+	// The workspace should be based on the templated stack name. The fixture's vpc sets
+	// metadata.component: mock, so, as in terraform commands, the component name is appended.
 	workspace := getVpcWorkspaceFromStack(t, result, "prod-ue2")
-	assert.Equal(t, "prod-ue2", workspace, "Workspace should be based on the templated stack name")
+	assert.Equal(t, "prod-ue2-vpc", workspace, "Workspace should be based on the templated stack name")
 
 	// The explicit name stack should use the explicit stack name, not name_template.
 	explicitWorkspace := getVpcWorkspaceFromStack(t, result, "my-explicit-stack")
-	assert.Equal(t, "my-explicit-stack", explicitWorkspace, "Workspace should use explicit stack name over name_template")
+	assert.Equal(t, "my-explicit-stack-vpc", explicitWorkspace, "Workspace should use explicit stack name over name_template")
 }
 
 // TestDescribeStacks_NamePattern verifies that ExecuteDescribeStacks
@@ -399,9 +400,10 @@ func TestDescribeStacks_NamePatternWorkspace(t *testing.T) {
 
 	result := describeStacksHelper(t, &atmosConfig)
 
-	// The workspace should be based on the pattern-derived stack name.
+	// The workspace should be based on the pattern-derived stack name. The fixture's vpc sets
+	// metadata.component: mock, so, as in terraform commands, the component name is appended.
 	workspace := getVpcWorkspaceFromStack(t, result, "dev-uw2")
-	assert.Equal(t, "dev-uw2", workspace, "Workspace should be based on the pattern-derived stack name")
+	assert.Equal(t, "dev-uw2-vpc", workspace, "Workspace should be based on the pattern-derived stack name")
 }
 
 // TestProcessStacks_FindsComponentByManifestName verifies that ProcessStacks can find

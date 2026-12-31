@@ -87,6 +87,9 @@ windows-services:
     - ocsp.sectigo.com:443
     - crl.sectigo.com:80
     - crl.sectigo.com:443
+    # Git on Windows checks certificate revocation. GitHub uses Let's Encrypt,
+    # which serves its lists over HTTP from one host per issuing certificate.
+    - '*.c.lencr.org:80'
 # npm package installs (the CDK examples' synth hooks run `npm ci` before synthesizing).
 npm-registry:
   - registry.npmjs.org:443
