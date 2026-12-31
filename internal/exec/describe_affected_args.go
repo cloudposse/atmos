@@ -343,17 +343,26 @@ func resolveBaseFromCI(describe *DescribeAffectedCmdArgs, baseExplicit bool) {
 		return
 	}
 
+	// With an explicit base only the head SHA is needed, so read the event metadata instead of
+	// resolving a base (which can run git merge-base and fetches).
+	if baseExplicit {
+		meta, err := ci.LookupEventMetadata(p)
+		if err != nil {
+			log.Warn("Failed to read CI event metadata", "provider", p.Name(), "error", err)
+			return
+		}
+		if meta != nil {
+			describe.HeadSHAOverride = meta.HeadSHA
+		}
+		return
+	}
+
 	resolution, err := p.ResolveBase()
 	if err != nil {
 		log.Warn("Failed to auto-detect CI base", "provider", p.Name(), "error", err)
 		return
 	}
 	if resolution == nil {
-		return
-	}
-
-	if baseExplicit {
-		describe.HeadSHAOverride = resolution.HeadSHA
 		return
 	}
 

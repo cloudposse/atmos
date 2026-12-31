@@ -152,6 +152,11 @@ func (e *Executor) runMainTerraformCommand(
 	// (via captureExecMetadataSync) reports the real subprocess outcome even when
 	// Atmos's own returned status is remapped/neutralized further down.
 	info.ExecMetadataRawExitCode = exitCode
+	// A graph node's After hook receives the scheduler's own copy of info and the normalized
+	// error, so the node's hooks get the real code through this side channel.
+	if recorder, ok := info.NodeHooks.(schema.ComponentNodeHooksWithSubprocessResult); ok {
+		recorder.RecordSubprocessExitCode(info, exitCode)
+	}
 	recordMainTerraformMetrics(atmosConfig, info, capturedMetrics, shellStartedAt)
 
 	return err

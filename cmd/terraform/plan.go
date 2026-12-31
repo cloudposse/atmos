@@ -50,6 +50,7 @@ For complete Terraform/OpenTofu documentation, see:
 		// so that the deferred hook and PostRunE read consistent state even when
 		// terraformRunWithOptions exits before reaching its routing block.
 		capturedPlanOutput = ""
+		pendingExecMetadata = nil
 		wasMultiComponentExecution = false
 		if nativePlanSelected(cmd, args) {
 			return runAdoptionPlan(cmd, args)
@@ -64,12 +65,16 @@ For complete Terraform/OpenTofu documentation, see:
 				// Detailed exit 2 is a successful plan. Cobra still skips PostRunE,
 				// so dispatch once here and honor failures from required after-hooks.
 				if terraformHookOutcome(h.AfterTerraformPlan, runErr).Status == h.RunSuccess {
-					if hookErr := runHooksWithResult(h.AfterTerraformPlan, cmd, args, capturedPlanOutput, runErr); hookErr != nil {
+					hookErr := runHooksWithResult(h.AfterTerraformPlan, cmd, args, capturedPlanOutput, runErr)
+					if hookErr != nil {
 						runErr = hookErr
 					}
+					// The record waits for the after-hooks, and a failed one makes it a failure.
+					flushExecMetadata(hookErr)
 					return
 				}
 				runHooksOnErrorWithOutput(h.AfterTerraformPlan, cmd, args, runErr, capturedPlanOutput)
+				flushExecMetadata(nil)
 			}
 		}()
 
@@ -130,7 +135,10 @@ For complete Terraform/OpenTofu documentation, see:
 		if nativePlanSelected(cmd, args) || wasMultiComponentExecution {
 			return nil
 		}
-		return runHooksWithOutput(h.AfterTerraformPlan, cmd, args, capturedPlanOutput)
+		hookErr := runHooksWithOutput(h.AfterTerraformPlan, cmd, args, capturedPlanOutput)
+		// A required after-hook that fails makes the record a failure, not an in_sync result.
+		flushExecMetadata(hookErr)
+		return hookErr
 	},
 }
 

@@ -36,6 +36,7 @@ For complete Terraform/OpenTofu documentation, see:
 		// Reset per-run globals. Both must be initialised before any early return
 		// so that the deferred hook and PostRunE read consistent state.
 		capturedApplyOutput = ""
+		pendingExecMetadata = nil
 		wasMultiComponentExecution = false
 
 		// On failure, run after hooks with error context so CI check runs
@@ -45,6 +46,10 @@ For complete Terraform/OpenTofu documentation, see:
 		defer func() {
 			if runErr != nil && !wasMultiComponentExecution {
 				runHooksOnErrorWithOutput(h.AfterTerraformApply, cmd, args, runErr, capturedApplyOutput)
+			}
+			// The record waits for the after-hooks so it never precedes them.
+			if runErr != nil {
+				flushExecMetadata(nil)
 			}
 		}()
 
@@ -100,7 +105,10 @@ For complete Terraform/OpenTofu documentation, see:
 		if wasMultiComponentExecution {
 			return nil
 		}
-		return runHooksWithOutput(h.AfterTerraformApply, cmd, args, capturedApplyOutput)
+		hookErr := runHooksWithOutput(h.AfterTerraformApply, cmd, args, capturedApplyOutput)
+		// A required after-hook that fails makes the record a failure, not an in_sync result.
+		flushExecMetadata(hookErr)
+		return hookErr
 	},
 }
 

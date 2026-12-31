@@ -1369,6 +1369,16 @@ type ComponentNodeHooksWithPreparation interface {
 	BeforePrepared(ctx context.Context, atmosConfig *AtmosConfiguration, info *ConfigAndStacksInfo, writers ComponentNodeHookWriters) error
 }
 
+// ComponentNodeHooksWithSubprocessResult lets the executor hand a graph node's own subprocess
+// exit code to its hooks. The executor may normalize a genuine exit (such as a detailed plan's
+// exit 2) to success, and the scheduler calls After with its own copy of the node info, so the
+// raw code would otherwise be lost before the node's result is recorded.
+type ComponentNodeHooksWithSubprocessResult interface {
+	ComponentNodeHooks
+	// RecordSubprocessExitCode reports the subprocess's real exit code, before any normalization.
+	RecordSubprocessExitCode(info *ConfigAndStacksInfo, exitCode int)
+}
+
 // TerraformPlanCIResultSet contains deterministic per-node Terraform results
 // for CI rendering.
 type TerraformPlanCIResultSet struct {

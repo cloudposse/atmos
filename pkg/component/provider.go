@@ -244,6 +244,16 @@ type ExecutionOptions struct {
 	// just the main plan/apply/deploy subprocess (FR-006f).
 	ExecMetadataParser func(subCommand, component string, exitCode int, output string) any
 
+	// ExecMetadataFailureMarker, when set, rewrites the data the parser returned so it classifies
+	// the operation as failed while keeping its raw exit code. The executor applies it for a
+	// failure that the exit code alone cannot show, such as a prerequisite that exits 2, and the
+	// caller of a deferred record applies it for a failed required after-hook.
+	ExecMetadataFailureMarker func(data any)
+
+	// DeferredExecMetadata, when set, receives the execution record instead of the executor
+	// sending it, so the caller can send it after its required after-hooks have run.
+	DeferredExecMetadata *DeferredExecMetadata
+
 	// ExecMetadataStdoutCapture/ExecMetadataStderrCapture, when set, additionally
 	// tee this specific ExecuteShellCommand call's stdout/stderr into these
 	// writers, alongside (not instead of) StdoutCapture/StderrCapture. Used
