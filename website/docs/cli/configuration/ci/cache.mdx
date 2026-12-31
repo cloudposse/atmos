@@ -48,6 +48,13 @@ of `ci.cache.paths`, with no opt-out. This is defensive hardening: it makes it s
 impossible for these directories to end up in a cache archive, rather than relying on every
 `ci.cache.paths` configuration to avoid them by convention.
 
+The Terraform registry cache certificate directory (`terraform/registry/tls`) is excluded the
+same way. It holds the private key of the local cache proxy certificate, which is specific to
+each machine. Cached providers and modules under `terraform/registry` are still cached. The
+`tls` directory is excluded wherever it lies under `ci.cache.root`, including a location set by
+`components.terraform.cache.location`. A `ci.cache.root` inside that `tls` directory is an
+error. After moving the location, delete cache archives saved with the old one.
+
 Cache entries are **write-once**. To keep automatic and manual usage from conflicting, Atmos
 records how each key was restored and whether it was saved: a save is skipped when the exact
 key was an exact hit at restore time (content unchanged) or has already been saved. This is
@@ -156,7 +163,7 @@ Prefer the **`actions/cache` composite** (or the **explicit** form) — both exp
 :::
 
 :::caution Known upstream limitation with native `actions/cache` excludes
-`atmos ci cache paths` renders the default auth-cache exclusions as `!`-prefixed glob lines for
+`atmos ci cache paths` renders the default exclusions as `!`-prefixed glob lines for
 the native `actions/cache` action, but `@actions/glob` (which `actions/cache` uses to resolve
 `path:`) only reliably honors a directory-level exclusion when the paired include is also a
 wildcard pattern at the same depth — see the still-open

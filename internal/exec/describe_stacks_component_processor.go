@@ -13,6 +13,7 @@ import (
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
+	comp "github.com/cloudposse/atmos/pkg/component"
 	terraformcomponent "github.com/cloudposse/atmos/pkg/component/terraform"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/deferred"
@@ -514,6 +515,11 @@ func (p *describeStacksProcessor) processComponentEntry( //nolint:gocognit,reviv
 		return err
 	}
 	info.Context = resolvedContext
+	// Record the component and its base component in the naming context, as describe component
+	// does, so the workspace of a component whose metadata.component names a different component
+	// is `<stack>-<component>` here too, and workspace patterns can resolve those tokens.
+	info.Context.Component = componentName
+	info.Context.BaseComponent = comp.ProcessMetadata(componentName, componentSection).BaseComponent
 	info.AuthDisabled = p.authDisabled
 	info.UseMocks = p.useMocks
 

@@ -83,7 +83,7 @@ func (m *Manager) Restore(ctx context.Context) (*RestoreResult, error) {
 	}
 	defer rc.Close()
 
-	if err := extractToRoot(rc, m.cfg.Root); err != nil {
+	if err := extractToRoot(rc, m.cfg.Root, m.cfg.ExcludedPaths()); err != nil {
 		return nil, err
 	}
 
@@ -151,7 +151,7 @@ func (m *Manager) buildArchive() (string, int64, error) {
 	}
 	defer tmp.Close()
 
-	if err := archiveRoot(tmp, m.cfg.Root, m.cfg.Includes); err != nil {
+	if err := archiveRoot(tmp, m.cfg.Root, m.cfg.Includes, m.cfg.ExcludedPaths()); err != nil {
 		_ = os.Remove(tmp.Name()) //nolint:gosec // G703: path is from os.CreateTemp, not user input.
 		return "", 0, err
 	}
