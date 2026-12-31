@@ -24,6 +24,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	cfg "github.com/cloudposse/atmos/pkg/config"
+	"github.com/cloudposse/atmos/pkg/schema"
 )
 
 const (
@@ -128,11 +129,11 @@ func TestGetTerraformBackend_HTTP(t *testing.T) {
 }
 
 func TestResolveHTTPBackendConfig_Precedence(t *testing.T) {
-	resolve := func(t *testing.T, backend, env map[string]any) []string {
+	resolve := func(t *testing.T, backend, env map[string]any, identityEnv map[string]string) []string {
 		t.Helper()
 		sections := httpTestSections(backend)
 		(*sections)[cfg.EnvSectionName] = env
-		config, err := resolveHTTPBackendConfig(sections)
+		config, err := resolveHTTPBackendConfig(sections, &schema.AuthContext{Environment: identityEnv})
 		require.NoError(t, err)
 		return []string{config.address.String(), config.username, config.password}
 	}
@@ -142,24 +143,36 @@ func TestResolveHTTPBackendConfig_Precedence(t *testing.T) {
 	t.Setenv("TF_HTTP_PASSWORD", "process-password")
 
 	t.Run("process environment", func(t *testing.T) {
-		settings := resolve(t, map[string]any{"address": nil}, nil)
+		settings := resolve(t, map[string]any{"address": nil}, nil, nil)
 		assert.Equal(t, []string{"https://process.example.com", "process", "process-password"}, settings)
 	})
 
 	componentEnv := map[string]any{"TF_HTTP_ADDRESS": "https://component.example.com", "TF_HTTP_PASSWORD": 12345, "TF_HTTP_USERNAME": nil}
 
 	t.Run("env section of the component wins over the process environment", func(t *testing.T) {
-		settings := resolve(t, nil, componentEnv)
+		settings := resolve(t, nil, componentEnv, nil)
 		assert.Equal(t, []string{"https://component.example.com", "process", "12345"}, settings)
 	})
 
 	t.Run("empty string in the env section turns off the process environment", func(t *testing.T) {
-		settings := resolve(t, nil, map[string]any{"TF_HTTP_USERNAME": "", "TF_HTTP_PASSWORD": ""})
+		settings := resolve(t, nil, map[string]any{"TF_HTTP_USERNAME": "", "TF_HTTP_PASSWORD": ""}, nil)
 		assert.Equal(t, []string{"https://process.example.com", "", ""}, settings)
 	})
 
-	t.Run("backend section wins over both", func(t *testing.T) {
-		settings := resolve(t, map[string]any{"address": "https://backend.example.com", "username": "backend", "password": ""}, componentEnv)
+	identityEnv := map[string]string{"TF_HTTP_ADDRESS": "https://identity.example.com", "TF_HTTP_USERNAME": "identity", "TF_HTTP_PASSWORD": ""}
+
+	t.Run("identity wins over the process environment", func(t *testing.T) {
+		settings := resolve(t, nil, nil, identityEnv)
+		assert.Equal(t, []string{"https://identity.example.com", "identity", ""}, settings)
+	})
+
+	t.Run("env section of the component wins over the identity", func(t *testing.T) {
+		settings := resolve(t, nil, componentEnv, identityEnv)
+		assert.Equal(t, []string{"https://component.example.com", "identity", "12345"}, settings)
+	})
+
+	t.Run("backend section wins over all", func(t *testing.T) {
+		settings := resolve(t, map[string]any{"address": "https://backend.example.com", "username": "backend", "password": ""}, componentEnv, identityEnv)
 		assert.Equal(t, []string{"https://backend.example.com", "backend", ""}, settings)
 	})
 }
@@ -174,7 +187,7 @@ func TestResolveHTTPBackendConfig_ConvertsValues(t *testing.T) {
 		"password":               1.5,
 		"skip_cert_verification": "true",
 		"headers":                nil,
-	}))
+	}), nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, "42", config.username)
@@ -250,23 +263,25 @@ func TestReadTerraformBackendHTTP_TLS(t *testing.T) {
 
 	// All the reads use one server, so a client that is shared between different settings fails a case.
 	tests := []struct {
-		name    string
-		path    string
-		backend map[string]any
-		err     error
+		name        string
+		path        string
+		backend     map[string]any
+		identityEnv map[string]string
+		err         error
 	}{
 		{name: "verification skipped", backend: map[string]any{"skip_cert_verification": true}},
 		{name: "unknown CA", backend: map[string]any{}, err: errUtils.ErrGetStateFromHTTP},
 		{name: "configured CA", backend: map[string]any{"client_ca_certificate_pem": serverCA}},
 		{name: "another CA", backend: map[string]any{"client_ca_certificate_pem": certificate}, err: errUtils.ErrGetStateFromHTTP},
 		{name: "client certificate", path: "/mtls", backend: map[string]any{"client_ca_certificate_pem": serverCA, "client_certificate_pem": certificate, "client_private_key_pem": privateKey}},
+		{name: "certificates of the identity", path: "/mtls", backend: map[string]any{}, identityEnv: map[string]string{"TF_HTTP_CLIENT_CA_CERTIFICATE_PEM": serverCA, "TF_HTTP_CLIENT_CERTIFICATE_PEM": certificate, "TF_HTTP_CLIENT_PRIVATE_KEY_PEM": privateKey}},
 		{name: "no client certificate", path: "/mtls", backend: map[string]any{"client_ca_certificate_pem": serverCA}, err: errUtils.ErrTerraformStateInaccessible},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.backend["address"] = server.URL + tt.path
 
-			content, err := ReadTerraformBackendHTTP(nil, httpTestSections(tt.backend), nil)
+			content, err := ReadTerraformBackendHTTP(nil, httpTestSections(tt.backend), &schema.AuthContext{Environment: tt.identityEnv})
 
 			require.ErrorIs(t, err, tt.err)
 			if tt.err == nil {
@@ -298,7 +313,7 @@ func TestGetCachedHTTPClient(t *testing.T) {
 func newHTTPTestConfig(t *testing.T, backend map[string]any) *httpBackendConfig {
 	t.Helper()
 	clearHTTPBackendEnv(t)
-	config, err := resolveHTTPBackendConfig(httpTestSections(backend))
+	config, err := resolveHTTPBackendConfig(httpTestSections(backend), nil)
 	require.NoError(t, err)
 	return config
 }

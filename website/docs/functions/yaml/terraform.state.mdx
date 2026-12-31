@@ -568,8 +568,20 @@ The parameters work as in Terraform and OpenTofu. When a parameter is not set, t
 - `client_certificate_pem` (`TF_HTTP_CLIENT_CERTIFICATE_PEM`) and `client_private_key_pem` (`TF_HTTP_CLIENT_PRIVATE_KEY_PEM`): Optional client certificate and key for mutual TLS
 - `skip_cert_verification`: Optional, set to `true` to not verify the certificate of the server
 
-The environment variables can also be set in the `env` section of the component whose state is read. The `env` section takes precedence
-over the environment Atmos runs in. An empty string there turns off the value from that environment, `null` does not.
+The environment variables can also be set in the `env` section of the component whose state is read, or come from an Atmos identity
+that produces `environment/v1` credentials, such as [`secrets/env`](/cli/configuration/plugins#official-secret-store-authentication).
+The `env` section takes precedence over the identity, and the identity over the environment Atmos runs in. An empty string from one of
+them turns off the value from the sources after it, `null` in the `env` section does not.
+
+Commands that run Terraform, such as `atmos terraform plan`, use the identity of the component they run for, even if the component whose
+state is read has its own. The credentials go to the state address of that other component. `atmos describe component` uses the other
+component's identity if it has one, unless `--identity` or `ATMOS_IDENTITY` selects another. To send other credentials there, set
+`username` and `password` in the backend or `env` section of the other component. Set both: one alone is combined with the other from the
+identity. The same applies to the client certificate and key. Empty strings in the `env` section turn the credentials off, also for the
+component's own commands.
+
+Set `address` in the backend or `env` section of each component, not in an identity. If only the identities have it, `atmos terraform plan`
+takes the address from the identity of the component it runs for and reads the wrong state. This is not an error when that state exists.
 
 The function only reads the state, so it ignores the parameters for updates and locking. It also ignores the `retry_*` parameters:
 like with the `s3`, `gcs`, and `azurerm` backends, temporary failures are retried twice. The `headers` parameter of OpenTofu is not
@@ -752,7 +764,7 @@ If you're rolling out [Atmos auth](/stacks/auth) across components, prefer it. T
 
 ### Coverage
 
-The env overlay applies to the **S3** backend reader. The [`http`](#http-backend-configuration-parameters) backend reader honors its `TF_HTTP_*` variables in the same section. The `gcs` and `azurerm` backend readers do not yet honor `componentSections.env` — track follow-up work in [cloudposse/atmos](https://github.com/cloudposse/atmos/issues) if you need this behavior for those backends.
+The env overlay applies to the **S3** backend reader. The [`http`](#http-backend-configuration-parameters) backend reader honors its `TF_HTTP_*` variables in the same section, where they take precedence over an Atmos identity. The `gcs` and `azurerm` backend readers do not yet honor `componentSections.env` — track follow-up work in [cloudposse/atmos](https://github.com/cloudposse/atmos/issues) if you need this behavior for those backends.
 
 ## Considerations
 

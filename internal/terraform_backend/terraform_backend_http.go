@@ -79,11 +79,11 @@ var httpClientCache sync.Map
 func ReadTerraformBackendHTTP(
 	_ *schema.AtmosConfiguration,
 	componentSections *map[string]any,
-	_ *schema.AuthContext,
+	authContext *schema.AuthContext,
 ) ([]byte, error) {
 	defer perf.Track(nil, "terraform_backend.ReadTerraformBackendHTTP")()
 
-	config, err := resolveHTTPBackendConfig(componentSections)
+	config, err := resolveHTTPBackendConfig(componentSections, authContext)
 	if err != nil {
 		return nil, err
 	}
@@ -97,8 +97,8 @@ func ReadTerraformBackendHTTP(
 }
 
 // resolveHTTPBackendConfig resolves the settings the way Terraform does: an attribute of the backend wins over
-// its env var, and the target component's `env` section wins over the process environment.
-func resolveHTTPBackendConfig(componentSections *map[string]any) (*httpBackendConfig, error) {
+// its env var.
+func resolveHTTPBackendConfig(componentSections *map[string]any, authContext *schema.AuthContext) (*httpBackendConfig, error) {
 	backend := GetComponentBackend(componentSections)
 	// If there is no nested http section, the backend config is already flattened (e.g., from stack processor).
 	if httpSection, ok := backend[cfg.BackendTypeHTTP].(map[string]any); ok {
@@ -109,7 +109,7 @@ func resolveHTTPBackendConfig(componentSections *map[string]any) (*httpBackendCo
 		return nil, fmt.Errorf("%w: `headers` of the http backend is not supported by `!terraform.state`", errUtils.ErrInvalidBackendConfig)
 	}
 
-	envOverlay := ExtractComponentEnvOverlay(componentSections, slices.Collect(maps.Values(httpBackendEnvKeys)))
+	env := resolveHTTPBackendEnv(componentSections, authContext)
 	settings := make(map[string]string, len(httpBackendEnvKeys))
 	for attribute, envKey := range httpBackendEnvKeys {
 		value, err := convertHTTPBackendAttribute(backend, attribute, cty.String)
@@ -118,10 +118,8 @@ func resolveHTTPBackendConfig(componentSections *map[string]any) (*httpBackendCo
 		}
 		if !value.IsNull() {
 			settings[attribute] = value.AsString()
-		} else if envValue, ok := envOverlay[envKey]; ok {
-			settings[attribute] = envValue
 		} else {
-			settings[attribute] = os.Getenv(envKey) //nolint:forbidigo // TF_HTTP_* are Terraform conventions, not Atmos config vars.
+			settings[attribute] = env[envKey]
 		}
 	}
 
@@ -146,6 +144,21 @@ func resolveHTTPBackendConfig(componentSections *map[string]any) (*httpBackendCo
 			privateKeyPEM:  settings["client_private_key_pem"],
 		},
 	}, nil
+}
+
+// resolveHTTPBackendEnv returns the env vars of the backend, resolved in the order of `atmos terraform`: the target
+// component's `env` section wins over the Atmos identity, and the identity wins over the process environment.
+func resolveHTTPBackendEnv(componentSections *map[string]any, authContext *schema.AuthContext) map[string]string {
+	envKeys := slices.Collect(maps.Values(httpBackendEnvKeys))
+	env := make(map[string]string, len(envKeys))
+	for _, envKey := range envKeys {
+		env[envKey] = os.Getenv(envKey) //nolint:forbidigo // TF_HTTP_* are Terraform conventions, not Atmos config vars.
+	}
+	if authContext != nil {
+		maps.Copy(env, authContext.Environment)
+	}
+	maps.Copy(env, ExtractComponentEnvOverlay(componentSections, envKeys))
+	return env
 }
 
 // convertHTTPBackendAttribute converts an attribute to the type Terraform declares for it. The value goes through
