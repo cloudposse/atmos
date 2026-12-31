@@ -39,14 +39,15 @@ func (c *sdkClient) Prefetch(ctx context.Context, references []string) error {
 	return nil
 }
 
-// uncached returns the distinct references that have no cached result, in input order.
+// uncached returns the distinct references that have no cached result, in input order. A TOTP
+// reference is never returned: its value expires, so it is resolved on its own each time.
 func (c *sdkClient) uncached(references []string) []string {
 	c.cacheMu.Lock()
 	defer c.cacheMu.Unlock()
 	seen := make(map[string]bool, len(references))
 	var pending []string
 	for _, ref := range references {
-		if seen[ref] {
+		if seen[ref] || isOPTOTP(ref) {
 			continue
 		}
 		seen[ref] = true

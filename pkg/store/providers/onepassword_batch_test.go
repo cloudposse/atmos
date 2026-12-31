@@ -151,6 +151,31 @@ func TestSDKClient_ResolveCachesPerReference(t *testing.T) {
 	assert.Equal(t, 0, fake.resolveCalls, "single lookups use the cheaper one-reference ResolveAll")
 }
 
+func TestSDKClient_ResolveTOTPIsNeverCached(t *testing.T) {
+	fake := newBatchFake()
+	const refTOTP = "op://vault/item/code?attribute=totp"
+	client := newTestSDKClient(fake)
+	ctx := context.Background()
+
+	fake.resolveVal[refTOTP] = "123456"
+	got, err := client.Resolve(ctx, refTOTP)
+	require.NoError(t, err)
+	assert.Equal(t, "123456", got)
+
+	// The code expires between reads: the next read must ask the SDK, not replay the old code.
+	fake.resolveVal[refTOTP] = "654321"
+	got, err = client.Resolve(ctx, refTOTP)
+	require.NoError(t, err)
+	assert.Equal(t, "654321", got)
+
+	// A batch never carries a TOTP reference.
+	require.NoError(t, client.Prefetch(ctx, []string{refTOTP, refAPIKey}))
+	assert.Equal(t, []string{refAPIKey}, fake.lastResolveAll)
+
+	assert.Equal(t, 2, fake.resolveCalls, "each TOTP read is its own Resolve")
+	assert.Equal(t, 1, fake.resolveAllCalls, "only the ordinary reference is batched")
+}
+
 func TestSDKClient_ResolveDoesNotCacheTransportErrors(t *testing.T) {
 	fake := newBatchFake()
 	fake.resolveErr = errors.New("connection reset")

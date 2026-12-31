@@ -2,7 +2,9 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -200,6 +202,10 @@ func (c *sdkClient) get(ctx context.Context) (opSDKAPI, error) {
 // reference. Not-found results are cached and cost nothing further; any other error fails the
 // `!secret` that used it and so ends the command, which pays this cost once.
 func (c *sdkClient) Resolve(ctx context.Context, reference string) (string, error) {
+	// A TOTP code expires, so it is resolved afresh every time instead of being cached.
+	if isOPTOTP(reference) {
+		return c.resolveCurrent(ctx, reference)
+	}
 	if cached, ok := c.cached(reference); ok {
 		return cached.value, cached.err
 	}
@@ -208,6 +214,20 @@ func (c *sdkClient) Resolve(ctx context.Context, reference string) (string, erro
 			return cached.value, cached.err
 		}
 	}
+	value, err := c.resolveCurrent(ctx, reference)
+	if err != nil {
+		if errors.Is(err, store.ErrOnePasswordNotFound) {
+			c.remember(reference, opResolved{err: store.ErrOnePasswordNotFound})
+		}
+		return "", err
+	}
+	c.remember(reference, opResolved{value: value})
+	return value, nil
+}
+
+// resolveCurrent reads the reference with Secrets().Resolve, the request whose error message a
+// failing reference has always reported. Nothing is cached.
+func (c *sdkClient) resolveCurrent(ctx context.Context, reference string) (string, error) {
 	api, err := c.get(ctx)
 	if err != nil {
 		return "", err
@@ -215,12 +235,10 @@ func (c *sdkClient) Resolve(ctx context.Context, reference string) (string, erro
 	value, err := api.Resolve(ctx, reference)
 	if err != nil {
 		if isOPNotFound(err.Error()) {
-			c.remember(reference, opResolved{err: store.ErrOnePasswordNotFound})
 			return "", store.ErrOnePasswordNotFound
 		}
 		return "", err
 	}
-	c.remember(reference, opResolved{value: value})
 	return value, nil
 }
 
@@ -579,6 +597,17 @@ func parseOPReference(reference string) (opReference, error) {
 // fieldMatches reports whether a field's label or ID matches the reference's field segment.
 func fieldMatches(label, id, field string) bool {
 	return strings.EqualFold(label, field) || strings.EqualFold(id, field)
+}
+
+// isOPTOTP reports whether the reference asks for the item's generated TOTP code
+// (`?attribute=totp`). The code changes every period, so it is never cached or batched.
+func isOPTOTP(reference string) bool {
+	i := strings.IndexByte(reference, '?')
+	if i < 0 {
+		return false
+	}
+	query, err := url.ParseQuery(reference[i+1:])
+	return err == nil && strings.EqualFold(query.Get("attribute"), "totp")
 }
 
 // isOPNotFound reports whether a 1Password error message indicates a missing vault/item/field.
