@@ -12,6 +12,7 @@ import (
 
 	"github.com/Masterminds/sprig/v3"
 
+	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/store"
 	"github.com/cloudposse/atmos/pkg/templatefuncs"
 )
@@ -65,11 +66,10 @@ type OnePasswordStore struct {
 
 // Ensure OnePasswordStore implements the expected interfaces.
 var (
-	_ store.Store            = (*OnePasswordStore)(nil)
-	_ store.StatusStore      = (*OnePasswordStore)(nil)
-	_ store.DeletableStore   = (*OnePasswordStore)(nil)
-	_ store.BatchResolver    = (*OnePasswordStore)(nil)
-	_ store.BatchStatusStore = (*OnePasswordStore)(nil)
+	_ store.Store          = (*OnePasswordStore)(nil)
+	_ store.StatusStore    = (*OnePasswordStore)(nil)
+	_ store.DeletableStore = (*OnePasswordStore)(nil)
+	_ store.BatchResolver  = (*OnePasswordStore)(nil)
 )
 
 // NewOnePasswordStore initializes a 1Password store. Credential selection is deferred until the
@@ -289,33 +289,6 @@ type onePasswordBatchClient interface {
 	Prefetch(ctx context.Context, references []string) error
 }
 
-// onePasswordBatchStatusClient is an optional capability of a onePasswordClient: preparing many
-// existence checks at once without resolving values. Only the native SDK client implements it.
-type onePasswordBatchStatusClient interface {
-	PrefetchExists(ctx context.Context, references []string) error
-}
-
-// PrefetchStatus prepares Has for refs with as few requests as the client allows, without
-// resolving any value. With a client that cannot batch it does nothing.
-func (s *OnePasswordStore) PrefetchStatus(refs []store.KeyRef) error {
-	client, err := s.getClient()
-	if err != nil {
-		return err
-	}
-	batch, ok := client.(onePasswordBatchStatusClient)
-	if !ok {
-		return nil
-	}
-	references := s.renderReferences(refs)
-	if len(references) == 0 {
-		return nil
-	}
-	if err := batch.PrefetchExists(context.TODO(), references); err != nil {
-		return fmt.Errorf("%w: %w", store.ErrOnePasswordResolve, err)
-	}
-	return nil
-}
-
 // renderReferences renders the reference for each ref, skipping any that fail to render.
 func (s *OnePasswordStore) renderReferences(refs []store.KeyRef) []string {
 	references := make([]string, 0, len(refs))
@@ -333,6 +306,8 @@ func (s *OnePasswordStore) renderReferences(refs []store.KeyRef) []string {
 // so the following Get calls are served from the client's cache. With a client that cannot
 // batch it does nothing. A ref whose reference cannot be rendered is skipped; Get reports it.
 func (s *OnePasswordStore) Prefetch(refs []store.KeyRef) error {
+	defer perf.Track(nil, "providers.OnePasswordStore.Prefetch")()
+
 	client, err := s.getClient()
 	if err != nil {
 		return err

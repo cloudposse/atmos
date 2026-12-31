@@ -41,7 +41,7 @@ func Prefetch(atmosConfig *schema.AtmosConfiguration, section map[string]any, st
 		stack:       stack,
 		component:   componentName(stackInfo),
 	}
-	prefetchDeclared(&req, pickDeclarations(declared, sortedKeys(names)), sendValuePrefetch)
+	prefetchDeclared(&req, pickDeclarations(declared, sortedKeys(names)))
 }
 
 // Prefetch loads the named secrets in one request per store that can batch, so the Get calls
@@ -51,18 +51,7 @@ func (s *Service) Prefetch(names []string) {
 	defer perf.Track(s.atmosConfig, "secrets.Service.Prefetch")()
 
 	req := s.request()
-	prefetchDeclared(&req, pickDeclarations(ExtractDeclarations(s.componentSection), names), sendValuePrefetch)
-}
-
-// prefetchStatus prepares the existence checks for decls with one batch per store that
-// supports it, without retrieving any value. Without verify, remote stores are not checked, so
-// it does nothing.
-func (s *Service) prefetchStatus(decls []Declaration, verify bool) {
-	if !verify {
-		return
-	}
-	req := s.request()
-	prefetchDeclared(&req, decls, sendStatusPrefetch)
+	prefetchDeclared(&req, pickDeclarations(ExtractDeclarations(s.componentSection), names))
 }
 
 // pickDeclarations returns the declarations of names, in order, leaving out undeclared names.
@@ -82,37 +71,21 @@ type prefetchBatch struct {
 	coords   []providers.Coordinate
 }
 
-// prefetchSender sends one store's batch if its provider supports the capability; otherwise it
-// does nothing.
-type prefetchSender func(provider providers.Provider, coords []providers.Coordinate) error
-
-// sendValuePrefetch loads values for a provider that implements providers.Prefetcher.
-func sendValuePrefetch(provider providers.Provider, coords []providers.Coordinate) error {
-	if p, ok := provider.(providers.Prefetcher); ok {
-		return p.Prefetch(coords)
-	}
-	return nil
-}
-
-// sendStatusPrefetch prepares existence checks for a provider that implements
-// providers.StatusPrefetcher. It never retrieves values.
-func sendStatusPrefetch(provider providers.Provider, coords []providers.Coordinate) error {
-	if p, ok := provider.(providers.StatusPrefetcher); ok {
-		return p.PrefetchStatus(coords)
-	}
-	return nil
-}
-
-// prefetchDeclared groups decls by store and sends one batch per store with send. Failures are
-// only logged: the lookups that follow report them.
-func prefetchDeclared(req *providerRequest, decls []Declaration, send prefetchSender) {
+// prefetchDeclared groups decls by store and loads each store's batch in one request when the
+// provider supports it (providers.Prefetcher). Failures are only logged: the lookups that follow
+// report them.
+func prefetchDeclared(req *providerRequest, decls []Declaration) {
 	backends, batches := groupPrefetchBatches(req, decls)
 	for _, backend := range backends {
 		batch := batches[backend]
 		if batch == nil || len(batch.coords) == 0 {
 			continue
 		}
-		if err := send(batch.provider, batch.coords); err != nil {
+		prefetcher, ok := batch.provider.(providers.Prefetcher)
+		if !ok {
+			continue
+		}
+		if err := prefetcher.Prefetch(batch.coords); err != nil {
 			log.Debug("Secret prefetch failed; secrets will be looked up one at a time", "store", backend, "error", err)
 		}
 	}

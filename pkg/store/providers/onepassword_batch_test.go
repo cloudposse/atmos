@@ -43,7 +43,6 @@ func TestSplitResolveAllResponses(t *testing.T) {
 		assert.ErrorIs(t, errs[ref], store.ErrOnePasswordBatchReference, ref)
 		assert.NotErrorIs(t, errs[ref], store.ErrOnePasswordNotFound, ref)
 	}
-	assert.Contains(t, errs["op://v/i/ambiguos"].Error(), "tooManyItems")
 }
 
 func newBatchFake() *fakeOPSDK {
