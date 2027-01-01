@@ -73,8 +73,7 @@ func manifestTags(requests []imageRequest) []string {
 }
 
 func TestWorkflowFreshnessImages_UseStepEnvAndCurrentStack(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	host, requests := newBasicAuthRegistry(t)
 	goodConfig := writeDockerConfig(t, host)
@@ -115,8 +114,7 @@ workflows:
 }
 
 func TestWorkflowFreshnessImages_CommandLineStackWins(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 
 	host, requests := newBasicAuthRegistry(t)
 	goodConfig := writeDockerConfig(t, host)
@@ -144,8 +142,7 @@ workflows:
 // the base environment, the workflow env, the persistent env-step exports and the step env to a step's
 // templates, later layers winning, so each reference renders with the value its step runs with.
 func TestWorkflowFreshnessImages_RenderWithStepEnvironment(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 	t.Setenv("IMAGE_TAG", "stale")
 
 	host, requests := newBasicAuthRegistry(t)

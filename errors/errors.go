@@ -416,6 +416,7 @@ var (
 	ErrGitArtifactWrite            = errors.New("failed to write provision artifact")
 	ErrUnsafeForkCheckout          = errors.New("refusing to clone untrusted fork content in an elevated CI event")
 	ErrGitArtifactRead             = errors.New("failed to read provision artifact")
+	ErrGitRemoteCredentials        = errors.New("failed to remove credentials from the git remote URL")
 
 	// I/O and output errors.
 	ErrBuildIOConfig        = errors.New("failed to build I/O config")

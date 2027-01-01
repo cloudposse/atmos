@@ -12,29 +12,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWorkflowControlTemplateDataInitializesState(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
-	require.Nil(t, stepExecutorState)
+func TestWorkflowControlTemplateDataReadsTheRunExecutor(t *testing.T) {
+	executor := stepPkg.NewStepExecutor()
+	templateData := workflowControlTemplateData(executor)
 
-	data := workflowControlTemplateData("child", map[string]string{"stack": "dev"})
-	require.NotNil(t, stepExecutorState)
+	data := templateData("child", map[string]string{"stack": "dev"})
 	assert.Contains(t, data, "steps")
 	assert.Contains(t, data, "env")
 
-	stepExecutorState.Variables().Set("previous", stepPkg.NewStepResult("ok"))
-	data = workflowControlTemplateData("child", nil)
+	executor.Variables().Set("previous", stepPkg.NewStepResult("ok"))
+	data = templateData("child", nil)
 	steps := data["steps"].(map[string]any)
 	previous := steps["previous"].(map[string]any)
 	assert.Equal(t, "ok", previous["value"])
 }
 
 func TestStoreWorkflowControlResultStoresMetadataAndErrors(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	executor := stepPkg.NewStepExecutor()
 	errBoom := errors.New("boom")
 
-	storeWorkflowControlResult(&scheduler.Result{
+	storeWorkflowControlResult(executor)(&scheduler.Result{
 		NodeID: "child",
 		Status: scheduler.StatusFailed,
 		Value: &workflow.ControlResult{
@@ -45,8 +42,7 @@ func TestStoreWorkflowControlResultStoresMetadataAndErrors(t *testing.T) {
 		},
 	})
 
-	require.NotNil(t, stepExecutorState)
-	stored := stepExecutorState.Variables().Steps["child"]
+	stored := executor.Variables().Steps["child"]
 	require.NotNil(t, stored)
 	assert.Equal(t, "output", stored.Value)
 	assert.Equal(t, " output \n", stored.Metadata["stdout"])
@@ -58,25 +54,22 @@ func TestStoreWorkflowControlResultStoresMetadataAndErrors(t *testing.T) {
 }
 
 func TestStoreWorkflowControlResultMarksSkippedFallback(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	executor := stepPkg.NewStepExecutor()
 
-	storeWorkflowControlResult(&scheduler.Result{
+	storeWorkflowControlResult(executor)(&scheduler.Result{
 		NodeID: "skipped",
 		Status: scheduler.StatusSkipped,
 		Value:  "not a control result",
 	})
 
-	stored := stepExecutorState.Variables().Steps["skipped"]
+	stored := executor.Variables().Steps["skipped"]
 	require.NotNil(t, stored)
 	assert.Empty(t, stored.Value)
 	assert.True(t, stored.Skipped)
 }
 
 func TestWorkflowControlStarlarkInputs(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
-	control := &workflowControlContext{}
+	control := &workflowControlContext{stepExecutor: stepPkg.NewStepExecutor()}
 	vars := workflowControlVariables(control)
 	vars.SetFlag("stack", "dev")
 	parent := &schema.WorkflowStep{Name: "group", Type: schema.TaskTypeParallel, Output: "none", Steps: []schema.WorkflowStep{{
@@ -90,16 +83,14 @@ func TestWorkflowControlStarlarkInputs(t *testing.T) {
 }
 
 func TestWorkflowControlRenderUsesTheWorkflowRenderer(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
-	stepExecutorState = stepPkg.NewStepExecutor()
-	vars := stepExecutorState.Variables()
+	executor := stepPkg.NewStepExecutor()
+	vars := executor.Variables()
 	vars.SetTemplateRenderer(func(name, input string, data any) (string, error) {
 		return ProcessTmpl(&schema.AtmosConfiguration{}, name, input, data, false)
 	})
 	vars.SetTemplatePasses(3)
 
-	got, err := workflowControlRender("child", `{{ "x" | upper }}-{{ .matrix.word }}`, map[string]any{"matrix": map[string]string{"word": "y"}})
+	got, err := workflowControlRender(executor)("child", `{{ "x" | upper }}-{{ .matrix.word }}`, map[string]any{"matrix": map[string]string{"word": "y"}})
 
 	require.NoError(t, err)
 	assert.Equal(t, "X-y", got, "a Sprig function must work in a parallel child, as in a sequential step")
@@ -108,8 +99,7 @@ func TestWorkflowControlRenderUsesTheWorkflowRenderer(t *testing.T) {
 func TestWorkflowControlStep_ChildrenGetConfiguredCIReporter(t *testing.T) {
 	for _, stepType := range []string{schema.TaskTypeParallel, schema.TaskTypeMatrix} {
 		t.Run(stepType, func(t *testing.T) {
-			ResetStepExecutorState()
-			t.Cleanup(ResetStepExecutorState)
+			captureStepExecutor(t)
 			h := newCIHostHarness(t)
 			showSummary := false
 			parent := &schema.WorkflowStep{
@@ -120,7 +110,7 @@ func TestWorkflowControlStep_ChildrenGetConfiguredCIReporter(t *testing.T) {
 			if stepType == schema.TaskTypeMatrix {
 				parent.Matrix = map[string][]string{"env": {"dev"}}
 			}
-			control := &workflowControlContext{atmosConfig: h.config, workflowDefinition: &schema.WorkflowDefinition{}}
+			control := &workflowControlContext{stepExecutor: stepPkg.NewStepExecutor(), atmosConfig: h.config, workflowDefinition: &schema.WorkflowDefinition{}}
 
 			require.NoError(t, executeWorkflowControlStep(t.Context(), control, parent))
 
