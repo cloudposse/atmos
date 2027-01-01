@@ -205,8 +205,9 @@ When Atmos runs a command, it supplies an input object to OPA policies that cont
 These command-line fields are populated from the command that runs the policy. When no command-line arguments are
 available, such as with [`atmos validate component`](/cli/commands/validate/component), `cli_args` is `null` and
 `tf_cli_vars` is an empty map, and `env_tf_cli_args` and `env_tf_cli_vars` are omitted when `TF_CLI_ARGS` is not set.
-Write policies that read these fields defensively, for example `count(object.get(input, "cli_args", [])) > 0`, or
-`input.cli_args[0] == "terraform"` (which is undefined, not an error, when `cli_args` is `null`).
+Write policies that read these fields defensively: `input.cli_args[0] == "terraform"` is undefined, not an error, when
+`cli_args` is `null`. To match a run without arguments, use `not input.cli_args[0]`, which is true for both `null` and an
+empty list.
 
 ### Policy Execution Context Example
 

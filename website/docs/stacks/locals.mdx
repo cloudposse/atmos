@@ -367,12 +367,12 @@ terraform:
 
 ## Locals vs Vars
 
-| Aspect                | `locals`                      | `vars`                                    |
-|-----------------------|-------------------------------|-------------------------------------------|
-| **Scope**             | File-scoped only              | Inherits across imports                   |
-| **Purpose**           | Temporary values for DRY      | Input variables for components            |
-| **Output**            | Not passed to components      | Passed to Terraform/Helmfile/Packer       |
-| **Cross-File Access** | Cannot access imported values | Can access merged values from all imports |
+| Aspect                | `locals`                                                                    | `vars`                                    |
+|-----------------------|-----------------------------------------------------------------------------|-------------------------------------------|
+| **Scope**             | File-scoped, except [component-level locals](#component-level-locals)       | Inherits across imports                   |
+| **Purpose**           | Temporary values for DRY                                                    | Input variables for components            |
+| **Output**            | Not passed to components                                                    | Passed to Terraform/Helmfile/Packer       |
+| **Cross-File Access** | Cannot access imported values, except locals inherited from base components | Can access merged values from all imports |
 
 Use `locals` for intermediate computations within a single file, and `vars` for values that need to be passed to components or shared across files.
 

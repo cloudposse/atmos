@@ -37,12 +37,14 @@ If no file extension is used, Atmos appends `.yaml` automatically.
 
 ### Automatic Template File Detection
 
-When importing files without an extension, Atmos searches for template versions automatically. The search order is:
+When importing files without an extension, Atmos searches for the supported extensions automatically. The search order is:
 
 1. `.yaml`
 2. `.yml`
 3. `.yaml.tmpl`
 4. `.yml.tmpl`
+5. `.atmos.hcl`
+6. `.atmos.star`
 
 The first existing file in this order wins, so an extensionless import of `catalog/vpc` uses `catalog/vpc.yaml` even when `catalog/vpc.yaml.tmpl` also exists. The template version is preferred only when the import uses an explicit `.yaml` or `.yml` extension: importing `catalog/vpc.yaml` uses `catalog/vpc.yaml.tmpl` if it exists. Template files are skipped during `atmos validate stacks` since they contain placeholders that are invalid YAML before rendering.
 

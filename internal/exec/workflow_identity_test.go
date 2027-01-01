@@ -287,6 +287,8 @@ func TestWorkflowNestedIdentity_BrokenAuthStaysInBestEffortGroup(t *testing.T) {
 	tmpDir := t.TempDir()
 	atmosConfig := brokenAuthConfig()
 	atmosConfig.BasePath = tmpDir
+	captureStepExecutor(t)
+	deployLog := filepath.Join(tmpDir, "deploy.txt")
 	siblingLog := filepath.Join(tmpDir, "sibling.txt")
 	laterLog := filepath.Join(tmpDir, "later.txt")
 	workflowDefinition := &schema.WorkflowDefinition{
@@ -294,7 +296,7 @@ func TestWorkflowNestedIdentity_BrokenAuthStaysInBestEffortGroup(t *testing.T) {
 			{
 				Name: "group", Type: schema.TaskTypeParallel, Fail: &schema.ParallelFailConfig{Mode: "best_effort"},
 				Steps: []schema.WorkflowStep{
-					{Name: "deploy", Command: "echo deploy", Type: "shell", Identity: "broken", WorkingDirectory: tmpDir},
+					{Name: "deploy", Command: appendLineCommand(t, deployLog), Type: "shell", Identity: "broken", WorkingDirectory: tmpDir},
 					{Name: "sibling", Command: appendLineCommand(t, siblingLog), Type: "shell", WorkingDirectory: tmpDir},
 				},
 			},
@@ -305,6 +307,12 @@ func TestWorkflowNestedIdentity_BrokenAuthStaysInBestEffortGroup(t *testing.T) {
 	err := ExecuteWorkflow(atmosConfig, "test-broken-auth-nested", "test-workflow.yaml", workflowDefinition, false, "", "", "")
 
 	assert.NotErrorIs(t, err, errUtils.ErrFailedToInitializeAuthManager, "the workflow starts")
+	assert.NoFileExists(t, deployLog, "the child never runs without its identity")
+	require.NotNil(t, capturedStepExecutor)
+	deploy, ok := capturedStepExecutor.GetResult("deploy")
+	require.True(t, ok, "the child's result is stored")
+	assert.Equal(t, "failed", deploy.Metadata["status"])
+	assert.Contains(t, deploy.Error, errUtils.ErrAuthManager.Error())
 	assert.Equal(t, 1, countLines(t, siblingLog), "the independent sibling runs")
 	assert.Equal(t, 1, countLines(t, laterLog), "the best-effort group keeps the child failure inside it")
 }
