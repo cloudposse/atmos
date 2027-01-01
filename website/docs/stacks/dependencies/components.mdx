@@ -268,7 +268,7 @@ When you run `atmos describe affected`:
 2. It identifies changed files (stack configs, component code)
 3. It checks `dependencies.files` / `dependencies.folders` for path-based matches against the changed file set
 4. Components touched directly (changed stack config, component code, or a matching `dependencies.files` / `dependencies.folders` path) are marked as "affected"
-5. With `--include-dependents`, it walks `dependencies.components` to add the components that depend on each affected component. Dependents are reported nested under each affected component's `dependents` list, or as top-level entries with `--flatten`. Without `--include-dependents`, dependents are not reported
+5. With `--include-dependents`, it walks `dependencies.components` to add the components that depend on each affected component. Dependents are reported nested under each affected component's `dependents` list, or as top-level entries with `--flatten`. Without `--include-dependents`, dependents are not reported, except with `--upload`, which includes them by default
 
 ### Example: File Dependency
 

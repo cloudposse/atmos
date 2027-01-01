@@ -427,6 +427,9 @@ Affected components and stacks:
         Include the dependent components and stacks.
 
         `atmos describe affected --include-dependents=true`
+
+        Defaults to `false`, or to `true` with `--upload`. Pass `--include-dependents=false` to
+        [upload without dependents](#upload-the-affected-components-and-stacks-to-an-http-endpoint).
     </dd>
 
     <dt>`--include-settings` <em>(optional)</em></dt>
@@ -1363,7 +1366,7 @@ ATMOS_LABELS=ci:auto atmos describe affected --format=matrix
 
 [`atmos list affected`](/cli/commands/list/affected) instead reads `ATMOS_COMPONENT_TAGS` and `ATMOS_COMPONENT_LABELS`.
 
-`--upload` sends the complete, unfiltered and unflattened affected set to Atmos Pro. Explicit `--tags`, `--labels`, or
+`--upload` sends the unfiltered and unflattened affected set to Atmos Pro. Explicit `--tags`, `--labels`, or
 `--flatten` flags cannot be combined with it; run uploads separately. With `--upload`, environment-only selectors and
 `ATMOS_DESCRIBE_AFFECTED_FLATTEN` are ignored with a warning. The flatten environment variable is also ignored with a
 warning when `--include-dependents` is absent.
@@ -1611,9 +1614,12 @@ An [Authorization](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Aut
 variable is set) to provide credentials to authenticate with the server.
 
 :::note
-If the `--upload=true` command-line flag is passed, the `--include-dependents` and `--include-settings` flags are
-automatically set to `true`, so the affected components will be uploaded with their dependents and settings
-(if they are configured in Atmos stack manifests).
+With `--upload=true`, the affected components are uploaded with their dependents and settings (if they are configured
+in Atmos stack manifests). Settings are always included. To upload only the components that changed, turn dependents off:
+
+```shell
+atmos describe affected --upload --include-dependents=false
+```
 :::
 
 The payload of the HTTP POST request will be a JSON object with the following schema:

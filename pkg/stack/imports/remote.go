@@ -23,6 +23,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/policy/guard"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/stack/imports/cachepaths"
 )
 
 const (
@@ -49,12 +50,16 @@ type RemoteImporter struct {
 	cache       *cache.FileCache
 	memCache    map[string]string // In-memory cache for session.
 	matchCache  map[string][]RemoteImportMatch
-	// sessionFetched tracks source repos already fetched in this process so that a
-	// repo shared by many subdir imports is cloned at most once per invocation,
-	// regardless of TTL. Guarded by sourceMu.
-	sessionFetched map[string]bool
-	memMu          sync.RWMutex
-	sourceMu       sync.Mutex
+	// sourceDirs maps each source repo (its URL without credentials) resolved in this
+	// process to the cached version pinned for the run, so that a repo shared by many
+	// subdir imports is cloned at most once per invocation, regardless of TTL, and every
+	// import of it reads the same version. Guarded by sourceMu.
+	sourceDirs map[string]string
+	// sourceLeases are the lease files that keep the pinned versions from being removed by
+	// other processes. Guarded by sourceMu.
+	sourceLeases []string
+	memMu        sync.RWMutex
+	sourceMu     sync.Mutex
 }
 
 // RemoteImporterOption is a functional option for configuring RemoteImporter.
@@ -92,12 +97,12 @@ func NewRemoteImporter(atmosConfig *schema.AtmosConfiguration, opts ...RemoteImp
 	fd := downloader.NewGoGetterDownloader(atmosConfig)
 
 	r := &RemoteImporter{
-		atmosConfig:    atmosConfig,
-		downloader:     fd,
-		cache:          fileCache,
-		memCache:       make(map[string]string),
-		matchCache:     make(map[string][]RemoteImportMatch),
-		sessionFetched: make(map[string]bool),
+		atmosConfig: atmosConfig,
+		downloader:  fd,
+		cache:       fileCache,
+		memCache:    make(map[string]string),
+		matchCache:  make(map[string][]RemoteImportMatch),
+		sourceDirs:  make(map[string]string),
 	}
 
 	// Apply options.
@@ -114,7 +119,7 @@ func uriToTempName(uri string) string {
 	// deterministic temp-download filename; never used for credential
 	// verification or storage.
 	hash := sha256.Sum256([]byte(uri))
-	return fmt.Sprintf(".download.%x", hash[:8])
+	return fmt.Sprintf("%s%x", cachepaths.DownloadPrefix, hash[:8])
 }
 
 // downloadMetaCacheKey derives a FileCache key for a download's freshness metadata,
@@ -218,7 +223,7 @@ func (r *RemoteImporter) downloadUnguarded(uri string) (result string, resultErr
 			Err()
 	}
 
-	// Record freshness only when a real fetch just happened, matching fetchSourceDir's
+	// Record freshness only when a real fetch just happened, matching fetchSourceVersion's
 	// write-only-on-fetch semantics (not sliding expiration on every cache hit).
 	if fetched && ttl != "" {
 		r.writeDownloadMeta(uri)
@@ -575,7 +580,7 @@ func hasGlobMeta(path string) bool {
 	return strings.ContainsAny(path, "*?[")
 }
 
-// ClearCache removes all cached imports.
+// ClearCache removes all cached imports, except the cached source versions that other runs still use.
 func (r *RemoteImporter) ClearCache() error {
 	defer perf.Track(nil, "imports.RemoteImporter.ClearCache")()
 
@@ -587,11 +592,15 @@ func (r *RemoteImporter) ClearCache() error {
 	r.matchCache = make(map[string][]RemoteImportMatch)
 
 	r.sourceMu.Lock()
-	r.sessionFetched = make(map[string]bool)
+	r.releaseSourceLeases()
+	r.sourceDirs = make(map[string]string)
 	r.sourceMu.Unlock()
 
-	// Clear persistent cache.
-	return r.cache.Clear()
+	// Clear persistent cache. Source versions are cleared through their leases, so the walk skips them.
+	return errors.Join(
+		clearSourceVersions(r.cache.BaseDir()),
+		r.cache.Clear(cache.WithSkipDirs(isSourceClonesDir)),
+	)
 }
 
 // global remote importer instance (lazily initialized).

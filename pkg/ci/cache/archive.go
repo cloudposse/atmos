@@ -12,6 +12,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/perf"
+	importcachepaths "github.com/cloudposse/atmos/pkg/stack/imports/cachepaths"
 )
 
 const (
@@ -29,7 +30,8 @@ const (
 // listed relative subpaths are included; otherwise the whole root is archived.
 // The state directory (stateDirName) is always skipped, as are the excluded
 // subpaths (Config.ExcludedPaths, normally DefaultExcludedPaths plus a
-// relocated registry certificate directory), regardless of includes.
+// relocated registry certificate directory) and the locks and leases of
+// running processes on cached remote imports, regardless of includes.
 //
 // Tar entry names are stored relative to root with forward slashes so archives
 // are portable across platforms.
@@ -104,6 +106,11 @@ func archiveSkipDecision(rel string, includes, excludes []string, isDir bool) (b
 	// Evaluated before the includes check so an explicit
 	// `ci.cache.paths: [auth]` cannot re-include it.
 	if isExcluded(rel, excludes) {
+		return true, pruneAction(isDir)
+	}
+
+	// Always exclude the locks and leases of running processes on cached remote imports.
+	if importcachepaths.IsRunState(rel) {
 		return true, pruneAction(isDir)
 	}
 

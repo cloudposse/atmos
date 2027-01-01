@@ -208,6 +208,18 @@ func TestStripCloneRemoteCredentials_ReadOnlyConfigFails(t *testing.T) {
 	assert.ErrorIs(t, err, errUtils.ErrGitRemoteCredentials)
 }
 
+func TestStripCloneRemoteCredentials_UnreadableCloneFails(t *testing.T) {
+	skipIfPermissionsNotEnforced(t)
+	repoDir := initRepoWithRemote(t, "https://x-access-token:"+cloneTestToken+"@github.com/acme/repo.git")
+	require.NoError(t, os.Chmod(repoDir, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(repoDir, 0o755) })
+
+	err := StripCloneRemoteCredentials(repoDir)
+
+	assert.ErrorIs(t, err, errUtils.ErrGitRemoteCredentials)
+	assert.ErrorIs(t, err, os.ErrPermission)
+}
+
 func TestStripCloneRemoteCredentials_UnreadableModulesDirFails(t *testing.T) {
 	skipIfPermissionsNotEnforced(t)
 	repoDir := initRepoWithRemote(t, "https://github.com/acme/repo.git")

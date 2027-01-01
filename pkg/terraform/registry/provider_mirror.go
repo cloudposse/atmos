@@ -92,7 +92,7 @@ func (m *ProviderMirror) Route(r *http.Request) (proxy.Route, error) {
 		return proxy.Route{}, err
 	}
 
-	fetch := httpFetcher(m.client, r)
+	fetch := httpFetcher(m.client, r, coord.host)
 
 	switch {
 	case leaf == "index.json":
@@ -111,9 +111,10 @@ func (m *ProviderMirror) Route(r *http.Request) (proxy.Route, error) {
 // network-mirror index.json shape.
 func (m *ProviderMirror) routeIndex(c providerCoord) proxy.Route {
 	return proxy.Route{
-		Key:         providerIndexKey(c.host, c.namespace, c.typ),
-		Kind:        proxy.KindMetadata,
-		ContentType: contentTypeJSON,
+		Key:            providerIndexKey(c.host, c.namespace, c.typ),
+		Kind:           proxy.KindMetadata,
+		ContentType:    contentTypeJSON,
+		CredentialHost: c.host,
 		Produce: func(ctx context.Context, fetch proxy.Fetcher, _ string) ([]byte, string, error) {
 			svc := m.disc.resolve(ctx, fetch, c.host)
 			versions, err := fetchJSON[registryVersions](ctx, fetch, svc.providersV1+c.namespace+"/"+c.typ+"/versions")
@@ -134,9 +135,10 @@ func (m *ProviderMirror) routeIndex(c providerCoord) proxy.Route {
 // platform's download metadata (filename + zh: hash).
 func (m *ProviderMirror) routeVersion(c providerCoord, version string) proxy.Route {
 	return proxy.Route{
-		Key:         providerVersionKey(c.host, c.namespace, c.typ, version),
-		Kind:        proxy.KindMetadata,
-		ContentType: contentTypeJSON,
+		Key:            providerVersionKey(c.host, c.namespace, c.typ, version),
+		Kind:           proxy.KindMetadata,
+		ContentType:    contentTypeJSON,
+		CredentialHost: c.host,
 		Produce: func(ctx context.Context, fetch proxy.Fetcher, _ string) ([]byte, string, error) {
 			svc := m.disc.resolve(ctx, fetch, c.host)
 			versions, err := fetchJSON[registryVersions](ctx, fetch, svc.providersV1+c.namespace+"/"+c.typ+"/versions")
@@ -144,8 +146,13 @@ func (m *ProviderMirror) routeVersion(c providerCoord, version string) proxy.Rou
 				return nil, "", err
 			}
 			platforms := platformsForVersion(versions, version)
-			archives := fetchPlatformArchives(ctx, fetch, &platformArchiveRequest{svc: svc, coord: c, version: version}, platforms)
+			archives, lookupErr := fetchPlatformArchives(ctx, fetch, &platformArchiveRequest{svc: svc, coord: c, version: version}, platforms)
 			b, err := json.Marshal(mirrorVersion{Archives: archives})
+			if err == nil && lookupErr != nil {
+				// A platform whose lookup failed may be available on the next request, so the
+				// list without it is served but not stored.
+				err = fmt.Errorf("%w: %w", proxy.ErrDoNotStore, lookupErr)
+			}
 			return b, contentTypeJSON, err
 		},
 	}
@@ -161,12 +168,12 @@ type platformArchiveRequest struct {
 }
 
 // platformArchiveResult pairs a resolved platform's mirror key with its
-// archive entry, or reports that the platform failed to resolve and should
-// be skipped.
+// archive entry, or carries the error of a platform that failed to resolve
+// and should be skipped.
 type platformArchiveResult struct {
 	key   string
 	entry mirrorArchive
-	ok    bool
+	err   error
 }
 
 // maxConcurrentPlatformFetches bounds how many platform archive lookups run
@@ -184,7 +191,11 @@ const maxConcurrentPlatformFetches = 8
 // concurrently, but through a bounded pool, keeps wall time close to one
 // round-trip without letting an oversized platform list create unbounded
 // concurrent work.
-func fetchPlatformArchives(ctx context.Context, fetch proxy.Fetcher, req *platformArchiveRequest, platforms []registryPlatform) map[string]mirrorArchive {
+//
+// Platforms that fail to resolve are left out. The error is non-nil, next to the
+// resolved platforms, when a lookup failed for another reason than that the registry
+// does not have the platform, so the result may be incomplete.
+func fetchPlatformArchives(ctx context.Context, fetch proxy.Fetcher, req *platformArchiveRequest, platforms []registryPlatform) (map[string]mirrorArchive, error) {
 	jobs := make(chan registryPlatform)
 	workers := maxConcurrentPlatformFetches
 	if workers > len(platforms) {
@@ -219,17 +230,31 @@ func fetchPlatformArchives(ctx context.Context, fetch proxy.Fetcher, req *platfo
 		close(results)
 	}()
 
-	archives := make(map[string]mirrorArchive, len(platforms))
+	return collectPlatformArchives(ctx, results)
+}
+
+// collectPlatformArchives gathers the platform results until the channel is closed. See
+// fetchPlatformArchives for the returned error.
+func collectPlatformArchives(ctx context.Context, results <-chan platformArchiveResult) (map[string]mirrorArchive, error) {
+	archives := make(map[string]mirrorArchive)
+	var lookupErr error
 	for r := range results {
-		if r.ok {
+		switch {
+		case r.err == nil:
 			archives[r.key] = r.entry
+		case !errors.Is(r.err, ErrUpstreamNotFound):
+			lookupErr = r.err
 		}
 	}
-	return archives
+	if lookupErr == nil {
+		// Platforms are not looked up at all once ctx is done.
+		lookupErr = ctx.Err()
+	}
+	return archives, lookupErr
 }
 
 // fetchPlatformArchive resolves a single platform's download metadata, or
-// reports a skip (ok=false) when the upstream lookup fails. A platform that
+// returns the error when the upstream lookup fails. A platform that
 // fails to resolve is skipped; the one Terraform actually needs surfaces on
 // its own request.
 func fetchPlatformArchive(ctx context.Context, fetch proxy.Fetcher, req *platformArchiveRequest, p registryPlatform) platformArchiveResult {
@@ -237,13 +262,16 @@ func fetchPlatformArchive(ctx context.Context, fetch proxy.Fetcher, req *platfor
 	dl, err := fetchJSON[registryDownload](ctx, fetch, dlURL)
 	if err != nil {
 		log.Debug("Provider mirror: skipping platform", "provider", req.coord.typ, "version", req.version, "os", p.OS, "arch", p.Arch, "error", err)
-		return platformArchiveResult{}
+		return platformArchiveResult{err: err}
+	}
+	if dl.Filename == "" {
+		return platformArchiveResult{err: fmt.Errorf("%w: no filename in %s", ErrInvalidProviderPath, dlURL)}
 	}
 	entry := mirrorArchive{URL: dl.Filename}
 	if dl.Shasum != "" {
 		entry.Hashes = []string{"zh:" + dl.Shasum}
 	}
-	return platformArchiveResult{key: p.OS + "_" + p.Arch, entry: entry, ok: true}
+	return platformArchiveResult{key: p.OS + "_" + p.Arch, entry: entry}
 }
 
 // registryPlatform is a single os/arch a provider version supports.
@@ -285,12 +313,15 @@ func (m *ProviderMirror) routeArchive(ctx context.Context, fetch proxy.Fetcher, 
 		return proxy.Route{}, fmt.Errorf("%w: no download_url for %s/%s %s %s_%s", ErrInvalidProviderPath, c.namespace, c.typ, ref.version, ref.os, ref.arch)
 	}
 
+	// The download URL is often on another host (release storage or a CDN); inbound
+	// credentials reach it only when it is on the registry host itself.
 	return proxy.Route{
-		Key:         providerArchiveKey(c.host, c.namespace, c.typ, filename),
-		Kind:        proxy.KindArtifact,
-		Upstream:    proxy.UpstreamRequest{URL: dl.DownloadURL},
-		ContentType: contentTypeZip,
-		Verify:      zhVerify(dl.Shasum),
+		Key:            providerArchiveKey(c.host, c.namespace, c.typ, filename),
+		Kind:           proxy.KindArtifact,
+		Upstream:       proxy.UpstreamRequest{URL: dl.DownloadURL},
+		ContentType:    contentTypeZip,
+		Verify:         zhVerify(dl.Shasum),
+		CredentialHost: c.host,
 	}, nil
 }
 

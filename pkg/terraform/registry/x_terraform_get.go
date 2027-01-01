@@ -31,13 +31,14 @@ func splitModuleSource(source string) (base, subdir string) {
 }
 
 // moduleSourceProxyURL builds the X-Terraform-Get value that routes a module download
-// back through the proxy's _source sub-route. The base source (with its pinned ref) is
-// encoded into the path so the mirror can resolve it on a miss; any //subdir is
+// back through the proxy's _source sub-route. The signed segment (see
+// ModuleMirror.sourceSegment) carries the base source with its pinned ref, so the
+// mirror can resolve it on a miss; any //subdir is
 // reattached so the Terraform-side go-getter extracts it from the unpacked tar. Because
 // the subdir is carried client-side and stripped from the cache key, a mono-repo
 // referenced by several modules at different subdirs is fetched and cached once.
-func moduleSourceProxyURL(proxyBaseURL, base, subdir string) string {
-	url := proxyBaseURL + "modules/" + moduleSourceSegment + "/" + encodeModuleSource(base) + sourceExt
+func moduleSourceProxyURL(proxyBaseURL, segment, subdir string) string {
+	url := proxyBaseURL + "modules/" + moduleSourceSegment + "/" + segment + sourceExt
 	if subdir != "" {
 		url += "//" + subdir
 	}

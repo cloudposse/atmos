@@ -114,6 +114,21 @@ func TestStripURLCredentials(t *testing.T) {
 			want: "git::https://github.com/acme/infra.git//stacks",
 		},
 		{
+			name: "sshkey is removed without reordering the other parameters",
+			in:   "git::https://git.example.com/acme/infra.git?ref=main&sshkey=" + fakeSSHKey + "&depth=1",
+			want: "git::https://git.example.com/acme/infra.git?ref=main&depth=1",
+		},
+		{
+			name: "sshkey with an escaped name is removed",
+			in:   "git::https://git.example.com/acme/infra.git?ref=main&ssh%6Bey=" + fakeSSHKey,
+			want: "git::https://git.example.com/acme/infra.git?ref=main",
+		},
+		{
+			name: "parameter that only starts with sshkey is kept",
+			in:   "git::https://git.example.com/acme/infra.git?ref=main&sshkeys=1",
+			want: "git::https://git.example.com/acme/infra.git?ref=main&sshkeys=1",
+		},
+		{
 			name: "scp-like source is unchanged",
 			in:   "git@github.com:acme/infra.git",
 			want: "git@github.com:acme/infra.git",
