@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/ui/batch"
+	"github.com/cloudposse/atmos/pkg/vendor"
 	"github.com/cloudposse/atmos/pkg/vendoring/version"
 )
 
@@ -53,6 +58,10 @@ type SourceUpdateResult struct {
 	// "--pull" batch by type, since a component-manifest sweep (DiscoverAllComponentManifests) can
 	// mix types in one report.
 	ComponentType string
+	// Declared is the vendor manifest source this result was computed from, with the base path the
+	// active edition applies. A pull that follows the update compares its plan with it (see
+	// CheckPlannedSources). Nil for component.yaml-declared sources.
+	Declared *schema.AtmosVendorSource `json:"-" yaml:"-"`
 }
 
 // UpdateReport summarizes an update run.
@@ -110,6 +119,82 @@ type UpdateParams struct {
 	// to DefaultArchivedChecker when nil. The check is best-effort and non-fatal: an error here
 	// never fails the overall update/check for a source, it only leaves Archived false.
 	ArchivedChecker ArchivedChecker
+	// RenderTarget, when set, renders each target path before the --type filter matches it, so a
+	// template that renders to an absolute path is matched where `atmos vendor pull` places it.
+	// A target whose template fails to render is matched as written. One whose version range cannot
+	// be resolved (ErrVendorTargetVersionUnresolved) reports its source as failed.
+	RenderTarget TargetRenderer
+	// TargetAnchor, when set, is the directory relative targets of VendorFiles are placed under, as
+	// `atmos vendor pull` resolves it (see vendor.FilterTargetAnchor), so the --type filter matches
+	// where they land. Sources from other files (component.yaml) already name their full target.
+	TargetAnchor string
+	// renderTarget is RenderTarget with each result kept for the rest of the update, so selection,
+	// progress and the worker make the same filter decision. Set on the invocation's own copy.
+	renderTarget TargetRenderer
+	// ignoreTargetBasePath is set from the active edition (see vendor.TargetBasePathEnabled) when an
+	// update starts, so the --type filter matches targets the same way `atmos vendor pull` places them.
+	ignoreTargetBasePath bool
+}
+
+// forInvocation returns the copy of params one update runs with: it records whether the active
+// edition ignores `spec.settings.base_path` (a nil configuration selects the current behavior) and
+// starts a fresh render cache, kept by a nested call, so reused params never carry state into the
+// next update.
+func (params *UpdateParams) forInvocation(atmosConfig *schema.AtmosConfiguration) (*UpdateParams, error) {
+	enabled, err := vendor.TargetBasePathEnabled(atmosConfig)
+	if err != nil {
+		return nil, err
+	}
+	local := *params
+	local.ignoreTargetBasePath = !enabled
+	if local.renderTarget == nil {
+		local.renderTarget = memoizeTargetRenderer(local.RenderTarget)
+	}
+	return &local, nil
+}
+
+// targetRenderer returns the renderer the --type filter uses: the one kept for this update when
+// it has started, else RenderTarget.
+func (params *UpdateParams) targetRenderer() TargetRenderer {
+	if params.renderTarget != nil {
+		return params.renderTarget
+	}
+	return params.RenderTarget
+}
+
+// targetRenderKey identifies a target by what its rendering depends on.
+type targetRenderKey struct {
+	component, source, version, targetVersion, path string
+	index                                           int
+}
+
+type targetRenderResult struct {
+	path string
+	err  error
+}
+
+// memoizeTargetRenderer returns render with the first result for each target kept, so a tag pushed
+// during the update cannot change a decision already made and a range is resolved only once.
+func memoizeTargetRenderer(render TargetRenderer) TargetRenderer {
+	if render == nil {
+		return nil
+	}
+	var results sync.Map
+	return func(src *schema.AtmosVendorSource, index int) (string, error) {
+		target := src.Targets[index]
+		key := targetRenderKey{
+			component: src.Component, source: src.Source, version: src.Version,
+			targetVersion: target.Version, path: target.Path, index: index,
+		}
+		if kept, ok := results.Load(key); ok {
+			result := kept.(targetRenderResult)
+			return result.path, result.err
+		}
+		path, err := render(src, index)
+		kept, _ := results.LoadOrStore(key, targetRenderResult{path: path, err: err})
+		result := kept.(targetRenderResult)
+		return result.path, result.err
+	}
 }
 
 // Update checks each Git-backed source for a newer allowed version and updates
@@ -124,6 +209,10 @@ func Update(atmosConfig *schema.AtmosConfiguration, params *UpdateParams) (*Upda
 // UpdateContext checks independent sources concurrently and writes versions in declaration order.
 func UpdateContext(ctx context.Context, atmosConfig *schema.AtmosConfiguration, params *UpdateParams) (*UpdateReport, error) {
 	defer perf.Track(atmosConfig, "vendoring.UpdateContext")()
+	params, err := params.forInvocation(atmosConfig)
+	if err != nil {
+		return nil, err
+	}
 	fileSources, err := loadVendorFileSources(params.VendorFiles)
 	if err != nil {
 		return nil, err
@@ -145,62 +234,7 @@ func UpdateContext(ctx context.Context, atmosConfig *schema.AtmosConfiguration, 
 	return UpdateSourcesContext(ctx, atmosConfig, sources, params)
 }
 
-// updateWalk bundles the state shared across a single Update run's two source-checking passes
-// (an Options-pattern struct, since the helpers below need enough shared context that a positional
-// argument list would exceed a readable length).
-type updateWalk struct {
-	params *UpdateParams
-	lister version.RemoteLister
-	seen   map[string]bool // Components already checked, so ExtraSources can detect vendor.yaml precedence.
-	index  int             // Running 1-based progress counter, shared across both passes.
-	total  int             // Total sources that will be checked, for OnProgress.
-}
-
-// processVendorFileSources checks every source declared across fileSources, marking each
-// component seen (so ExtraSources can detect vendor.yaml precedence) and reporting progress before
-// each check.
-func processVendorFileSources(fileSources []vendorFileSources, walk *updateWalk) ([]SourceUpdateResult, []error) {
-	var results []SourceUpdateResult
-	var failures []error
-	for _, fs := range fileSources {
-		for i := range fs.sources {
-			walk.seen[fs.sources[i].Component] = true
-			reportProgress(walk.params, &fs.sources[i], &walk.index, walk.total)
-			res, err := checkAndUpdateSource(fs.file, &fs.sources[i], "", walk.params, walk.lister)
-			if res != nil {
-				results = append(results, *res)
-			}
-			if err != nil {
-				failures = append(failures, err)
-			}
-		}
-	}
-	return results, failures
-}
-
-// processExtraUpdateSources checks every ExtraSources entry not already seen (a vendor.yaml
-// source of the same component name always wins and skips its ExtraSources duplicate).
-func processExtraUpdateSources(extra []*ResolvedSource, walk *updateWalk) ([]SourceUpdateResult, []error) {
-	var results []SourceUpdateResult
-	var failures []error
-	for _, ex := range extra {
-		if walk.seen[ex.Source.Component] {
-			continue // vendor.yaml already declares this component; it wins.
-		}
-		reportProgress(walk.params, ex.Source, &walk.index, walk.total)
-		res, err := updateResolvedSource(ex, walk.params, walk.lister)
-		if res != nil {
-			results = append(results, *res)
-		}
-		if err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return results, failures
-}
-
-// vendorFileSources pairs a manifest file with the sources it declares, loaded up front so
-// Update can compute a post-filter total for progress reporting without re-parsing files.
+// vendorFileSources pairs a manifest file with the sources it declares.
 type vendorFileSources struct {
 	file    string
 	sources []schema.AtmosVendorSource
@@ -217,45 +251,6 @@ func loadVendorFileSources(files []string) ([]vendorFileSources, error) {
 		loaded = append(loaded, vendorFileSources{file: file, sources: sources})
 	}
 	return loaded, nil
-}
-
-// countMatchingSources counts how many sources (across fileSources and extra, applying the same
-// vendor.yaml-wins dedup Update itself applies) will actually be checked once the
-// component/tags/type filters are applied. Used to give OnProgress a stable total.
-func countMatchingSources(fileSources []vendorFileSources, extra []*ResolvedSource, params *UpdateParams) int {
-	seen := map[string]bool{}
-	total := 0
-	for _, fs := range fileSources {
-		for i := range fs.sources {
-			seen[fs.sources[i].Component] = true
-			if sourceMatchesFilter(&fs.sources[i], params.Component, params.Tags, params.Type) {
-				total++
-			}
-		}
-	}
-	for _, ex := range extra {
-		if seen[ex.Source.Component] {
-			continue
-		}
-		if sourceMatchesFilter(ex.Source, params.Component, params.Tags, params.Type) {
-			total++
-		}
-	}
-	return total
-}
-
-// reportProgress invokes params.OnProgress (when set) for a source that passes the active
-// filters, advancing *index. Sources filtered out are not reported and do not advance the index,
-// matching checkAndUpdateSource's own filtering so the numbers stay in sync.
-func reportProgress(params *UpdateParams, src *schema.AtmosVendorSource, index *int, total int) {
-	if params.OnProgress == nil {
-		return
-	}
-	if !sourceMatchesFilter(src, params.Component, params.Tags, params.Type) {
-		return
-	}
-	*index++
-	params.OnProgress(src.Component, *index, total)
 }
 
 // UpdateResolved evaluates and, unless DryRun, updates a single already-resolved component source
@@ -296,11 +291,19 @@ type sourceCheck struct {
 
 func checkAndUpdateSourceContext(ctx context.Context, check *sourceCheck) (*SourceUpdateResult, error) {
 	file, src, componentType, params, lister := check.file, check.src, check.componentType, check.params, check.lister
-	if !sourceMatchesFilter(src, params.Component, params.Tags, params.Type) {
+	matches, err := sourceMatchesFilter(file, src, params)
+	if err == nil && !matches {
 		return nil, nil
 	}
 
 	res := &SourceUpdateResult{File: file, Component: src.Component, CurrentVersion: src.Version, ComponentType: componentType}
+	if componentType == "" {
+		res.Declared = declaredSource(src, params.ignoreTargetBasePath)
+	}
+	if err != nil {
+		res.Status, res.Reason = StatusFailed, err.Error()
+		return res, vendorUpdateError(src.Component, err)
+	}
 
 	if reason := skipReason(src); reason != "" {
 		res.Status, res.Reason = StatusSkipped, reason
@@ -405,21 +408,78 @@ func MatchesComponentTags(src *schema.AtmosVendorSource, component string, tags 
 	return false
 }
 
-// sourceMatchesFilter applies the component, tags, and type filters.
-func sourceMatchesFilter(src *schema.AtmosVendorSource, component string, tags []string, componentType string) bool {
-	if !MatchesComponentTags(src, component, tags) {
-		return false
+// sourceMatchesFilter applies the component, tags, and type filters to src, declared in file. It
+// returns an error when the type filter cannot tell where a target of src lands.
+func sourceMatchesFilter(file string, src *schema.AtmosVendorSource, params *UpdateParams) (bool, error) {
+	if !MatchesComponentTags(src, params.Component, params.Tags) {
+		return false, nil
 	}
-	return componentType == "" || sourceTargetsType(src, componentType)
+	if params.Type == "" {
+		return true, nil
+	}
+	filter := typeFilter{componentType: params.Type, ignoreTargetBasePath: params.ignoreTargetBasePath, render: params.targetRenderer()}
+	if slices.Contains(params.VendorFiles, file) {
+		filter.anchor = params.TargetAnchor
+	}
+	return sourceTargetsType(src, &filter)
 }
 
-func sourceTargetsType(src *schema.AtmosVendorSource, componentType string) bool {
-	for _, target := range src.Targets {
-		if targetPathMatchesType(target.Path, componentType) {
-			return true
+// typeFilter is how the --type filter matches a source's targets.
+type typeFilter struct {
+	componentType        string
+	ignoreTargetBasePath bool
+	render               TargetRenderer
+	// anchor is the directory relative targets are placed under; empty when targets name it.
+	anchor string
+}
+
+// TargetRenderer renders the path of src.Targets[index] the way `atmos vendor pull` does.
+type TargetRenderer func(src *schema.AtmosVendorSource, index int) (string, error)
+
+// sourceTargetsType reports whether any target of src lands under components/<type>. A relative
+// target is matched as placed under the manifest's `spec.settings.base_path` (unless the active
+// edition ignores that setting) and under the filter's anchor. Targets are rendered first when the
+// filter has a renderer. When no target matches and the version range of one cannot be resolved, that
+// error is returned instead of reporting the source as outside the type.
+func sourceTargetsType(src *schema.AtmosVendorSource, filter *typeFilter) (bool, error) {
+	basePath := src.TargetBasePath
+	if filter.ignoreTargetBasePath {
+		basePath = ""
+	}
+	var unresolved error
+	for i := range src.Targets {
+		rendered, err := renderedTargetPath(src, i, filter.render)
+		if err != nil {
+			unresolved = errors.Join(unresolved, err)
+			continue
+		}
+		target := vendor.TargetDisplayPath(basePath, rendered)
+		if filter.anchor != "" && !filepath.IsAbs(target) {
+			target = filepath.ToSlash(filepath.Join(filter.anchor, target))
+		}
+		if targetPathMatchesType(target, filter.componentType) {
+			return true, nil
 		}
 	}
-	return false
+	return false, unresolved
+}
+
+// renderedTargetPath returns the target path rendered with render, or as written when render is nil
+// or the template fails. An unresolved version range is returned as an error: the path is unknown.
+func renderedTargetPath(src *schema.AtmosVendorSource, index int, render TargetRenderer) (string, error) {
+	target := src.Targets[index].Path
+	if render == nil {
+		return target, nil
+	}
+	rendered, err := render(src, index)
+	if errors.Is(err, errUtils.ErrVendorTargetVersionUnresolved) {
+		return "", err
+	}
+	if err != nil {
+		log.Debug("Cannot render the vendor target for the type filter", "component", src.Component, "target", target, "error", err)
+		return target, nil
+	}
+	return rendered, nil
 }
 
 func targetPathMatchesType(targetPath string, componentType string) bool {

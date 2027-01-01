@@ -169,6 +169,33 @@ func ResolveEffectiveVersionContext(ctx context.Context, in *ResolveEffectiveVer
 	return resolved, raw, nil
 }
 
+// PreviewEffectiveVersion returns the version ResolveEffectiveVersion would template with, without
+// writing vendor.lock.yaml: an exact version is returned unchanged, and a semver range is taken from
+// lock when a pull recorded it there (unless in.RefreshLock is set), else resolved from the source's
+// remote tags.
+func PreviewEffectiveVersion(ctx context.Context, lock *lockfile.LockFile, in *ResolveEffectiveVersionInputs) (string, error) {
+	defer perf.Track(in.AtmosConfig, "install.PreviewEffectiveVersion")()
+
+	if !version.IsSemverConstraint(in.RawVersion) {
+		return in.RawVersion, nil
+	}
+	if !in.RefreshLock {
+		id, err := versionResolveArtifactID(in.AtmosConfig, effectiveVersionName(in.Name, in.Source), in.Discriminator, version.ExtractGitURI(in.Source))
+		if err != nil {
+			return "", err
+		}
+		if resolved, found := lockedVersion(lock, id, in.RawVersion); found {
+			return resolved, nil
+		}
+	}
+	return resolveVersionRangeFresh(ctx, &VersionResolveParams{
+		RawVersion:      in.RawVersion,
+		SourceForGitURI: in.Source,
+		Constraints:     in.Constraints,
+		Lister:          in.Lister,
+	})
+}
+
 // effectiveVersionName falls back to the raw source URI as the lock cache key's identity when a
 // source declares no component name.
 func effectiveVersionName(name, source string) string {
@@ -244,14 +271,17 @@ func lookupResolvedVersion(atmosConfig *schema.AtmosConfiguration, id, rawVersio
 	if err != nil {
 		return "", false, err
 	}
+	resolved, found := lockedVersion(lock, id, rawVersion)
+	return resolved, found, nil
+}
+
+// lockedVersion returns the resolution lock records for id, when it was recorded for rawVersion.
+func lockedVersion(lock *lockfile.LockFile, id, rawVersion string) (string, bool) {
 	artifact, found := lock.Artifacts[id]
-	if !found {
-		return "", false, nil
+	if !found || artifact.Source.VersionConstraint != rawVersion || artifact.Source.ResolvedVersion == "" {
+		return "", false
 	}
-	if artifact.Source.VersionConstraint != rawVersion || artifact.Source.ResolvedVersion == "" {
-		return "", false, nil
-	}
-	return artifact.Source.ResolvedVersion, true, nil
+	return artifact.Source.ResolvedVersion, true
 }
 
 type versionResolutionRecord struct{ name, constraint, version string }

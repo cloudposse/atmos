@@ -200,6 +200,9 @@ func mergeVendorConfigFiles(configFiles []string) (schema.AtmosVendorConfig, err
 			return vendorConfig, err
 		}
 
+		// Each manifest's `spec.settings.base_path` applies only to the sources it declares.
+		vendor.SetSourceTargetBasePath(currentConfig.Spec.Sources, vendor.ManifestTargetBasePath(&currentConfig.Spec), configFile)
+
 		// Merge sources, checking for duplicates
 		for i := range currentConfig.Spec.Sources {
 			source := currentConfig.Spec.Sources[i]
@@ -262,6 +265,9 @@ func ExecuteAtmosVendorInternal(params *executeVendorOptions) error {
 	}
 	if !declaringFileAnchors {
 		vendor.AnchorSourcesToRootManifest(sources)
+	}
+	if err := vendor.ApplyTargetBasePathEdition(params.atmosConfig, sources); err != nil {
+		return err
 	}
 
 	if len(sources) == 0 {
@@ -587,8 +593,9 @@ func processTargets(params *processTargetsParams) ([]install.VendorPackage, erro
 		if err != nil {
 			return nil, err
 		}
-		// Resolve the target against its base path; absolute targets are honored as-is.
-		targetPath := vendor.ResolveTargetPath(params.TargetBasePath, target)
+		// Resolve the target against its base path, under the manifest's `spec.settings.base_path`
+		// when set; absolute targets are honored as-is.
+		targetPath := vendor.ResolveSourceTargetPath(params.TargetBasePath, params.Source.TargetBasePath, target)
 		// Resolve to absolute so the vendor lock's target-containment check (pkg/vendoring/lockfile)
 		// compares two absolute paths; a relative TargetBasePath otherwise makes targetPath relative
 		// to CWD, which the lock validation cannot reliably relate back to BasePath.

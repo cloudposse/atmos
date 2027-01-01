@@ -147,7 +147,46 @@ The `vendor.yaml` vendoring manifest supports Kubernetes-style YAML config. The 
 
   <dt>[`spec.imports`](/vendor/config/imports)</dt>
   <dd>List of additional vendor manifests to import. Supports hierarchical imports at many levels. See [Imports](/vendor/config/imports) for complete documentation.</dd>
+
+  <dt>[`spec.settings`](#settings)</dt>
+  <dd>Options that apply to every source declared in this manifest. See [Settings](#settings).</dd>
 </dl>
+
+## Settings
+
+`spec.settings` holds options for every source declared in the same manifest.
+
+<dl>
+  <dt>`spec.settings.base_path`</dt>
+  <dd>
+    Folder that relative `targets` are placed under, so you don't repeat it in every target.
+
+    - A relative value resolves where relative targets resolve without it (see [`targets`](/vendor/config/sources)).
+    - An absolute value is used as-is, and the resolved targets must stay beneath the Atmos project root.
+    - Absolute targets ignore it.
+    - It applies only to the sources of the manifest that sets it. An imported manifest uses its own value, or none.
+    - Requires [edition](/cli/configuration/edition) `2026-12-22` or later. Projects pinned to an earlier edition ignore it and get a warning.
+  </dd>
+</dl>
+
+<File title="vendor.yaml">
+```yaml
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: terraform-components
+spec:
+  settings:
+    base_path: components/terraform
+  sources:
+    - component: vpc
+      source: "github.com/cloudposse-terraform-components/aws-vpc.git?ref={{.Version}}"
+      version: "1.398.0"
+      targets:
+        # Pulled into components/terraform/vpc
+        - "{{.Component}}"
+```
+</File>
 
 ## Try It
 

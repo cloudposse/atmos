@@ -109,6 +109,18 @@ func (pkg VendorPackage) URI() string {
 	return pkg.installer.uri()
 }
 
+// DeclaredSource returns the vendor.yaml source pkg was planned from; ok is false for a
+// component.yaml package.
+func (pkg VendorPackage) DeclaredSource() (source schema.AtmosVendorSource, ok bool) {
+	defer perf.Track(nil, "install.VendorPackage.DeclaredSource")()
+
+	installer, ok := pkg.installer.(*atmosVendorInstaller)
+	if !ok {
+		return schema.AtmosVendorSource{}, false
+	}
+	return installer.source, true
+}
+
 // Target returns pkg's destination directory: a vendor.yaml target's path, or a component.yaml
 // component/mixin's component directory.
 func (pkg VendorPackage) Target() string {

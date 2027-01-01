@@ -9,6 +9,13 @@
   new: disable masking when settings.terminal.mask.enabled is false and neither --mask nor ATMOS_MASK is set
   description: settings.terminal.mask.enabled false in atmos.yaml, atmos.d or a profile now disables masking like --mask=false, including secret-safe TF_VAR_ delivery; earlier editions keep masking on.
   ref: https://github.com/cloudposse/atmos/pull/3944
+- date: "2026-12-22"
+  key: vendor.target_base_path
+  kind: behavior
+  old: ignore spec.settings in vendor manifests, so relative targets resolve without a base path
+  new: place the relative targets of a vendor manifest's sources under its spec.settings.base_path
+  description: A vendor manifest can set spec.settings.base_path once instead of repeating a folder such as components/terraform in every target; each manifest's setting applies to the sources it declares, and earlier editions keep ignoring the setting with a warning.
+  ref: https://atmos.tools/changelog/vendor-manifest-base-path
 - date: "2026-12-16"
   key: components.helmfile.inherit_hooks
   kind: behavior

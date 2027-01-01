@@ -11,6 +11,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	"github.com/cloudposse/atmos/pkg/vendor"
 	atmosyaml "github.com/cloudposse/atmos/pkg/yaml"
 )
 
@@ -106,8 +107,9 @@ func FindSource(files []string, component string) (*schema.AtmosVendorSource, st
 // manifest.
 type minimalVendorConfig struct {
 	Spec struct {
-		Imports []string              `yaml:"imports"`
-		Sources []minimalVendorSource `yaml:"sources"`
+		Imports  []string                    `yaml:"imports"`
+		Sources  []minimalVendorSource       `yaml:"sources"`
+		Settings *schema.AtmosVendorSettings `yaml:"settings"`
 	} `yaml:"spec"`
 }
 
@@ -231,5 +233,6 @@ func readVendorSources(file string) ([]schema.AtmosVendorSource, error) {
 			Constraints: s.Constraints,
 		})
 	}
+	vendor.SetSourceTargetBasePath(sources, vendor.ManifestTargetBasePath(&schema.AtmosVendorSpec{Settings: cfg.Spec.Settings}), file)
 	return sources, nil
 }

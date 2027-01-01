@@ -270,3 +270,54 @@ func TestResolveDeclaredVersion_DiscriminatorDisambiguatesSharedNames(t *testing
 	require.NoError(t, err)
 	assert.Len(t, lock.Artifacts, 2, "distinct discriminators must produce distinct lock entries")
 }
+
+// TestPreviewEffectiveVersion returns the version pull templates with and never writes the lock: an
+// exact version as written, a range from the lock, or a range resolved from the remote tags.
+func TestPreviewEffectiveVersion(t *testing.T) {
+	atmosConfig := newVersionResolveConfig(t)
+	in := ResolveEffectiveVersionInputs{
+		AtmosConfig: atmosConfig,
+		Name:        "vpc",
+		Source:      "github.com/cloudposse/terraform-aws-vpc",
+		RawVersion:  "^1.0.0",
+		Constraints: &schema.VendorConstraints{ExcludedVersions: []string{"v1.6.0"}},
+	}
+	preview := func(change func(*ResolveEffectiveVersionInputs)) (string, error) {
+		lock, err := lockfile.Load(atmosConfig)
+		require.NoError(t, err)
+		params := in
+		change(&params)
+		return PreviewEffectiveVersion(context.Background(), lock, &params)
+	}
+
+	got, err := preview(func(p *ResolveEffectiveVersionInputs) { p.RawVersion, p.Lister = "v1.2.3", &panicLister{t: t} })
+	require.NoError(t, err)
+	assert.Equal(t, "v1.2.3", got)
+
+	// Not locked yet: resolved like a pull, constraints included, without recording it.
+	got, err = preview(func(p *ResolveEffectiveVersionInputs) {
+		p.Lister = &countingLister{tags: []string{"v1.0.0", "v1.5.0", "v1.6.0", "v2.0.0"}}
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "v1.5.0", got)
+	lock, err := lockfile.Load(atmosConfig)
+	require.NoError(t, err)
+	assert.Empty(t, lock.Artifacts, "a preview must never write the lock")
+
+	_, err = preview(func(p *ResolveEffectiveVersionInputs) { p.Lister = &countingLister{err: assert.AnError} })
+	require.ErrorIs(t, err, assert.AnError)
+
+	// Locked: the recorded version wins over newer tags, unless the lock is being refreshed.
+	pulled := in
+	pulled.Lister = &countingLister{tags: []string{"v1.5.0"}}
+	_, _, err = ResolveEffectiveVersionContext(context.Background(), &pulled)
+	require.NoError(t, err)
+	got, err = preview(func(p *ResolveEffectiveVersionInputs) { p.Lister = &panicLister{t: t} })
+	require.NoError(t, err)
+	assert.Equal(t, "v1.5.0", got)
+	got, err = preview(func(p *ResolveEffectiveVersionInputs) {
+		p.RefreshLock, p.Lister = true, &countingLister{tags: []string{"v1.5.0", "v1.7.0"}}
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "v1.7.0", got)
+}

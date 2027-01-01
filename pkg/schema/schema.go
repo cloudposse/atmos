@@ -2754,6 +2754,12 @@ type AtmosVendorSource struct {
 	// declares it, even after sources from imported manifests are merged into one flat list.
 	// Not part of the user-facing schema — it is never read from or written to YAML/JSON.
 	BasePath string `yaml:"-" json:"-" mapstructure:"-"`
+	// TargetBasePath is the `spec.settings.base_path` of the manifest that declared this source, and
+	// TargetBasePathManifest is that manifest's path. Atmos sets both while reading manifests, so
+	// each manifest's setting applies only to the sources it declares, imports included. Not part
+	// of the user-facing schema.
+	TargetBasePath         string `yaml:"-" json:"-" mapstructure:"-"`
+	TargetBasePathManifest string `yaml:"-" json:"-" mapstructure:"-"`
 }
 
 // VendorConstraints controls which upstream versions `atmos vendor update` may
@@ -2770,6 +2776,15 @@ type VendorConstraints struct {
 type AtmosVendorSpec struct {
 	Imports []string            `yaml:"imports,omitempty" json:"imports,omitempty" mapstructure:"imports"`
 	Sources []AtmosVendorSource `yaml:"sources" json:"sources" mapstructure:"sources"`
+	// Settings holds options that apply to every source the manifest declares.
+	Settings *AtmosVendorSettings `yaml:"settings,omitempty" json:"settings,omitempty" mapstructure:"settings"`
+}
+
+// AtmosVendorSettings holds the `spec.settings` options of a vendor manifest.
+type AtmosVendorSettings struct {
+	// BasePath is the directory that relative `targets` of this manifest's sources are placed under.
+	// A relative value is resolved where relative targets resolve without it.
+	BasePath string `yaml:"base_path,omitempty" json:"base_path,omitempty" mapstructure:"base_path"`
 }
 
 type AtmosVendorMetadata struct {

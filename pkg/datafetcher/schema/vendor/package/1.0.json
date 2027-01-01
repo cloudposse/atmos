@@ -41,6 +41,17 @@
             "type": "string",
             "description": "Path to vendor file or directory, can be relative"
           },
+          "settings": {
+            "type": "object",
+            "description": "Settings that apply to every source declared in this manifest",
+            "properties": {
+              "base_path": {
+                "type": "string",
+                "description": "Directory that relative targets of this manifest's sources are placed under. A relative value resolves where relative targets resolve without it; absolute targets are not changed. Projects pinned to an edition earlier than 2026-12-22 ignore it."
+              }
+            },
+            "additionalProperties": false
+          },
           "imports": {
             "type": "array",
             "description": "List of imports for the vendoring configuration",

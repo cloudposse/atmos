@@ -3,9 +3,9 @@ package exec
 import (
 	"path/filepath"
 
-	"github.com/cloudposse/atmos/pkg/edition"
 	"github.com/cloudposse/atmos/pkg/schema"
 	u "github.com/cloudposse/atmos/pkg/utils"
+	"github.com/cloudposse/atmos/pkg/vendor"
 )
 
 // Path resolution for vendoring. Three questions get answered here, and they have different answers
@@ -19,11 +19,8 @@ import (
 // anchored to a single root so splitting a manifest into imports never moves vendored artifacts.
 //
 // Both anchors changed for existing projects, so they are selected by edition: projects pinned
-// before vendorPathAnchorsBehavior keep resolving relative targets and every relative local source
+// before vendor.RelativePathAnchorsBehavior keep resolving relative targets and every relative local source
 // against the root manifest's directory, as earlier releases did.
-
-// vendorPathAnchorsBehavior is the edition behavior key for the anchors described above.
-const vendorPathAnchorsBehavior = "vendor.relative_path_anchors"
 
 // vendorDeclaringFileAnchors reports whether the active edition uses the current anchors: relative
 // targets against the Atmos base path when `vendor.base_path` locates the manifest, and relative
@@ -31,11 +28,7 @@ const vendorPathAnchorsBehavior = "vendor.relative_path_anchors"
 // get the current anchors. A malformed pin or an unknown behavior key is returned as an error rather
 // than silently selecting either path.
 func vendorDeclaringFileAnchors(atmosConfig *schema.AtmosConfiguration) (bool, error) {
-	pin := ""
-	if atmosConfig != nil {
-		pin = atmosConfig.Edition
-	}
-	return edition.BehaviorChanged(pin, vendorPathAnchorsBehavior)
+	return vendor.DeclaringFileAnchors(atmosConfig)
 }
 
 // getVendorDirToUse returns the appropriate vendor directory for file resolution. It prefers

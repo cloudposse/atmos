@@ -11,6 +11,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/list/extract"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/vendor"
 )
 
 // vendorTargetTemplateData is the data a vendor target path is rendered with, matching the data
@@ -52,6 +53,9 @@ func vendorManifestInfos(atmosConfig *schema.AtmosConfiguration) ([]extract.Vend
 	if err != nil {
 		return nil, err
 	}
+	if err := vendor.ApplyTargetBasePathEdition(atmosConfig, sources); err != nil {
+		return nil, err
+	}
 
 	var vendorInfos []extract.VendorInfo
 	for i := range sources {
@@ -76,11 +80,13 @@ func sourceVendorInfos(atmosConfig *schema.AtmosConfiguration, index int, source
 		if target.Version != "" {
 			version = target.Version
 		}
+		// A relative target is shown under the manifest's `spec.settings.base_path`, where `vendor pull` places it.
+		folder := renderVendorTarget(atmosConfig, fmt.Sprintf("target-%d-%d", index, j), target.Path, source.Component, version)
 		infos = append(infos, extract.VendorInfo{
 			Component: source.Component,
 			Type:      extract.VendorTypeVendor,
 			Manifest:  manifest,
-			Folder:    renderVendorTarget(atmosConfig, fmt.Sprintf("target-%d-%d", index, j), target.Path, source.Component, version),
+			Folder:    vendor.TargetDisplayPath(source.TargetBasePath, folder),
 			Tags:      source.Tags,
 		})
 	}

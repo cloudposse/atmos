@@ -1,0 +1,49 @@
+---
+slug: vendor-manifest-base-path
+title: "Set a Base Path Once in a Vendor Manifest"
+authors: [aknysh]
+tags: [enhancement]
+---
+
+import File from '@site/src/components/File'
+
+Our vendoring design-pattern docs showed a vendor manifest setting `spec.settings.base_path`, but Atmos ignored that key, so we removed it from the example and asked for the full folder in every target. Starting with [edition `2026-12-22`](/cli/configuration/edition), Atmos supports it: set [`spec.settings.base_path`](/vendor/vendor-config#settings) once and every relative target in that manifest is placed under it.
+
+<!--truncate-->
+
+## Use it
+
+<File title="vendor.yaml">
+```yaml
+apiVersion: atmos/v1
+kind: AtmosVendorConfig
+metadata:
+  name: terraform-components
+spec:
+  settings:
+    base_path: components/terraform
+  sources:
+    - component: vpc
+      source: "github.com/cloudposse/terraform-aws-vpc.git///?ref={{.Version}}"
+      targets:
+        - path: "vpc/{{.Version}}"  # components/terraform/vpc/2.1.0
+          version: "2.1.0"
+    - component: rds
+      source: "github.com/cloudposse/terraform-aws-rds.git///?ref={{.Version}}"
+      version: "1.2.0"
+      targets:
+        - "rds"                     # components/terraform/rds
+```
+</File>
+
+Run [`atmos vendor pull`](/cli/commands/vendor/pull) as usual. The [`atmos list vendor`](/cli/commands/list/list-vendor) folders, [`atmos vendor update --type`](/cli/commands/vendor/vendor-update) filtering and the `vendor.lock.yaml` receipts all use the same placement.
+
+## How it resolves
+
+- A relative value resolves where [relative targets](/vendor/config/sources) already resolve: the Atmos `base_path` when `vendor.base_path` locates the manifest, otherwise the manifest's directory.
+- An absolute value is used as-is, and the resolved targets must stay beneath the Atmos project root. Absolute targets ignore the setting.
+- Each manifest's setting applies only to the sources it declares. An imported manifest uses its own value, or none.
+
+## Upgrading
+
+Projects pinned to an edition earlier than `2026-12-22` keep ignoring the key and get a warning naming the manifest. Unpinned projects get the new placement right away, so check any manifest that already sets `spec.settings.base_path` before upgrading.
