@@ -23,9 +23,12 @@ import (
 // objects the proxy writes.
 const metadataSuffix = ".metadata.json"
 
+// Cached objects and their sidecars are readable by the owning user only. Module
+// sources can come from private repositories, so the store is not shared with other
+// local users.
 const (
-	storeDirPerm  = 0o755
-	storeFilePerm = 0o644
+	storeDirPerm  = 0o700
+	storeFilePerm = 0o600
 )
 
 // Meta is the proxy's view of a cached object's metadata.
