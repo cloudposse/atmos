@@ -190,6 +190,11 @@ func (c *Client) buildArgs(systemPrompt string) []string {
 		"--max-turns", strconv.Itoa(c.maxTurns),
 	}
 
+	// Pass the configured model; the provider-name default means "use Claude Code's own default".
+	if c.model != "" && c.model != ProviderName {
+		args = append(args, "--model", c.model)
+	}
+
 	if c.approver != nil {
 		args = append(args, "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
 	}
