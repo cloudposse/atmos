@@ -88,8 +88,8 @@ Install a new version before switching to it:
 # Install new version
 atmos version install 1.195.0
 
-# Test it manually, replacing <install_path> with your `toolchain.install_path`
-<install_path>/bin/cloudposse/atmos/1.195.0/atmos version
+# Test it without changing your atmos.yaml
+atmos --use-version=1.195.0 version
 
 # Update your atmos.yaml to use it
 ```
