@@ -332,6 +332,9 @@ The `web_search` section enables the AI to search the web for documentation and 
 
   <dt>`web_search.google_base_url`</dt>
   <dd>Custom Search JSON API URL (default: `https://www.googleapis.com/customsearch/v1`). Set it to send Google searches to a service that serves the same API. It must use `https://`, except for a loopback host such as `localhost`, because the API key is sent in the query string.</dd>
+
+  <dt>`web_search.searchapi_api_key`</dt>
+  <dd>API key for [SearchApi](https://www.searchapi.io/docs/google), which returns Google web results. When set, the `web_search` tool uses SearchApi instead of DuckDuckGo. Google Custom Search takes precedence when both `google_api_key` and `google_cse_id` are set, so remove them to switch. Each search returns up to 10 results. Some links are `google.com/goto` redirects, and those titles name the destination site.</dd>
 </dl>
 
 ## Security Best Practices

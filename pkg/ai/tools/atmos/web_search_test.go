@@ -43,6 +43,7 @@ func TestWebSearchTool_Description(t *testing.T) {
 	desc := tool.Description()
 	assert.NotEmpty(t, desc)
 	assert.Contains(t, desc, "Search the web")
+	assert.Contains(t, desc, "SearchApi")
 }
 
 func TestWebSearchTool_Parameters(t *testing.T) {
@@ -336,6 +337,7 @@ func TestWebSearchTool_Execute_DifferentEngines(t *testing.T) {
 		name          string
 		googleAPIKey  string
 		googleCSEID   string
+		searchAPIKey  string
 		expectSuccess bool
 	}{
 		{
@@ -348,6 +350,11 @@ func TestWebSearchTool_Execute_DifferentEngines(t *testing.T) {
 			name:          "Google engine with credentials",
 			googleAPIKey:  "test-key",
 			googleCSEID:   "test-cse",
+			expectSuccess: true,
+		},
+		{
+			name:          "SearchApi engine with credentials",
+			searchAPIKey:  "test-key",
 			expectSuccess: true,
 		},
 		{
@@ -367,6 +374,7 @@ func TestWebSearchTool_Execute_DifferentEngines(t *testing.T) {
 						Enabled:      true,
 						GoogleAPIKey: tt.googleAPIKey,
 						GoogleCSEID:  tt.googleCSEID,
+						SearchAPIKey: tt.searchAPIKey,
 					},
 				},
 			}

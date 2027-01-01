@@ -1252,6 +1252,17 @@
           ],
           "description": "Custom Search JSON API URL (default: https://www.googleapis.com/customsearch/v1)"
         },
+        "searchapi_api_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For SearchApi (https://www.searchapi.io)"
+        },
         "max_results": {
           "anyOf": [
             {

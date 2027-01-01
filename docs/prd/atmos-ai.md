@@ -460,7 +460,7 @@ AI can execute Atmos commands and file operations with granular permission contr
 - `validate_file_lsp` - Real-time YAML/Terraform validation
 
 **Search & Analysis:**
-- `web_search` - Search the web (DuckDuckGo/Google Custom Search)
+- `web_search` - Search the web (DuckDuckGo/Google Custom Search/SearchApi)
 
 #### Permission System
 
