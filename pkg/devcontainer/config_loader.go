@@ -5,11 +5,11 @@ import (
 	"sort"
 	"strings"
 
-	"dario.cat/mergo"
 	"gopkg.in/yaml.v3"
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	log "github.com/cloudposse/atmos/pkg/logger"
+	"github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -337,30 +337,26 @@ func mergeSpecMaps(maps []map[string]any, name string) (map[string]any, error) {
 			Err()
 	}
 
-	// Merge all maps in order using mergo with override.
-	result := make(map[string]any)
-	for k, v := range maps[0] {
-		result[k] = v
-	}
+	log.Debug("Starting merge", logKeyName, name, "map_count", len(maps))
 
-	log.Debug("Starting merge", logKeyName, name, "map_count", len(maps), "initial_keys", len(result))
-
-	for i := 1; i < len(maps); i++ {
-		log.Debug("Merging map", logKeyName, name, "index", i, "keys", len(maps[i]))
-		// NOTE: Uses mergo (not native merge from pkg/merge). Devcontainer config
-		// merging is not on the hot path and uses typed structs, not map[string]any.
-		// TODO: migrate to native merge to eliminate the mergo dependency entirely.
-		if err := mergo.Merge(&result, maps[i], mergo.WithOverride); err != nil {
-			return nil, errUtils.Build(errUtils.ErrInvalidDevcontainerConfig).
-				WithCause(err).
-				WithExplanationf("Failed to merge devcontainer `%s` spec list", name).
-				WithHint("Check that all items in the spec list are valid maps").
-				WithHint("See Atmos docs: https://atmos.tools/cli/commands/devcontainer/configuration/").
-				WithContext("devcontainer_name", name).
-				WithExitCode(2).
-				Err()
-		}
-		log.Debug("After merge", logKeyName, name, "result_keys", len(result))
+	// Merge all maps in order with the native deep merge from pkg/merge: a later map
+	// overrides an earlier one, nested maps are merged per key, and lists are replaced
+	// as a whole (both list merge strategies are turned off).
+	// NOTE: The spec items are plain map[string]any values decoded from YAML, the same
+	// shape the native merge handles for stack manifests. It deep-copies what it takes
+	// from the inputs, so the items of the loaded configuration are not modified.
+	// The Atmos configuration is not passed on purpose: the list merge strategy from
+	// the settings applies to stack manifests, not to devcontainer specs.
+	result, err := merge.MergeWithOptions(nil, maps, false, false)
+	if err != nil {
+		return nil, errUtils.Build(errUtils.ErrInvalidDevcontainerConfig).
+			WithCause(err).
+			WithExplanationf("Failed to merge devcontainer `%s` spec list", name).
+			WithHint("Check that all items in the spec list are valid maps").
+			WithHint("See Atmos docs: https://atmos.tools/cli/commands/devcontainer/configuration/").
+			WithContext("devcontainer_name", name).
+			WithExitCode(2).
+			Err()
 	}
 
 	log.Debug("Final merged result", logKeyName, name, "keys", fmt.Sprintf("%v", getKeys(result)))
