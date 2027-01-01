@@ -292,7 +292,7 @@ atmos describe affected --ref refs/heads/main
 
 ### Example: Component Dependency
 
-If component A depends on component B, and component B is affected by changes, run `atmos describe affected --include-dependents` to report component A (and its own dependents, transitively) in the `dependents` list of component B. Add `--flatten` to list the dependents as top-level entries. Without `--include-dependents`, only component B is reported. See [Affected Components with Dependencies](/cli/commands/describe/affected#affected-components-with-dependencies).
+If component A depends on component B, and component B is affected by changes, run `atmos describe affected --include-dependents` to report component A (and its own dependents, transitively) in the `dependents` list of component B. Add `--flatten` to list the dependents as top-level entries. `--format=matrix` outputs only top-level entries, so a CI matrix that includes dependents needs `atmos describe affected --include-dependents --flatten --format=matrix`. Without `--include-dependents`, only component B is reported. See [Affected Components with Dependencies](/cli/commands/describe/affected#affected-components-with-dependencies).
 
 ## Integration with Spacelift
 
