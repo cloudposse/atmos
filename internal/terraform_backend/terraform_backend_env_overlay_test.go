@@ -93,6 +93,18 @@ func TestExtractComponentEnvOverlay(t *testing.T) {
 		}, got)
 	})
 
+	t.Run("ignores-null-values", func(t *testing.T) {
+		// Terraform commands ignore a null value too, and the process environment still applies. It must not become "<nil>".
+		sections := map[string]any{
+			"env": map[string]any{
+				"AWS_PROFILE": nil,
+				"AWS_REGION":  "us-west-2",
+			},
+		}
+		got := tb.ExtractComponentEnvOverlay(&sections, tb.ComponentEnvKeysAWS)
+		assert.Equal(t, map[string]string{"AWS_REGION": "us-west-2"}, got)
+	})
+
 	t.Run("repro-cross-namespace-profile-divergence", func(t *testing.T) {
 		// The failure mode this fix addresses: two components in different
 		// namespaces resolve to distinct overlays, so the in-process S3 client

@@ -26,6 +26,7 @@ func RegisterTerraformBackends() {
 	terraformBackends[cfg.BackendTypeS3] = ReadTerraformBackendS3
 	terraformBackends[cfg.BackendTypeGCS] = ReadTerraformBackendGCS
 	terraformBackends[cfg.BackendTypeAzurerm] = ReadTerraformBackendAzurerm
+	terraformBackends[cfg.BackendTypeHTTP] = ReadTerraformBackendHTTP
 }
 
 // GetTerraformBackendReadFunc accepts a backend type and returns a function to read the state file from the backend.

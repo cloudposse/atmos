@@ -68,7 +68,7 @@ vendoring manifests, and scaffolds have different function sets.
 ## `!terraform.state` -- Fast State Backend Access (Recommended)
 
 Reads outputs directly from the Terraform state backend without initialization. Supports S3,
-local, GCS, and azurerm backends. **10-100x faster** than `!terraform.output`.
+local, GCS, azurerm, and HTTP backends. **10-100x faster** than `!terraform.output`.
 
 ```yaml
 vars:

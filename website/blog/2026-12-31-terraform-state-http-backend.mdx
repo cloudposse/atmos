@@ -1,0 +1,37 @@
+---
+slug: terraform-state-http-backend
+title: "Read Terraform State from HTTP Backends"
+authors: [searchformyusername]
+tags: [feature]
+---
+Teams that keep their Terraform state in GitLab could not use [`!terraform.state`](/functions/yaml/terraform.state), because it did not support the `http` backend. They had to read outputs with the slower [`!terraform.output`](/functions/yaml/terraform.output). The function now reads the state directly from the address of the backend, without running Terraform.
+
+<!--truncate-->
+
+## Usage
+
+No new settings are needed. The function uses the `http` backend that the component already has:
+
+```yaml
+terraform:
+  backend_type: http
+  backend:
+    http:
+      address: 'https://gitlab.example.com/api/v4/projects/42/terraform/state/{{ .stack }}-{{ .atmos_component }}'
+      username: atmos
+      password: !env GITLAB_TOKEN
+
+components:
+  terraform:
+    app:
+      vars:
+        vpc_id: !terraform.state vpc vpc_id
+```
+
+Basic authentication, custom CA certificates, client certificates, and `skip_cert_verification` work as in Terraform and OpenTofu.
+The address, the credentials, and the certificates can also come from the `TF_HTTP_*` environment variables.
+
+A component without a state is handled as with the other backends: the lookup fails, or returns the
+[default value](/functions/yaml/terraform.state#using-yq-expressions-to-provide-a-default-value) of the expression.
+
+See [Using `!terraform.state` with HTTP backend](/functions/yaml/terraform.state#using-terraformstate-with-http-backend) for all parameters.

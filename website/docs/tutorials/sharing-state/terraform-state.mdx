@@ -19,7 +19,7 @@ without the overhead of initializing Terraform, downloading providers, or genera
 
 <KeyPoints>
 - **10-100x faster** than `!terraform.output` - no Terraform initialization required
-- Supports all major backends: S3, GCS, Azure, local
+- Supports all major backends: S3, GCS, Azure, HTTP, local
 - Same syntax as `!terraform.output` - easy migration
 - Automatic in-memory caching for repeated calls
 </KeyPoints>
@@ -162,6 +162,7 @@ The `!terraform.state` function supports these backend types:
 | `s3` | Supported |
 | `gcs` | Supported |
 | `azurerm` | Supported |
+| `http` | Supported |
 | `local` | Supported |
 
 For other backends, use [`!terraform.output`](/stacks/sharing-state/terraform-output) or [`!store`](/stacks/sharing-state/stores).
