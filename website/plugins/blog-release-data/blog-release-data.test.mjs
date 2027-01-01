@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -52,5 +52,47 @@ test('posts are keyed by their actual Docusaurus permalink and README.md is skip
     ...expectedEntries('/changelog/leading'),
     ...expectedEntries('/changelog/nested/plain-post'),
     ...expectedEntries('/changelog/nested/overridden', 'v1.2.3'),
+  });
+});
+
+test('publishes only implementation-backed stable posts at their tagged content', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'atmos-blog-evidence-'));
+  const previous = process.cwd();
+  t.after(() => {
+    process.chdir(previous);
+    rmSync(root, { recursive: true, force: true });
+  });
+  process.chdir(root);
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+  git('init', '-q');
+  function commit(subject) {
+    git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', subject);
+  }
+  writePost(root, ['docs.md'], 'slug: docs\ntitle: A completely separate documentation article with no related code changes');
+  commit('Docs (#1)');
+  mkdirSync('pkg');
+  writeFileSync('pkg/example.go', 'package example');
+  for (const slug of ['shipped', 'edited', 'override', 'private']) {
+    const extra = { override: '\nrelease: v9.9.9', private: '\ndraft: true' }[slug] ?? '';
+    writePost(root, [slug + '.md'], 'slug: ' + slug + extra);
+  }
+  commit('Feature (#42)');
+  writePost(root, ['reverted.md'], 'slug: reverted\ntitle: Removed feature');
+  writeFileSync('pkg/reverted.go', 'package example');
+  commit('Removed feature (#44)');
+  rmSync('pkg/reverted.go');
+  commit('Revert implementation (#45)');
+  git('tag', 'v1.0.0-rc.1');
+  const instance = plugin({ siteDir: root }, {});
+  assert.deepEqual((await instance.loadContent()).evidence, {});
+  git('tag', 'v1.0.0');
+  const sha = git('rev-parse', 'HEAD');
+  writePost(root, ['edited.md'], 'slug: edited\ntitle: Future feature');
+  commit('Update documentation (#43)');
+  const content = await instance.loadContent();
+  await instance.postBuild({ outDir: root, content });
+  assert.deepEqual(JSON.parse(readFileSync('changelog/releases.json', 'utf8')), {
+    version: 1, entries: { '/changelog/shipped': { tag: 'v1.0.0', commit: sha, pr: 42 } },
   });
 });
