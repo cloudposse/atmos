@@ -29,13 +29,6 @@ pull_request_rules:
       comment:
         message: |
           Triggering the workflow dispatch for tests & preview build on `{{ head }}`...
-      github_actions:
-        workflow:
-          dispatch:
-            - workflow: website-preview-build.yml
-              ref: "{{ head }}"
-            - workflow: test.yml
-              ref: "{{ head }}"
 
   - name: Warn when a PR exceeds the CodeRabbit file limit
     conditions:
