@@ -25,7 +25,8 @@ func TestRemoteImporter_Resolve_GitSubdir_RefreshesCachedFiles(t *testing.T) {
 
 		testCache, err := cache.NewFileCache("test", cache.WithBaseDir(cacheDir))
 		require.NoError(t, err)
-		importer, err := NewRemoteImporter(
+		importer, err := newImporterForTest(
+			t,
 			&schema.AtmosConfiguration{Imports: schema.ImportsSettings{TTL: ttl}},
 			WithCache(testCache),
 		)

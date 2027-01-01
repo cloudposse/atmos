@@ -35,7 +35,7 @@ func newTestRemoteImporter(t *testing.T, atmosConfig *schema.AtmosConfiguration)
 	testCache, err := cache.NewFileCache("test", cache.WithBaseDir(tempDir))
 	require.NoError(t, err)
 
-	importer, err := NewRemoteImporter(atmosConfig, WithCache(testCache))
+	importer, err := newImporterForTest(t, atmosConfig, WithCache(testCache))
 	require.NoError(t, err)
 
 	return importer
@@ -222,7 +222,8 @@ func TestRemoteImporter_Resolve_GitDownloaderError(t *testing.T) {
 		).
 		Return(expectedErr)
 
-	importer, err := NewRemoteImporter(
+	importer, err := newImporterForTest(
+		t,
 		&schema.AtmosConfiguration{},
 		WithCache(testCache),
 		WithDownloader(mockDownloader),
@@ -248,7 +249,8 @@ func TestRemoteImporter_Resolve_GitNoSubdirDownloadsAsFile(t *testing.T) {
 			return os.WriteFile(dest, []byte("vars:\n  from_git_file: true\n"), 0o644)
 		})
 
-	importer, err := NewRemoteImporter(
+	importer, err := newImporterForTest(
+		t,
 		&schema.AtmosConfiguration{},
 		WithCache(testCache),
 		WithDownloader(mockDownloader),
@@ -1006,7 +1008,7 @@ func TestRemoteImporter_Download_HonorsConfigTTL(t *testing.T) {
 		t.Helper()
 		testCache, err := cache.NewFileCache("test", cache.WithBaseDir(baseDir))
 		require.NoError(t, err)
-		importer, err := NewRemoteImporter(&schema.AtmosConfiguration{Imports: schema.ImportsSettings{TTL: ttl}}, WithCache(testCache))
+		importer, err := newImporterForTest(t, &schema.AtmosConfiguration{Imports: schema.ImportsSettings{TTL: ttl}}, WithCache(testCache))
 		require.NoError(t, err)
 		return importer
 	}

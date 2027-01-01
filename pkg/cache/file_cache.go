@@ -281,9 +281,31 @@ func (c *FileCache) GetOrFetch(key string, fetch func() ([]byte, error)) ([]byte
 	return content, nil
 }
 
+// ClearOption is a functional option for FileCache.Clear.
+type ClearOption func(*clearOptions)
+
+type clearOptions struct {
+	skipDir func(name string) bool
+}
+
+// WithSkipDirs makes Clear keep the directories under the cache directory whose name matches, with
+// everything in them. Use it for directories whose content has its own removal rules.
+func WithSkipDirs(match func(name string) bool) ClearOption {
+	defer perf.Track(nil, "cache.WithSkipDirs")()
+
+	return func(o *clearOptions) {
+		o.skipDir = match
+	}
+}
+
 // Clear removes all cached entries from the cache directory.
-func (c *FileCache) Clear() error {
+func (c *FileCache) Clear(opts ...ClearOption) error {
 	defer perf.Track(nil, "cache.FileCache.Clear")()
+
+	var options clearOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 
 	// Check if the directory exists first. If not, there's nothing to clear
 	// and we avoid errors from trying to acquire a lock on a non-existent path.
@@ -292,41 +314,48 @@ func (c *FileCache) Clear() error {
 	}
 
 	return c.lock.WithLock(func() error {
-		lockFilePath := c.lockFilePath
-
 		// Remove all files in the cache directory using Walk.
 		return c.fs.Walk(c.baseDir, func(path string, info os.FileInfo, walkErr error) error {
 			if walkErr != nil {
 				if os.IsNotExist(walkErr) {
 					return nil
 				}
-				return errUtils.Build(errUtils.ErrClearCache).
-					WithCause(walkErr).
-					WithContext("path", path).
-					Err()
+				return clearCacheError(path, walkErr)
 			}
 
 			// Skip directories (including the base directory itself).
 			if info.IsDir() {
+				if options.skipDir != nil && path != c.baseDir && options.skipDir(info.Name()) {
+					return filepath.SkipDir
+				}
 				return nil
 			}
 
-			// Skip the lock file to preserve mutual exclusion guarantees.
-			if filepath.Clean(path) == filepath.Clean(lockFilePath) {
-				return nil
-			}
-
-			// Remove files only.
-			if err := c.fs.Remove(path); err != nil && !os.IsNotExist(err) {
-				return errUtils.Build(errUtils.ErrClearCache).
-					WithCause(err).
-					WithContext("path", path).
-					Err()
-			}
-
-			return nil
+			return c.removeForClear(path)
 		})
 	})
+}
+
+// removeForClear removes the cached file at path, except the lock file.
+func (c *FileCache) removeForClear(path string) error {
+	// Skip the lock file to preserve mutual exclusion guarantees.
+	if filepath.Clean(path) == filepath.Clean(c.lockFilePath) {
+		return nil
+	}
+
+	// Remove files only.
+	if err := c.fs.Remove(path); err != nil && !os.IsNotExist(err) {
+		return clearCacheError(path, err)
+	}
+	return nil
+}
+
+// clearCacheError wraps a failure to clear path with ErrClearCache.
+func clearCacheError(path string, err error) error {
+	return errUtils.Build(errUtils.ErrClearCache).
+		WithCause(err).
+		WithContext("path", path).
+		Err()
 }
 
 // BaseDir returns the base directory of the cache.

@@ -43,7 +43,11 @@ func StripCloneRemoteCredentials(repoDir string) error {
 	defer perf.Track(nil, "downloader.StripCloneRemoteCredentials")()
 
 	gitDir := filepath.Join(repoDir, gitDirName)
-	if info, err := os.Stat(gitDir); err != nil || !info.IsDir() {
+	info, err := os.Stat(gitDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return gitRemoteCredentialsError(err)
+	}
+	if err != nil || !info.IsDir() {
 		return nil
 	}
 	if err := stripConfigFileCredentials(filepath.Join(gitDir, gitConfigFileName)); err != nil {

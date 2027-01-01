@@ -67,15 +67,29 @@ func StripURLCredentials(rawURL string) string {
 	}
 
 	changed := stripUserinfoSecret(parsed)
-	if query := parsed.Query(); query.Has(sshKeyQueryParam) {
-		query.Del(sshKeyQueryParam)
-		parsed.RawQuery = query.Encode()
+	if query := removeQueryParam(parsed.RawQuery, sshKeyQueryParam); query != parsed.RawQuery {
+		parsed.RawQuery = query
 		changed = true
 	}
 	if !changed {
 		return rawURL
 	}
 	return prefix + parsed.String()
+}
+
+// removeQueryParam returns rawQuery without the parameters called name. The other parameters keep their order
+// and encoding, so the result equals the same query written without name.
+func removeQueryParam(rawQuery, name string) string {
+	params := strings.Split(rawQuery, "&")
+	kept := make([]string, 0, len(params))
+	for _, param := range params {
+		key, _, _ := strings.Cut(param, "=")
+		if decoded, err := url.QueryUnescape(key); err == nil && decoded == name {
+			continue
+		}
+		kept = append(kept, param)
+	}
+	return strings.Join(kept, "&")
 }
 
 // stripUserinfoSecret removes the secret part of the userinfo of parsed and reports whether it changed:
