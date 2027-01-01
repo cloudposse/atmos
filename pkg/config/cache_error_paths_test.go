@@ -10,6 +10,8 @@ import (
 	"github.com/adrg/xdg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	errUtils "github.com/cloudposse/atmos/errors"
 )
 
 // TestLoadCache_GetCacheFilePath tests cache file path determination at cache.go:52-55.
@@ -301,4 +303,31 @@ func TestUpdateCache_ValidUpdate(t *testing.T) {
 	assert.Equal(t, int64(1234567890), cfg.LastChecked)
 	assert.Equal(t, "id-1", cfg.InstallationId)
 	assert.Equal(t, true, cfg.TelemetryDisclosureShown)
+}
+
+// TestCacheWithoutLockFile verifies that an existing cache stays readable, and is never
+// modified, when its sibling lock file cannot be created.
+func TestCacheWithoutLockFile(t *testing.T) {
+	cleanup := withTestXDGHome(t, t.TempDir())
+	t.Cleanup(cleanup)
+
+	cacheFile, err := GetCacheFilePath()
+	require.NoError(t, err)
+	seed := []byte("installation_id: read-only-install\nlast_checked: 1000\n")
+	require.NoError(t, os.WriteFile(cacheFile, seed, 0o644))
+	// A directory at the lock path blocks the lock file on every platform, even for root.
+	require.NoError(t, os.Mkdir(cacheFile+".lock", 0o755))
+
+	loaded, err := LoadCache()
+	require.NoError(t, err)
+	assert.Equal(t, "read-only-install", loaded.InstallationId)
+	assert.Equal(t, int64(1000), loaded.LastChecked)
+
+	err = UpdateCache(func(*CacheConfig) {
+		t.Error("update must not run without the lock")
+	})
+	require.ErrorIs(t, err, errUtils.ErrCacheLocked)
+	content, err := os.ReadFile(cacheFile)
+	require.NoError(t, err)
+	assert.Equal(t, seed, content)
 }
