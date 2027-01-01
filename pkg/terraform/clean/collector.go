@@ -243,12 +243,81 @@ func collectTFDataDirFolders(cleanPath string) ([]Directory, string) {
 		return nil, tfDataDir
 	}
 
-	folders, err := CollectDirectoryObjects(cleanPath, []string{tfDataDir})
+	folders, err := collectLiteralDirectoryObjects(cleanPath, tfDataDir)
 	if err != nil {
 		log.Debug("error collecting folder of ENV TF_DATA_DIR", "error", err)
 		return nil, tfDataDir
 	}
 	return folders, tfDataDir
+}
+
+// collectLiteralDirectoryObjects collects a literal relative target path in basePath
+// and its immediate subdirectories without glob expansion, matching handleTFDataDir.
+func collectLiteralDirectoryObjects(basePath string, target string) ([]Directory, error) {
+	defer perf.Track(nil, "clean.collectLiteralDirectoryObjects")()
+
+	if basePath == "" {
+		return nil, ErrEmptyPath
+	}
+	if _, err := os.Stat(basePath); os.IsNotExist(err) {
+		return nil, fmt.Errorf("%w %s", ErrPathNotExist, basePath)
+	}
+
+	var folders []Directory
+	collectIn := func(folderPath string) error {
+		targetPath := filepath.Join(folderPath, target)
+		info, err := os.Stat(targetPath)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%w path %s: %w", ErrFileStat, targetPath, err)
+		}
+
+		folderRel, err := filepath.Rel(basePath, folderPath)
+		if err != nil {
+			return fmt.Errorf(errFmtPathWithCause, ErrRelPath, folderPath, err)
+		}
+		fileRel, err := filepath.Rel(basePath, targetPath)
+		if err != nil {
+			return fmt.Errorf(errFmtPathWithCause, ErrRelPath, targetPath, err)
+		}
+
+		folders = append(folders, Directory{
+			Name:         filepath.Base(folderPath),
+			FullPath:     folderPath,
+			RelativePath: folderRel,
+			Files: []ObjectInfo{
+				{
+					FullPath:     targetPath,
+					RelativePath: fileRel,
+					Name:         filepath.Base(targetPath),
+					IsDir:        info.IsDir(),
+				},
+			},
+		})
+		return nil
+	}
+
+	if err := collectIn(basePath); err != nil {
+		return nil, err
+	}
+
+	entries, err := os.ReadDir(basePath)
+	if err != nil {
+		return nil, fmt.Errorf("%w path %s: %w", ErrReadDir, basePath, err)
+	}
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if err := collectIn(filepath.Join(basePath, entry.Name())); err != nil {
+			return nil, err
+		}
+	}
+
+	return folders, nil
 }
 
 // GetAllStacksComponentsPaths retrieves all component relative paths to base Terraform directory from the stacks map.
