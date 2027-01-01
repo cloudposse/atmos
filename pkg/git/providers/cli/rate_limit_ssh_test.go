@@ -152,17 +152,40 @@ func TestSSHThrottledRebaseRecoversBeforePush(t *testing.T) {
 	clock := &advancingPushClock{}
 	config := sshRetryPolicy()
 	config.RandomJitter = nil
-	err := New().pushWithRetry(t.Context(), &atmosgit.PushOptions{RepoContext: atmosgit.RepoContext{Workdir: local, Env: server.env, Remote: server.remote("client"), Branch: "main"}}, config, retry.WithClock(clock))
-	require.NoError(t, err)
+	var stderr strings.Builder
+	err := New(WithStderr(&stderr)).pushWithRetry(t.Context(), &atmosgit.PushOptions{RepoContext: atmosgit.RepoContext{Workdir: local, Env: server.env, Remote: server.remote("client"), Branch: "main"}}, config, retry.WithClock(clock))
 	var commands []string
 	for _, call := range server.snapshot() {
 		commands = append(commands, call.command)
 	}
+	require.NoError(t, err, "SSH commands: %v, retry waits: %v, Git markers: %v", commands, clock.waits, sshRebaseMarkers(stderr.String()))
 	require.Equal(t, []string{"receive-pack", "upload-pack", "upload-pack", "receive-pack"}, commands)
 	require.Equal(t, []time.Duration{50 * time.Millisecond, time.Minute}, clock.waits)
 	for i := range 2 {
 		require.Equal(t, "image: v2\n", gitRun(t, env, bare, "show", fmt.Sprintf("main:app-%d.yaml", i)))
 	}
+}
+
+// Only report fixed markers. Git stderr may contain paths, credentials or remote text.
+func sshRebaseMarkers(stderr string) []string {
+	stderr = strings.ToLower(stderr)
+	var markers []string
+	for _, marker := range []string{
+		"secondary rate limit", "cannot lock ref", "unable to unlink", "permission denied",
+		"could not detach head", "could not apply", "cannot rebase", "index.lock",
+		"connection reset", "connection closed", "host key verification failed", "early eof",
+	} {
+		if strings.Contains(stderr, marker) {
+			markers = append(markers, marker)
+		}
+	}
+	return markers
+}
+
+func TestSSHRebaseMarkers(t *testing.T) {
+	require.Equal(t, []string{"secondary rate limit", "permission denied"},
+		sshRebaseMarkers("remote: secondary rate limit exceeded\nPermission denied: private-path\n"))
+	require.Empty(t, sshRebaseMarkers("unexpected remote output"))
 }
 
 func TestSSHRateLimitWallClockCooldown(t *testing.T) {

@@ -10,7 +10,10 @@
     "tsx": "4.20.6"
   },
   "overrides": {
+    "@cdktn/commons@0.24.0": {
+      "cross-spawn": "7.1.2"
+    },
     "follow-redirects": "1.16.2",
-    "minimatch": "11.0.1"
+    "minimatch": "11.0.25"
   }
 }
