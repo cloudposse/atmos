@@ -58,7 +58,7 @@ func (controlBridge) RunControl(ctx context.Context, step *schema.WorkflowStep, 
 		ResolveComponent:       stepPkg.ScriptComponentResolver(vars),
 		ScriptProcessOverrides: step.ScriptProcessOverrides,
 		BaseEnv:                envpkg.MergeGlobalEnv(vars.EnvSlice(), parentEnv),
-		PrepareEnv: func(base []string, _, _ string, _, childEnv map[string]string) ([]string, error) {
+		PrepareEnv: func(_ context.Context, base []string, _, _ string, _, childEnv map[string]string) ([]string, error) {
 			return envpkg.MergeGlobalEnv(base, childEnv), nil
 		},
 		RunCommand:  plainControlRunCommand,

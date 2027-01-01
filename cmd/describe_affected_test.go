@@ -94,6 +94,50 @@ func TestSetFlagValueInCliArgs(t *testing.T) {
 			},
 		},
 		{
+			name: "Upload honors an explicit include-dependents=false",
+			setFlags: func(fs *pflag.FlagSet) {
+				fs.Set("upload", "true")
+				fs.Set("include-dependents", "false")
+			},
+			expected: &exec.DescribeAffectedCmdArgs{
+				Upload:               true,
+				IncludeSettings:      true,
+				Format:               "json",
+				ProcessTemplates:     true,
+				ProcessYamlFunctions: true,
+			},
+		},
+		{
+			name: "Upload with an explicit include-dependents=true",
+			setFlags: func(fs *pflag.FlagSet) {
+				fs.Set("upload", "true")
+				fs.Set("include-dependents", "true")
+			},
+			expected: &exec.DescribeAffectedCmdArgs{
+				Upload:               true,
+				IncludeDependents:    true,
+				IncludeSettings:      true,
+				Format:               "json",
+				ProcessTemplates:     true,
+				ProcessYamlFunctions: true,
+			},
+		},
+		{
+			name: "Upload always includes settings",
+			setFlags: func(fs *pflag.FlagSet) {
+				fs.Set("upload", "true")
+				fs.Set("include-settings", "false")
+			},
+			expected: &exec.DescribeAffectedCmdArgs{
+				Upload:               true,
+				IncludeDependents:    true,
+				IncludeSettings:      true,
+				Format:               "json",
+				ProcessTemplates:     true,
+				ProcessYamlFunctions: true,
+			},
+		},
+		{
 			name: "No flags changed, set default format",
 			setFlags: func(fs *pflag.FlagSet) {
 				// No flags set

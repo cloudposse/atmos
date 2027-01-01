@@ -39,8 +39,7 @@ func yamlPath(path string) string {
 }
 
 func TestWorkflowArtifactStepMatchesTheSharedImplementation(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 	f := wiretest.New(t)
 	config, definition, path := artifactWorkflow(t, `
 workflows:
@@ -59,7 +58,7 @@ workflows:
 `)
 	require.NoError(t, ExecuteWorkflow(*config, "publish", path, definition, false, "", "", ""))
 
-	result, ok := stepExecutorState.GetResult("publish")
+	result, ok := capturedStepExecutor.GetResult("publish")
 	require.True(t, ok)
 	payload, ok := result.Metadata[stepPkg.ArtifactMetadataKey].(*invoke.Result)
 	require.True(t, ok, "the typed result is stored under Metadata[artifact]")
@@ -80,8 +79,7 @@ workflows:
 }
 
 func TestWorkflowArtifactStepRetryKeepsTheOperationIdentity(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 	f := wiretest.New(t)
 	f.Recorder.FailPublications(2, errors.New("temporary registry failure"))
 	config, definition, path := artifactWorkflow(t, `
@@ -115,7 +113,7 @@ workflows:
 	for _, result := range results {
 		assert.Equal(t, wiretest.OperationID, result.OperationID)
 	}
-	result, ok := stepExecutorState.GetResult("publish")
+	result, ok := capturedStepExecutor.GetResult("publish")
 	require.True(t, ok)
 	assert.Equal(t, "created", result.Outputs["outcome"], "the final outcome is what later steps see")
 }
@@ -144,21 +142,19 @@ workflows:
 	}
 
 	t.Run("a failure stops the workflow and later steps never run", func(t *testing.T) {
-		ResetStepExecutorState()
-		t.Cleanup(ResetStepExecutorState)
+		captureStepExecutor(t)
 		f := wiretest.New(t)
 		f.Recorder.FailPublications(1, broken)
 		config, definition, path := artifactWorkflow(t, manifest(f, ""))
 		err := ExecuteWorkflow(*config, "publish", path, definition, false, "", "", "")
 		require.ErrorIs(t, err, broken)
-		_, inspected := stepExecutorState.GetResult("inspect")
+		_, inspected := capturedStepExecutor.GetResult("inspect")
 		assert.False(t, inspected)
 		assert.Len(t, f.Recorder.Requests(), 1)
 	})
 
 	t.Run("continue forgives the failure and the next step runs", func(t *testing.T) {
-		ResetStepExecutorState()
-		t.Cleanup(ResetStepExecutorState)
+		captureStepExecutor(t)
 		f := wiretest.New(t)
 		f.Recorder.FailPublications(1, broken)
 		config, definition, path := artifactWorkflow(t, manifest(f, "        continue: always"))
@@ -171,8 +167,7 @@ workflows:
 }
 
 func TestWorkflowArtifactStepCancellationStopsRetries(t *testing.T) {
-	ResetStepExecutorState()
-	t.Cleanup(ResetStepExecutorState)
+	captureStepExecutor(t)
 	f := wiretest.New(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -188,7 +183,7 @@ func TestWorkflowArtifactStepCancellationStopsRetries(t *testing.T) {
 	err := stepPkg.RetryWithConditions(ctx, step.Retry, func() error {
 		attempts++
 		cancel() // The operator interrupts the run while the first attempt is in flight.
-		return executeExtendedStep(ctx, &step, &schema.WorkflowDefinition{}, nil, extendedStepOptions{AtmosConfig: f.Config})
+		return executeExtendedStep(ctx, &step, &schema.WorkflowDefinition{}, nil, extendedStepOptions{Executor: stepPkg.NewStepExecutor(), AtmosConfig: f.Config})
 	})
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, attempts, "a canceled operation is not retried")
