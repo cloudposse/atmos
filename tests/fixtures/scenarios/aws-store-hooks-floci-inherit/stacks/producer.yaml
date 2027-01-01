@@ -38,7 +38,7 @@ components:
         same_stack_asm: !store outputs/asm output-demo demo_id
         ssm_query: !store outputs/ssm output-demo structured_config | query .nested.enabled
         asm_query: !store outputs/asm output-demo structured_config | query .ports[0]
-        ssm_raw_key: !store.get outputs/ssm producer/output-demo/demo_id
-        asm_raw_key: !store.get outputs/asm producer/output-demo/demo_id
+        ssm_raw_key: !store.get outputs/ssm {{ env "FLOCI_STORE_HOOKS_SSM_PREFIX" }}/producer/output-demo/demo_id
+        asm_raw_key: !store.get outputs/asm {{ env "FLOCI_STORE_HOOKS_ASM_PREFIX" }}/producer/output-demo/demo_id
         template_read: !template '{{ atmos.Store "outputs/ssm" "producer" "output-demo" "demo_id" }}'
         cold_start_default: !store outputs/ssm output-demo missing_key | default "fallback-value"

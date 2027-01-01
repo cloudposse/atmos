@@ -81,8 +81,9 @@ func TestVaultStoreExactFieldValidationAndLookupErrors(t *testing.T) {
 	fake := newFakeVaultKV()
 	s = newTestVaultStore(fake)
 	s.prefix = "platform/"
-	fake.data["platform/service/credentials"] = map[string]any{"token": "selected"}
-	value, err := s.GetKeyField("/service/credentials", "token")
+	// A raw key is used exactly as provided: the configured prefix is not added.
+	fake.data["service/credentials"] = map[string]any{"token": "selected"}
+	value, err := s.GetKeyField("service/credentials", "token")
 	require.NoError(t, err)
 	assert.Equal(t, "selected", value)
 	fake.getErr = assert.AnError

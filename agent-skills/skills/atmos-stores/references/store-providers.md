@@ -80,8 +80,7 @@ Example: prefix=`myapp`, stack=`plat-ue2-prod`, component=`vpc`, key=`vpc_id`:
 ```
 
 For `GetKey` (arbitrary key):
-- If prefix is set: `/<prefix>/<key>`
-- If no prefix: `/<key>`
+- The key is used exactly as provided (`/<key>`); the configured prefix is not added.
 - A leading `/` is always ensured for SSM compatibility.
 
 ### Parameters
@@ -266,7 +265,7 @@ myapp_plat_ue2_prod_vpc_vpc_id
 ```
 
 For `GetKey`:
-- If prefix is set: `<prefix>_<key>`
+- The key is used exactly as provided; the configured prefix is not added.
 - Access path: `projects/<project_id>/secrets/<key>/versions/latest`
 
 ### Replication
@@ -339,8 +338,7 @@ For `Get`/`Set`:
 Stack name is split by `stack_delimiter` (default `/`). All parts joined with `/`.
 
 For `GetKey`:
-- If prefix is set: `<prefix>:<key>` (note the `:` separator, standard Redis key namespace convention)
-- If no prefix: `<key>`
+- The key is used exactly as provided (`<key>`); the configured prefix is not added.
 
 ### Storage
 
@@ -399,8 +397,7 @@ For `Get`/`Set`:
 ```
 
 For `GetKey`:
-- If prefix is set: `<repo_name>/<prefix>/<key>.json`
-- If no prefix: `<repo_name>/<key>.json`
+- The key is used exactly as provided (`<repo_name>/<key>.json`); the configured prefix is not added.
 - A `.json` extension is automatically appended if not present.
 
 ### Storage Mechanism
