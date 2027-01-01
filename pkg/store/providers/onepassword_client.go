@@ -2,9 +2,12 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	connect "github.com/1Password/connect-sdk-go/connect"
 	connectop "github.com/1Password/connect-sdk-go/onepassword"
@@ -45,6 +48,10 @@ type onePasswordClient interface {
 // real client's nested API (Secrets/Vaults/Items).
 type opSDKAPI interface {
 	Resolve(ctx context.Context, reference string) (string, error)
+	// ResolveAll resolves every reference in one SDK request. It returns the values that
+	// resolved, a per-reference error for each that did not, and an error when the whole
+	// request failed.
+	ResolveAll(ctx context.Context, references []string) (map[string]string, map[string]error, error)
 	ListVaults(ctx context.Context) ([]onepassword.VaultOverview, error)
 	ListItems(ctx context.Context, vaultID string) ([]onepassword.ItemOverview, error)
 	GetItem(ctx context.Context, vaultID, itemID string) (onepassword.Item, error)
@@ -60,6 +67,49 @@ type sdkAPIAdapter struct {
 
 func (a sdkAPIAdapter) Resolve(ctx context.Context, reference string) (string, error) {
 	return a.client.Secrets().Resolve(ctx, reference)
+}
+
+func (a sdkAPIAdapter) ResolveAll(ctx context.Context, references []string) (map[string]string, map[string]error, error) {
+	resp, err := a.client.Secrets().ResolveAll(ctx, references)
+	if err != nil {
+		return nil, nil, err
+	}
+	values, errs := splitResolveAllResponses(resp.IndividualResponses)
+	return values, errs, nil
+}
+
+// splitResolveAllResponses separates the SDK's per-reference responses into resolved values and
+// per-reference errors. Missing vaults, items, sections and fields map to
+// store.ErrOnePasswordNotFound, the same error a single Resolve returns for them.
+func splitResolveAllResponses(
+	responses map[string]onepassword.Response[onepassword.ResolvedReference, onepassword.ResolveReferenceError],
+) (map[string]string, map[string]error) {
+	values := make(map[string]string, len(responses))
+	errs := map[string]error{}
+	for ref, resp := range responses {
+		switch {
+		case resp.Error != nil:
+			errs[ref] = resolveReferenceError(resp.Error.Type)
+		case resp.Content != nil:
+			values[ref] = resp.Content.Secret
+		default:
+			errs[ref] = fmt.Errorf("%w: empty response", store.ErrOnePasswordBatchReference)
+		}
+	}
+	return values, errs
+}
+
+// resolveReferenceError maps an SDK batch error type to the error Atmos reports for it.
+func resolveReferenceError(kind onepassword.ResolveReferenceErrorTypes) error {
+	switch kind {
+	case onepassword.ResolveReferenceErrorTypeVariantFieldNotFound,
+		onepassword.ResolveReferenceErrorTypeVariantItemNotFound,
+		onepassword.ResolveReferenceErrorTypeVariantVaultNotFound,
+		onepassword.ResolveReferenceErrorTypeVariantNoMatchingSections:
+		return store.ErrOnePasswordNotFound
+	default:
+		return fmt.Errorf("%w: %s", store.ErrOnePasswordBatchReference, kind)
+	}
 }
 
 func (a sdkAPIAdapter) ListVaults(ctx context.Context) ([]onepassword.VaultOverview, error) {
@@ -91,12 +141,29 @@ func (a sdkAPIAdapter) DeleteItem(ctx context.Context, vaultID, itemID string) e
 // sdkClient resolves references via the native 1Password SDK using a service-account token.
 // The underlying client embeds a WASM core that is expensive to initialize, so it is built
 // lazily on first use. Tests pre-seed api to bypass the WASM build entirely.
+//
+// Resolved values and not-found results are cached per reference for the life of the process,
+// so each reference costs at most one SDK request. Prefetch fills the cache for many references
+// with a single ResolveAll request, and a single lookup is sent as a one-reference ResolveAll,
+// which costs half the quota of Secrets().Resolve. One client is shared per token across the
+// process (see opClientPool).
 type sdkClient struct {
 	token string
 
 	once    sync.Once
 	api     opSDKAPI
 	initErr error
+	// failed is set when initialization fails, so opClientPool replaces this client.
+	failed atomic.Bool
+
+	cacheMu sync.Mutex
+	cache   map[string]opResolved
+}
+
+// opResolved is a cached Resolve result: a value, or store.ErrOnePasswordNotFound.
+type opResolved struct {
+	value string
+	err   error
 }
 
 func newSDKClient(token string) *sdkClient {
@@ -116,6 +183,7 @@ func (c *sdkClient) get(ctx context.Context) (opSDKAPI, error) {
 		)
 		if err != nil {
 			c.initErr = err
+			c.failed.Store(true)
 			return
 		}
 		c.api = sdkAPIAdapter{client: client}
@@ -126,7 +194,40 @@ func (c *sdkClient) get(ctx context.Context) (opSDKAPI, error) {
 	return c.api, nil
 }
 
+// Resolve returns the value the reference points to. A cache miss is sent as a one-reference
+// ResolveAll; when that does not settle it (an error other than not-found), the reference is
+// resolved with Secrets().Resolve so the error is the same as before batching. That second
+// request is deliberate: ResolveAll reports only an error type (e.g. tooManyItems), never the
+// message Secrets().Resolve returns, and #3938 step 5 requires today's message for a failing
+// reference. Not-found results are cached and cost nothing further; any other error fails the
+// `!secret` that used it and so ends the command, which pays this cost once.
 func (c *sdkClient) Resolve(ctx context.Context, reference string) (string, error) {
+	// A TOTP code expires, so it is resolved afresh every time instead of being cached.
+	if isOPTOTP(reference) {
+		return c.resolveCurrent(ctx, reference)
+	}
+	if cached, ok := c.cached(reference); ok {
+		return cached.value, cached.err
+	}
+	if c.Prefetch(ctx, []string{reference}) == nil {
+		if cached, ok := c.cached(reference); ok {
+			return cached.value, cached.err
+		}
+	}
+	value, err := c.resolveCurrent(ctx, reference)
+	if err != nil {
+		if errors.Is(err, store.ErrOnePasswordNotFound) {
+			c.remember(reference, opResolved{err: store.ErrOnePasswordNotFound})
+		}
+		return "", err
+	}
+	c.remember(reference, opResolved{value: value})
+	return value, nil
+}
+
+// resolveCurrent reads the reference with Secrets().Resolve, the request whose error message a
+// failing reference has always reported. Nothing is cached.
+func (c *sdkClient) resolveCurrent(ctx context.Context, reference string) (string, error) {
 	api, err := c.get(ctx)
 	if err != nil {
 		return "", err
@@ -174,6 +275,7 @@ func (c *sdkClient) Exists(ctx context.Context, reference string) (bool, error) 
 }
 
 func (c *sdkClient) Set(ctx context.Context, reference, value string) error {
+	defer c.forgetValues()
 	api, err := c.get(ctx)
 	if err != nil {
 		return err
@@ -233,6 +335,7 @@ func (c *sdkClient) updateField(ctx context.Context, api opSDKAPI, loc opItemLoc
 }
 
 func (c *sdkClient) Delete(ctx context.Context, reference string) error {
+	defer c.forgetValues()
 	api, err := c.get(ctx)
 	if err != nil {
 		return err
@@ -494,6 +597,22 @@ func parseOPReference(reference string) (opReference, error) {
 // fieldMatches reports whether a field's label or ID matches the reference's field segment.
 func fieldMatches(label, id, field string) bool {
 	return strings.EqualFold(label, field) || strings.EqualFold(id, field)
+}
+
+// isOPTOTP reports whether the reference asks for the item's generated one-time code. The
+// secret reference syntax spells that `?attribute=totp` or `?attribute=otp`. The code changes
+// every period, so it is never cached or batched.
+func isOPTOTP(reference string) bool {
+	i := strings.IndexByte(reference, '?')
+	if i < 0 {
+		return false
+	}
+	query, err := url.ParseQuery(reference[i+1:])
+	if err != nil {
+		return false
+	}
+	attribute := strings.ToLower(query.Get("attribute"))
+	return attribute == "totp" || attribute == "otp"
 }
 
 // isOPNotFound reports whether a 1Password error message indicates a missing vault/item/field.

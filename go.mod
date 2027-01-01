@@ -9,9 +9,12 @@ require (
 	dario.cat/mergo v1.0.2
 	filippo.io/age v1.3.2
 	github.com/1Password/connect-sdk-go v1.5.3
-	// Pinned to v0.3.1: v0.4.0+ adds a desktop-integration build guard that fails to compile
-	// under CGO_ENABLED=0 (Atmos's cross-platform build mode). Do not bump without verifying
-	// `CGO_ENABLED=0 go build .` still succeeds. See pkg/store/onepassword_store.go.
+	// Pinned to v0.3.1: v0.5.0 does not compile for FreeBSD with either CGO_ENABLED value,
+	// because its desktop-app integration files are build-tagged for darwin, linux and windows
+	// only. CGO is not the cause; the release targets build fine with CGO_ENABLED=0. FreeBSD is
+	// a documented install path (`go install`, see website/docs/quick-start/install-atmos.mdx).
+	// Do not bump without verifying `CGO_ENABLED=0 GOOS=freebsd go build .` still succeeds.
+	// See pkg/store/providers/onepassword_client.go.
 	github.com/1password/onepassword-sdk-go v0.3.1
 	github.com/99designs/keyring v1.2.2
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.23.3
