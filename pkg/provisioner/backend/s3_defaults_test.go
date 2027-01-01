@@ -27,6 +27,10 @@ type defaultsRecorder struct {
 	tags          []types.Tag
 	tagsErr       error
 	publicErr     error
+	// Errors returned by the writes, for services that reject them (for example NotImplemented).
+	versioningErr    error
+	putEncryptionErr error
+	putTaggingErr    error
 
 	getEncryptionCalls int
 	getTaggingCalls    int
@@ -54,14 +58,23 @@ func (r *defaultsRecorder) client() *mockS3Client {
 		},
 		putBucketEncryptionFunc: func(_ context.Context, params *s3.PutBucketEncryptionInput, _ ...func(*s3.Options)) (*s3.PutBucketEncryptionOutput, error) {
 			r.putEncryption = params
+			if r.putEncryptionErr != nil {
+				return nil, r.putEncryptionErr
+			}
 			return &s3.PutBucketEncryptionOutput{}, nil
 		},
 		putBucketTaggingFunc: func(_ context.Context, params *s3.PutBucketTaggingInput, _ ...func(*s3.Options)) (*s3.PutBucketTaggingOutput, error) {
 			r.putTagging = params
+			if r.putTaggingErr != nil {
+				return nil, r.putTaggingErr
+			}
 			return &s3.PutBucketTaggingOutput{}, nil
 		},
 		putBucketVersioningFunc: func(_ context.Context, _ *s3.PutBucketVersioningInput, _ ...func(*s3.Options)) (*s3.PutBucketVersioningOutput, error) {
 			r.putVersioning = true
+			if r.versioningErr != nil {
+				return nil, r.versioningErr
+			}
 			return &s3.PutBucketVersioningOutput{}, nil
 		},
 		putPublicAccessBlockFunc: func(_ context.Context, _ *s3.PutPublicAccessBlockInput, _ ...func(*s3.Options)) (*s3.PutPublicAccessBlockOutput, error) {

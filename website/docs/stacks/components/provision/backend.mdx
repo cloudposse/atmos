@@ -163,7 +163,8 @@ only when `Name` or `ManagedBy` is missing or different. A tag change that anoth
 can still be overwritten. Atmos enables versioning first, then attempts both the public access block and the
 default encryption even if one of them fails, and reports every failure together; tags are applied only after both
 succeed. When the role cannot read the bucket's encryption or tags, provisioning stops with an error after the
-steps that need no read are in place.
+steps that need no read are in place. A setting the storage service does not support is skipped with a warning
+and never stops the other steps; see [S3-Compatible Services](#s3-compatible-services).
 
 Creating a new bucket does not read its encryption or tags, so a role without `s3:GetEncryptionConfiguration` and
 `s3:GetBucketTagging` can create a bucket and still fail on a later run against the existing bucket, for example a
@@ -238,6 +239,85 @@ provision:
 </File>
 
 The provisioner will assume the specified role to create the bucket in the target account.
+
+#### S3-Compatible Services
+
+The S3 provisioner also works with S3-compatible object stores, such as Cloudflare R2, MinIO and Ceph RGW. Point
+the backend at the service with the standard Terraform S3 backend settings `endpoints.s3` and `use_path_style`;
+Atmos needs no extra configuration.
+
+Some services implement bucket creation but not every bucket-settings API. When the backend sets a custom
+endpoint (`endpoints.s3` or the legacy `endpoint`) and the service answers a settings call with `NotImplemented`
+(HTTP 501), Atmos skips that setting, prints a warning that names the bucket and the setting, and continues with
+the other settings. Any other error, such as access denied, still fails the provisioning, and the error names
+the settings skipped before it. Reading an existing bucket's default encryption is never skipped: if the service
+cannot report it, provisioning stops, because Atmos cannot confirm that the bucket is encrypted. Without a custom
+endpoint, as on AWS S3, every setting must be applied.
+
+**Cloudflare R2:**
+
+<File title="stacks/catalog/r2-backend.yaml">
+```yaml
+terraform:
+  backend_type: s3
+  backend:
+    s3:
+      bucket: example-tfstate
+      key: terraform.tfstate
+      region: auto
+      endpoints:
+        s3: https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+      use_path_style: true
+      use_lockfile: true
+      skip_credentials_validation: true
+      skip_metadata_api_check: true
+      skip_region_validation: true
+      skip_requesting_account_id: true
+      skip_s3_checksum: true
+
+components:
+  terraform:
+    example:
+      provision:
+        backend:
+          enabled: true
+```
+</File>
+
+Atmos creates the bucket in its own process before `terraform init`, so it does not read credentials from the
+component's `env` section. Export the R2 API token's access key ID and secret access key in the shell that runs
+Atmos, where both Atmos and Terraform pick them up:
+
+```shell
+export AWS_ACCESS_KEY_ID=<R2_ACCESS_KEY_ID>
+export AWS_SECRET_ACCESS_KEY=<R2_SECRET_ACCESS_KEY>
+```
+
+An AWS profile (`AWS_PROFILE`) that holds the R2 keys works the same way.
+
+R2 uses `auto` as its region. Native locking (`use_lockfile`) works because R2 supports conditional writes, and
+it needs Terraform 1.10 or later. The `skip_*` settings come from Cloudflare's guide to
+[storing Terraform state in R2](https://developers.cloudflare.com/terraform/versioning-with-git/store-state-remotely/).
+
+The first provisioning run needs an R2 API token with **Admin Read & Write** permission, because only that
+permission can create buckets. A token limited to **Object Read & Write** fails with `AccessDenied` on
+`CreateBucket`. After the bucket exists, automatic provisioning skips it, so a token limited to the state bucket
+is enough for later runs. A token with only **Object Read** permission cannot take the state lock, so run plans
+with it using `-lock=false`, and keep a Read & Write token for applies.
+
+R2 does not implement these bucket-settings APIs
+([R2 S3 API compatibility](https://developers.cloudflare.com/r2/api/s3/api/)), so these defaults do not apply on R2.
+Atmos prints a warning for each one it skips:
+
+- **Versioning**: not available through the S3 API, so earlier state versions are not kept.
+- **Public access block**: not needed. R2 buckets are private unless you turn on public access in Cloudflare.
+- **Tags**: not available through the S3 API.
+
+R2 accepts the default-encryption call, so Atmos prints no warning for it. R2 encrypts all objects at rest either way.
+
+`atmos terraform backend delete` lists every object version with `ListObjectVersions` before it deletes the
+bucket. If a service does not implement that call, the delete fails before it removes anything; delete the bucket
+in the service's own console or CLI instead.
 
 ### Azure (`azurerm`)
 
