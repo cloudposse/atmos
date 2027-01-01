@@ -21,7 +21,7 @@ Declare `action: set_outputs` on a `terraform.plan` rule and give each output a 
 
 ### Route destructive Terraform plans to a protected environment
 
-Suppose production updates normally apply to `prod`, but deleting a resource requires a reviewer. The [destructive plan policy](/policies/library/terraform-route-destructive-plan) checks the saved plan for a managed resource deletion, including a replacement. If it finds one, it sets the `environment` output to `prod-destroy`.
+Suppose production updates normally apply to `prod`, but deleting a resource requires a reviewer. The [destructive plan policy](/policies/library/terraform-route-destructive-plan) checks the saved plan for a managed resource deletion, including a replacement. If it finds one, it sets the `environment` output to `prod-destroy`. Add a second rule to explicitly select `prod` for plans without deletions.
 
 ```yaml
 # Under spec.policies
@@ -35,18 +35,31 @@ destructive:
   action: set_outputs
   outputs:
     environment: prod-destroy
+ordinary:
+  on: terraform.plan
+  match:
+    stacks: [prod]
+  rule: >-
+    has(input.resource_changes) && !input.resource_changes.exists(r,
+      r.mode == 'managed' && 'delete' in r.change.actions)
+  action: set_outputs
+  outputs:
+    environment: prod
 ```
 
-Install the library policy in your protected policy bundle and enable CI outputs in the plan job. In GitHub Actions, configure required reviewers on the `prod-destroy` environment. Give the Atmos plan step the ID `plan_component` and pass its output to the apply job. An ordinary in-place update uses the `prod` default.
+Check out the same protected revision of the bundle containing both rules at `/trusted/policy.d` in both jobs. Set [`ATMOS_POLICY_DIR`](/policies/configuration#enforcement) so a missing or unsupported bundle blocks execution. Enable CI outputs in the plan job. In GitHub Actions, configure required reviewers on the `prod-destroy` environment. Give the Atmos plan step the ID `plan_component` and pass its output to the apply job. The apply job runs only when the plan explicitly selected one of the two environments. If the route is missing, fix the bundle or CI output configuration and generate a new plan before applying.
 
 ```yaml
+env:
+  ATMOS_POLICY_DIR: /trusted/policy.d
 jobs:
   plan:
     outputs:
-      environment: ${{ steps.plan_component.outputs.environment || 'prod' }}
+      environment: ${{ steps.plan_component.outputs.environment }}
     # Existing plan steps
   apply:
     needs: plan
+    if: needs.plan.outputs.environment == 'prod' || needs.plan.outputs.environment == 'prod-destroy'
     environment: ${{ needs.plan.outputs.environment }}
     # Existing steps that fetch and apply the same saved plan
 ```

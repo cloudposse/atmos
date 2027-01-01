@@ -32,7 +32,7 @@ var invocation struct {
 func BeginInvocation() (func(), error) {
 	defer perf.Track(nil, "admission.BeginInvocation")()
 	guard.ResetOrigins()
-	bundle, err := loadDirectory()
+	bundle, err := policy.LoadFromEnvironment()
 	if err != nil {
 		return nil, err
 	}
@@ -83,14 +83,6 @@ func AgentNames() []string {
 	return policy.DetectAgents()
 }
 
-func loadDirectory() (*policy.Bundle, error) {
-	directory, err := policy.DirectoryFromEnvironment()
-	if err != nil || directory == "" {
-		return nil, err
-	}
-	return policy.LoadDirectory(directory)
-}
-
 // LoadBundle returns governing definitions pinned for this invocation. Callers
 // must treat them as immutable. Outside the CLI, it loads the configured directory.
 func LoadBundle() (*policy.Bundle, error) {
@@ -101,7 +93,7 @@ func LoadBundle() (*policy.Bundle, error) {
 	if active {
 		return bundle, nil
 	}
-	return loadDirectory()
+	return policy.LoadFromEnvironment()
 }
 
 // HasRules avoids collecting instance metadata for an unconfigured capability.
