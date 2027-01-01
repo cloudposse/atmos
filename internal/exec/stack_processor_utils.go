@@ -2,6 +2,8 @@ package exec
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	stderrors "errors"
 	"fmt"
 	"hash/fnv"
@@ -13,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"text/template"
+	"unicode"
 
 	cockroachErrors "github.com/cockroachdb/errors"
 	"github.com/pkg/errors"
@@ -24,6 +28,8 @@ import (
 	"github.com/cloudposse/atmos/pkg/condition"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/function/literalsource"
+	"github.com/cloudposse/atmos/pkg/function/starlarksource"
+	"github.com/cloudposse/atmos/pkg/function/yamlsource"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	m "github.com/cloudposse/atmos/pkg/merge"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -33,6 +39,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/stack/manifest"
 	atmostmpl "github.com/cloudposse/atmos/pkg/template"
 	"github.com/cloudposse/atmos/pkg/template/delimiters"
+	templatepolicy "github.com/cloudposse/atmos/pkg/template/policy"
 	"github.com/cloudposse/atmos/pkg/template/position"
 	u "github.com/cloudposse/atmos/pkg/utils"
 	"github.com/cloudposse/atmos/pkg/version/manager"
@@ -342,24 +349,34 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	if err != nil {
 		return nil, err
 	}
-	section = processStructuredTemplateRefs(section, context, delims).(map[string]any)
+	resolver := structuredTemplateRefResolver{atmosConfig: atmosConfig, context: context, delims: delims, filePath: filePath, section: true}
+	processedSection, err := resolver.process(section, 0)
+	if err != nil {
+		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
+	}
+	sectionMap := processedSection.(map[string]any)
+	deferredPlaceholder := resolver.placeholder
 
 	// Convert section to YAML for template processing.
-	yamlStr, err := u.ConvertToYAML(section)
+	yamlStr, err := u.ConvertToYAML(sectionMap)
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to convert section to YAML: %w", err))
 	}
 
 	// Quick check: if no template markers, return as-is.
-	if !delims.Contains(yamlStr) {
-		return section, nil
+	// Deferred context values keep their '{{' behind a placeholder, so restore it
+	// when this section has nothing left for the template pass to execute.
+	if !delims.Contains(yamlStr) && resolver.inPlace.empty() {
+		restored := restoreDeferredTemplateValue(sectionMap, delims, deferredPlaceholder).(map[string]any)
+		rememberSectionSources(restored)
+		return restored, nil
 	}
 
 	// Process templates in the YAML string.
 	// Use ignoreMissingTemplateValues=false so templates with missing values fail
 	// (e.g., {{ .atmos_component }} when component context isn't available yet).
 	// The caller will fall back to raw values, preserving templates for later processing.
-	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, delims: delims, manifestLoadFile: filePath, yamlSource: true})
+	processed, err := processTmpl(atmosConfig, &tmplInput{name: filePath, value: yamlStr, data: context, delims: delims, manifestLoadFile: filePath, sourceFile: filePath, yamlSource: true, inPlace: &resolver.inPlace})
 	if err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to process templates in section: %w", err))
 	}
@@ -369,33 +386,535 @@ func processTemplatesInSection(atmosConfig *schema.AtmosConfiguration, section m
 	if err := yaml.Unmarshal([]byte(processed), &result); err != nil {
 		return nil, stderrors.Join(errUtils.ErrInvalidStackManifest, fmt.Errorf("failed to parse processed section YAML: %w", err))
 	}
+	if deferredPlaceholder != "" && result != nil {
+		result = restoreDeferredTemplateValue(result, delims, deferredPlaceholder).(map[string]any)
+	}
+	rememberSectionSources(result)
 
 	return result, nil
 }
 
-func processStructuredTemplateRefs(value any, context map[string]any, delims delimiters.Delimiters) any {
+// newDeferredTemplatePlaceholder returns a per-call placeholder that stands in for the left
+// template delimiter while a context value that is still a template goes through YAML serialization
+// and the manifest template pass. It starts with '*' so the encoder quotes the scalar; restoring
+// the delimiter afterwards stays inside that quoting.
+func newDeferredTemplatePlaceholder() string {
+	return newTemplatePlaceholder("DEFERTMPL")
+}
+
+func newTemplatePlaceholder(kind string) string {
+	var buf [16]byte
+	_, _ = rand.Read(buf[:])
+	return "*ATMOS" + kind + hex.EncodeToString(buf[:])
+}
+
+type structuredTemplateRefResolver struct {
+	atmosConfig *schema.AtmosConfiguration
+	context     map[string]any
+	delims      delimiters.Delimiters
+	filePath    string
+	placeholder string
+	inPlace     inPlaceTemplates
+	// section is set for the contents of settings, vars or env, which arrive without their key. They are
+	// data, even when they contain auth-shaped keys.
+	section bool
+}
+
+func processStructuredTemplateRefs(atmosConfig *schema.AtmosConfiguration, value any, context map[string]any, delims delimiters.Delimiters, filePath string) (any, *structuredTemplateRefResolver, error) {
+	resolver := &structuredTemplateRefResolver{
+		atmosConfig: atmosConfig,
+		context:     context,
+		delims:      delims,
+		filePath:    filePath,
+	}
+	processed, err := resolver.process(value, 0)
+	return processed, resolver, err
+}
+
+// credentialPath locates the templates only authentication may render (see templatesource.Protect).
+// The "*" stands for the identity name.
+var credentialPath = []string{cfg.AuthSectionName, "identities", "*", "spec", "env"}
+
+// notCredentials marks vars and settings, which are data even when they contain auth-shaped keys.
+const notCredentials = -1
+
+// credentialStep returns how many leading keys of credentialPath are matched after descending into
+// key from a parent that matched depth of them.
+func credentialStep(depth int, key string) int {
+	switch {
+	case depth == notCredentials || depth == len(credentialPath):
+		return depth
+	case depth > 0 && (credentialPath[depth] == "*" || credentialPath[depth] == key):
+		return depth + 1
+	case key == credentialPath[0]:
+		return 1
+	case key == cfg.VarsSectionName || key == cfg.SettingsSectionName:
+		return notCredentials
+	default:
+		return 0
+	}
+}
+
+func (r *structuredTemplateRefResolver) process(value any, depth int) (any, error) {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for k, v := range typed {
-			result[k] = processStructuredTemplateRefs(v, context, delims)
+			processed, err := r.process(v, credentialStep(depth, k))
+			if err != nil {
+				return nil, err
+			}
+			result[k] = processed
+		}
+		return result, nil
+	case []any:
+		result := make([]any, len(typed))
+		for i, v := range typed {
+			processed, err := r.process(v, depth)
+			if err != nil {
+				return nil, err
+			}
+			result[i] = processed
+		}
+		return result, nil
+	case string:
+		ref, ok, err := atmostmpl.ExtractPlainFieldRefWithDelimiters(typed, r.delims)
+		if err != nil || !ok {
+			return typed, nil
+		}
+		if resolved, found := atmostmpl.LookupFieldPath(r.context, ref.Path); found {
+			value, err := r.resolveContextValue(resolved, depth)
+			if err != nil {
+				// Name the reference, not the value: actions rendered earlier can have put a secret in it.
+				return nil, fmt.Errorf("value of %q: %w", typed, err)
+			}
+			return value, nil
+		}
+		return typed, nil
+	default:
+		return value, nil
+	}
+}
+
+// resolveContextValue substitutes a resolved import-context value.
+// Maps and slices are copied and their items handled like scalar values.
+// A string that is still a template is rendered when this context can resolve it, so a
+// settings value such as "{{ .locals.stage }}" stays available to a later vars template.
+// When it cannot be resolved, the template text is kept for the later full-context pass,
+// with the left delimiter neutralized so it is not executed here and YAML quoting survives an apostrophe.
+// Credential templates are always kept, because only authentication may render them.
+func (r *structuredTemplateRefResolver) resolveContextValue(resolved any, depth int) (any, error) {
+	switch typed := resolved.(type) {
+	case map[string]any:
+		result := make(map[string]any, len(typed))
+		for key, item := range typed {
+			val, err := r.resolveContextValue(item, credentialStep(depth, key))
+			if err != nil {
+				return nil, err
+			}
+			result[key] = val
+		}
+		return result, nil
+	case []any:
+		result := make([]any, len(typed))
+		for i, item := range typed {
+			val, err := r.resolveContextValue(item, depth)
+			if err != nil {
+				return nil, err
+			}
+			result[i] = val
+		}
+		return result, nil
+	case string:
+		if depth == len(credentialPath) && !r.section {
+			return r.deferContextString(typed), nil
+		}
+		return r.resolveContextString(typed, depth)
+	default:
+		return resolved, nil
+	}
+}
+
+func (r *structuredTemplateRefResolver) renderContextString(str string) (string, error) {
+	manifestLoadFile := r.filePath
+	if manifestLoadFile == "" {
+		manifestLoadFile = "import-context-value"
+	}
+	return processTmpl(r.atmosConfig, &tmplInput{
+		name:          "import-context-value",
+		value:         str,
+		data:          r.context,
+		delims:        r.delims,
+		ignoreMissing: false,
+		// Context values are rendered during stack loading, so atmos.Component stays guarded.
+		manifestLoadFile: manifestLoadFile,
+		sourceFile:       r.filePath,
+	})
+}
+
+// runsInPlace reports whether the pass that follows executes a template left at this depth. That pass
+// skips auth-shaped values, and for a whole manifest it only knows the default delimiters.
+func (r *structuredTemplateRefResolver) runsInPlace(depth int) bool {
+	if r.section {
+		return depth != len(credentialPath)
+	}
+	left, right := r.delimiterPair()
+	return left == delimiters.DefaultLeft && right == delimiters.DefaultRight
+}
+
+// leaveInPlace leaves str for the pass that follows, which runs it in document order. If that pass
+// does not execute templates left at this depth, str is deferred to the components.
+func (r *structuredTemplateRefResolver) leaveInPlace(str string, depth int) (string, error) {
+	if !r.runsInPlace(depth) {
+		return r.deferToComponents(str)
+	}
+	// Decoding a processed section drops native tags, so a function in a section stays encoded.
+	if source, ok := yamlsource.Decode(str); ok && !r.section {
+		return r.inPlace.addSource(source), nil
+	}
+	return r.inPlace.add(str), nil
+}
+
+func (r *structuredTemplateRefResolver) resolveContextString(str string, depth int) (string, error) {
+	// A loader-encoded !starlark body is left for the manifest pass, which shields it from templates.
+	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) {
+		return str, nil
+	}
+	// A value with nothing to defer is left there too, so its actions run in document order, with the
+	// manifest's datasources and policy decisions.
+	if r.notRenderedAlone(str, depth) || (r.runsInPlace(depth) && r.fieldsResolve(str)) {
+		return r.leaveInPlace(str, depth)
+	}
+	// Render either the whole string or its separate actions, never both, so no action runs twice here.
+	if actions, tail, ok := r.splitContextActions(str); ok {
+		return r.resolveContextActions(actions, tail, depth)
+	}
+	rendered, err := r.renderContextString(str)
+	switch {
+	case err == nil:
+		return r.deferToComponents(rendered)
+	case guard.IsPolicyError(err):
+		return "", err
+	case contextTemplateUnresolved(err):
+		return r.deferToComponents(str)
+	default:
+		// The pass that executes the value reports the error.
+		return r.leaveInPlace(str, depth)
+	}
+}
+
+// fieldsResolve reports whether every field str references is known to exist in this context.
+// The keys of an index call are not field references, so a template that uses one is not known to resolve.
+func (r *structuredTemplateRefResolver) fieldsResolve(str string) bool {
+	left, right := r.delimiterPair()
+	refs, static := atmostmpl.StaticFieldRefs(str, left, right)
+	if names, ok := atmostmpl.StaticFunctionNames(str, left, right); !ok || slices.Contains(names, "index") {
+		return false
+	}
+	return static && !slices.ContainsFunc(refs, func(ref atmostmpl.FieldRef) bool {
+		_, found := atmostmpl.LookupFieldPath(r.context, ref.Path)
+		return !found
+	})
+}
+
+// notRenderedAlone reports whether str has to be left whole for a later pass. One reason is a syntax
+// error, which that pass reports before any action runs. The other is a call that reads or changes
+// something outside the stack configuration, or uses the datasources registered so far. Rendering such a
+// value on its own would run the call even in a branch the manifest skips, and without the manifest's
+// datasources. If the value also needs a field the manifest does not have, the manifest pass reports it.
+//
+// When the pass that follows does not execute the value, only two kinds of calls are left. Those that
+// define or inspect datasources would lose the definition or give a wrong answer. An atmos.Component
+// call is deferred with the default delimiters, so with others the component pass would not execute it.
+func (r *structuredTemplateRefResolver) notRenderedAlone(str string, depth int) bool {
+	left, right := r.delimiterPair()
+	names, ok := atmostmpl.StaticFunctionNames(str, left, right)
+	if !ok {
+		return true
+	}
+	if r.runsInPlace(depth) {
+		return slices.ContainsFunc(names, templatepolicy.IsLiveFunction)
+	}
+	if slices.ContainsFunc(names, templatepolicy.IsDatasourceRegistryFunction) {
+		return true
+	}
+	calls, _ := atmostmpl.StaticCallNames(str, left, right)
+	customDelims := left != delimiters.DefaultLeft || right != delimiters.DefaultRight
+	return customDelims && slices.Contains(calls, "atmos.Component")
+}
+
+func (r *structuredTemplateRefResolver) delimiterPair() (string, string) {
+	left, right := r.delims.Left, r.delims.Right
+	if left == "" {
+		left = delimiters.DefaultLeft
+	}
+	if right == "" {
+		right = delimiters.DefaultRight
+	}
+	return left, right
+}
+
+// deferToComponents keeps str for the component pass. That pass renders configuration merged from
+// several manifests, so a policy rule that matches a source file is applied here, to this manifest.
+func (r *structuredTemplateRefResolver) deferToComponents(str string) (string, error) {
+	left, right := r.delimiterPair()
+	if calls, ok := atmostmpl.StaticCallNames(str, left, right); ok {
+		sprig := r.atmosConfig != nil && r.atmosConfig.Templates.Settings.Sprig.Enabled
+		if slices.Contains(calls, "env") && !sprig {
+			// Without Sprig, env is Gomplate's namespace, here held in a variable. The method it calls is unknown.
+			calls = append(calls, "env.Getenv", "env.ExpandEnv")
+		}
+		if err := templatepolicy.AdmitFunctions(calls, r.filePath); err != nil {
+			return "", err
+		}
+	}
+	return r.deferContextString(str), nil
+}
+
+// deferContextString neutralizes the left delimiter of a string that is still a template.
+func (r *structuredTemplateRefResolver) deferContextString(str string) string {
+	if !r.delims.Contains(str) || starlarksource.IsEncoded(str) {
+		return str
+	}
+	if r.placeholder == "" {
+		r.placeholder = newDeferredTemplatePlaceholder()
+	}
+	return r.delims.Protect(str, r.placeholder)
+}
+
+// contextAction is one template action and the literal text before it.
+type contextAction struct {
+	literal string
+	action  string
+}
+
+// splitContextActions splits a template into its actions and the text after the last one. It reports
+// false when the actions cannot be rendered separately: control structures, variables and syntax errors.
+func (r *structuredTemplateRefResolver) splitContextActions(str string) ([]contextAction, string, bool) {
+	left, right := r.delimiterPair()
+	var actions []contextAction
+	pos := 0
+	for {
+		rel := strings.Index(str[pos:], left)
+		if rel < 0 {
+			return actions, str[pos:], true
+		}
+		start := pos + rel
+		end := findTemplateActionEnd(str, start+len(left), right)
+		if end < 0 {
+			return nil, "", false
+		}
+		body := str[start+len(left) : end]
+		if isTemplateControlAction(strings.TrimSpace(body)) {
+			return nil, "", false
+		}
+		// Trim markers apply to the literal text only, so apply them now: a marker left on a
+		// deferred action would later also trim the output of a rendered neighbor.
+		body, trimBefore, trimAfter := cutTrimMarkers(body)
+		literal := str[pos:start]
+		if trimBefore {
+			literal = strings.TrimRight(literal, templateTrimSpace)
+		}
+		actions = append(actions, contextAction{literal: literal, action: left + body + right})
+		pos = end + len(right)
+		if trimAfter {
+			pos = len(str) - len(strings.TrimLeft(str[pos:], templateTrimSpace))
+		}
+	}
+}
+
+// resolveContextActions renders each action once and defers the ones this context cannot resolve.
+// When one fails for another reason, it is left with the rest of the value for the manifest pass, which
+// reports that error first because the actions before it are already rendered or deferred.
+func (r *structuredTemplateRefResolver) resolveContextActions(actions []contextAction, tail string, depth int) (string, error) {
+	var out strings.Builder
+	for i, item := range actions {
+		out.WriteString(item.literal)
+		rendered, err := r.renderContextString(item.action)
+		switch {
+		case err == nil:
+			out.WriteString(rendered)
+		case guard.IsPolicyError(err):
+			return "", err
+		case contextTemplateUnresolved(err):
+			out.WriteString(item.action)
+		default:
+			rest := item.action
+			for _, next := range actions[i+1:] {
+				rest += next.literal + next.action
+			}
+			deferred, err := r.deferToComponents(out.String())
+			if err != nil {
+				return "", err
+			}
+			return r.leaveInPlace(deferred+rest+tail, depth)
+		}
+	}
+	out.WriteString(tail)
+	return r.deferToComponents(out.String())
+}
+
+// templateTrimSpace is the whitespace Go template trim markers remove.
+const templateTrimSpace = " \t\r\n"
+
+// trimMarkerLen is the length of a trim marker: a dash and the whitespace separating it from the action.
+const trimMarkerLen = 2
+
+// cutTrimMarkers removes the trim markers from an action body and reports which sides had one.
+func cutTrimMarkers(body string) (string, bool, bool) {
+	// A marker is a dash separated from the action by whitespace; `{{-1}}` is a number.
+	before := len(body) >= trimMarkerLen && body[0] == '-' && strings.IndexByte(templateTrimSpace, body[1]) >= 0
+	if before {
+		body = body[trimMarkerLen:]
+	}
+	n := len(body)
+	after := n >= trimMarkerLen && body[n-1] == '-' && strings.IndexByte(templateTrimSpace, body[n-2]) >= 0
+	if after {
+		body = body[:n-trimMarkerLen]
+	}
+	return body, before, after
+}
+
+func skipQuotedLiteral(str string, start int) int {
+	quote := str[start]
+	supportsEscape := quote == '"' || quote == '\''
+	escaped := false
+	for i := start + 1; i < len(str); i++ {
+		if supportsEscape && escaped {
+			escaped = false
+			continue
+		}
+		if supportsEscape && str[i] == '\\' {
+			escaped = true
+			continue
+		}
+		if str[i] == quote {
+			return i
+		}
+	}
+	return len(str) - 1
+}
+
+func skipTemplateComment(str string, start int) (int, bool) {
+	i := start
+	if i < len(str) && str[i] == '-' {
+		i++
+		for i < len(str) && (str[i] == ' ' || str[i] == '\t' || str[i] == '\r' || str[i] == '\n') {
+			i++
+		}
+	}
+	if !strings.HasPrefix(str[i:], "/*") {
+		return start, false
+	}
+	end := strings.Index(str[i+2:], "*/")
+	if end < 0 {
+		return len(str), true
+	}
+	return i + 2 + end + 2, true
+}
+
+func findTemplateActionEnd(str string, start int, right string) int {
+	if next, isComment := skipTemplateComment(str, start); isComment {
+		if idx := strings.Index(str[next:], right); idx >= 0 {
+			return next + idx
+		}
+		return -1
+	}
+	for i := start; i < len(str); i++ {
+		if strings.HasPrefix(str[i:], right) {
+			return i
+		}
+		if str[i] == '"' || str[i] == '\'' || str[i] == '`' {
+			i = skipQuotedLiteral(str, i)
+			continue
+		}
+	}
+	return -1
+}
+
+func isTemplateControlAction(inner string) bool {
+	trimmed := strings.TrimSpace(strings.TrimPrefix(inner, "-"))
+	if isTemplateVariableAction(trimmed) {
+		return true
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return false
+	}
+	switch fields[0] {
+	case "if", "else", "end", "range", "with", "define", "block", "template":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTemplateVariableAction(trimmed string) bool {
+	if !strings.HasPrefix(trimmed, "$") {
+		return false
+	}
+	// Same identifier characters as the text/template lexer, which accepts Unicode letters.
+	afterName := strings.TrimLeftFunc(trimmed[1:], func(c rune) bool {
+		return c == '_' || unicode.IsLetter(c) || unicode.IsDigit(c)
+	})
+	if len(afterName) == len(trimmed)-1 {
+		return false
+	}
+	rest := strings.TrimLeft(afterName, " \t\r\n")
+	return strings.HasPrefix(rest, ":=") || strings.HasPrefix(rest, "=")
+}
+
+func templateExecDiagnostic(err error) string {
+	var execErr template.ExecError
+	msg := err.Error()
+	if stderrors.As(err, &execErr) && execErr.Err != nil {
+		msg = execErr.Err.Error()
+	}
+	if idx := strings.LastIndex(msg, ">: "); idx >= 0 {
+		return msg[idx+len(">: "):]
+	}
+	return msg
+}
+
+func contextTemplateUnresolved(err error) bool {
+	if err == nil {
+		return false
+	}
+	diag := templateExecDiagnostic(err)
+	return strings.Contains(diag, "map has no entry for key") ||
+		strings.Contains(diag, "nil pointer evaluating") ||
+		strings.Contains(diag, "can't evaluate field") ||
+		strings.Contains(diag, "index of nil pointer")
+}
+
+func restoreDeferredTemplateString(value string, delims delimiters.Delimiters, placeholder string) string {
+	if placeholder == "" {
+		return value
+	}
+	return delims.Unprotect(value, placeholder)
+}
+
+// restoreDeferredTemplateValue returns a restored copy. Maps and slices can come from an import
+// context that sibling imports share across goroutines, so they are never written in place.
+func restoreDeferredTemplateValue(value any, delims delimiters.Delimiters, placeholder string) any {
+	if placeholder == "" {
+		return value
+	}
+	switch typed := value.(type) {
+	case string:
+		return restoreDeferredTemplateString(typed, delims, placeholder)
+	case map[string]any:
+		result := make(map[string]any, len(typed))
+		for key, item := range typed {
+			result[restoreDeferredTemplateString(key, delims, placeholder)] = restoreDeferredTemplateValue(item, delims, placeholder)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
-		for i, v := range typed {
-			result[i] = processStructuredTemplateRefs(v, context, delims)
+		for i, item := range typed {
+			result[i] = restoreDeferredTemplateValue(item, delims, placeholder)
 		}
 		return result
-	case string:
-		ref, ok, err := atmostmpl.ExtractPlainFieldRefWithDelimiters(typed, delims)
-		if err != nil || !ok {
-			return typed
-		}
-		if resolved, found := atmostmpl.LookupFieldPath(context, ref.Path); found {
-			return resolved
-		}
-		return typed
 	default:
 		return value
 	}
@@ -525,7 +1044,7 @@ func extractAndAddLocalsToContext(
 
 	// Process templates in settings if it contains template expressions.
 	if extractResult.settings != nil {
-		processedSettings, err := processTemplatesInSection(atmosConfig, extractResult.settings, localsOnlyContext, relativeFilePath)
+		processedSettings, err := processTemplatesInSection(atmosConfig, extractResult.settings, localsOnlyContext, filePath)
 		if err != nil {
 			log.Debug("Failed to process templates in settings section", "file", relativeFilePath, "error", err)
 			// Fall back to raw settings on error.
@@ -543,7 +1062,7 @@ func extractAndAddLocalsToContext(
 		if processedSettings, ok := context[cfg.SettingsSectionName].(map[string]any); ok {
 			varsContext[cfg.SettingsSectionName] = processedSettings
 		}
-		processedVars, err := processTemplatesInSection(atmosConfig, extractResult.vars, varsContext, relativeFilePath)
+		processedVars, err := processTemplatesInSection(atmosConfig, extractResult.vars, varsContext, filePath)
 		if err != nil {
 			log.Debug("Failed to process templates in vars section", "file", relativeFilePath, "error", err)
 			// Fall back to raw vars on error.
@@ -564,7 +1083,7 @@ func extractAndAddLocalsToContext(
 		if processedVars, ok := context[cfg.VarsSectionName].(map[string]any); ok {
 			envContext[cfg.VarsSectionName] = processedVars
 		}
-		processedEnv, err := processTemplatesInSection(atmosConfig, extractResult.env, envContext, relativeFilePath)
+		processedEnv, err := processTemplatesInSection(atmosConfig, extractResult.env, envContext, filePath)
 		if err != nil {
 			log.Debug("Failed to process templates in env section", "file", relativeFilePath, "error", err)
 			// Fall back to raw env on error.
@@ -1390,20 +1909,38 @@ func processYAMLConfigFileWithContextInternal(
 	// Files with .yaml.tmpl or .yml.tmpl extensions are always processed as templates.
 	// Other .tmpl files are processed only when context is provided (backward compatibility).
 	// https://atmos.tools/core-concepts/stacks/imports#go-templates-in-imports
+	// The zero value is the default "{{" and "}}" pair.
+	var delims delimiters.Delimiters
+	var deferredPlaceholder string
 	if !skipTemplatesProcessingInImports && (u.IsTemplateFile(filePath) || len(context) > 0) { //nolint:nestif // Template processing error handling requires conditional formatting based on context
 		stackManifestTemplateInput := stackYamlConfig
+		var inPlace *inPlaceTemplates
 		if len(context) > 0 {
 			// Preserve explicit YAML function tags while evaluating structured template references.
 			// A plain yaml.Unmarshal drops a scalar's custom tag and leaves only its arguments,
 			// which would prevent the later YAML-function resolver from recognizing it.
-			delims, err := delimiters.Parse(atmosConfig.Templates.Settings.Delimiters)
+			parsedDelims, err := delimiters.Parse(atmosConfig.Templates.Settings.Delimiters)
 			if err != nil {
 				return nil, nil, err
 			}
+			delims = parsedDelims
 			if rawStackConfig, err := u.UnmarshalYAMLFromFile[map[string]any](atmosConfig, stackYamlConfig, filePath); err == nil {
-				if processedStructured, ok := processStructuredTemplateRefs(rawStackConfig, context, delims).(map[string]any); ok {
+				processedRaw, resolver, err := processStructuredTemplateRefs(atmosConfig, rawStackConfig, context, delims, filePath)
+				if err != nil {
+					if atmosConfig.Logs.Level == u.LogLevelTrace || atmosConfig.Logs.Level == u.LogLevelDebug {
+						stackManifestTemplatesErrorMessage = fmt.Sprintf("\n\n%s", stackYamlConfig)
+					}
+					wrappedErr := fmt.Errorf("%w: %w", errUtils.ErrInvalidStackManifest, err)
+					if mergeContext != nil {
+						return nil, nil, mergeContext.FormatError(wrappedErr, fmt.Sprintf("stack manifest %q%s", relativeFilePath, stackManifestTemplatesErrorMessage))
+					}
+					return nil, nil, fmt.Errorf("%w: stack manifest %q\n%w%s", errUtils.ErrInvalidStackManifest, relativeFilePath, err, stackManifestTemplatesErrorMessage)
+				}
+				if processedStructured, ok := processedRaw.(map[string]any); ok {
 					if renderedStructured, err := u.ConvertToYAML(processedStructured); err == nil {
 						stackManifestTemplateInput = renderedStructured
+						deferredPlaceholder = resolver.placeholder
+						inPlace = &resolver.inPlace
 					}
 				}
 			}
@@ -1411,10 +1948,10 @@ func processYAMLConfigFileWithContextInternal(
 
 		var tmplErr error
 		var parsedTemplate string
-		stackManifestTemplatesProcessed, parsedTemplate, tmplErr = renderTemplate(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true})
+		stackManifestTemplatesProcessed, parsedTemplate, tmplErr = renderTemplate(atmosConfig, &tmplInput{name: relativeFilePath, value: stackManifestTemplateInput, data: context, ignoreMissing: ignoreMissingTemplateValues, manifestLoadFile: relativeFilePath, sourceFile: filePath, yamlSource: true, inPlace: inPlace})
 		if tmplErr != nil {
 			// The parsed text may be the re-serialized or protected manifest, not the file; report positions in the file.
-			tmplErr = position.Remap(tmplErr, relativeFilePath, position.Texts{Source: stackYamlConfig, Input: stackManifestTemplateInput, Parsed: parsedTemplate})
+			tmplErr = position.Remap(tmplErr, relativeFilePath, position.Texts{Source: stackYamlConfig, Input: inPlace.insert(stackManifestTemplateInput), Parsed: parsedTemplate})
 			// If template processing failed and the only context is from file extraction
 			// (locals/settings/vars/env, not from an explicit import context), this is likely
 			// due to templates referencing component context (like {{ .atmos_component }}) that
@@ -1423,7 +1960,10 @@ func processYAMLConfigFileWithContextInternal(
 			if canDeferManifestTemplateError(originalContextProvided, filePath, tmplErr) {
 				log.Debug("Template processing deferred for file with file-extracted context only",
 					"file", relativeFilePath, "error", tmplErr)
-				stackManifestTemplatesProcessed = stackManifestTemplateInput
+				stackManifestTemplatesProcessed, tmplErr = inPlace.quoteOutput(inPlace.insert(stackManifestTemplateInput))
+				if tmplErr != nil {
+					return nil, nil, fmt.Errorf("%w: stack manifest %q\n%w", errUtils.ErrInvalidStackManifest, relativeFilePath, tmplErr)
+				}
 			} else {
 				if atmosConfig.Logs.Level == u.LogLevelTrace || atmosConfig.Logs.Level == u.LogLevelDebug {
 					stackManifestTemplatesErrorMessage = fmt.Sprintf("\n\n%s", stackYamlConfig)
@@ -1454,6 +1994,10 @@ func processYAMLConfigFileWithContextInternal(
 			e := fmt.Errorf("%w: stack manifest %q\n%w%s", errUtils.ErrInvalidStackManifest, relativeFilePath, err, stackManifestTemplatesErrorMessage)
 			return nil, nil, e
 		}
+	}
+	// Restore deferred delimiters on the decoded map so quote-containing delimiters cannot break YAML syntax.
+	if deferredPlaceholder != "" && stackConfigMap != nil {
+		stackConfigMap = restoreDeferredTemplateValue(stackConfigMap, delims, deferredPlaceholder).(schema.AtmosSectionMapType)
 	}
 
 	// Evaluated callers consume the declared name after manifest rendering.

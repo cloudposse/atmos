@@ -118,3 +118,17 @@ func TestStaticNetNamespace(t *testing.T) {
 		require.ErrorIs(t, err, errUtils.ErrLiveTemplateFunctionStatic)
 	})
 }
+
+func TestIsLiveFunction(t *testing.T) {
+	for _, name := range []string{"env", "file", "datasource", "datasourceExists", "getHostByName", "atmos", "tpl"} {
+		assert.True(t, IsLiveFunction(name), name)
+	}
+	for _, name := range []string{"upper", "toJson", "index", ""} {
+		assert.False(t, IsLiveFunction(name), name)
+	}
+}
+
+func TestIsDatasourceRegistryFunction(t *testing.T) {
+	assert.True(t, IsDatasourceRegistryFunction("datasourceExists"))
+	assert.False(t, IsDatasourceRegistryFunction("datasource"))
+}

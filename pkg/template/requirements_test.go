@@ -50,6 +50,8 @@ func TestStaticFunctionNames(t *testing.T) {
 		{`{{ env "HOME" }}`, []string{"env"}, true},
 		{`{{ atmos.Resolve "!aws.account_id" }}`, []string{"atmos"}, true},
 		{`{{ if eq .vars.stage "dev" }}d{{ end }}`, []string{"eq"}, true},
+		{`{{ define "b" }}{{ env "B" }}{{ end }}{{ define "a" }}{{ lower "A" }}{{ end }}{{ template "b" . }}{{ upper "x" }}`, []string{"upper", "lower", "env"}, true},
+		{`{{ block "b" . }}{{ env "B" }}{{ end }}`, []string{"env"}, true},
 		{`{{ broken`, nil, false},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
@@ -65,5 +67,13 @@ func TestStaticFunctionNamesCustomDelimiters(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, []string{"upper"}, names)
 	_, ok = StaticFunctionNames(`<% upper %>`, "<%")
+	assert.False(t, ok)
+}
+
+func TestStaticCallNames(t *testing.T) {
+	calls, ok := StaticCallNames(`{{ (file.Read .path).x | upper }}{{ file.Read "b" }}{{ $f := file }}{{ $f.Write "a" "b" }}`)
+	assert.True(t, ok)
+	assert.Equal(t, []string{"file.Read", "upper", "file"}, calls)
+	_, ok = StaticCallNames(`{{ broken`)
 	assert.False(t, ok)
 }
