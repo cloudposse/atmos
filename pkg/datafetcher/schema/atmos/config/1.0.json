@@ -1252,6 +1252,28 @@
           ],
           "description": "Custom Search JSON API URL (default: https://www.googleapis.com/customsearch/v1)"
         },
+        "keenable_api_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For Keenable Web Search API"
+        },
+        "keenable_base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Keenable Search API URL (default: https://api.keenable.ai/v1/search)"
+        },
         "max_results": {
           "anyOf": [
             {

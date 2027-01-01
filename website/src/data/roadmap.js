@@ -810,7 +810,7 @@ export const roadmapConfig = {
       tagline: 'AI-powered infrastructure management',
       description:
         'An intelligent assistant built directly into Atmos CLI that understands your infrastructure-as-code. Unlike general-purpose AI assistants, Atmos AI has deep understanding of Atmos stacks, components, inheritance patterns, and infrastructure workflows.',
-      progress: 96,
+      progress: 97,
       status: 'in-progress',
       milestones: [
         { label: 'Multi-provider AI support (7 providers)', status: 'shipped', quarter: 'q1-2026', docs: '/cli/configuration/ai/providers', changelog: 'introducing-atmos-ai', description: 'Support for Anthropic Claude, OpenAI GPT, Google Gemini, xAI Grok, Ollama (local), AWS Bedrock, and Azure OpenAI.', benefits: 'Choose the right AI for your needs—cloud, local, or enterprise. Switch providers mid-conversation.' },
@@ -840,6 +840,7 @@ export const roadmapConfig = {
         { label: 'MCP pass-through for CLI providers', status: 'shipped', quarter: 'q2-2026', changelog: 'ai-cli-providers', pr: 2280, description: 'MCP server configurations defined in atmos.yaml are passed through to Claude Code and Codex CLI providers automatically.', benefits: 'One MCP configuration works across all CLI providers. No duplicate server definitions per tool.' },
         { label: 'opencode CLI provider', status: 'shipped', quarter: 'q3-2026', changelog: 'opencode-cli-provider', description: 'Native opencode CLI provider that runs the opencode binary non-interactively, with full MCP pass-through via a temp OPENCODE_CONFIG file (no user config is modified).', benefits: 'Reuse your existing opencode setup and model provider from atmos ai — no separate API key, MCP servers work automatically.' },
         { label: 'Interactive `atmos ai ask`: approvals, choices, and follow-ups', status: 'shipped', quarter: 'q4-2026', changelog: 'ai-ask-interactive', docs: '/cli/commands/ai/ask', description: 'With the Claude Code provider, `atmos ai ask` shows an approval prompt for tools that need permission and continues in the same run, lets the AI ask you to choose from a selection list, shows a spinner that names the command in progress, and offers follow-up questions after each answer. The new `ai.tools.mode` setting replaces `yolo_mode` and `require_confirmation`.', benefits: 'Approve, choose, and follow up without leaving the command or retyping the question.' },
+        { label: 'Keenable web search provider', status: 'shipped', quarter: 'q4-2026', pr: 3936, changelog: 'keenable-web-search', docs: '/cli/configuration/ai#web-search', description: 'Optional Keenable Web Search backend for the `web_search` AI tool via `web_search.keenable_api_key`, with Google Custom Search keeping precedence when both are configured.', benefits: 'Use an agent-oriented search API without running Google Custom Search, while DuckDuckGo remains the zero-config default.' },
         { label: 'Agent marketplace', status: 'planned', quarter: 'q2-2026', description: 'Install community-created specialized agents from GitHub repositories.', benefits: 'Extend AI capabilities with community agents. Share agents across teams.' },
       ],
       issues: [],

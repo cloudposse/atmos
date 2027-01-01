@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,14 @@ const (
 	GoogleMaxResults = 10
 	// GoogleDefaultBaseURL is the Google Custom Search JSON API URL used when no base URL is configured.
 	GoogleDefaultBaseURL = "https://www.googleapis.com/customsearch/v1"
+	// KeenableMaxResults is the maximum number of results for Keenable Search API.
+	KeenableMaxResults = 20
+	// KeenableDefaultBaseURL is the Keenable Search API URL used when no base URL is configured.
+	KeenableDefaultBaseURL = "https://api.keenable.ai/v1/search"
+	// keenableMaxResponseBodyBytes limits Keenable success JSON payloads.
+	keenableMaxResponseBodyBytes = 4 << 20 // 4 MiB
+	// searchMaxErrorBodyBytes limits HTTP error bodies included in search error messages.
+	searchMaxErrorBodyBytes = 64 * 1024 // 64 KiB
 )
 
 // SearchResult represents a single search result.
@@ -369,6 +378,209 @@ func normalizeMaxResults(maxResults, defaultMax, absoluteMax int) int {
 	return maxResults
 }
 
+// KeenableEngine implements search using the Keenable Web Search API.
+type KeenableEngine struct {
+	client  *http.Client
+	apiKey  string
+	baseURL string
+}
+
+// NewKeenableEngine creates a new Keenable search engine.
+// An empty baseURL uses KeenableDefaultBaseURL.
+func NewKeenableEngine(apiKey, baseURL string) *KeenableEngine {
+	defer perf.Track(nil, "web.NewKeenableEngine")()
+
+	if baseURL == "" {
+		baseURL = KeenableDefaultBaseURL
+	}
+
+	return &KeenableEngine{
+		client: &http.Client{
+			Timeout:       DefaultHTTPTimeout,
+			CheckRedirect: keenableCheckRedirect(baseURL, apiKey != ""),
+		},
+		apiKey:  apiKey,
+		baseURL: baseURL,
+	}
+}
+
+// normalizeOrigin returns a canonical scheme://host[:port] origin for comparison,
+// lowercasing scheme and hostname and stripping default ports (80 for http, 443 for https).
+func normalizeOrigin(u *url.URL) string {
+	if u == nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := normalizeHostnameForOrigin(u.Hostname())
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		return scheme + "://" + net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		return scheme + "://[" + host + "]"
+	}
+	return scheme + "://" + host
+}
+
+// normalizeHostnameForOrigin lowercases hostnames for comparison but preserves IPv6 zone identifier case.
+func normalizeHostnameForOrigin(hostname string) string {
+	if hostname == "" {
+		return ""
+	}
+	zoneIdx := strings.LastIndex(hostname, "%")
+	if zoneIdx < 0 {
+		return strings.ToLower(hostname)
+	}
+	return strings.ToLower(hostname[:zoneIdx]) + hostname[zoneIdx:]
+}
+
+// keenableCheckRedirect validates redirect targets and rejects cross-origin redirects
+// when an API key is configured, because Go copies the X-API-Key header on redirects.
+func keenableCheckRedirect(configuredBaseURL string, hasAPIKey bool) func(req *http.Request, via []*http.Request) error {
+	var allowedOrigin string
+	if hasAPIKey {
+		if endpoint, err := url.Parse(configuredBaseURL); err == nil {
+			allowedOrigin = normalizeOrigin(endpoint)
+		}
+	}
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= googleMaxRedirects {
+			return fmt.Errorf("%w: stopped after %d redirects", errUtils.ErrWebSearchFailed, googleMaxRedirects)
+		}
+		target := url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host, Path: req.URL.Path}
+		if err := base.ValidateProviderBaseURL(target.String(), hasAPIKey); err != nil {
+			return err
+		}
+		if allowedOrigin != "" && normalizeOrigin(req.URL) != allowedOrigin {
+			return fmt.Errorf("%w: cross-origin redirect rejected", errUtils.ErrWebSearchFailed)
+		}
+		return nil
+	}
+}
+
+// keenableResult represents a single item from Keenable Search API.
+type keenableResult struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Snippet string `json:"snippet"`
+}
+
+// Search performs a Keenable web search.
+func (e *KeenableEngine) Search(ctx context.Context, query string, maxResults int) (*SearchResponse, error) {
+	defer perf.Track(nil, "web.KeenableEngine.Search")()
+
+	maxResults = normalizeMaxResults(maxResults, DefaultMaxResults, KeenableMaxResults)
+
+	baseURL, err := resolveKeenableBaseURL(e.baseURL)
+	if err != nil {
+		return nil, err
+	}
+	if err := base.ValidateProviderBaseURL(baseURL, e.apiKey != ""); err != nil {
+		return nil, err
+	}
+
+	items, err := e.fetchKeenableResults(ctx, baseURL, query, maxResults)
+	if err != nil {
+		return nil, err
+	}
+
+	return &SearchResponse{
+		Query:   query,
+		Results: convertKeenableResults(items),
+		Count:   len(items),
+	}, nil
+}
+
+func resolveKeenableBaseURL(baseURL string) (string, error) {
+	if baseURL == "" {
+		baseURL = KeenableDefaultBaseURL
+	}
+	if strings.Contains(baseURL, "#") {
+		return "", fmt.Errorf("%w: keenable_base_url must not contain a fragment", errUtils.ErrWebSearchFailed)
+	}
+	return baseURL, nil
+}
+
+func (e *KeenableEngine) fetchKeenableResults(ctx context.Context, baseURL, query string, maxResults int) ([]keenableResult, error) {
+	payload, err := json.Marshal(struct {
+		Query      string `json:"query"`
+		MaxResults int    `json:"max_results"`
+	}{
+		Query:      query,
+		MaxResults: maxResults,
+	})
+	if err != nil {
+		return nil, wrapSearchError(errUtils.ErrWebSearchFailed, err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, wrapSearchError(errUtils.ErrWebSearchFailed, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", e.apiKey)
+
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return nil, searchRequestError(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, err := readLimitedSearchBody(resp.Body, searchMaxErrorBodyBytes)
+		if err != nil {
+			return nil, fmt.Errorf("%w: HTTP %d: %w", errUtils.ErrWebSearchFailed, resp.StatusCode, err)
+		}
+		return nil, fmt.Errorf("%w: HTTP %d: %s", errUtils.ErrWebSearchFailed, resp.StatusCode, string(body))
+	}
+
+	body, err := readLimitedSearchBody(resp.Body, keenableMaxResponseBodyBytes)
+	if err != nil {
+		return nil, wrapSearchError(errUtils.ErrWebSearchParseFailed, err)
+	}
+
+	var apiResp struct {
+		Results []keenableResult `json:"results"`
+	}
+	if err := json.Unmarshal(body, &apiResp); err != nil {
+		return nil, wrapSearchError(errUtils.ErrWebSearchParseFailed, err)
+	}
+	return trimKeenableResults(apiResp.Results, maxResults), nil
+}
+
+func trimKeenableResults(items []keenableResult, maxResults int) []keenableResult {
+	if len(items) <= maxResults {
+		return items
+	}
+	return items[:maxResults]
+}
+
+func readLimitedSearchBody(body io.Reader, limit int) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, int64(limit+1)))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("%w: response body exceeds %d bytes", errUtils.ErrWebSearchParseFailed, limit)
+	}
+	return data, nil
+}
+
+func convertKeenableResults(items []keenableResult) []SearchResult {
+	results := make([]SearchResult, 0, len(items))
+	for _, item := range items {
+		results = append(results, SearchResult{
+			Title:       item.Title,
+			URL:         item.URL,
+			Description: item.Snippet,
+		})
+	}
+	return results
+}
+
 // NewSearchEngine creates a search engine based on configuration.
 func NewSearchEngine(atmosConfig *schema.AtmosConfiguration) SearchEngine {
 	defer perf.Track(atmosConfig, "web.NewSearchEngine")()
@@ -384,6 +596,27 @@ func NewSearchEngine(atmosConfig *schema.AtmosConfiguration) SearchEngine {
 		)
 	}
 
+	// Check for Keenable Web Search configuration (opt-in Google CSE replacement).
+	if atmosConfig != nil && atmosConfig.AI.WebSearch.KeenableAPIKey != "" {
+		return NewKeenableEngine(
+			atmosConfig.AI.WebSearch.KeenableAPIKey,
+			atmosConfig.AI.WebSearch.KeenableBaseURL,
+		)
+	}
+
 	// Default to DuckDuckGo (no API key required).
 	return NewDuckDuckGoEngine()
+}
+
+// SearchProviderDescription returns the human-readable web search backend for the given configuration.
+func SearchProviderDescription(atmosConfig *schema.AtmosConfiguration) string {
+	if atmosConfig != nil &&
+		atmosConfig.AI.WebSearch.GoogleAPIKey != "" &&
+		atmosConfig.AI.WebSearch.GoogleCSEID != "" {
+		return "Google Custom Search"
+	}
+	if atmosConfig != nil && atmosConfig.AI.WebSearch.KeenableAPIKey != "" {
+		return "Keenable Web Search"
+	}
+	return "DuckDuckGo"
 }

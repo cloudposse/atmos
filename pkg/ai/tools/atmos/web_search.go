@@ -44,7 +44,11 @@ func (t *WebSearchTool) Name() string {
 
 // Description returns the tool description.
 func (t *WebSearchTool) Description() string {
-	return "Search the web for information using DuckDuckGo or Google Custom Search. Returns titles, URLs, and descriptions of search results. Use this to find current information, documentation, examples, or answers to questions that require up-to-date knowledge."
+	provider := web.SearchProviderDescription(t.atmosConfig)
+	return fmt.Sprintf(
+		"Search the web for information using %s. Returns titles, URLs, and descriptions of search results. Use this to find current information, documentation, examples, or answers to questions that require up-to-date knowledge.",
+		provider,
+	)
 }
 
 // Parameters returns the tool parameters.

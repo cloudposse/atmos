@@ -1,0 +1,28 @@
+---
+slug: keenable-web-search
+title: "Opt in to Keenable for the AI Web Search Tool"
+authors: [KGKallasmaa]
+tags: [feature]
+---
+The built-in `web_search` tool already supports DuckDuckGo (no API key) and Google Custom Search.
+Teams that want an agent-oriented search API can now point the same tool at Keenable without changing how agents call it.
+
+<!--truncate-->
+
+## Configure Keenable
+
+Google Custom Search still wins when both `web_search.google_api_key` and `web_search.google_cse_id` are set.
+Otherwise, set a Keenable API key to switch the effective backend:
+
+```yaml
+ai:
+  web_search:
+    enabled: true
+    keenable_api_key: !env "KEENABLE_API_KEY"
+    # Optional override (default: https://api.keenable.ai/v1/search)
+    # keenable_base_url: "https://api.keenable.ai/v1/search"
+```
+
+Permission prompts for `web_search` now name the backend in use (DuckDuckGo, Google Custom Search, or Keenable Web Search) so you can confirm the right provider before a request leaves your machine.
+
+See the [Web Search configuration](/cli/configuration/ai#web-search) reference for precedence, limits, and environment variables.
