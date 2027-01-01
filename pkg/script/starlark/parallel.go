@@ -289,6 +289,13 @@ func taskError(parent, ctx context.Context, t *task, outcome taskOutcome, projec
 	if isRecursionError(outcome.last) {
 		kind = errUtils.ErrStarlarkRecursionLimit
 	}
+	// The retry budget ran out: the executor joins MaxElapsedTimeError with the
+	// last error, so say why retrying stopped and keep the timeout in the chain.
+	var budget retry.MaxElapsedTimeError
+	if errors.As(outcome.err, &budget) {
+		failed := failWith(kind, outcome.err, "%s: %s", message, budget.Error())
+		return withDetail(failed, taskDetail(t, outcome.last, projectRoot))
+	}
 	failed := failWith(kind, outcome.last, "%s", message)
 	return withDetail(failed, taskDetail(t, outcome.last, projectRoot))
 }
