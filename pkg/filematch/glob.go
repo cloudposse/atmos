@@ -1,9 +1,6 @@
 package filematch
 
 import (
-	"regexp"
-	"strings"
-
 	"github.com/gobwas/glob"
 )
 
@@ -30,24 +27,56 @@ func (c *defaultGlobCompiler) Compile(pattern string) (compiledGlob, error) {
 	return &defaultGlob{compiledGlobs}, nil
 }
 
-// expandBraces expands patterns like "*.y{ml,aml}" into multiple patterns ["*.yml", "*.yaml"]
+// expandBraces expands patterns like "*.y{ml,aml}" into multiple patterns ["*.yml", "*.yaml"].
+// Separate groups are combined, and nested groups are expanded in place.
 // If no braces are found, it returns the original pattern in a slice.
 func (c *defaultGlobCompiler) expandBraces(pattern string) []string {
-	re := regexp.MustCompile(`\{([^}]+)\}`)
-	matches := re.FindStringSubmatch(pattern)
+	for start, char := range pattern {
+		if char != '{' {
+			continue
+		}
+		options, end := splitBraceGroup(pattern, start)
+		if options == nil {
+			continue
+		}
 
-	if len(matches) == 0 {
-		return []string{pattern} // No braces found, return original pattern
+		var expanded []string
+		for _, opt := range options {
+			expanded = append(expanded, c.expandBraces(pattern[:start]+opt+pattern[end:])...)
+		}
+		return expanded
 	}
 
-	options := strings.Split(matches[1], ",")
-	var expanded []string
+	return []string{pattern} // No braces found, return original pattern.
+}
 
-	for _, opt := range options {
-		expanded = append(expanded, re.ReplaceAllString(pattern, opt))
+// splitBraceGroup splits the brace group opening at start on its top-level commas.
+// It returns the options and the index just past the closing brace, or nil options
+// if the group is empty or never closed.
+func splitBraceGroup(pattern string, start int) (options []string, end int) {
+	depth := 0
+	optionStart := start + 1
+	for i := start; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '{':
+			depth++
+		case ',':
+			if depth == 1 {
+				options = append(options, pattern[optionStart:i])
+				optionStart = i + 1
+			}
+		case '}':
+			depth--
+			if depth > 0 {
+				continue
+			}
+			if i == start+1 {
+				return nil, 0
+			}
+			return append(options, pattern[optionStart:i]), i + 1
+		}
 	}
-
-	return expanded
+	return nil, 0
 }
 
 // defaultGlob now holds multiple compiled globs.
