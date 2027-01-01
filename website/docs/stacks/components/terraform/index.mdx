@@ -318,6 +318,25 @@ components/terraform/
     └── outputs.tf
 ```
 
+### Stack Base Path
+
+A stack manifest can set `base_path` to a string under `components.terraform` to read all of its Terraform components
+from a folder inside the `atmos.yaml` base path, such as a [release track](/design-patterns/version-management/release-tracks-channels).
+The path is relative to the project base path.
+
+```yaml
+# stacks/prod/us-east-1.yaml
+components:
+  terraform:
+    base_path: components/terraform/prod  # vpc runs from components/terraform/prod/vpc
+    vpc:
+      vars:
+        cidr_block: "10.0.0.0/16"
+```
+
+Only the component folder changes. Workspaces, `workspace_key_prefix`, the `component` value and varfile and planfile
+names stay the same. A map under `base_path` is still a component named `base_path`.
+
 ## Best Practices
 
 1. **Use Abstract Components:** Create abstract base components in catalogs with common settings, then inherit from them in stack-specific components.

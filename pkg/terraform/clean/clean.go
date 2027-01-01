@@ -4,6 +4,7 @@ package clean
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/internal/tui/utils"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
@@ -149,12 +151,16 @@ func (s *Service) Execute(opts *Options, atmosConfig *schema.AtmosConfiguration)
 		if err != nil {
 			return err
 		}
-		info = resolvedInfo
+		info = s.resolveTemplatedComponentFolder(atmosConfig, info, resolvedInfo)
 
 		// Use resolved terraform component path.
 		terraformComponent := info.Context.BaseComponent
 		if terraformComponent == "" {
 			terraformComponent = opts.Component
+		}
+		// A stack-level `components.terraform.base_path` places the component under its track folder.
+		if terraformComponent, err = basepath.Folder(atmosConfig, info.ComponentSection, terraformComponent); err != nil {
+			return err
 		}
 		componentPath = filepath.Join(atmosConfig.TerraformDirAbsolutePath, terraformComponent)
 	}
@@ -357,6 +363,15 @@ func (s *Service) getComponentsToClean(info *schema.ConfigAndStacksInfo, atmosCo
 			componentToClean = info.ComponentFromArg
 		}
 		log.Debug("Clean: Using component from arg", "ComponentFromArg", info.ComponentFromArg, "FinalComponent", info.FinalComponent, "BaseComponent", info.Context.BaseComponent, "componentToClean", componentToClean)
+		// The folder prefix already holds the nested folder of `metadata.component` and the track selected by
+		// a stack-level `components.terraform.base_path`, so it is joined with the final component name.
+		if info.FinalComponent != "" && info.ComponentFolderPrefix != "" {
+			return []string{filepath.Join(filepath.FromSlash(info.ComponentFolderPrefix), info.FinalComponent)}, nil
+		}
+		componentToClean, err := basepath.Folder(atmosConfig, info.ComponentSection, componentToClean)
+		if err != nil {
+			return nil, err
+		}
 		return []string{componentToClean}, nil
 	}
 
@@ -365,7 +380,73 @@ func (s *Service) getComponentsToClean(info *schema.ConfigAndStacksInfo, atmosCo
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDescribeStack, err)
 	}
+	stacksMap, err = qualifyComponentTracks(atmosConfig, stacksMap, func(stack, component string, section map[string]any) (string, bool) {
+		return s.renderedComponentFolder(atmosConfig, stack, component, section)
+	})
+	if err != nil {
+		return nil, err
+	}
 	return s.processor.GetAllStacksComponentsPaths(stacksMap), nil
+}
+
+// renderFolderFunc returns the folder a component whose folder is a template renders to in a stack,
+// and false when the folder is not a template or cannot be rendered.
+type renderFolderFunc func(stack, component string, section map[string]any) (string, bool)
+
+// qualifyComponentTracks returns a copy of the stacks map where the `component` of every Terraform
+// component is prefixed with the track folder selected by the stack-level `components.terraform.base_path`.
+// A templated component folder is replaced by what render returns for it. The input map is not
+// modified. Entries that do not have the expected shape are kept as they are.
+func qualifyComponentTracks(atmosConfig *schema.AtmosConfiguration, stacksMap map[string]any, render renderFolderFunc) (map[string]any, error) {
+	result := make(map[string]any, len(stacksMap))
+	for stackName, stackData := range stacksMap {
+		result[stackName] = stackData
+		stack, _ := stackData.(map[string]any)
+		components, _ := stack["components"].(map[string]any)
+		terraform, _ := components["terraform"].(map[string]any)
+		if terraform == nil {
+			continue
+		}
+		qualified := make(map[string]any, len(terraform))
+		for name, componentData := range terraform {
+			qualified[name] = componentData
+			section, _ := componentData.(map[string]any)
+			physical, ok := section["component"].(string)
+			if !ok {
+				continue
+			}
+			folder, err := qualifiedComponentFolder(atmosConfig, &componentFolderInput{stack: stackName, component: name, physical: physical, section: section}, render)
+			if err != nil {
+				return nil, err
+			}
+			entry := maps.Clone(section)
+			entry["component"] = folder
+			qualified[name] = entry
+		}
+		componentsCopy := maps.Clone(components)
+		componentsCopy["terraform"] = qualified
+		stackCopy := maps.Clone(stack)
+		stackCopy["components"] = componentsCopy
+		result[stackName] = stackCopy
+	}
+	return result, nil
+}
+
+// componentFolderInput names a component of a described stack and its section.
+type componentFolderInput struct {
+	stack, component, physical string
+	section                    map[string]any
+}
+
+// qualifiedComponentFolder returns the folder to clean for a described component: the rendered
+// folder when its folder is a template, else its `component` under the stack's track.
+func qualifiedComponentFolder(atmosConfig *schema.AtmosConfiguration, in *componentFolderInput, render renderFolderFunc) (string, error) {
+	if render != nil {
+		if folder, ok := render(in.stack, in.component, in.section); ok {
+			return folder, nil
+		}
+	}
+	return basepath.Folder(atmosConfig, in.section, in.physical)
 }
 
 // countFilesToDelete counts the total number of files to delete.

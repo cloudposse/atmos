@@ -1,0 +1,55 @@
+---
+slug: stack-release-track-base-path
+title: "Select a Release Track per Stack"
+authors: [aknysh]
+tags: [feature]
+---
+The [release tracks pattern](/design-patterns/version-management/release-tracks-channels#select-the-track-per-stack) once described a stack-level `base_path` that Atmos never supported, so the docs dropped it and every component had to carry its track in `metadata.component`. Atmos now reads a string `base_path` under `components.terraform` in a stack manifest and runs every Terraform component in that stack from the track folder, without changing workspaces or state keys. A templated `metadata.component` such as `"{{ .settings.track }}/vpc"` now resolves to the same folder in every command.
+
+<!--truncate-->
+
+## Pick the track in the stack
+
+Point the stack at a folder inside the [Terraform components directory](/stacks/components/terraform#stack-base-path) from `atmos.yaml`:
+
+```yaml
+# stacks/prod/us-east-1.yaml
+components:
+  terraform:
+    base_path: components/terraform/prod
+
+    vpc:          # runs from components/terraform/prod/vpc
+      vars:
+        cidr_block: "10.0.0.0/16"
+    rds:          # runs from components/terraform/prod/rds
+      vars:
+        instance_class: "db.t3.large"
+```
+
+The path is relative to the project base path. Atmos reports an error when it points outside the Terraform components directory.
+
+## What stays the same
+
+Only the folder Atmos runs Terraform in changes. These stay as they were without the setting:
+
+- Terraform workspace and `workspace_key_prefix`
+- The `component` value shown by `atmos describe component`
+- Varfile and planfile names
+
+Moving a stack from `beta` to `prod` therefore reads the same state in a remote backend such as S3. A local backend with the default or a relative `path` stores state inside the component folder, so move the state file with the stack or set an absolute `path`. A map under `base_path` is still a component named `base_path`, so existing stacks that use that name keep working.
+
+## Templated `metadata.component`
+
+To keep the track in a setting instead, template the component folder:
+
+```yaml
+# stacks/catalog/vpc.yaml
+components:
+  terraform:
+    vpc:
+      metadata:
+        name: vpc
+        component: "{{ .settings.track }}/vpc"
+```
+
+Previously `atmos describe stacks` reported the unrendered template in `component_info.component_path`. It now reports the rendered folder, matching `atmos terraform plan` and `atmos describe component`.

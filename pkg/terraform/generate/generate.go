@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/cloudposse/atmos/pkg/auth"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	log "github.com/cloudposse/atmos/pkg/logger"
 	"github.com/cloudposse/atmos/pkg/perf"
@@ -242,6 +243,13 @@ func processComponentForGenerate(
 
 	templateContext := BuildTemplateContextFromSection(componentSection, componentName, stackFileName)
 	componentPath := GetComponentPath(componentSection, componentName)
+	// A stack-level `components.terraform.base_path` selects the folder that holds the component.
+	track, trackErr := basepath.FromSection(atmosConfig, componentSection)
+	if trackErr != nil {
+		log.Error("Error resolving the component base path", logKeyComponent, componentName, logKeyStack, stackFileName, "error", trackErr)
+		return
+	}
+	componentPath = basepath.Join(track, componentPath)
 	componentDir := filepath.Join(
 		atmosConfig.BasePath,
 		atmosConfig.Components.Terraform.BasePath,

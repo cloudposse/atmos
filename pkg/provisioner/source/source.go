@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/downloader"
 	log "github.com/cloudposse/atmos/pkg/logger"
@@ -331,7 +332,19 @@ func DetermineTargetDirectory(
 		return "", err
 	}
 
-	targetDir := filepath.Join(componentBasePath, component)
+	// A stack-level `components.terraform.base_path` places the component under its track folder.
+	// The component must stay a strict subdirectory of the track folder, so a name that collapses
+	// ("." or "child/..") cannot resolve to the directory shared by every component of the track.
+	componentRoot := componentBasePath
+	if componentType == cfg.TerraformComponentType {
+		track, err := basepath.FromSection(atmosConfig, componentConfig)
+		if err != nil {
+			return "", err
+		}
+		componentRoot = filepath.Join(componentBasePath, filepath.FromSlash(track))
+	}
+
+	targetDir := filepath.Join(componentRoot, component)
 
 	// Containment guard: component names come from user-controlled stack manifests. A name
 	// containing ".." segments (e.g. "../escape-test-nowd") would otherwise resolve outside
@@ -345,7 +358,10 @@ func DetermineTargetDirectory(
 	// directly) additionally rejects a component name that collapses to nothing (e.g. "." or
 	// "child/.."), which would otherwise resolve targetDir to componentBasePath itself - see
 	// its doc comment for why that must be a hard error on this specific call path.
-	if err := validateTargetIsComponentSubdirectory(targetDir, componentBasePath); err != nil {
+	if err := validateWithinComponentBasePath(targetDir, componentBasePath); err != nil {
+		return "", err
+	}
+	if err := validateTargetIsComponentSubdirectory(targetDir, componentRoot); err != nil {
 		return "", err
 	}
 

@@ -106,6 +106,8 @@ top-level component sections. A change in any of them marks the component as aff
 `backend`, `backend_type`, `remote_state_backend`, `remote_state_backend_type`, `auth`, `command`, `dependencies`,
 `source`, `provision`.
 
+For Terraform components, a change to the stack-level [`components.terraform.base_path`](/stacks/components/terraform#stack-base-path) (the selected track folder) between the two refs is reported as `stack.base_path`.
+
 In addition, changes to a component's Terraform/OpenTofu files (and any local modules they reference) are detected by
 scanning the component folder — reported as `component` and `component.module`.
 

@@ -5,6 +5,8 @@ import (
 	"sort"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
+	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -81,6 +83,11 @@ func localComponentDir(atmosConfig *schema.AtmosConfiguration, componentType, na
 	base, err := resolveComponentBasePath(atmosConfig, componentType)
 	if err != nil {
 		return "", false
+	}
+	if componentType == cfg.TerraformComponentType {
+		if component, err = basepath.Folder(atmosConfig, section, component); err != nil {
+			return "", false
+		}
 	}
 	return filepath.Join(base, component), true
 }

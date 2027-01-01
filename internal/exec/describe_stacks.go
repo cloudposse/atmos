@@ -10,6 +10,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/auth"
 	authdeferred "github.com/cloudposse/atmos/pkg/auth/deferred"
 	"github.com/cloudposse/atmos/pkg/component"
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	"github.com/cloudposse/atmos/pkg/component/custom"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/degradation"
@@ -610,6 +611,14 @@ func buildComponentInfo(atmosConfig *schema.AtmosConfiguration, componentSection
 	if metadata, ok := componentSection[cfg.MetadataSectionName].(map[string]any); ok {
 		if prefix, ok := metadata["component_folder_prefix"].(string); ok {
 			componentFolderPrefix = strings.TrimSpace(prefix)
+		}
+	}
+
+	// A stack-level `components.terraform.base_path` selects the folder that holds the component.
+	// Stack processing has already validated it, so a resolution error cannot occur here.
+	if componentKind == cfg.TerraformSectionName {
+		if track, err := basepath.FromSection(atmosConfig, componentSection); err == nil {
+			componentFolderPrefix = basepath.Join(track, componentFolderPrefix)
 		}
 	}
 

@@ -913,3 +913,38 @@ func TestBuildComponentPath_RelativePathNoBasePath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(".", "components", "terraform"), result)
 }
+
+// TestDetermineTargetDirectory_BasePathTrack verifies the stack-level base_path track keeps each
+// component a strict subdirectory of the track folder.
+func TestDetermineTargetDirectory_BasePathTrack(t *testing.T) {
+	project := t.TempDir()
+	terraformDir := filepath.Join(project, "components", "terraform")
+	config := &schema.AtmosConfiguration{
+		BasePathAbsolute:         project,
+		TerraformDirAbsolutePath: terraformDir,
+	}
+	section := map[string]any{"base_path": filepath.Join("components", "terraform", "prod")}
+
+	tests := []struct {
+		name        string
+		component   string
+		expectedDir string
+		expectError error
+	}{
+		{name: "component under the track", component: "vpc", expectedDir: filepath.Join(terraformDir, "prod", "vpc")},
+		{name: "dot collapses to the track directory", component: ".", expectError: errUtils.ErrPathTraversal},
+		{name: "child/.. collapses to the track directory", component: "child/..", expectError: errUtils.ErrPathTraversal},
+		{name: "dot-dot escapes the track", component: "../vpc", expectError: errUtils.ErrPathTraversal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := DetermineTargetDirectory(config, "terraform", tt.component, section)
+			if tt.expectError != nil {
+				require.ErrorIs(t, err, tt.expectError)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.expectedDir, result)
+		})
+	}
+}

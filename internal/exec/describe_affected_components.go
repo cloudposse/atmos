@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/cloudposse/atmos/pkg/component/basepath"
 	"github.com/cloudposse/atmos/pkg/component/configuration"
 	cfg "github.com/cloudposse/atmos/pkg/config"
 	"github.com/cloudposse/atmos/pkg/helm/valuesfile"
@@ -27,6 +28,7 @@ const (
 	affectedReasonStackEnv        = "stack.env"
 	affectedReasonStackSettings   = "stack.settings"
 	affectedReasonStackSource     = "stack.source"
+	affectedReasonStackBasePath   = "stack.base_path"
 	affectedReasonStackProvision  = "stack.provision"
 	affectedReasonStackGenerate   = "stack.generate"
 	affectedReasonStackPaths      = "stack.paths"
@@ -379,8 +381,28 @@ func processTerraformComponentsIndexed(
 			}
 		}
 
+		// Moving the stack to another track changes the component folder even when no file in it changed.
+		locator := remoteComponentLocator{
+			remoteStacks:  remoteStacks,
+			stackName:     stackName,
+			componentType: cfg.TerraformComponentType,
+			componentName: componentName,
+		}
+		if isTrackChanged(atmosConfig, locator, componentSection) {
+			err := addAffectedComponent(&affected, atmosConfig, componentName, stackName, cfg.TerraformComponentType,
+				&componentSection, affectedReasonStackBasePath, includeSpaceliftAdminStacks, currentStacks, includeSettings)
+			if err != nil {
+				return nil, err
+			}
+		}
+
 		// Resolve the component folder for path matching.
 		component := GetComponentFolder(&componentSection, componentName)
+
+		// A stack-level `components.terraform.base_path` moves the component folder under its track.
+		if tracked, trackErr := basepath.Folder(atmosConfig, componentSection, component); trackErr == nil {
+			component = tracked
+		}
 
 		// Check component folder and module changes.
 		changed, err := areTerraformComponentModulesChangedIndexed(component, atmosConfig, filesIndex, patternCache)
@@ -433,6 +455,24 @@ func processTerraformComponentsIndexed(
 	}
 
 	return affected, nil
+}
+
+// isTrackChanged reports whether the track folder selected by the stack-level
+// `components.terraform.base_path` differs between the remote (BASE) and local (HEAD) component,
+// including when the setting was added or removed. A component that is absent from BASE is not
+// reported here: the metadata comparison already marks it as affected.
+func isTrackChanged(atmosConfig *schema.AtmosConfiguration, locator remoteComponentLocator, componentSection map[string]any) bool {
+	remoteSection, ok := locator.remoteComponentMap()
+	if !ok {
+		return false
+	}
+	localTrack, localErr := basepath.FromSection(atmosConfig, componentSection)
+	remoteTrack, remoteErr := basepath.FromSection(atmosConfig, remoteSection)
+	if localErr != nil || remoteErr != nil {
+		// An invalid value is reported when the stack is processed; compare the raw settings instead.
+		return componentSection[basepath.SectionName] != remoteSection[basepath.SectionName]
+	}
+	return localTrack != remoteTrack
 }
 
 // simpleAffectedComponentTypes are the non-Terraform component types whose affected-detection has no

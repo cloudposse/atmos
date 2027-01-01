@@ -1129,7 +1129,9 @@ func processStacks(
 	// having none available when processTemplates is false but processYamlFunctions is true.
 	var settingsSectionStruct schema.Settings
 	var componentTemplateContext map[string]any
-	configAndStacksInfo.EvaluationPaths = deferred.ExpandEvaluationPaths(configAndStacksInfo.ComponentSection, configAndStacksInfo.EvaluationPaths, atmosConfig.Templates.Settings.Delimiters...)
+	// The component directory is resolved from `component`, so a templated `metadata.component` must render
+	// even when a query narrows evaluation to other fields.
+	configAndStacksInfo.EvaluationPaths = deferred.ExpandEvaluationPaths(configAndStacksInfo.ComponentSection, deferred.IncludeComponentPathFields(configAndStacksInfo.EvaluationPaths), atmosConfig.Templates.Settings.Delimiters...)
 
 	// Process `Go` templates in Atmos manifest sections.
 	if processTemplates {
@@ -1300,6 +1302,13 @@ func processStacks(
 			configAndStacksInfo.BaseComponent = configAndStacksInfo.BaseComponentPath
 		}
 		configAndStacksInfo.ComponentFolderPrefixReplaced = strings.Replace(configAndStacksInfo.ComponentFolderPrefix, "/", "-", -1)
+	}
+
+	// A stack-level `components.terraform.base_path` selects the directory that holds the component.
+	// Only the folder used to resolve the directory changes: ComponentFolderPrefixReplaced, which names
+	// varfiles and planfiles, keeps the value computed above.
+	if err := applyTerraformStackBasePath(atmosConfig, &configAndStacksInfo); err != nil {
+		return configAndStacksInfo, err
 	}
 
 	// Get the final component.
