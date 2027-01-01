@@ -103,6 +103,7 @@ Using the equals syntax (`--identity=admin`) is unambiguous and works in all con
 - **AWS SSO**: `aws/iam-identity-center`
 - **AWS SAML**: `aws/saml`
 - **GitHub OIDC**: `github/oidc`
+- **[GitLab OIDC](/cli/configuration/auth/providers#gitlab-cicd-oidc)**: `gitlab/oidc`
 
 **Azure**
 - **Interactive Browser**: `azure/interactive`
@@ -437,7 +438,11 @@ When disabled, Atmos skips all identity authentication and falls back to standar
 
 ## Environment Variable Formats
 
-The `atmos auth env` command outputs environment variables in multiple formats. For AWS identities it does not export the credentials themselves: it exports the paths to the Atmos-managed credentials and config files and the profile to use, so the AWS SDK and CLI read the credentials from those files (the region variables appear when a region is configured):
+The `atmos auth env` command outputs environment variables in multiple formats. With the default `profile` [credential delivery](/cli/configuration/auth/identities#aws-credential-delivery), it does not export AWS credentials themselves: it exports the paths to the Atmos-managed credentials and config files and the profile to use, so the AWS SDK and CLI read the credentials from those files (the region variables appear when a region is configured), as the examples below show.
+
+:::warning Environment delivery exports live session keys
+When the target identity sets `credentials.delivery: env`, the output instead contains `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and its legacy alias `AWS_SECURITY_TOKEN` for the session, and no profile variables. Treat that output as a secret: don't write it to logs, job output or artifacts.
+:::
 
 ### Bash Format
 

@@ -2058,6 +2058,9 @@ type AuthContext struct {
 // AWSAuthContext holds AWS-specific authentication context.
 // This is populated by the AWS auth system and consumed by AWS SDK calls.
 type AWSAuthContext struct {
+	// EnvDelivery marks a session that must never resolve through local profiles.
+	EnvDelivery bool `json:"-" yaml:"-" mapstructure:"-"`
+
 	// CredentialsFile is the absolute path to the AWS credentials file managed by Atmos.
 	// Example: /home/user/.atmos/auth/aws-sso/credentials
 	CredentialsFile string `json:"credentials_file" yaml:"credentials_file"`

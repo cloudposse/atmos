@@ -5849,7 +5849,15 @@
             "credentials": {
               "type": "object",
               "additionalProperties": true,
-              "description": "Static credentials configuration"
+              "properties": {
+                "delivery": {
+                  "anyOf": [
+                    { "enum": ["profile", "env"] },
+                    { "type": "string", "pattern": "^!" }
+                  ]
+                }
+              },
+              "description": "Identity credentials and AWS child process delivery"
             },
             "alias": {
               "type": "string",

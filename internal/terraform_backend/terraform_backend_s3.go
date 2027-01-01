@@ -119,6 +119,10 @@ var s3ClientCache sync.Map
 // identity, and every env overlay key that changes which credentials or endpoint the
 // client resolves, so distinct identities never alias to the same client.
 func getCachedS3Client(backend *map[string]any, authContext *schema.AuthContext, envOverlay map[string]string) (S3API, error) {
+	// Reject before consulting the cache, whose profile key can also match a prior file-backed client.
+	if authContext != nil && authContext.AWS != nil && authContext.AWS.EnvDelivery {
+		return nil, fmt.Errorf("%w for identity %q", errUtils.ErrUnsupportedEnvDelivery, authContext.AWS.Profile)
+	}
 	region := GetBackendAttribute(backend, "region")
 	roleArn := GetS3BackendAssumeRoleArn(backend)
 

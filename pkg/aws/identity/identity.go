@@ -280,6 +280,9 @@ func LoadConfigWithAuthAndEnv(
 ) (aws.Config, error) {
 	defer perf.Track(nil, "identity.LoadConfigWithAuth")()
 
+	if authContext != nil && authContext.EnvDelivery {
+		return aws.Config{}, fmt.Errorf("%w for identity %q", errUtils.ErrUnsupportedEnvDelivery, authContext.Profile)
+	}
 	var cfgOpts []func(*config.LoadOptions) error
 
 	// If auth context is provided, apply its credential overrides.

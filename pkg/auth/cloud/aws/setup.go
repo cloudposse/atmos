@@ -48,6 +48,7 @@ func SetupFiles(providerName, identityName string, creds types.ICredentials, bas
 
 // SetAuthContextParams contains parameters for SetAuthContext.
 type SetAuthContextParams struct {
+	Mode         CredentialDelivery
 	AuthContext  *schema.AuthContext
 	StackInfo    *schema.ConfigAndStacksInfo
 	ProviderName string
@@ -58,8 +59,7 @@ type SetAuthContextParams struct {
 	Realm        string // Realm for credential isolation (optional).
 }
 
-// SetAuthContext populates the AWS auth context with Atmos-managed credential paths.
-// This enables in-process AWS SDK calls to use Atmos-managed credentials.
+// SetAuthContext records identity metadata and the paths available for profile delivery.
 func SetAuthContext(params *SetAuthContextParams) error {
 	defer perf.Track(nil, "aws.SetAuthContext")()
 
@@ -77,13 +77,16 @@ func SetAuthContext(params *SetAuthContextParams) error {
 		return nil // No AWS credentials to setup.
 	}
 
-	m, err := NewAWSFileManager(params.BasePath, params.Realm)
-	if err != nil {
-		return errors.Join(errUtils.ErrAuthAwsFileManagerFailed, err)
-	}
+	var credentialsPath, configPath string
+	if params.Mode != DeliveryEnv {
+		m, err := NewAWSFileManager(params.BasePath, params.Realm)
+		if err != nil {
+			return errors.Join(errUtils.ErrAuthAwsFileManagerFailed, err)
+		}
 
-	credentialsPath := m.GetCredentialsPath(params.ProviderName)
-	configPath := m.GetConfigPath(params.ProviderName)
+		credentialsPath = m.GetCredentialsPath(params.ProviderName)
+		configPath = m.GetConfigPath(params.ProviderName)
+	}
 
 	// Start with region from credentials.
 	region := awsCreds.Region
@@ -101,6 +104,7 @@ func SetAuthContext(params *SetAuthContextParams) error {
 
 	// Populate AWS auth context as the single source of truth.
 	authContext.AWS = &schema.AWSAuthContext{
+		EnvDelivery:     params.Mode == DeliveryEnv,
 		CredentialsFile: credentialsPath,
 		ConfigFile:      configPath,
 		Profile:         params.IdentityName,
@@ -171,17 +175,18 @@ func getComponentRegionOverride(stackInfo *schema.ConfigAndStacksInfo, identityN
 	return regionOverride
 }
 
-// SetEnvironmentVariables derives AWS environment variables from AuthContext.
-// This populates ComponentEnvSection/ComponentEnvList for spawned processes.
-// The auth context is the single source of truth; this function derives from it.
-//
-// Uses PrepareEnvironment helper to ensure consistent environment setup across all commands.
-// This clears conflicting credential env vars, sets AWS files/profile/region, and disables IMDS.
-//
-// Parameters:
-//   - authContext: Runtime auth context containing AWS credentials
-//   - stackInfo: Stack configuration to populate with environment variables
-func SetEnvironmentVariables(authContext *schema.AuthContext, stackInfo *schema.ConfigAndStacksInfo) error {
+// WithDelivery selects the session to hand to a component process.
+func WithDelivery(mode CredentialDelivery, session *types.AWSCredentials) func(*DeliveryEnvironment) {
+	return func(d *DeliveryEnvironment) {
+		d.Mode = mode
+		d.Session = session
+	}
+}
+
+// SetEnvironmentVariables prepares the component environment for spawned processes.
+func SetEnvironmentVariables(authContext *schema.AuthContext, stackInfo *schema.ConfigAndStacksInfo, options ...func(*DeliveryEnvironment)) error {
+	defer perf.Track(nil, "aws.SetEnvironmentVariables")()
+
 	if authContext == nil || authContext.AWS == nil {
 		return nil // No auth context to derive from.
 	}
@@ -194,23 +199,23 @@ func SetEnvironmentVariables(authContext *schema.AuthContext, stackInfo *schema.
 
 	// Convert existing environment section to map for PrepareEnvironment.
 	environMap := make(map[string]string)
-	if stackInfo.ComponentEnvSection != nil {
-		for k, v := range stackInfo.ComponentEnvSection {
-			if str, ok := v.(string); ok {
-				environMap[k] = str
-			}
+	for k, v := range stackInfo.ComponentEnvSection {
+		if str, ok := v.(string); ok {
+			environMap[k] = str
 		}
 	}
 
-	// Use shared PrepareEnvironment helper to get properly configured environment.
-	// This clears conflicting credentials, sets AWS files/profile/region, and disables IMDS.
-	environMap = PrepareEnvironment(
-		environMap,
-		awsAuth.Profile,
-		awsAuth.CredentialsFile,
-		awsAuth.ConfigFile,
-		awsAuth.Region,
-	)
+	d := DeliveryEnvironment{Profile: awsAuth.Profile, CredentialsFile: awsAuth.CredentialsFile, ConfigFile: awsAuth.ConfigFile, Region: awsAuth.Region}
+	if awsAuth.EnvDelivery {
+		d.Mode = DeliveryEnv
+	}
+	for _, option := range options {
+		option(&d)
+	}
+	environMap, err := PrepareDeliveryEnvironment(environMap, &d)
+	if err != nil {
+		return err
+	}
 
 	// Replace ComponentEnvSection with prepared environment.
 	// IMPORTANT: We must completely replace, not merge, to ensure deleted keys stay deleted.

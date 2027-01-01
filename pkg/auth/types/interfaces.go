@@ -230,6 +230,17 @@ type JustificationConsumer interface {
 	ConsumesJustification() bool
 }
 
+// SessionEnvironmentDeliverer is optionally implemented by identities that can hand their session
+// to child processes as environment variables instead of stored credential files (for example an AWS
+// identity with `credentials.delivery: env`). Such a session exists only in the process that
+// authenticated it, so the auth manager neither reads stored credentials for it nor exposes its
+// environment as identity metadata. Identities that do not implement it are file or store backed.
+type SessionEnvironmentDeliverer interface {
+	// DeliversSessionInEnvironment reports whether the identity's configuration selects
+	// environment delivery. An invalid configuration reports false and is left to validation.
+	DeliversSessionInEnvironment() bool
+}
+
 // AuthManager manages the overall authentication process.
 type AuthManager interface {
 	// GetCachedCredentials retrieves valid cached credentials for the specified identity.

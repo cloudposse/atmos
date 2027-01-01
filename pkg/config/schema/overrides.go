@@ -135,6 +135,11 @@ func applyOverrides(r *jsonschema.Reflector, root *jsonschema.Schema) {
 	overrideSchemasSection(r, root)
 	overrideComponentConfigurations(r, root)
 	applyPolymorphicOverrides(root)
+	credentials, _ := root.Definitions["Identity"].Properties.Get("credentials")
+	credentials.Properties = jsonschema.NewProperties()
+	credentials.Properties.Set("delivery", &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
+		{Type: typeString, Enum: []any{"profile", "env"}}, {Ref: yamlFunctionRef},
+	}})
 	allowYamlFunctions(root)
 	// DependencyPath's custom decoder accepts only a pattern string or a
 	// single literal key with a nonempty path. Replace its reflected internal

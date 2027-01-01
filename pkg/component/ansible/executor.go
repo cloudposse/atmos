@@ -177,7 +177,7 @@ func runPreparedPlaybook(ctx context.Context, atmosConfig *schema.AtmosConfigura
 	if err != nil {
 		return err
 	}
-	log.Debug("Using ENV", "variables", envVars)
+	log.Debug("Prepared Ansible environment", "variable_count", len(envVars))
 
 	// In dry-run mode, print the command that would be executed.
 	if info.DryRun {

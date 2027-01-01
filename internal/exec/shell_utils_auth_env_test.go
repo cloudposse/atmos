@@ -61,3 +61,32 @@ func TestAuthShellEnvDoesNotMutateInput(t *testing.T) {
 	assert.Equal(t, []string{"HOME=/home/user", "TEAM=old"}, prepared)
 	assert.Equal(t, "platform", envpkg.SliceToMap(env)["TEAM"])
 }
+
+// TestAuthShellEnvKeepsDeliveredAWSSession verifies that global env cannot replace or partially
+// override the AWS session Atmos delivered and checked, nor reintroduce a stripped profile selector.
+func TestAuthShellEnvKeepsDeliveredAWSSession(t *testing.T) {
+	prepared := []string{
+		"HOME=/home/user",
+		"AWS_ACCESS_KEY_ID=delivered-key",
+		"AWS_SECRET_ACCESS_KEY=delivered-secret",
+		"AWS_SESSION_TOKEN=delivered-token",
+		"AWS_SECURITY_TOKEN=delivered-token",
+	}
+
+	env := authShellEnv(prepared, "runner", 1, map[string]string{
+		"AWS_ACCESS_KEY_ID":   "global-key",
+		"AWS_SESSION_TOKEN":   "global-token",
+		"AWS_PROFILE":         "shared",
+		"aws_default_profile": "shared",
+		"AWS_REGION":          "eu-west-1",
+	})
+
+	got := envpkg.SliceToMap(env)
+	assert.Equal(t, "delivered-key", got["AWS_ACCESS_KEY_ID"])
+	assert.Equal(t, "delivered-secret", got["AWS_SECRET_ACCESS_KEY"])
+	assert.Equal(t, "delivered-token", got["AWS_SESSION_TOKEN"])
+	assert.Equal(t, "delivered-token", got["AWS_SECURITY_TOKEN"])
+	assert.NotContains(t, got, "AWS_PROFILE")
+	assert.NotContains(t, got, "aws_default_profile")
+	assert.Equal(t, "eu-west-1", got["AWS_REGION"], "non-credential global AWS settings still apply")
+}

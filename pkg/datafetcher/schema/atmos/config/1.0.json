@@ -7520,6 +7520,25 @@
         "credentials": {
           "anyOf": [
             {
+              "properties": {
+                "delivery": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "profile",
+                        "env"
+                      ]
+                    },
+                    {
+                      "$ref": "#/$defs/yamlFunction"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
               "type": "object"
             },
             {
@@ -7528,7 +7547,8 @@
             {
               "$ref": "#/$defs/yamlFunction"
             }
-          ]
+          ],
+          "description": "Credentials includes delivery (profile or env) for supported AWS identities."
         },
         "spec": {
           "anyOf": [

@@ -79,6 +79,12 @@ func (i *ambientIdentity) Authenticate(_ context.Context, _ types.ICredentials) 
 // Validate validates the identity configuration.
 // Ambient identities have no required fields.
 func (i *ambientIdentity) Validate() error {
+	if i.config != nil {
+		// An empty value means unset, so only a configured delivery is rejected.
+		if value, set := i.config.Credentials["delivery"]; set && value != nil {
+			return fmt.Errorf("%w: identity %q (%s) does not support credentials.delivery", errUtils.ErrInvalidCredentialDelivery, i.name, i.config.Kind)
+		}
+	}
 	return nil
 }
 

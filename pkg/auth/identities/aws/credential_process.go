@@ -190,6 +190,12 @@ func (i *credentialProcessIdentity) writeAWSFiles(creds *types.AWSCredentials) e
 func (i *credentialProcessIdentity) Validate() error {
 	defer perf.Track(nil, "aws.credentialProcessIdentity.Validate")()
 
+	if i.config != nil {
+		// An empty value means unset, so only a configured delivery is rejected.
+		if value, set := i.config.Credentials["delivery"]; set && value != nil {
+			return fmt.Errorf("%w: identity %q (%s) does not support credentials.delivery", errUtils.ErrInvalidCredentialDelivery, i.name, i.config.Kind)
+		}
+	}
 	if i.config.Via != nil {
 		return errUtils.Build(fmt.Errorf("%w: aws/credential-process identity %q must not define via; its credentials come from the credential_process command",
 			errUtils.ErrInvalidIdentityConfig, i.name)).

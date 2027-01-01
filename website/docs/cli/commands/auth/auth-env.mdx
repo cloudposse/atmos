@@ -410,12 +410,45 @@ When you run `eval $(atmos auth env)`, Atmos exports provider-specific environme
 
 The exact variables exported depend on your cloud provider. For example:
 
-**AWS identities:**
+**AWS identities** (default `profile` [credential delivery](/cli/configuration/auth/identities#aws-credential-delivery)):
 ```bash
 AWS_SHARED_CREDENTIALS_FILE  # Path to Atmos-managed credentials file
 AWS_CONFIG_FILE              # Path to Atmos-managed config file
 AWS_PROFILE                  # Profile name for the identity
 AWS_REGION                   # Default region (if configured)
+```
+
+**AWS identities with `credentials.delivery: env`:**
+```bash
+AWS_ACCESS_KEY_ID            # Session access key
+AWS_SECRET_ACCESS_KEY        # Session secret key
+AWS_SESSION_TOKEN            # Session token
+AWS_SECURITY_TOKEN           # Legacy alias of the session token
+AWS_REGION                   # Default region (if configured)
+```
+
+With `env` delivery the output contains live session keys, so treat it as a secret and keep it out of logs and artifacts.
+
+The session exists only in the Atmos process that authenticated it, so an earlier, separate `atmos auth login` doesn't supply it, and the environment-variable formats of `atmos auth env` (every format except `credential-process`, which always authenticates when needed) report that no credentials were found without `--login`. Authenticate in the same invocation (see [AWS credential delivery](/cli/configuration/auth/identities#aws-credential-delivery)):
+
+```bash
+exports=$(atmos auth env --identity deploy --login) && eval "$exports"
+```
+
+Capturing the output first keeps the command's exit status: `eval $(...)` reports success even when authentication fails, while this form returns a non-zero status and evaluates nothing. Variables from an earlier export stay set after a failure, so check the status before running AWS commands.
+
+Exports don't unset variables from an earlier export that used the other delivery mode, and AWS tools differ in which source wins when both session keys and a profile are set. Clear the other mode's variables when switching, after the new export succeeds: the identity may still need them to authenticate, for example an `aws/ambient` base identity that reads the selected profile:
+
+```bash
+# Switching to a profile-delivered identity after an env export:
+exports=$(atmos auth env --identity prod-admin) &&
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN &&
+  eval "$exports"
+
+# Switching to an env-delivered identity after a profile export:
+exports=$(atmos auth env --identity deploy --login) &&
+  unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_SHARED_CREDENTIALS_FILE AWS_CONFIG_FILE &&
+  eval "$exports"
 ```
 
 **Azure identities:**

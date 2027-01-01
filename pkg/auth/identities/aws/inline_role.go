@@ -9,8 +9,8 @@ import (
 	"time"
 
 	errUtils "github.com/cloudposse/atmos/errors"
+	awsCloud "github.com/cloudposse/atmos/pkg/auth/cloud/aws"
 	"github.com/cloudposse/atmos/pkg/auth/types"
-	atmosio "github.com/cloudposse/atmos/pkg/io"
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 )
@@ -62,17 +62,8 @@ func AssumeInlineRole(ctx context.Context, role InlineRole, environ []string) (m
 	if !ok || session.AccessKeyID == "" {
 		return nil, fmt.Errorf("%w: STS returned no credentials for role %s", errUtils.ErrAuthenticationFailed, role.Role)
 	}
-	atmosio.RegisterSecretValue(session.AccessKeyID)
-	atmosio.RegisterSecretValue(session.SecretAccessKey)
-	atmosio.RegisterSecretValue(session.SessionToken)
-	result := map[string]string{
-		"AWS_ACCESS_KEY_ID":     session.AccessKeyID,
-		"AWS_SECRET_ACCESS_KEY": session.SecretAccessKey,
-		"AWS_SESSION_TOKEN":     session.SessionToken,
-		"AWS_SECURITY_TOKEN":    session.SessionToken,
-		// Emptied so that a profile never competes with the session for the child process.
-		"AWS_PROFILE": "",
-	}
+	result := map[string]string{"AWS_PROFILE": ""}
+	awsCloud.ExportSession(result, session)
 	// The region is left to the invocation's own settings: the session does not choose one.
 	return result, nil
 }

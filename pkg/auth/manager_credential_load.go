@@ -11,15 +11,19 @@ import (
 	log "github.com/cloudposse/atmos/pkg/logger"
 )
 
-// loadCredentialsWithFallback retrieves credentials with keyring → identity storage fallback.
-// This is the single source of truth for credential retrieval across all auth operations.
-// It ensures consistent behavior whether credentials are in keyring or identity storage.
-//
-// For AWS credentials, session tokens (with expiration) are stored in files but NOT in keyring.
-// Keyring stores long-lived IAM credentials for re-authentication. This method prefers
-// session credentials from files when they exist and are not expired, so users can see
-// accurate expiration times in whoami output.
+// deliversSessionInEnvironment reports whether the identity hands its session to child processes
+// as environment variables (see types.SessionEnvironmentDeliverer), instead of through stored files.
+func deliversSessionInEnvironment(identity types.Identity) bool {
+	deliverer, ok := identity.(types.SessionEnvironmentDeliverer)
+	return ok && deliverer.DeliversSessionInEnvironment()
+}
+
+// loadCredentialsWithFallback performs a passive lookup before a runner decides to authenticate.
+// A keyring hit may be long-lived IAM keys. Only the target's current session is ready for env delivery.
 func (m *manager) loadCredentialsWithFallback(ctx context.Context, identityName string) (types.ICredentials, error) {
+	if identity, ok := m.identities[identityName]; ok && deliversSessionInEnvironment(identity) {
+		return identity.LoadCredentials(ctx)
+	}
 	loaded, err := m.loadCredentialsWithSource(ctx, identityName)
 	return loaded.creds, err
 }
