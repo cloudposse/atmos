@@ -122,7 +122,8 @@ func gomplateFuncs(ctx context.Context) template.FuncMap {
 	namespace := func(name string) func() any {
 		return func() any { return scoped()[name].(func() any)() }
 	}
-	funcs["file"] = namespace("file")
+	file := namespace("file")
+	funcs["file"] = func() any { return &rootedFileFuncs{gomplateFileReader: file().(gomplateFileReader)} }
 	funcs["aws"] = namespace("aws")
 	funcs["gcp"] = namespace("gcp")
 	funcs["ec2meta"] = func(key string, def ...string) (string, error) {

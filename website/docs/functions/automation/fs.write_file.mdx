@@ -17,6 +17,7 @@ import Intro from '@site/src/components/Intro'
 
 ```python
 fs.write_file(path, content, overwrite = False, mode = 0o600)
+fs.write_file(path, content, root = "output", overwrite = False, mode = 0o600)
 ```
 
 ## Arguments
@@ -24,11 +25,19 @@ fs.write_file(path, content, overwrite = False, mode = 0o600)
 <dl>
     <dt>`path`</dt>
     <dd>
-        Required. The destination as a string. Path resolution matches
+        Required. The destination as a string. Without `root`, path resolution matches
         [`fs.read_file`](/functions/automation/fs.read_file): absolute paths are used as given, a leading `~`
         expands to the home directory, and relative paths resolve against the script's current working directory
         (including [`os.chdir`](/functions/automation/os.chdir) changes),
         including calls from loaded modules. Parent directories must already exist.
+    </dd>
+    <dt>`root`</dt>
+    <dd>
+        Optional. Supply an existing directory as a non-empty string. A relative root resolves against the
+        script's current working directory, including changes made by `os.chdir`. The root accepts a leading
+        `~`. With this option, `path` must be a relative file name under that directory. Absolute paths,
+        home expansion in `path`, and paths that leave the root are rejected. Directory symlinks may point
+        inside the root. The final file cannot be a symlink.
     </dd>
     <dt>`content`</dt>
     <dd>Required. The string to write, exactly as supplied. No newline is added.</dd>
@@ -63,6 +72,15 @@ fs.write_file("config.json", json.encode({"region": os.getenv("AWS_REGION", "us-
 ```python
 fs.write_file("report.txt", "Checks passed\n", overwrite = True)
 ```
+
+### Confine a write to an existing directory
+
+```python
+fs.write_file("report.txt", "Checks passed\n", root = "output", overwrite = True)
+```
+
+This writes `output/report.txt` and requires `output` to exist. The boundary applies only to this call.
+It does not restrict other script operations or prevent a script from choosing a different root.
 
 ### Choose permissions for a new file
 

@@ -346,7 +346,7 @@ output = steps.parallel(
 | `log.trace(message, **fields)`, `log.debug(...)`, `log.info(...)`, `log.warn(...)`, `log.error(...)` | Write diagnostics to the Atmos logger, filtered by the configured log level. See [Logging](#logging). |
 | `json.encode(value)`, `json.decode(text)` | Convert structured values and JSON. |
 | `fs.read_file(path)` | Read local file contents as a string. Relative paths use the current script directory, including calls from loaded modules and changes made with `os.chdir`. Absolute paths are accepted. |
-| [`fs.write_file(path, content, overwrite=False, mode=0o600)`](/functions/automation/fs.write_file) | Write exact string bytes; existing files require explicit overwrite. |
+| [`fs.write_file(path, content, overwrite=False, mode=0o600)`](/functions/automation/fs.write_file) | Write exact string bytes. Optional `root=` confines this write to an existing directory. Existing files require explicit overwrite. |
 | [`os.getenv(name, default=None)`](/functions/automation/os.getenv), [`os.environ()`](/functions/automation/os.environ) | Read the effective process environment; `environ()` returns a frozen snapshot. |
 | [`os.platform`](/functions/automation/os.platform), [`os.arch`](/functions/automation/os.arch) | Read-only strings identifying the running executable. |
 | [`os.getcwd()`](/functions/automation/os.getcwd), [`os.chdir(path)`](/functions/automation/os.chdir), [`os.setenv(name, value)`](/functions/automation/os.setenv) | Read the current directory or change script-local execution defaults. Mutations are main-thread-only; parallel tasks inherit them. |
