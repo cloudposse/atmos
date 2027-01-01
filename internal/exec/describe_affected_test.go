@@ -662,6 +662,69 @@ func TestDescribeAffectedWithDependents(t *testing.T) {
 							},
 							Dependents: []schema.Dependent{},
 						},
+						{
+							Component:            "tgw/attachment",
+							ComponentType:        "terraform",
+							ComponentPath:        componentPath,
+							Environment:          "ue1",
+							Stage:                "prod",
+							Stack:                "ue1-prod",
+							StackSlug:            "ue1-prod-tgw-attachment",
+							IncludedInDependents: false,
+							Settings: map[string]any{
+								"depends_on": map[string]any{
+									"1": map[string]any{
+										"component": "vpc",
+									},
+									"2": map[string]any{
+										"component": "tgw/hub",
+										"stack":     "ue1-network",
+									},
+								},
+							},
+							Dependents: []schema.Dependent{},
+						},
+						{
+							Component:            "tgw/cross-region-hub-connector",
+							ComponentType:        "terraform",
+							ComponentPath:        componentPath,
+							Environment:          "uw2",
+							Stage:                "network",
+							Stack:                "uw2-network",
+							StackSlug:            "uw2-network-tgw-cross-region-hub-connector",
+							IncludedInDependents: false,
+							Settings: map[string]any{
+								"depends_on": map[string]any{
+									"1": map[string]any{
+										"component": "tgw/hub",
+										"stack":     "ue1-network",
+									},
+								},
+							},
+							Dependents: []schema.Dependent{},
+						},
+						{
+							Component:            "tgw/attachment",
+							ComponentType:        "terraform",
+							ComponentPath:        componentPath,
+							Environment:          "uw2",
+							Stage:                "prod",
+							Stack:                "uw2-prod",
+							StackSlug:            "uw2-prod-tgw-attachment",
+							IncludedInDependents: false,
+							Settings: map[string]any{
+								"depends_on": map[string]any{
+									"1": map[string]any{
+										"component": "vpc",
+									},
+									"2": map[string]any{
+										"component": "tgw/hub",
+										"stack":     "ue1-network",
+									},
+								},
+							},
+							Dependents: []schema.Dependent{},
+						},
 					},
 				},
 			},
@@ -707,6 +770,69 @@ func TestDescribeAffectedWithDependents(t *testing.T) {
 					},
 					Dependents: []schema.Dependent{},
 				},
+				{
+					Component:            "tgw/attachment",
+					ComponentType:        "terraform",
+					ComponentPath:        componentPath,
+					Environment:          "ue1",
+					Stage:                "prod",
+					Stack:                "ue1-prod",
+					StackSlug:            "ue1-prod-tgw-attachment",
+					IncludedInDependents: false,
+					Settings: map[string]any{
+						"depends_on": map[string]any{
+							"1": map[string]any{
+								"component": "vpc",
+							},
+							"2": map[string]any{
+								"component": "tgw/hub",
+								"stack":     "ue1-network",
+							},
+						},
+					},
+					Dependents: []schema.Dependent{},
+				},
+				{
+					Component:            "tgw/cross-region-hub-connector",
+					ComponentType:        "terraform",
+					ComponentPath:        componentPath,
+					Environment:          "uw2",
+					Stage:                "network",
+					Stack:                "uw2-network",
+					StackSlug:            "uw2-network-tgw-cross-region-hub-connector",
+					IncludedInDependents: false,
+					Settings: map[string]any{
+						"depends_on": map[string]any{
+							"1": map[string]any{
+								"component": "tgw/hub",
+								"stack":     "ue1-network",
+							},
+						},
+					},
+					Dependents: []schema.Dependent{},
+				},
+				{
+					Component:            "tgw/attachment",
+					ComponentType:        "terraform",
+					ComponentPath:        componentPath,
+					Environment:          "uw2",
+					Stage:                "prod",
+					Stack:                "uw2-prod",
+					StackSlug:            "uw2-prod-tgw-attachment",
+					IncludedInDependents: false,
+					Settings: map[string]any{
+						"depends_on": map[string]any{
+							"1": map[string]any{
+								"component": "vpc",
+							},
+							"2": map[string]any{
+								"component": "tgw/hub",
+								"stack":     "ue1-network",
+							},
+						},
+					},
+					Dependents: []schema.Dependent{},
+				},
 			},
 		},
 		{
@@ -719,7 +845,7 @@ func TestDescribeAffectedWithDependents(t *testing.T) {
 			AffectedAll:          []string{"stack.settings"},
 			File:                 "",
 			Folder:               "",
-			IncludedInDependents: false,
+			IncludedInDependents: true,
 			Settings: map[string]any{
 				"depends_on": map[string]any{
 					"1": map[string]any{
@@ -847,6 +973,28 @@ func TestDescribeAffectedWithDependentsWithoutTemplates(t *testing.T) {
 						"depends_on": map[string]any{
 							"1": map[string]any{"component": "vpc"},
 							"2": map[string]any{"component": "tgw/hub"},
+						},
+					},
+					Dependents: []schema.Dependent{},
+				},
+				{
+					Component:            "tgw/attachment",
+					ComponentType:        "terraform",
+					ComponentPath:        componentPath,
+					Environment:          "uw2",
+					Stage:                "prod",
+					Stack:                "uw2-prod",
+					StackSlug:            "uw2-prod-tgw-attachment",
+					IncludedInDependents: false,
+					Settings: map[string]any{
+						"depends_on": map[string]any{
+							"1": map[string]any{
+								"component": "vpc",
+							},
+							"2": map[string]any{
+								"component": "tgw/hub",
+								"stack":     "ue1-network",
+							},
 						},
 					},
 					Dependents: []schema.Dependent{},
