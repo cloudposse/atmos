@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -365,7 +366,8 @@ func (m *ChatModel) executeToolCalls(ctx context.Context, toolCalls []aiTypes.To
 	results := make([]*tools.Result, len(toolCalls))
 
 	for i, toolCall := range toolCalls {
-		log.Debugf("Executing tool: %s with params: %v", toolCall.Name, toolCall.Input)
+		// Only the parameter names are logged: a value, such as a shell command, can hold tokens.
+		log.Debugf("Executing tool: %s with params: %v", toolCall.Name, slices.Sorted(maps.Keys(toolCall.Input)))
 		m.sendTurnStepStarted(turnStepKindTool, formatToolStepLabel(toolCall))
 
 		// Execute the tool.

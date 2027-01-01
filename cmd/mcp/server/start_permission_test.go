@@ -161,3 +161,37 @@ func TestInitializeAIComponents_InvalidModeFails(t *testing.T) {
 
 	require.ErrorIs(t, err, errUtils.ErrAIToolsInvalidMode)
 }
+
+// The shell command tool is refused unless ai.tools.allowed lists it. The calls pass no
+// command, so even an allowed call only reaches the tool's own parameter check.
+func TestInitializeAIComponents_BashToolNeedsAllowedList(t *testing.T) {
+	const bashTool = "execute_bash_command"
+
+	t.Run("refused without allowed list", func(t *testing.T) {
+		executor := initMCPExecutor(t, mcpPermissionConfig(t, &schema.AIToolSettings{}), nil)
+
+		_, err := executor.Execute(context.Background(), bashTool, map[string]interface{}{})
+
+		require.ErrorIs(t, err, errUtils.ErrInteractiveNotAvailable)
+		hints := strings.Join(cockroachErrors.GetAllHints(err), "\n")
+		assert.Contains(t, hints, "Add `"+bashTool+"` to `ai.tools.allowed`")
+	})
+
+	t.Run("refused in explicit allow mode", func(t *testing.T) {
+		executor := initMCPExecutor(t, mcpPermissionConfig(t, &schema.AIToolSettings{Mode: "allow"}), nil)
+
+		_, err := executor.Execute(context.Background(), bashTool, map[string]interface{}{})
+
+		require.ErrorIs(t, err, errUtils.ErrInteractiveNotAvailable)
+	})
+
+	t.Run("runs when allowed", func(t *testing.T) {
+		executor := initMCPExecutor(t, mcpPermissionConfig(t, &schema.AIToolSettings{Allowed: []string{bashTool}}), nil)
+
+		result, err := executor.Execute(context.Background(), bashTool, map[string]interface{}{})
+
+		require.NoError(t, err, "the permission check passes")
+		require.NotNil(t, result)
+		assert.ErrorIs(t, result.Error, errUtils.ErrAIToolParameterRequired, "the tool itself ran and checked its parameters")
+	})
+}
