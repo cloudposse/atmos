@@ -397,6 +397,16 @@ func resolveComponentIdentityMarker(
 		Err()
 }
 
+// ResolveIdentityKey finds an identity in a merged config, including normalized
+// component keys that have no original spelling in IdentityCaseMap.
+func ResolveIdentityKey(config *schema.AuthConfig, name string) (string, bool) {
+	defer perf.Track(nil, "auth.ResolveIdentityKey")()
+	if key, ok := resolveGlobalIdentityKey(config, name); ok {
+		return key, true
+	}
+	return resolveGlobalIdentityKey(config, strings.ToLower(name))
+}
+
 // resolveGlobalIdentityKey looks up identityName in globalAuth.Identities, first as an exact
 // match (also covers callers, e.g. tests, that build Identities directly without populating
 // IdentityCaseMap), then case-insensitively via IdentityCaseMap. Returns the identity's own key

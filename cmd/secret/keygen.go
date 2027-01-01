@@ -15,6 +15,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets/providers"
+	"github.com/cloudposse/atmos/pkg/store"
 	"github.com/cloudposse/atmos/pkg/ui"
 )
 
@@ -82,8 +83,12 @@ func runSecretKeygen(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if kg.HasKey() && !force {
-		return recoverKeygenRecipients(kg, atmosConfig.BasePath, vault)
+	has, err := providers.KeyStatus(kg)
+	if !force && (has && err == nil || errors.Is(err, store.ErrStatusUnsupported)) {
+		return recoverKeygenRecipients(kg, atmosConfig.BasePath, vault, err)
+	}
+	if err != nil {
+		return err
 	}
 
 	res, err := kg.GenerateKey(atmosConfig.BasePath)
@@ -101,7 +106,7 @@ func runSecretKeygen(cmd *cobra.Command, args []string) error {
 }
 
 // recoverKeygenRecipients restores missing public material before reporting an existing key.
-func recoverKeygenRecipients(kg providers.KeyGenerator, basePath, vault string) error {
+func recoverKeygenRecipients(kg providers.KeyGenerator, basePath, vault string, statusErr error) error {
 	if recovery, ok := kg.(providers.KeyRecoverer); ok {
 		res, err := recovery.RestoreRecipients(basePath)
 		if err != nil {
@@ -111,6 +116,9 @@ func recoverKeygenRecipients(kg providers.KeyGenerator, basePath, vault string) 
 			printKeygenResult(res)
 			return nil
 		}
+	}
+	if statusErr != nil {
+		return statusErr
 	}
 	ui.Infof("Vault `%s` already has key material. Use --force to generate more.", vault)
 	return nil

@@ -21,10 +21,12 @@ const (
 	opIntegrationName    = "Atmos"
 	opIntegrationVersion = "1.0.0"
 	opReferenceScheme    = "op://"
+	opWrapError          = "%w '%s': %w"
 )
 
 // 1Password auth-mode selectors.
 const (
+	opModeDesktop        = "desktop-app"
 	opModeAuto           = "auto"
 	opModeConnect        = "connect"
 	opModeServiceAccount = "service-account"
@@ -34,8 +36,10 @@ const (
 // declared secret carries an `op://...` reference (optionally Go-templated), so there is no
 // prefix/stack-delimiter key composition like the other stores.
 type OnePasswordStoreOptions struct {
-	// Mode selects the integration backend: "auto" (default), "connect", or "service-account".
+	// Mode selects the integration backend: "auto" (default), "connect", "desktop-app", or "service-account".
 	Mode string `mapstructure:"mode"`
+	// Account selects the desktop account by name or UUID, defaulting to OP_ACCOUNT.
+	Account string `mapstructure:"account"`
 	// Token is the service-account token; falls back to OP_SERVICE_ACCOUNT_TOKEN.
 	Token string `mapstructure:"token"`
 	// ConnectHost is the 1Password Connect server URL; falls back to OP_CONNECT_HOST.
@@ -48,7 +52,7 @@ type OnePasswordStoreOptions struct {
 }
 
 // OnePasswordStore implements the Store interface backed by 1Password. It resolves templated
-// `op://` references via either the native SDK (service account) or Connect (REST). Writes
+// `op://` references via the SDK (service account or desktop plugin) or Connect (REST). Writes
 // (Set/Delete) create/update/remove the field the reference points to (creating the item if
 // needed); created items use the API Credential category with a Concealed value field.
 type OnePasswordStore struct {
@@ -58,9 +62,11 @@ type OnePasswordStore struct {
 	// The client is built lazily on first use so that merely declaring a 1Password store does
 	// not require credentials at config-load time (only resolving a secret does). Tests inject a
 	// client directly, which the lazy initializer preserves.
-	once    sync.Once
-	client  onePasswordClient
-	initErr error
+	mu             sync.Mutex
+	name, identity string
+	resolver       store.AuthContextResolver
+	client         onePasswordClient
+	initErr        error
 }
 
 // Ensure OnePasswordStore implements the expected interfaces.
@@ -86,18 +92,22 @@ func buildOnePasswordStore(key string, storeConfig store.StoreConfig) (store.Sto
 	if err := parseOptions(storeConfig.Options, &opts); err != nil {
 		return nil, fmt.Errorf(errParseFmt, store.ErrParseOnePasswordOptions, err)
 	}
-	store.WarnIdentityIgnored(key, storeConfig, "1Password")
-	return NewOnePasswordStore(&opts)
+	return &OnePasswordStore{options: opts, vault: opts.Vault, name: key, identity: storeConfig.Identity}, nil
 }
 
 // getClient lazily builds the backend client from options/environment, preserving an
 // already-injected client (tests).
 func (s *OnePasswordStore) getClient() (onePasswordClient, error) {
-	s.once.Do(func() {
-		if s.client == nil {
-			s.client, s.initErr = newOnePasswordClient(&s.options)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil && s.initErr == nil {
+		s.client, s.initErr = newOnePasswordClient(&s.options)
+		if desktop, ok := s.client.(*desktopClient); ok {
+			desktop.scope = "store/" + s.name
+			desktop.identity = s.identity
+			desktop.resolver = s.resolver
 		}
-	})
+	}
 	return s.client, s.initErr
 }
 
@@ -106,6 +116,7 @@ type opCredentials struct {
 	connectHost  string
 	connectToken string
 	saToken      string
+	account      string
 }
 
 // resolveOPCredentials reads credentials from options, falling back to the canonical OP_* vars.
@@ -116,6 +127,7 @@ func resolveOPCredentials(options *OnePasswordStoreOptions) opCredentials {
 	return opCredentials{
 		connectHost:  firstNonEmpty(options.ConnectHost, opEnv("OP_CONNECT_HOST")),
 		connectToken: firstNonEmpty(options.ConnectToken, opEnv("OP_CONNECT_TOKEN")),
+		account:      firstNonEmpty(options.Account, opEnv("OP_ACCOUNT")),
 		saToken:      firstNonEmpty(options.Token, opEnv("OP_SERVICE_ACCOUNT_TOKEN")),
 	}
 }
@@ -123,7 +135,7 @@ func resolveOPCredentials(options *OnePasswordStoreOptions) opCredentials {
 func (c opCredentials) hasConnect() bool { return c.connectHost != "" && c.connectToken != "" }
 
 // autoClient picks Connect when its credentials are present (the CI/cloud convention), otherwise
-// a service account, erroring when neither is configured.
+// a service account. Never turn partial Connect configuration into a desktop prompt.
 func (c opCredentials) autoClient() (onePasswordClient, error) {
 	if c.hasConnect() {
 		return newConnectClient(c.connectHost, c.connectToken), nil
@@ -131,7 +143,10 @@ func (c opCredentials) autoClient() (onePasswordClient, error) {
 	if c.saToken != "" {
 		return newSDKClient(c.saToken), nil
 	}
-	return nil, store.ErrOnePasswordNoAuth
+	if c.connectHost != "" || c.connectToken != "" {
+		return nil, fmt.Errorf("%w: incomplete Connect configuration", store.ErrOnePasswordNoAuth)
+	}
+	return desktopClientFor(c.account)
 }
 
 // newOnePasswordClient resolves the auth mode and returns the matching client. An explicit mode
@@ -155,6 +170,8 @@ func newOnePasswordClient(options *OnePasswordStoreOptions) (onePasswordClient, 
 			return nil, store.ErrOnePasswordNoAuth
 		}
 		return newSDKClient(creds.saToken), nil
+	case opModeDesktop:
+		return desktopClientFor(creds.account)
 	case opModeAuto:
 		return creds.autoClient()
 	default:
@@ -187,7 +204,7 @@ func (s *OnePasswordStore) Set(stack string, component string, key string, value
 		return err
 	}
 	if err := client.Set(context.TODO(), reference, strValue); err != nil {
-		return fmt.Errorf(errWrapFormatWithID, store.ErrOnePasswordWrite, reference, err)
+		return fmt.Errorf(opWrapError, store.ErrOnePasswordWrite, reference, err)
 	}
 	return nil
 }
@@ -222,7 +239,7 @@ func (s *OnePasswordStore) Delete(stack string, component string, key string) er
 		return err
 	}
 	if err := client.Delete(context.TODO(), reference); err != nil {
-		return fmt.Errorf(errWrapFormatWithID, store.ErrOnePasswordDelete, reference, err)
+		return fmt.Errorf(opWrapError, store.ErrOnePasswordDelete, reference, err)
 	}
 	return nil
 }
@@ -245,9 +262,8 @@ type onePasswordExistenceChecker interface {
 // existence check (onePasswordExistenceChecker), Has uses it so that probing for existence does
 // not reveal/retrieve the secret value. Otherwise it falls back to a value-resolving probe.
 //
-// Both production clients (native SDK and Connect) implement the metadata-only Exists check, so
-// in practice Has never resolves the value. The value-resolving fallback remains only for clients
-// that do not opt into onePasswordExistenceChecker.
+// The read/write clients (native SDK and Connect) implement the metadata-only Exists check.
+// The desktop client explicitly reports unsupported status checks to avoid retrieving values.
 func (s *OnePasswordStore) Has(stack string, component string, key string) (bool, error) {
 	reference, err := s.referenceFor(key, stack, component)
 	if err != nil {
@@ -265,7 +281,7 @@ func (s *OnePasswordStore) Has(stack string, component string, key string) (bool
 			if errors.Is(existsErr, store.ErrOnePasswordNotFound) {
 				return false, nil
 			}
-			return false, fmt.Errorf(errWrapFormatWithID, store.ErrOnePasswordResolve, reference, existsErr)
+			return false, fmt.Errorf(opWrapError, store.ErrOnePasswordResolve, reference, existsErr)
 		}
 		return exists, nil
 	}
@@ -303,7 +319,7 @@ func (s *OnePasswordStore) resolve(reference string) (any, error) {
 		if errors.Is(err, store.ErrOnePasswordNotFound) {
 			return nil, err
 		}
-		return nil, fmt.Errorf(errWrapFormatWithID, store.ErrOnePasswordResolve, reference, err)
+		return nil, fmt.Errorf(opWrapError, store.ErrOnePasswordResolve, reference, err)
 	}
 	return value, nil
 }

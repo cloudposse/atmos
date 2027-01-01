@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"reflect"
 	"sync"
 )
@@ -68,4 +69,16 @@ func NotifyWrite(backend Store) {
 	for _, fn := range writeObservers.fns {
 		fn(backend)
 	}
+}
+
+// OnePasswordAuthContextResolver resolves an authorized account without exporting any secrets.
+type OnePasswordAuthContextResolver interface {
+	ResolveOnePasswordAccount(context.Context, string) (string, error)
+}
+
+// ExplicitIdentityStore only consumes a configured store identity. Its backend
+// chooses whether to authenticate after inspecting its own credential sources.
+type ExplicitIdentityStore interface {
+	IdentityAwareStore
+	UsesExplicitIdentity() bool
 }

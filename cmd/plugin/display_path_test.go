@@ -17,7 +17,7 @@ func TestDisplayPath(t *testing.T) {
 	}{
 		{"nested under the working directory is relative", filepath.Join(directory, "corporate-oidc", "bin", "plugin"), filepath.Join("corporate-oidc", "bin", "plugin")},
 		{"the working directory itself", directory, "."},
-		{"outside the working directory stays absolute", outside, outside},
+		{"sibling of the working directory", outside, filepath.Join("..", "elsewhere", "bin", "plugin")},
 		{"a relative path is cleaned", filepath.Join(".", "a", "..", "b"), "b"},
 	}
 	for _, tt := range tests {

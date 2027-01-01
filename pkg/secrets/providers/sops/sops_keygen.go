@@ -61,7 +61,8 @@ func (p *sopsProvider) HasKey() bool {
 		return true
 	}
 	if p.ageKeyStore != "" {
-		return p.storeHasKey()
+		has, err := p.storeHasKey()
+		return err != nil || has
 	}
 	if p.ageKeyFile != "" {
 		if path, err := expandKeyPath(p.ageKeyFile); err == nil {
@@ -76,6 +77,16 @@ func (p *sopsProvider) HasKey() bool {
 		}
 	}
 	return false
+}
+
+// KeyStatus distinguishes an unsupported metadata probe from a missing key.
+func (p *sopsProvider) KeyStatus() (bool, error) {
+	defer perf.Track(nil, "sops.sopsProvider.KeyStatus")()
+
+	if isAgeSopsKind(p.kind) && p.ageKey == "" && p.ageKeyStore != "" {
+		return p.storeHasKey()
+	}
+	return p.HasKey(), nil
 }
 
 // GenerateKey generates a new age identity for this vault and writes each half to the sink implied

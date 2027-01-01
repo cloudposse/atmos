@@ -1,6 +1,7 @@
 package sops
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/getsops/sops/v3/keyservice"
@@ -84,19 +85,22 @@ func (p *sopsProvider) writeKeyToStore(identity string) (string, error) {
 }
 
 // storeHasKey reports whether the configured `age_key.store` already holds this vault's key.
-// Best-effort: any lookup error (store missing, no status capability) reports false so keygen runs.
-func (p *sopsProvider) storeHasKey() bool {
+// Preserve best-effort legacy checks, but propagate an explicitly unsupported probe.
+func (p *sopsProvider) storeHasKey() (bool, error) {
 	st, ok := p.stores[p.ageKeyStore]
 	if !ok || st == nil {
-		return false
+		return false, nil
 	}
 	ss, ok := st.(store.StatusStore)
 	if !ok {
-		return false
+		return false, nil
 	}
 	stack, component, key := p.ageKeyStoreTriple()
 	has, err := ss.Has(stack, component, key)
-	return err == nil && has
+	if errors.Is(err, store.ErrStatusUnsupported) {
+		return false, err
+	}
+	return err == nil && has, nil
 }
 
 // ageKeyStoreClient builds a key service from the age private key held in the configured store

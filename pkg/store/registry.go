@@ -241,6 +241,9 @@ func (r StoreRegistry) SetAuthContextResolverWithDefaultIdentity(resolver AuthCo
 }
 
 func defaultIdentityForStore(s Store, defaultIdentity string) string {
+	if explicit, ok := s.(ExplicitIdentityStore); ok && explicit.UsesExplicitIdentity() {
+		return ""
+	}
 	if defaultIdentity == "" {
 		return ""
 	}

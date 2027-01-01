@@ -91,6 +91,9 @@ func bindStoreOperation(atmosConfig *schema.AtmosConfiguration, manager auth.Aut
 		return
 	}
 	if identity == "" {
+		if explicit, ok := backend.(pstore.ExplicitIdentityStore); ok && explicit.UsesExplicitIdentity() {
+			return
+		}
 		identity = storeDefaultIdentity(scope, manager)
 	}
 	backend.SetAuthContext(authbridge.NewResolver(manager, manager.GetStackInfo()), identity)

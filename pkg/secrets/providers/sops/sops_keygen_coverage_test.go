@@ -503,3 +503,11 @@ var (
 	_ = schema.AtmosConfiguration{}
 	_ = store.StoreRegistry{}
 )
+
+func TestUnsupportedStoreStatusDoesNotOfferKeyGeneration(t *testing.T) {
+	backend := store.NewMockStatusStore(gomock.NewController(t))
+	backend.EXPECT().Has("dev", ageKeyStoreComponent, "dev").Return(false, store.ErrStatusUnsupported)
+	p := &sopsProvider{name: "dev", kind: "sops/age", ageKeyStore: "op", stores: store.StoreRegistry{"op": backend}}
+	_, err := p.KeyStatus()
+	require.ErrorIs(t, err, store.ErrStatusUnsupported)
+}

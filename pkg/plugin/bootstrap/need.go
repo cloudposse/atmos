@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	authregistry "github.com/cloudposse/atmos/pkg/auth/registry"
+	"github.com/cloudposse/atmos/pkg/plugin/adapter/onepassword"
 	"github.com/cloudposse/atmos/pkg/plugin/config"
 	pluginlock "github.com/cloudposse/atmos/pkg/plugin/lock"
 	"github.com/cloudposse/atmos/pkg/plugin/manifest"
@@ -108,6 +109,9 @@ func referencedKinds(atmos *schema.AtmosConfiguration) map[string]bool {
 			kinds[kind] = true
 		}
 	}
+	// The desktop adapter resolves its package only after credential precedence.
+	delete(kinds, desktopKind)
+	delete(kinds, onepassword.IdentityKind)
 	return kinds
 }
 

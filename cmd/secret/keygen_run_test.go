@@ -14,6 +14,8 @@ import (
 
 	errUtils "github.com/cloudposse/atmos/errors"
 	"github.com/cloudposse/atmos/pkg/schema"
+	"github.com/cloudposse/atmos/pkg/store"
+	"go.uber.org/mock/gomock"
 )
 
 // overrideKeygenConfig swaps the loadKeygenConfig seam for the test and restores it via Cleanup.
@@ -139,4 +141,25 @@ func TestRunSecretKeygen_UnsupportedKind(t *testing.T) {
 
 	// An unregistered backend kind is reported as "not implemented" (friendly), not a hard error.
 	assert.NoError(t, runSecretKeygen(keygenCommand(t, false), nil))
+}
+
+func TestKeygenUnsupportedStatusOnlyRecoversRecipient(t *testing.T) {
+	setupIO(t)
+	cfg, _ := ageVaultConfig(t)
+	backend := store.NewMockStatusStore(gomock.NewController(t))
+	cfg.Stores = store.StoreRegistry{"desktop": backend}
+	spec := cfg.Secrets.Providers["dev-sops"].Spec
+	delete(spec, "age_key_file")
+	spec["age_key"] = map[string]any{"store": "desktop", "path": "op://vault/item/key"}
+	overrideKeygenConfig(t, &cfg, nil)
+	key, err := age.GenerateX25519Identity()
+	require.NoError(t, err)
+	backend.EXPECT().Has(gomock.Any(), gomock.Any(), gomock.Any()).Return(false, store.ErrStatusUnsupported).Times(2)
+	backend.EXPECT().Get(gomock.Any(), gomock.Any(), gomock.Any()).Return(key.String(), nil)
+	require.ErrorIs(t, runSecretKeygen(keygenCommand(t, true), nil), store.ErrStatusUnsupported)
+	require.NoError(t, runSecretKeygen(keygenCommand(t, false), nil))
+	rule, err := os.ReadFile(filepath.Join(cfg.BasePath, ".sops.yaml"))
+	require.NoError(t, err)
+	require.Contains(t, string(rule), key.Recipient().String())
+	require.NotContains(t, string(rule), key.String())
 }

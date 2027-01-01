@@ -7,6 +7,12 @@ import (
 )
 
 const (
+	// The desktop provider is a lazy, implicit dependency of the built-in 1Password store.
+	DesktopAlias   = "onepassword-desktop"
+	DesktopName    = "cloudposse/auth-onepassword"
+	DesktopSource  = "oci://ghcr.io/cloudposse/atmos/plugins/auth-onepassword"
+	DesktopVersion = "^0.1.0"
+
 	DefaultRegistryAlias = "cloudposse"
 	DefaultCatalog       = "oci://ghcr.io/cloudposse/atmos/plugins/catalog:stable"
 )

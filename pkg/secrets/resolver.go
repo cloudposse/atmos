@@ -11,6 +11,7 @@ import (
 	"github.com/cloudposse/atmos/pkg/perf"
 	"github.com/cloudposse/atmos/pkg/schema"
 	"github.com/cloudposse/atmos/pkg/secrets/providers"
+	"github.com/cloudposse/atmos/pkg/store"
 	"github.com/cloudposse/atmos/pkg/utils"
 )
 
@@ -104,7 +105,7 @@ func retrieveAndMask(atmosConfig *schema.AtmosConfiguration, provider providers.
 	if err != nil {
 		// A lazy store binding can fail before its read. A default must not hide
 		// failed authentication or malformed auth configuration as a missing value.
-		if errors.Is(err, errUtils.ErrAuthenticationFailed) || errors.Is(err, errUtils.ErrAuthenticationUnavailable) {
+		if backendFailure(err) {
 			return nil, err
 		}
 		// A default replaces a missing value, not an unsupported retrieval capability. In
@@ -160,4 +161,11 @@ func parseSecretArgs(input string) (string, ResolveOptions, error) {
 		return "", ResolveOptions{}, fmt.Errorf("%w: %w", ErrInvalidSecretArgs, err)
 	}
 	return parsed.Name, ResolveOptions{Path: parsed.Path, Raw: parsed.Raw, Default: parsed.Default}, nil
+}
+
+// Only a missing 1Password reference may use a default. Invalid credentials,
+// unavailable desktop sessions and transport failures must remain visible.
+func backendFailure(err error) bool {
+	return errors.Is(err, errUtils.ErrAuthenticationFailed) || errors.Is(err, errUtils.ErrAuthenticationUnavailable) ||
+		errors.Is(err, store.ErrOnePasswordNoAuth) || errors.Is(err, store.ErrOnePasswordUnknownMode) || errors.Is(err, store.ErrOnePasswordResolve)
 }
