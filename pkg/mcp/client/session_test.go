@@ -2,6 +2,8 @@ package client
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -470,4 +472,28 @@ func TestSession_ToolsReturnsDefensiveCopy(t *testing.T) {
 		assert.Nil(t, emptySession.Tools(),
 			"the nil-cache contract is preserved: no allocation when there's nothing to return")
 	})
+}
+
+func TestSession_Start_ListsAllToolPages(t *testing.T) {
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "paged", Version: "1.0.0"}, &mcpsdk.ServerOptions{PageSize: 1})
+	handler := func(context.Context, *mcpsdk.CallToolRequest, any) (*mcpsdk.CallToolResult, any, error) {
+		return &mcpsdk.CallToolResult{}, nil, nil
+	}
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		mcpsdk.AddTool(server, &mcpsdk.Tool{Name: name}, handler)
+	}
+	httpServer := httptest.NewServer(mcpsdk.NewStreamableHTTPHandler(
+		func(*http.Request) *mcpsdk.Server { return server }, nil,
+	))
+	t.Cleanup(httpServer.Close)
+
+	session := NewSession(&ParsedConfig{Name: "paged", Type: schema.MCPTransportHTTP, URL: httpServer.URL})
+	require.NoError(t, session.Start(context.Background()))
+	t.Cleanup(func() { _ = session.Stop() })
+
+	var names []string
+	for _, tool := range session.Tools() {
+		names = append(names, tool.Name)
+	}
+	assert.Equal(t, []string{"alpha", "beta", "gamma"}, names)
 }
