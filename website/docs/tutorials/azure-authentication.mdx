@@ -420,7 +420,7 @@ When you run `atmos auth login`:
 5. **Environment Setup**: Sets ARM_* environment variables for Terraform
 6. **Credential Storage**: Caches credentials in system keyring for reuse
 
-The `azure/cli` provider reuses your existing `az login` session instead. Atmos asks the Azure CLI for a token each time, sets the environment variables, and doesn't write to `~/.azure` or the keyring.
+The `azure/cli` provider reuses your existing `az login` session instead. Atmos asks the Azure CLI for a token each time and sets the environment variables. It saves the current token under `~/.azure/atmos/`, and doesn't change the Azure CLI's own token cache and profile or use the keyring.
 
 ## Common Patterns
 
