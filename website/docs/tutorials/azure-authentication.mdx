@@ -413,12 +413,14 @@ Atmos automatically selects the correct scopes based on the `cloud_environment` 
 
 When you run `atmos auth login`:
 
-1. **Provider Authentication**: Atmos authenticates using the configured method (interactive browser, device code, OIDC, or an existing Azure CLI session)
+1. **Provider Authentication**: Atmos authenticates using the configured method (interactive browser, device code, or OIDC)
 2. **Token Acquisition**: Requests all 3 token scopes from Azure AD
 3. **MSAL Cache Update**: Writes tokens to `~/.azure/msal_token_cache.json`
 4. **Profile Update**: Updates `~/.azure/azureProfile.json` with subscription info
 5. **Environment Setup**: Sets ARM_* environment variables for Terraform
 6. **Credential Storage**: Caches credentials in system keyring for reuse
+
+The `azure/cli` provider reuses your existing `az login` session instead. Atmos asks the Azure CLI for a token each time, sets the environment variables, and doesn't write to `~/.azure` or the keyring.
 
 ## Common Patterns
 
