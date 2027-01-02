@@ -95,8 +95,8 @@ stacks:
     # Tell Atmos to search for the top-level stack manifests in the `orgs` folder and its sub-folders
     - "orgs/**/*"
   excluded_paths:
-    # Tell Atmos that the `defaults` folder and all sub-folders don't contain top-level stack manifests
-    - "defaults/**/*"
+    # Tell Atmos that the `_defaults.yaml` files in the `orgs` tree are not top-level stack manifests
+    - "**/_defaults.yaml"
 ```
 
 Add the following default configuration to the `stacks/catalog/vpc/defaults.yaml` manifest:
@@ -141,11 +141,10 @@ Configure multiple `vpc` component instances in the `stacks/orgs/acme/plat/prod/
 
 ```yaml title="stacks/orgs/acme/plat/prod/us-east-2.yaml"
 import:
-  import:
-    - orgs/acme/plat/prod/_defaults
-    - mixins/region/us-east-2
-    # Import the defaults for all VPC components
-    - catalog/vpc/defaults
+  - orgs/acme/plat/prod/_defaults
+  - mixins/region/us-east-2
+  # Import the defaults for all VPC components
+  - catalog/vpc/defaults
 
 components:
   terraform:

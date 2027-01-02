@@ -90,8 +90,8 @@ stacks:
     # Tell Atmos to search for the top-level stack manifests in the `orgs` folder and its sub-folders
     - "orgs/**/*"
   excluded_paths:
-    # Tell Atmos that the `defaults` folder and all sub-folders don't contain top-level stack manifests
-    - "defaults/**/*"
+    # Tell Atmos that the `_defaults.yaml` files in the `orgs` tree are not top-level stack manifests
+    - "**/_defaults.yaml"
 ```
 
 Add the following configuration to the `stacks/catalog/eks/iam-role/defaults.tmpl` `Go` template manifest:

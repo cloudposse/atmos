@@ -279,29 +279,10 @@ All components for a track are grouped together, making it easy to see what's av
 </TabItem>
 </Tabs>
 
-:::tip Alternative: Stack-Level Base Path
-Instead of setting `metadata.component` with the track prefix on every component, you can set the stack-level `base_path` to apply the track prefix automatically to all components in that stack.
-
-<File title="stacks/prod/us-east-1.yaml">
-```yaml
-components:
-  terraform:
-    base_path: "components/terraform/prod"  # Stack-wide track prefix
-
-    vpc:
-      # Resolves to: prod/vpc (no metadata.component needed)
-      vars:
-        name: "prod-use1-vpc"
-        cidr_block: "10.0.0.0/16"
-
-    rds:
-      # Resolves to: prod/rds (no metadata.component needed)
-      vars:
-        instance_class: "db.t3.large"
-```
-</File>
-
-**Trade-off**: This approach is more DRY (Don't Repeat Yourself) and keeps stack configurations cleaner, but it's less explicit—you must check the stack-level `base_path` setting to know which track components are using. The explicit `metadata.component` approach shown above makes the track immediately visible in each component configuration.
+:::note No Stack-Level Base Path
+`components.terraform.base_path` is an `atmos.yaml` setting that applies to every stack, so it cannot select a track
+per stack. A `base_path` key under `components.terraform` in a stack manifest is read as a component named `base_path`
+and fails stack processing. Set the track prefix on each component with `metadata.component`, as shown above.
 :::
 
 ## Choosing Between Approaches
@@ -365,22 +346,22 @@ With folder-based tracks, versions are managed by vendoring components into trac
 spec:
   sources:
     # Alpha track - latest version
-    - component: alpha
+    - component: vpc-alpha
       source: "git::https://github.com/acme/terraform-components.git//modules/vpc?ref=v1.14.0"
       targets:
-        - "components/terraform/{{.Component}}/vpc"
+        - "components/terraform/alpha/vpc"
 
     # Beta track - stable version
-    - component: beta
+    - component: vpc-beta
       source: "git::https://github.com/acme/terraform-components.git//modules/vpc?ref=v1.13.2"
       targets:
-        - "components/terraform/{{.Component}}/vpc"
+        - "components/terraform/beta/vpc"
 
     # Production track - proven version
-    - component: prod
+    - component: vpc-prod
       source: "git::https://github.com/acme/terraform-components.git//modules/vpc?ref=v1.12.8"
       targets:
-        - "components/terraform/{{.Component}}/vpc"
+        - "components/terraform/prod/vpc"
 ```
 </File>
 

@@ -57,8 +57,8 @@ Each cluster will need to be upgraded to the next Kubernetes version independent
 the other accounts and regions.
 
 The following example shows how to configure partial manifests for the `eks/cluster` Atmos component. The defaults for all clusters are defined in the
-`stacks/catalog/eks/cluster/defaults.yaml` manifest, while the settings related to different Kubernetes versions are defined in the manifests in the
-`stacks/catalog/eks/cluster/mixins` folder. Then, the defaults and one of the mixins are imported into a top-level stack to provide the final
+`stacks/catalog/eks/clusters/defaults.yaml` manifest, while the settings related to different Kubernetes versions are defined in the manifests in the
+`stacks/catalog/eks/clusters/mixins` folder. Then, the defaults and one of the mixins are imported into a top-level stack to provide the final
 configuration for the `eks/cluster` component in the stack.
 
 ```console
@@ -66,7 +66,7 @@ configuration for the `eks/cluster` component in the stack.
    ├── stacks
    │   └── catalog  # component-specific defaults
    │       └── eks
-   │           └── cluster
+   │           └── clusters
    │               ├── defaults.yaml
    │               └── mixins
    │                   ├── k8s-1-27.yaml
@@ -93,8 +93,8 @@ stacks:
     # Tell Atmos to search for the top-level stack manifests in the `orgs` folder and its sub-folders
     - "orgs/**/*"
   excluded_paths:
-    # Tell Atmos that the `defaults` folder and all sub-folders don't contain top-level stack manifests
-    - "defaults/**/*"
+    # Tell Atmos that the `_defaults.yaml` files in the `orgs` tree are not top-level stack manifests
+    - "**/_defaults.yaml"
 ```
 
 Add the following configuration to the `stacks/catalog/eks/clusters/defaults.yaml` manifest:
@@ -181,7 +181,7 @@ components:
             configuration_values: '{"sidecars":{"snapshotter":{"forceEnable":false}}}'
 ```
 
-Import the `stacks/catalog/eks/clusters/default.yaml` and `stacks/catalog/eks/clusters/mixins/k8s-1-27.yaml` manifests into a top-level stack,
+Import the `stacks/catalog/eks/clusters/defaults.yaml` and `stacks/catalog/eks/clusters/mixins/k8s-1-27.yaml` manifests into a top-level stack,
 for example `stacks/orgs/acme/plat/prod/us-east-2.yaml`:
 
 ```yaml title="stacks/orgs/acme/plat/prod/us-east-2.yaml"

@@ -65,6 +65,31 @@ ci:
 
     **Default:** `false`
   </dd>
+
+  <dt>`components.terraform.ci.exit_codes`</dt>
+  <dd>
+    Maps Terraform exit codes to success (`true`) or failure (`false`) while `ci.enabled` is `true`. When the exit
+    code of a Terraform command maps to `true`, Atmos exits `0`; any other code is passed through unchanged. When the
+    key is not set, Atmos uses `0: true`, `1: false`, `2: true`, so exit code `2` (changes present, from
+    `terraform plan -detailed-exitcode`) is reported as success in CI. A configured map replaces the default
+    entirely. To keep exit code `2` as a failure, map it to `false`:
+
+    ```yaml
+    components:
+      terraform:
+        ci:
+          exit_codes:
+            2: false
+    ```
+
+    Exception: when [Atmos Pro](/cli/configuration/settings/pro) is configured in CI, Atmos adds `-detailed-exitcode`
+    to plans by itself to record their outcome. An exit code `2` from such a plan is reported as success even with
+    `2: false`. To keep it as a failure, pass `-detailed-exitcode` or `--upload-status` explicitly.
+
+    Has no effect when `ci.enabled` is not `true`.
+
+    **Default:** `{0: true, 1: false, 2: true}`
+  </dd>
 </dl>
 
 ## Sections

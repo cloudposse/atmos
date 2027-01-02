@@ -60,7 +60,7 @@ Atmos prepares the component before `tfmigrate` runs. Source provisioning, workd
   <dd>Identity to authenticate before resolving the component and running `tfmigrate`. Environment variable: `ATMOS_IDENTITY`.</dd>
 
   <dt>`--migration`</dt>
-  <dd>A single `tfmigrate` migration file for `plan` or `apply`. `tfmigrate` resolves the value relative to the `migration_dir` set in its config (default `.`). Pass just the filename when `migration_dir` already points at your migrations directory. Omit this flag to let `tfmigrate` run history mode.</dd>
+  <dd>A single `tfmigrate` migration file for `plan` or `apply`. `tfmigrate` resolves the value relative to the `migration_dir` set in its config. When Atmos generates the config, `migration_dir` is `./migrations` if that directory exists in the component, otherwise the component root (`.`), and Atmos strips a redundant leading `migrations/` from the value. Pass just the filename when `migration_dir` already points at your migrations directory. Omit this flag to let `tfmigrate` run history mode.</dd>
 
   <dt>`--tfmigrate-config`</dt>
   <dd>Override the `tfmigrate` config path. Atmos checks, in order: this flag or `ATMOS_TFMIGRATE_CONFIG`, then `TFMIGRATE_CONFIG`, then a `.tfmigrate.hcl` file in the component. When none of these are set, Atmos generates a config that reuses the component's Terraform backend as history storage.</dd>

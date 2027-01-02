@@ -28,13 +28,12 @@ var4: !exec atmos terraform output <component> -s {{ .stack }} --skip-init -- -j
 
 var5: !exec atmos terraform output <component> -s {{ .stack }} --skip-init -- -json test_list
 
-var6: |
-  !exec
-    foo=0
-    for i in 1 2 3; do
-      foo+=$i
-    done
-    echo $foo
+var6: !exec |
+  foo=0
+  for i in 1 2 3; do
+    foo=$((foo + i))
+  done
+  echo $foo
 ```
 
 You can execute inline shell scripts, scripts defined in external files, or even Atmos or Terraform commands

@@ -80,7 +80,7 @@ An event names the component type and the actual operation that failed:
 | Ansible | `ansible.playbook.error` |
 | Native Helm | `helm.apply.error`, `helm.diff.error`, `helm.delete.error`, `helm.template.error` |
 | Kubernetes | `kubernetes.apply.error`, `kubernetes.diff.error`, `kubernetes.delete.error`, `kubernetes.validate.error` |
-| CloudFormation | `aws/cloudformation.apply.error`, `aws/cloudformation.diff.error`, `aws/cloudformation.delete.error` |
+| CloudFormation | `aws/cloudformation.apply.error`, `aws/cloudformation.diff.error`, `aws/cloudformation.delete.error`, `aws/cloudformation.changeset-create.error` |
 | Containers | `container.build.error`, `container.up.error`, `container.ps.error` |
 | Emulators | `emulator.up.error`, `emulator.reset.error`, `emulator.ps.error` |
 
@@ -90,9 +90,14 @@ commands use dots, such as `terraform.state.list.error`. OpenTofu uses Terraform
 Output retrieval through `!terraform.output` and `atmos.Component()` also emits separate
 init, workspace, and output events, including initialization with `init.pass_vars`.
 
-`on` accepts one event or a nonempty list. A component wildcard, such as
-`terraform.*.error`, selects all of its subcommands, including nested commands. Component
-wildcards and partial command globs are not supported. Overlapping selectors in one rule
+The table lists examples, not a complete set. Every CloudFormation operation that calls AWS
+emits `aws/cloudformation.<operation>.error` for its own operation name, such as
+`aws/cloudformation.drift-detect.error` or `aws/cloudformation.stackset-update.error`.
+
+`on` accepts one event or a nonempty list. A command wildcard after the component, such as
+`terraform.*.error`, selects all of that component's subcommands, including nested commands.
+A wildcard in the component position, such as `*.apply.error`, and partial command globs,
+such as `terraform.plan*.error`, are not supported. Overlapping selectors in one rule
 evaluate that rule once.
 
 Aliases use canonical lifecycle names: Terraform `deploy` becomes `apply`; Helmfile

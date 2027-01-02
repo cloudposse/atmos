@@ -79,10 +79,14 @@ Helmfile components are located in the path configured in `atmos.yaml`:
 components:
   helmfile:
     base_path: components/helmfile
+    use_eks: true
     kubeconfig_path: /dev/shm
-    helm_aws_profile_pattern: "{namespace}-{tenant}-gbl-{stage}-helm"
-    cluster_name_pattern: "{namespace}-{tenant}-{environment}-{stage}-eks-cluster"
+    cluster_name_template: "{{ .vars.namespace }}-{{ .vars.tenant }}-{{ .vars.environment }}-{{ .vars.stage }}-eks-cluster"
 ```
+
+Select the AWS identity for EKS access with Atmos Auth (the component's `auth`
+section or `--identity`). See the
+[Helmfile configuration](/cli/configuration/components/helmfile) for all options.
 
 Example structure:
 
@@ -328,10 +332,8 @@ components:
   helmfile:
     nginx-ingress:
       vars:
-        # Reference Terraform outputs
-        cluster_name: "{{ .terraform_outputs.eks.cluster_name }}"
-      env:
-        KUBECONFIG: "{{ .terraform_outputs.eks.kubeconfig_path }}"
+        # Read an output from the eks component's Terraform state in the same stack
+        cluster_name: !terraform.state eks cluster_name
       dependencies:
         components:
           - name: eks

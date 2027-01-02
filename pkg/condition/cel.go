@@ -135,8 +135,11 @@ func celMentionsIdentifier(expr, ident string) bool {
 	// (e.g. "status") and an identifier used as the root of a field-selection chain (e.g.
 	// "checksum" in "checksum.changed"), since freshness facts are exposed as small maps
 	// (checksum.changed, timestamp.changed, preconditions.success) rather than flat scalars.
+	// String literals are data, not references: `env['MODE'] == 'status'` compares a value to the
+	// text "status" and must not count as using the `status` identifier, so the scan runs on a copy
+	// of the expression with every literal blanked out.
 	prefix := ident + "."
-	for _, token := range strings.FieldsFunc(expr, isNotCELIdentifierRune) {
+	for _, token := range celIdentifierTokens(blankCELStringLiterals(expr)) {
 		if token == ident || strings.HasPrefix(token, prefix) {
 			return true
 		}
@@ -151,6 +154,54 @@ func celMentionsIdentifier(expr, ident string) bool {
 		return celMentionsBracketAccess(expr, root, member)
 	}
 	return false
+}
+
+// celIdentifierTokens splits code into identifier tokens, keeping a dotted field-selection chain
+// as one token. A leading dot marks an absolute reference to a declared variable (`.status` reads
+// the same variable as `status`), so it is dropped. CEL ignores whitespace between tokens, so a dot
+// that follows a closing `)`, `]` or `}`, or a word (`env .status`), selects a field of that value:
+// the token keeps its dot and never reads as a root variable. The keyword `in` is the exception,
+// since `"ready" in .status` reads the variable.
+func celIdentifierTokens(code string) []string {
+	var tokens []string
+	start := -1
+	for i, r := range code + " " {
+		if !isNotCELIdentifierRune(r) {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			tokens = append(tokens, celRootToken(code, start, i))
+			start = -1
+		}
+	}
+	return tokens
+}
+
+// celRootToken returns code[start:end], without its leading dot when that dot starts an absolute
+// reference rather than a field selection on the preceding value.
+func celRootToken(code string, start, end int) string {
+	token := code[start:end]
+	if !strings.HasPrefix(token, ".") {
+		return token
+	}
+	before := strings.TrimRight(code[:start], " \t\r\n")
+	if before == "" {
+		return token[1:]
+	}
+	last := rune(before[len(before)-1])
+	if strings.ContainsRune(")]}", last) {
+		return token
+	}
+	if !isNotCELIdentifierRune(last) {
+		word := before[strings.LastIndexFunc(before, isNotCELIdentifierRune)+1:]
+		if word != "in" {
+			return token
+		}
+	}
+	return token[1:]
 }
 
 func isNotCELIdentifierRune(r rune) bool {
@@ -168,22 +219,27 @@ func isNotCELIdentifierRune(r rune) bool {
 // to be valid, compiled CEL by the time this runs (Condition.UnmarshalYAML compiles it via
 // compileCEL), so a well-formed string literal is guaranteed once a quote character is found.
 func celMentionsBracketAccess(expr, root, member string) bool {
-	search := expr
-	for {
-		idx := strings.Index(search, root)
+	// A root inside a string literal or comment is data, not an access: in
+	// `env['MODE'] == 'answers["b"]'` the text answers["b"] is a value.
+	spans := celNonCodeSpans(expr)
+	for offset := 0; ; {
+		idx := strings.Index(expr[offset:], root)
 		if idx < 0 {
 			return false
 		}
-		before := search[:idx]
-		after := search[idx+len(root):]
+		pos := offset + idx
+		offset = pos + len(root)
+		if celInSpan(spans, pos) {
+			continue
+		}
 		// root must be a standalone identifier token, not a substring of a longer one
 		// (e.g. "myanswers" must not match root "answers").
-		if len(before) == 0 || isNotCELIdentifierRune(rune(before[len(before)-1])) {
-			if matchesBracketMember(after, member) {
-				return true
-			}
+		if pos > 0 && !isNotCELIdentifierRune(rune(expr[pos-1])) {
+			continue
 		}
-		search = after
+		if matchesBracketMember(expr[offset:], member) {
+			return true
+		}
 	}
 }
 
@@ -211,4 +267,129 @@ func matchesBracketMember(rest, member string) bool {
 	}
 	rest = strings.TrimLeft(rest[closeIdx+1:], " \t")
 	return strings.HasPrefix(rest, "]")
+}
+
+// blankCELStringLiterals returns expr with each CEL string literal and each // comment replaced by
+// a single space, so an identifier scan only sees code. A backtick-escaped field name, such as
+// env.`a//b`, is kept as one name when it is a plain identifier (answers.`derived` reads as
+// answers.derived) and blanked otherwise, so a name like `a-b` never reads as another field.
+func blankCELStringLiterals(expr string) string {
+	var b strings.Builder
+	b.Grow(len(expr))
+	prev := 0
+	for _, span := range celNonCodeSpans(expr) {
+		b.WriteString(expr[prev:span.start])
+		if span.kind == celSpanEscapedField {
+			b.WriteString(celEscapedFieldToken(expr[span.start:span.end]))
+		} else {
+			b.WriteByte(' ')
+		}
+		prev = span.end
+	}
+	b.WriteString(expr[prev:])
+	return b.String()
+}
+
+type celSpanKind int
+
+const (
+	celSpanLiteral celSpanKind = iota
+	celSpanComment
+	celSpanEscapedField
+)
+
+// celSpan is a range [start, end) of expr that is not plain code.
+type celSpan struct {
+	start, end int
+	kind       celSpanKind
+}
+
+// celNonCodeSpans lists, in order, the string literals, // comments and backtick-escaped field
+// names in expr. Literals cover single, double and triple quotes, backslash escapes, and raw
+// literals (r"..."), where a backslash does not escape. A comment runs to the end of its line
+// (LF), as in the CEL grammar, so a quote inside it does not open a literal, and // inside a
+// literal or an escaped field name is not a comment. An unterminated literal or name runs to the
+// end of expr; CEL compilation has already rejected such input.
+func celNonCodeSpans(expr string) []celSpan {
+	var spans []celSpan
+	for i := 0; i < len(expr); {
+		span, ok := celSpanAt(expr, i)
+		if !ok {
+			i++
+			continue
+		}
+		spans = append(spans, span)
+		i = span.end
+	}
+	return spans
+}
+
+// celSpanAt returns the literal, comment or escaped field name that starts at i, if any.
+func celSpanAt(expr string, i int) (celSpan, bool) {
+	switch c := expr[i]; {
+	case c == '`':
+		end := len(expr)
+		if closeIdx := strings.IndexByte(expr[i+1:], '`'); closeIdx >= 0 {
+			end = i + closeIdx + 2
+		}
+		return celSpan{start: i, end: end, kind: celSpanEscapedField}, true
+	case strings.HasPrefix(expr[i:], "//"):
+		return celSpan{start: i, end: celCommentEnd(expr, i), kind: celSpanComment}, true
+	case c == '"' || c == '\'':
+		quote := expr[i : i+1]
+		if strings.HasPrefix(expr[i:], strings.Repeat(quote, 3)) {
+			quote = expr[i : i+3]
+		}
+		raw := i > 0 && (expr[i-1] == 'r' || expr[i-1] == 'R')
+		return celSpan{start: i, end: celStringLiteralEnd(expr, i+len(quote), quote, raw), kind: celSpanLiteral}, true
+	default:
+		return celSpan{}, false
+	}
+}
+
+// celInSpan reports whether pos falls inside one of spans.
+func celInSpan(spans []celSpan, pos int) bool {
+	for _, span := range spans {
+		if pos >= span.start && pos < span.end {
+			return true
+		}
+	}
+	return false
+}
+
+// celEscapedFieldToken returns the name inside a backtick-escaped field when it is a plain
+// identifier, or a single space otherwise. CEL also allows '.', '-', '/' and spaces in the name;
+// mapping those to identifier characters could make the name match a different field.
+func celEscapedFieldToken(field string) string {
+	name := strings.TrimSuffix(strings.TrimPrefix(field, "`"), "`")
+	if name == "" || strings.ContainsFunc(name, func(r rune) bool { return r == '.' || isNotCELIdentifierRune(r) }) {
+		return " "
+	}
+	return name
+}
+
+// celStringLiteralEnd returns the index just past the closing quote of a literal whose content
+// starts at start, or len(expr) when the literal is not closed.
+func celStringLiteralEnd(expr string, start int, quote string, raw bool) int {
+	for j := start; j < len(expr); {
+		if !raw && expr[j] == '\\' {
+			j += 2
+			continue
+		}
+		if strings.HasPrefix(expr[j:], quote) {
+			return j + len(quote)
+		}
+		j++
+	}
+	return len(expr)
+}
+
+// celCommentEnd returns the index of the LF that ends the comment starting at start, or len(expr)
+// when the comment runs to the end of the expression. A CR alone does not end a CEL comment; in a
+// CRLF line the CR is part of the comment.
+func celCommentEnd(expr string, start int) int {
+	if nl := strings.IndexByte(expr[start:], '\n'); nl >= 0 {
+		return start + nl
+	}
+	return len(expr)
 }

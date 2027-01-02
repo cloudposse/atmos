@@ -77,6 +77,9 @@ overrides:
   # Override the providers configuration section for the Terraform components in the current stack manifest and all its imports
   # Note: this applies only to Terraform components in the `terraform.providers` and `component.terraform.<component>.providers` sections
   providers: {}
+  # Override the generated files for the components in the current stack manifest and all its imports
+  # Note: this applies only to Terraform components (it is merged into `terraform.overrides.generate`)
+  generate: {}
   # Override the command to execute for the components in the current stack manifest and all its imports
   command: "<command to execute>"
 ```
@@ -318,8 +321,8 @@ terraform:
 :::important Import order matters
 - **Imported overrides** apply to components imported _after_ them. In the example above, `teams/testing-overrides` applies to `test-component` and `test-component-override`, but **not** to `test-component-2` (listed before it).
 - **Inline overrides** apply to _all_ components in the file and its imports, regardless of order.
-- **Inline wins** over imported overrides when they conflict at the same scope level.
-- **Scope level still beats import order.** For example, imported `terraform.overrides` can override inline global `overrides` for Terraform components.
+- **Inline wins** over imported overrides when they conflict.
+- **Inline wins at every scope.** Inline global `overrides` and inline `terraform.overrides` (or `helmfile.overrides`) are merged into one inline set, with the more specific level winning inside the file. That inline set then wins over everything imported, so an imported `terraform.overrides` cannot override inline global `overrides`.
 :::
 
 :::tip

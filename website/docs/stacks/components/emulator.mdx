@@ -21,10 +21,10 @@ Emulator components are declared under `components.emulator` and support these f
 
 <dl>
   <dt>`driver`</dt>
-  <dd>**Required.** The built-in driver that selects the image and target, for example `floci/aws`, `k3s`, `openbao`, `registry`, or `mockoon/1password-connect`. See [Supported Drivers & Targets](#supported-drivers--targets).</dd>
+  <dd>**Required.** The built-in driver that selects the image and target, for example `floci/aws`, `k3s`, `openbao`, `registry`, `gitea`, or `mockoon/1password-connect`. See [Supported Drivers & Targets](#supported-drivers--targets).</dd>
 
   <dt>`cloud`</dt>
-  <dd>Optional explicit target (`aws`, `gcp`, `azure`, `kubernetes`, `vault`, `registry`, `onepassword`). Derived from the driver when omitted; if set, it must match the driver's target.</dd>
+  <dd>Optional explicit target (`aws`, `gcp`, `azure`, `kubernetes`, `vault`, `registry`, `git`, `onepassword`). Derived from the driver when omitted; if set, it must match the driver's target.</dd>
 
   <dt>`region`</dt>
   <dd>Cloud region for the `aws`/`gcp`/`azure` targets.</dd>
@@ -88,12 +88,13 @@ container:
 | `openbao` *(default for Vault)* | `vault` | `openbao/openbao:latest` | 8200 |
 | `vault` *(opt-in)* | `vault` | `hashicorp/vault:latest` | 8200 |
 | `registry` | `registry` | `registry:2` | 5000 |
+| `gitea` | `git` | `gitea/gitea:28.3` | 3000 |
 | `mockoon/1password-connect` | `onepassword` | `mockoon/cli:latest` | 3000 |
 
 :::info Two ways emulators are consumed
 The `aws`, `gcp`, `azure`, and `kubernetes` targets bind to your components automatically through an **emulator identity** (`kind: aws/emulator`, `gcp/emulator`, `azure/emulator`, `kubernetes/emulator`): the identity injects the live endpoint, dummy credentials, and provider configuration, so components need no `providers.tf` and no endpoint wiring.
 
-The `vault`, `registry`, and `onepassword` targets have no identity. You consume their live endpoint with the [`!emulator`](#the-emulator-function) YAML function in stack manifests, or — for a store declared in `atmos.yaml` — by pinning a host port and pointing at it with a static address (see [Vault/OpenBao](#vaultopenbao) and [1Password Connect](#1password-connect)).
+The `vault`, `registry`, `git`, and `onepassword` targets have no identity. You consume their live endpoint with the [`!emulator`](#the-emulator-function) YAML function in stack manifests, or - for a store declared in `atmos.yaml` - by pinning a host port and pointing at it with a static address (see [Vault/OpenBao](#vaultopenbao) and [1Password Connect](#1password-connect)).
 :::
 
 ## Configuring Each Emulator Type
@@ -122,6 +123,11 @@ components:
 ```
 
 The identity injects `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` (`test`/`test`), and `AWS_REGION` into Terraform.
+
+The identity's `emulator` field accepts two forms:
+
+- A bare component name, such as `emulator: aws`, selects the running emulator with that name. It must match exactly one running instance across all stacks. If none is running, the command fails with an "emulator not running" error; if several stacks run an emulator with that name, it fails with an error that lists the matching instances.
+- A qualified `<stack>/<name>` address, such as `emulator: plat-ue2-dev/aws`, selects one instance, matching the `INSTANCE` column of `atmos emulator list`. Atmos first checks that the component is configured in that stack (otherwise it reports "emulator not configured"), then requires that instance to be running.
 
 ### GCP
 
@@ -162,7 +168,7 @@ components:
 
 `openbao` (the default) and `vault` run an API-compatible secret server backed by **file storage**, so secrets persist across `down`/`up` (see [Persistence](#persistence)). A fresh server boots sealed and uninitialized; Atmos automatically initializes it, unseals it, and enables the KV v2 engine at `secret/` on start, recording the unseal key and the **dynamically generated root token** under the data dir. Atmos's [`hashicorp-vault` store](/cli/configuration/stores) talks to it, so you can practice the full [secrets workflow](/cli/configuration/secrets) with no real Vault.
 
-A store lives in `atmos.yaml` (global config, no stack context), so it cannot use the stack-scoped `!emulator` function. Pin the port and point the store at it with a static address; omit `token` so the store reads the dynamic root token from the standard `VAULT_TOKEN` environment variable (surfaced by a Vault/OpenBao emulator identity, or exported manually from the recorded bootstrap):
+A store lives in `atmos.yaml` (global config, no stack context), so it cannot use the stack-scoped `!emulator` function. Pin the port and point the store at it with a static address; omit `token` so the store reads the dynamic root token from the standard `VAULT_TOKEN` environment variable (export it from the root token recorded by the bootstrap; there is no Vault/OpenBao emulator identity):
 
 ```yaml
 # atmos.yaml

@@ -315,16 +315,16 @@ components:
 
 ```yaml title="stacks/deploy/us-east-2/dev.yaml"
 import:
+  - catalog/vpc/defaults
   - mixins/region/us-east-2
   - mixins/stage/dev
-  - catalog/vpc/defaults
 ```
 
 ```yaml title="stacks/deploy/us-east-2/prod.yaml"
 import:
+  - catalog/vpc/defaults
   - mixins/region/us-east-2
   - mixins/stage/prod
-  - catalog/vpc/defaults
 ```
 
 ## Related Patterns

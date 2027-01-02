@@ -67,6 +67,9 @@ components:
 stacks:
   base_path: "stacks"
   name_template: "{{.vars.stage}}"
+  included_paths:
+    # Tell Atmos to search for the top-level stack manifests in the `stacks` folder
+    - "*.yaml"
 ```
 
 Add the following component configurations to the `stacks/dev.yaml` stack manifest:
@@ -197,6 +200,9 @@ components:
 stacks:
   base_path: "stacks"
   name_template: "{{.vars.stage}}"
+  included_paths:
+    # Tell Atmos to search for the top-level stack manifests in the `stacks` folder
+    - "*.yaml"
   excluded_paths:
     # Tell Atmos that the `defaults` folder and all sub-folders don't contain top-level stack manifests
     - "defaults/**/*"

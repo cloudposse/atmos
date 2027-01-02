@@ -28,7 +28,9 @@ When any `atmos` command runs, it will:
 2. Download and install it automatically if needed
 3. Re-execute the command with the correct version
 
-Versions are cached in `~/.atmos/bin/cloudposse/atmos/{version}/`.
+Versions are cached in `<install_path>/bin/cloudposse/atmos/{version}/`. `install_path` is the [toolchain](/cli/configuration/toolchain) `toolchain.install_path` setting, which defaults to the Atmos XDG cache directory (`~/.cache/atmos/toolchain` on Linux and macOS, `$XDG_CACHE_HOME/atmos/toolchain` when `XDG_CACHE_HOME` is set, or `$ATMOS_XDG_CACHE_HOME/atmos/toolchain` when `ATMOS_XDG_CACHE_HOME` is set, which takes precedence).
+
+`{version}` is the version number for releases, `pr-1234` for `pr:1234`, and `sha-<short-sha>` for commit SHAs. A branch or tag ref uses the directory of the commit it resolves to.
 
 ## Supported Version Formats
 

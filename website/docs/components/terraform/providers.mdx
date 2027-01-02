@@ -125,7 +125,8 @@ For example:
     ```
 </Terminal>
 
-The generated `providers_override.tf.json` file would look like this:
+The generated `providers_override.tf.json` file would look like this. The `region` comes from the global
+`terraform.providers` section, and the component-level `assume_role.role_arn` overrides the global value:
 
 <File title="providers_override.tf.json">
     ```json
@@ -134,7 +135,8 @@ The generated `providers_override.tf.json` file would look like this:
           "aws": {
             "assume_role": {
               "role_arn": "IAM Role ARN for VPC"
-            }
+            },
+            "region": "us-east-2"
           }
         }
     }

@@ -35,17 +35,17 @@ Claude Code subagents are specialized AI assistants that enhance your developmen
 └───────────┼─────────────────────────────────────┘
             │ MCP Protocol
             ↓
-   ┌────────────────────┐
-   │ Atmos MCP Server   │  Universal Interface
-   │ • describe_stacks  │
-   │ • list_components  │
-   │ • validate_stack   │
-   └────────┬───────────┘
+   ┌─────────────────────────┐
+   │ Atmos MCP Server        │  Universal Interface
+   │ • atmos_list_stacks     │
+   │ • atmos_list_components │
+   │ • atmos_validate_stacks │
+   └────────┬────────────────┘
             │
             ↓
-   ┌────────────────────┐
-   │ Atmos CLI          │  Your Infrastructure
-   └────────────────────┘
+   ┌─────────────────────────┐
+   │ Atmos CLI               │  Your Infrastructure
+   └─────────────────────────┘
 ```
 
 ## When to Use Subagents vs Built-in AI
@@ -80,14 +80,40 @@ Claude Code subagents are specialized AI assistants that enhance your developmen
 
 ### Step 1: Configure Atmos MCP Server
 
-Create or edit `~/.config/Claude/claude_desktop_config.json`:
+Claude Code reads MCP servers from the project's `.mcp.json` file (project scope) or from
+`~/.claude.json` (user scope). It does not read the Claude Desktop config file.
 
-<File title="~/.config/Claude/claude_desktop_config.json">
+The MCP server must be enabled in `atmos.yaml` (`mcp.enabled: true`). The quickest setup, run from your
+Atmos project root, adds the server (offering to set `mcp.enabled` when it is off) and writes `.mcp.json`
+for you (`--scope project` keeps the write in the project file even when `ATMOS_MCP_SCOPE=user` is set):
+
+<Terminal title="terminal">
+```bash
+atmos mcp add self
+atmos mcp install atmos --client claude-code --scope project
+```
+</Terminal>
+
+The command writes `.mcp.json` under the Atmos base path. If `atmos.yaml` sets `base_path: ./infra`, the file
+lands at `infra/.mcp.json`, which Claude Code does not read when you start it from the repository root. In that
+case, copy the `atmos` entry into the root `.mcp.json` (or use the `claude mcp add` command below).
+
+Or register the server with the Claude Code CLI:
+
+<Terminal title="terminal">
+```bash
+claude mcp add atmos --scope project -- atmos mcp start
+```
+</Terminal>
+
+Or create `.mcp.json` in your project root by hand:
+
+<File title=".mcp.json">
 ```json
 {
   "mcpServers": {
     "atmos": {
-      "command": "/usr/local/bin/atmos",
+      "command": "atmos",
       "args": ["mcp", "start"],
       "env": {
         "ATMOS_BASE_PATH": "/path/to/your/infrastructure"
@@ -99,10 +125,10 @@ Create or edit `~/.config/Claude/claude_desktop_config.json`:
 </File>
 
 :::tip macOS with Homebrew
-If you installed Atmos via Homebrew, use `/opt/homebrew/bin/atmos` as the command path.
+If `atmos` is not on the `PATH` Claude Code sees, use the full path, for example `/opt/homebrew/bin/atmos`.
 :::
 
-**Restart Claude Desktop** after editing the config.
+After you edit an existing server entry, run `/mcp`, select the server, and choose Reconnect. After you add a new server, restart Claude Code.
 
 ### Step 2: Create the Subagent
 
@@ -114,12 +140,12 @@ Create `~/.claude/agents/atmos-expert.md`:
 name: atmos-expert
 description: Expert in Atmos infrastructure orchestration, stack management, and Terraform/Helmfile best practices.
 tools:
-  - mcp__atmos__describe_stacks
-  - mcp__atmos__describe_component
-  - mcp__atmos__list_stacks
-  - mcp__atmos__list_components
-  - mcp__atmos__validate_component
-  - mcp__atmos__validate_stack
+  - mcp__atmos__atmos_describe_component
+  - mcp__atmos__atmos_list_stacks
+  - mcp__atmos__atmos_list_components
+  - mcp__atmos__atmos_validate_component
+  - mcp__atmos__atmos_validate_stacks
+  - mcp__atmos__describe_affected
   - Read
   - Glob
   - Grep
@@ -137,12 +163,12 @@ You are an expert in Cloud Posse's Atmos infrastructure orchestration framework.
 
 ## Available Atmos Tools
 
-1. **describe_stacks**: Get detailed stack configurations with inheritance resolved
-2. **describe_component**: Get component configuration for specific stacks
-3. **list_stacks**: List all available stacks
-4. **list_components**: List all available components
-5. **validate_component**: Validate component configuration
-6. **validate_stack**: Validate entire stack configuration
+1. **atmos_describe_component**: Get the fully resolved component configuration for a stack
+2. **atmos_list_stacks**: List all available stacks
+3. **atmos_list_components**: List all available components
+4. **atmos_validate_component**: Validate component configuration
+5. **atmos_validate_stacks**: Validate all stack configurations
+6. **describe_affected**: Show components affected by changes between Git commits
 
 ## How to Help Users
 
@@ -174,7 +200,7 @@ The subagent will use the MCP server to query your infrastructure and provide ex
 You: @atmos-expert Why is prod-use1-eks failing validation?
 
 atmos-expert:
-[Uses validate_stack and describe_component]
+[Uses atmos_validate_stacks and atmos_describe_component]
 
 I found 2 issues in prod-use1-eks:
 
@@ -201,14 +227,16 @@ I found 2 issues in prod-use1-eks:
 atmos mcp start
 
 # Should show: Starting Atmos MCP server...
+# (fails with "MCP server is not enabled" until mcp.enabled is true)
 ```
 </Terminal>
 
 **Verify tool names** -- MCP tools require the prefix `mcp__<server-name>__<tool-name>`:
-- Correct: `mcp__atmos__describe_stacks`
-- Wrong: `describe_stacks` (missing prefix)
+- Correct: `mcp__atmos__atmos_list_stacks`
+- Wrong: `atmos_list_stacks` (missing prefix)
 
-**Restart Claude Desktop** after config changes.
+Run `claude mcp list` (or `/mcp` in a session) to confirm the `atmos` server is connected, and
+restart Claude Code after config changes.
 
 ### Subagent Not Being Invoked
 
@@ -227,7 +255,7 @@ which atmos
 ```
 </Terminal>
 
-Update Claude Desktop config to use the correct path.
+Update the `command` in `.mcp.json` to use the correct path. To use `claude mcp add` instead, first remove the existing entry at the same scope (`claude mcp remove atmos --scope <scope>`), then add it again.
 
 ## Comparison with Built-in Atmos AI
 

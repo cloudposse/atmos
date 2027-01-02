@@ -22,7 +22,7 @@ Execute the `version uninstall` command like this:
 atmos version uninstall [version]
 ```
 
-This command removes installed versions of Atmos from `~/.atmos/bin/cloudposse/atmos/`.
+This command removes installed versions of Atmos from `<install_path>/bin/cloudposse/atmos/`, where `install_path` is the [toolchain](/cli/configuration/toolchain) `toolchain.install_path` setting (default: `~/.cache/atmos/toolchain` on Linux and macOS).
 
 ## Arguments
 
@@ -56,7 +56,7 @@ atmos toolchain uninstall atmos@1.160.0
 When uninstalling, the version directory is removed from:
 
 ```
-~/.atmos/bin/cloudposse/atmos/<version>/
+<install_path>/bin/cloudposse/atmos/<version>/
 ```
 
 ## Use Cases

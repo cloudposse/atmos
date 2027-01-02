@@ -64,8 +64,8 @@ See the full explanation: [YAML Function Merging](/reference/yaml-function-mergi
   is an error that lists available keys.
 - The lookup requires AWS credentials and access to the deployed stack.
 
-A stack in `REVIEW_IN_PROGRESS`, `ROLLBACK_COMPLETE`, `ROLLBACK_FAILED`,
-`CREATE_FAILED`, or a `DELETE_*` state cannot supply outputs. Deploy the
+A stack in `REVIEW_IN_PROGRESS`, `ROLLBACK_IN_PROGRESS`, `ROLLBACK_COMPLETE`,
+`ROLLBACK_FAILED`, `CREATE_FAILED`, or a `DELETE_*` state cannot supply outputs. Deploy the
 producer first, or recover its failed deployment before resolving the reference.
 
 ### Authentication

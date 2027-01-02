@@ -202,7 +202,7 @@ When you run `atmos terraform backend create`:
 3. **Select Provisioner** - Chooses provisioner based on `backend_type` (`s3` or `azurerm`)
 4. **Check Existence** - Verifies if backend already exists (idempotent)
 5. **Provision** - Creates backend with hardcoded security defaults if needed
-6. **Apply Settings** - Configures versioning, encryption, access controls, and tags
+6. **Apply Settings** - Configures versioning, encryption, access controls, and tags (for S3, also on an existing bucket, with a warning)
 
 ### Automatic Provisioning
 
@@ -249,10 +249,11 @@ components:
       backend_type: s3  # Can also be set once under terraform.backend_type and inherited
 
       backend:
-        bucket: acme-ue1-dev-tfstate
-        key: vpc/terraform.tfstate
-        region: us-east-1
-        use_lockfile: true  # Enable native S3 locking (Terraform 1.10+)
+        s3:
+          bucket: acme-ue1-dev-tfstate
+          key: vpc/terraform.tfstate
+          region: us-east-1
+          use_lockfile: true  # Enable native S3 locking (Terraform 1.10+)
 
       provision:
         backend:
@@ -363,20 +364,22 @@ SSE-KMS setting.
 backend_type: s3  # Component level or inherited from terraform.backend_type
 
 backend:
-  bucket: my-terraform-state     # Required
-  key: component/terraform.tfstate
-  region: us-east-1              # Required
-  use_lockfile: true             # Enable native S3 locking (Terraform 1.10+)
+  s3:
+    bucket: my-terraform-state     # Required
+    key: component/terraform.tfstate
+    region: us-east-1              # Required
+    use_lockfile: true             # Enable native S3 locking (Terraform 1.10+)
 ```
 
 **Cross-Account Support:**
 ```yaml
 backend:
-  bucket: my-terraform-state
-  region: us-east-1
-  use_lockfile: true  # Enable native S3 locking (Terraform 1.10+)
-  assume_role:
-    role_arn: arn:aws:iam::999999999999:role/TerraformStateAdmin
+  s3:
+    bucket: my-terraform-state
+    region: us-east-1
+    use_lockfile: true  # Enable native S3 locking (Terraform 1.10+)
+    assume_role:
+      role_arn: arn:aws:iam::999999999999:role/TerraformStateAdmin
 ```
 
 The provisioner assumes the role to create the bucket in the target account.
@@ -414,10 +417,10 @@ Error: failed to create bucket: AccessDenied
 Hint: Verify AWS credentials have s3:CreateBucket permission
 Required IAM permissions:
   - s3:CreateBucket
-  - s3:HeadBucket
+  - s3:ListBucket
   - s3:PutBucketVersioning
   - s3:GetEncryptionConfiguration
-  - s3:PutBucketEncryption
+  - s3:PutEncryptionConfiguration
   - s3:PutBucketPublicAccessBlock
   - s3:GetBucketTagging
   - s3:PutBucketTagging
@@ -445,10 +448,10 @@ Try a different bucket name:
       "Effect": "Allow",
       "Action": [
         "s3:CreateBucket",
-        "s3:HeadBucket",
+        "s3:ListBucket",
         "s3:PutBucketVersioning",
         "s3:GetEncryptionConfiguration",
-        "s3:PutBucketEncryption",
+        "s3:PutEncryptionConfiguration",
         "s3:PutBucketPublicAccessBlock",
         "s3:GetBucketTagging",
         "s3:PutBucketTagging"
@@ -538,27 +541,32 @@ resource "aws_s3_bucket_replication_configuration" "terraform_state" {
 Once Terraform manages the backend, disable automatic provisioning:
 
 ```yaml
-provision:
-  backend:
-    enabled: false  # Backend now managed by Terraform
+terraform:
+  provision:
+    backend:
+      enabled: false  # Backend now managed by Terraform
 ```
+
+This stack-level default has lower priority than a component's own `provision` section. If a component still sets `components.terraform.<component>.provision.backend.enabled: true`, set it to `false` there (or remove it); otherwise missing buckets remain eligible for automatic creation.
 
 See the [Automatic Backend Provisioning](/stacks/components/provision/backend) docs for more migration patterns.
 
 ## Idempotent Operations
 
-The provision command is **idempotent**—running it multiple times is safe:
+The provision command is safe to run multiple times: it creates the bucket only if it is missing and never fails because the bucket already exists. On an existing S3 bucket it applies the settings described in [S3 (AWS)](#s3-aws) and then prints a warning. The settings are already applied when the warning appears, so it cannot be used to cancel the change:
 
 ```shell
 $ atmos terraform backend create vpc --stack dev
-Running backend provisioner...
-Creating S3 bucket 'acme-ue1-dev-tfstate'...
-✓ Successfully provisioned backend
+✓ Provisioned S3 backend `acme-ue1-dev-tfstate` for `vpc` in stack `dev`
 
 $ atmos terraform backend create vpc --stack dev
-Running backend provisioner...
-S3 bucket 'acme-ue1-dev-tfstate' already exists (idempotent)
-✓ Backend provisioning completed
+✓ Provisioned S3 backend `acme-ue1-dev-tfstate` for `vpc` in stack `dev`
+Applying Atmos defaults to existing bucket `acme-ue1-dev-tfstate`
+
+- Versioning will be ENABLED
+- Public access will be BLOCKED (all 4 settings)
+- Existing default encryption is kept; AES-256 is applied only if the bucket has none
+- Tags Name and ManagedBy=Atmos will be added or updated; other tags are kept
 ```
 
 ## Try it out

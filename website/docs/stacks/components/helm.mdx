@@ -37,6 +37,15 @@ included in affected runs.
   <dt>[`settings`](/stacks/settings)</dt>
   <dd>Integration metadata and legacy dependency settings.</dd>
 
+  <dt>[`hooks`](/stacks/hooks)</dt>
+  <dd>Lifecycle hooks for <code>template</code>, <code>diff</code>, <code>apply</code>/<code>deploy</code>, and <code>delete</code>.</dd>
+
+  <dt>[`auth`](/stacks/auth)</dt>
+  <dd>Component-level Atmos Auth providers, identities, and integrations, such as the identity used to reach the cluster.</dd>
+
+  <dt>[`generate`](/stacks/generate)</dt>
+  <dd>Files rendered into the component directory before Helm operations. Requires <code>components.helm.auto_generate_files: true</code> in <code>atmos.yaml</code>; see the [Helm configuration](/cli/configuration/components/helm).</dd>
+
   <dt>[`dependencies`](/stacks/dependencies/components)</dt>
   <dd>Cross-component ordering for <code>--all</code> and <code>--affected</code> runs.</dd>
 </dl>
@@ -54,7 +63,7 @@ included in affected runs.
   <dd>An explicit HTTP chart repository URL used with a bare <code>chart</code> name.</dd>
 
   <dt>`repositories`</dt>
-  <dd>A list of chart repositories used to resolve <code>repo/name</code> chart references. Entries support <code>name</code>, <code>url</code>, optional basic auth, TLS files, <code>pass_credentials_all</code>, and <code>insecure_skip_tls_verify</code>. Atmos adds/updates these repositories in Helm's local repository config before rendering or deploying.</dd>
+  <dd>A list of chart repositories used to resolve <code>repo/name</code> chart references. Entries support <code>name</code>, <code>url</code>, optional basic auth, TLS files, <code>pass_credentials_all</code>, and <code>insecure_skip_tls_verify</code>. Atmos adds/updates these repositories in an Atmos-managed repository config (<code>&lt;XDG config home&gt;/atmos/helm/repositories.yaml</code>, not your global Helm config, unless <code>HELM_REPOSITORY_CONFIG</code> is set) before rendering or deploying.</dd>
 
   <dt>`namespace`</dt>
   <dd>The target Kubernetes namespace. Defaults to <code>default</code>.</dd>
@@ -157,7 +166,7 @@ flags have the highest precedence.
 
 <dl>
   <dt>`release.wait.strategy`</dt>
-  <dd><strong>Default:</strong> <code>hookOnly</code>. <strong>Operations:</strong> install, upgrade, delete. Select <code>hookOnly</code>, <code>watcher</code>, or Helm 3-compatible <code>legacy</code>.</dd>
+  <dd><strong>Default:</strong> <code>hookOnly</code>. <strong>Operations:</strong> install, upgrade, delete. Select <code>hookOnly</code>, <code>watcher</code>, or Helm 3-compatible <code>legacy</code>. When the operation's <code>on_failure</code> is <code>uninstall</code> or <code>rollback</code>, a <code>hookOnly</code> strategy is derived as <code>watcher</code>, with a warning, because recovery needs Helm to wait for the release to become ready.</dd>
 
   <dt>`release.wait.jobs`</dt>
   <dd><strong>Default:</strong> <code>false</code>. <strong>Operations:</strong> install, upgrade. Wait for ordinary Jobs. Requires <code>watcher</code> or <code>legacy</code>; hook Jobs are already handled by Helm hooks.</dd>
@@ -269,6 +278,13 @@ passing lifecycle flags with an external target is an error.
 Reusable repository defaults can also be configured under
 `components.helm.repositories` in `atmos.yaml`. Component-level repositories
 override global entries with the same `name`.
+
+OCI charts (`oci://` references) authenticate through Helm's registry credentials,
+not through `repositories`. Run `helm registry login <host>` to store credentials in
+Helm's registry config file (`HELM_REGISTRY_CONFIG`, by default `registry/config.json`
+under Helm's config directory). When that file has no entry for the registry, Atmos
+falls back to Docker credentials (`~/.docker/config.json`, or `DOCKER_CONFIG`, and its
+credential helpers), so a `docker login` to the registry also works.
 
 :::note Diffs
 [`atmos helm diff`](/cli/commands/helm/diff) shows a real unified diff (via the

@@ -71,6 +71,7 @@ Backend settings defined under `terraform` apply to all Terraform components:
       backend:
         s3:
           bucket: acme-ue1-root-tfstate
+          key: terraform.tfstate
           region: us-east-1
           encrypt: true
           use_lockfile: true
@@ -83,10 +84,11 @@ Backend settings defined under `terraform` apply to all Terraform components:
         "backend": {
           "s3": {
             "bucket": "acme-ue1-root-tfstate",
-            "region": "us-east-1",
             "encrypt": true,
+            "key": "terraform.tfstate",
+            "region": "us-east-1",
             "use_lockfile": true,
-            "key": "ue1/prod/vpc/terraform.tfstate"
+            "workspace_key_prefix": "vpc"
           }
         }
       }
@@ -97,7 +99,9 @@ Backend settings defined under `terraform` apply to all Terraform components:
 
 ### Component Level
 
-Backend settings within a component override the defaults:
+Backend settings within a component are deep-merged with the defaults, so the component only needs to set the keys
+it changes. Keys it does not set (such as `region`, `encrypt`, and `use_lockfile` from the component-type level
+example above) are kept:
 
 <Tabs>
   <TabItem value="yaml" label="Stack Configuration" default>
@@ -119,7 +123,11 @@ Backend settings within a component override the defaults:
         "backend": {
           "s3": {
             "bucket": "acme-ue1-prod-special-tfstate",
-            "key": "special/terraform.tfstate"
+            "encrypt": true,
+            "key": "special/terraform.tfstate",
+            "region": "us-east-1",
+            "use_lockfile": true,
+            "workspace_key_prefix": "special-component"
           }
         }
       }

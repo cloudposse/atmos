@@ -127,6 +127,20 @@ ci:
   </dd>
 </dl>
 
+### Template resolution
+
+For each summary, Atmos uses the first template it finds:
+
+1. The file named under `ci.templates.<type>.<command>`. Only `terraform`, `helm`, `helmfile`, `container`, and
+   `artifacts` read this setting; other summaries start with the next step.
+2. `<base_path>/<type>/<command>.md`, by convention, when `ci.templates.base_path` is set.
+3. The built-in template.
+
+For `terraform`, `helm`, `helmfile`, and the other component types, a configured file that cannot be read is
+skipped without an error, and Atmos moves on to the next step (usually the built-in template). Check the path when a
+custom template does not seem to apply. Only `ci.templates.container.*` and `ci.templates.artifacts.*` treat a
+missing configured file as an error.
+
 ## Template Context
 
 Templates receive a context object for the operation being summarized.

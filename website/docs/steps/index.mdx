@@ -137,7 +137,7 @@ In this example, `spin` is the value of `steps[].type`. The fields `title`, `com
   <dd>Declared outputs derived from the step result. See [outputs](/steps/outputs).</dd>
 
   <dt>`when`</dt>
-  <dd>Condition controlling whether the step runs. Omitted means success-only: the step runs while the workflow status is still `success`. Use `when: always` for cleanup steps that must run after a previous step fails, such as stopping an emulator, restoring a backup file, or removing Terraform state. Inside a script step, [`defer`](/functions/automation/defer) registers cleanup within the script itself.</dd>
+  <dd>Condition controlling whether the step runs. Omitted means success-only: the step runs while the workflow status is still `success`. The same success-only rule applies to a condition that does not mention a lifecycle status: unless the condition uses `success`, `failure`, or `always`, or is a CEL expression (with or without the `!cel` tag, for example `status == "failure"`) that references `status`, Atmos also requires the current status to be `success`, so such a step is skipped after an earlier step fails. This applies to workflow steps and custom command steps alike. Use `when: always` for cleanup steps that must run after a previous step fails, such as stopping an emulator, restoring a backup file, or removing Terraform state. Inside a script step, [`defer`](/functions/automation/defer) registers cleanup within the script itself.</dd>
 </dl>
 
 Type-specific fields are documented with [type](/steps/type).

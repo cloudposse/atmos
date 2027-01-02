@@ -199,7 +199,7 @@ unless the caller's `//` default supplies a value.
 Atmos distinguishes between **recoverable errors** (component not provisioned, output missing) and **non-recoverable errors** (API failures, network timeouts):
 
 - **Recoverable errors with defaults**: When a component isn't provisioned or an output doesn't exist, AND you specify a YQ default (`//`), Atmos uses the default value
-- **Recoverable errors without defaults**: Returns `null` for missing outputs (backward compatible) or an error for unprovisioned components
+- **Recoverable errors without defaults**: Returns `null` (backward compatible). A component that has not been provisioned has no outputs, so the lookup returns `null` rather than an error
 - **Non-recoverable errors**: API failures (S3 timeouts, authentication errors, network issues) always propagate as errors, even if a default is specified
 
 This ensures that infrastructure failures are never silently masked by default values.
@@ -515,4 +515,4 @@ If you're using this pattern and want the **faster** [`!terraform.state`](/funct
 
  - Be mindful of disaster recovery (DR) implications when using it across regions.
 
- - Consider cold-start scenarios: if the dependent component has not yet been provisioned, the function will return an error unless you provide a YQ default value using the `//` operator. See [Using YQ Expressions to provide a default value](#using-yq-expressions-to-provide-a-default-value) for details on error handling behavior.
+ - Consider cold-start scenarios: if the dependent component has not yet been provisioned, it has no outputs and the function returns `null` unless you provide a YQ default value using the `//` operator. See [Using YQ Expressions to provide a default value](#using-yq-expressions-to-provide-a-default-value) for details on error handling behavior.
