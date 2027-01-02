@@ -107,7 +107,7 @@ or `name_pattern` gives the stack a different name, but only when the path conta
 `-s prod` for `stacks/prod.yaml` with `name: custom`, is treated as a logical stack name and is not found; use `-s custom` instead.
 Atmos matches the value against the end of each manifest path, in `stacks.included_paths` order, and uses the first match. If two
 included paths both contain `orgs/acme/prod.yaml` (for example, under `aaa/` and at the top level), `-s orgs/acme/prod` selects the
-first one, so give such stacks distinct logical names and select them by name.
+first one, so give such stacks distinct logical names without slashes and select them by name.
 :::
 
 ## Configuration

@@ -48,6 +48,8 @@ When importing files without an extension, Atmos searches for the supported exte
 
 The first existing file in this order wins, so an extensionless import of `catalog/vpc` uses `catalog/vpc.yaml` even when `catalog/vpc.yaml.tmpl` also exists. The template version is preferred only when the import uses an explicit `.yaml` or `.yml` extension: importing `catalog/vpc.yaml` uses `catalog/vpc.yaml.tmpl` if it exists. Template files are skipped during `atmos validate stacks` since they contain placeholders that are invalid YAML before rendering.
 
+These rules apply to local imports. For Git and OCI [remote imports](#remote-imports), Atmos tries only the first four extensions, and an explicit `.yaml` or `.yml` import uses exactly that file.
+
 ## Import Path Resolution
 
 Atmos supports two types of import paths:
