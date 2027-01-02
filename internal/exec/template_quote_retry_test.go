@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"bytes"
 	"os"
 	"testing"
 
@@ -122,30 +123,62 @@ func TestProcessTmplWithDatasources_QuoteRetryKeepsWorkingScalars(t *testing.T) 
 	assert.Equal(t, "it's", out["b"])
 }
 
-// The retry renders the whole template again, so it must not run for templates that write files.
+// The retry renders the whole template again, so it must not repeat a file write, however the
+// template reaches the file namespace.
 func TestProcessTmplWithDatasources_QuoteRetryDoesNotRepeatSideEffects(t *testing.T) {
-	// file.Write only accepts paths inside the working directory.
-	t.Chdir(t.TempDir())
-	counter := "counter.txt"
-	require.NoError(t, os.WriteFile(counter, nil, 0o600))
+	tests := []struct {
+		name   string
+		update string
+	}{
+		{
+			name:   "direct call",
+			update: `{{ file.Write "counter.txt" (printf "%sx" (file.Read "counter.txt")) }}`,
+		},
+		{
+			name:   "namespace in a variable",
+			update: `{{ $f := file }}{{ $f.Write "counter.txt" (printf "%sx" ($f.Read "counter.txt")) }}`,
+		},
+		{
+			name:   "parenthesized receiver",
+			update: `{{ (file).Write "counter.txt" (printf "%sx" ((file).Read "counter.txt")) }}`,
+		},
+		{
+			name:   "inline template",
+			update: `{{ tpl "{{ file.Write \"counter.txt\" (printf \"%sx\" (file.Read \"counter.txt\")) }}" . }}`,
+		},
+	}
 
-	tmpl := "update: '{{ file.Write \"" + counter + "\" (printf \"%sx\" (file.Read \"" + counter + "\")) }}'\n" +
-		"msg: '{{ .text }}'\n"
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// file.Write only accepts paths inside the working directory.
+			t.Chdir(t.TempDir())
+			require.NoError(t, os.WriteFile("counter.txt", nil, 0o600))
 
-	_, err := ProcessTmplWithDatasources(quoteRetryConfig(), &schema.ConfigAndStacksInfo{}, schema.Settings{},
-		"side-effects", tmpl, map[string]any{"text": "it's fine"}, false)
-	require.Error(t, err, "the unrepaired document is invalid YAML")
+			var doc bytes.Buffer
+			require.NoError(t, yaml.NewEncoder(&doc).Encode(map[string]string{"update": tt.update, "msg": "{{ .text }}"}))
 
-	content, err := os.ReadFile(counter)
-	require.NoError(t, err)
-	assert.Equal(t, "x", string(content), "file.Write must run once")
+			_, err := ProcessTmplWithDatasources(quoteRetryConfig(), &schema.ConfigAndStacksInfo{}, schema.Settings{},
+				"side-effects", doc.String(), map[string]any{"text": "it's fine"}, false)
+			require.Error(t, err, "the unrepaired document is invalid YAML")
+
+			content, err := os.ReadFile("counter.txt")
+			require.NoError(t, err)
+			assert.Equal(t, "x", string(content), "file.Write must run once")
+		})
+	}
 }
 
-func TestHasSideEffects(t *testing.T) {
-	t.Parallel()
+// The retry keeps every file namespace method except Write usable.
+func TestProcessTmplWithDatasources_QuoteRetryReadsFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile("name.txt", []byte("it's"), 0o600))
 
-	assert.True(t, hasSideEffects(`a: '{{ file.Write "x" "y" }}'`))
-	assert.True(t, hasSideEffects(`a: '{{ "y" | file.Write "x" }}'`))
-	assert.False(t, hasSideEffects(`a: '{{ file.Read "x" }}'`))
-	assert.False(t, hasSideEffects(`a: '{{ .text }}'`))
+	tmpl := "a: '{{ file.Read \"name.txt\" }}'\nb: '{{ file.Exists \"name.txt\" }}'\nc: '{{ (file.Stat \"name.txt\").Size }}'\n"
+	rendered, err := ProcessTmplWithDatasources(quoteRetryConfig(), &schema.ConfigAndStacksInfo{}, schema.Settings{},
+		"reads", tmpl, nil, false)
+	require.NoError(t, err)
+
+	var out map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(rendered), &out))
+	assert.Equal(t, map[string]any{"a": "it's", "b": "true", "c": "4"}, out)
 }

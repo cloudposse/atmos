@@ -640,7 +640,8 @@ type templatePass struct {
 // retryWithEscapedSingleQuotes returns the rendered pass unchanged when it is valid YAML. When it is
 // not, the pass is rendered once more with the output of actions inside single-quoted scalars
 // escaped, which fixes values that contain an apostrophe. If that does not produce valid YAML
-// either, the original output is returned so the caller reports the original error.
+// either, the original output is returned so the caller reports the original error. The retry
+// cannot write files (see readOnlyFileWrapper), so a write made by the first pass is never repeated.
 func retryWithEscapedSingleQuotes(pass *templatePass, rendered string) string {
 	if _, err := atmosyaml.UnmarshalWithSources[schema.AtmosSectionMapType](rendered); err == nil {
 		return rendered
@@ -695,8 +696,12 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 	)
 
 	funcs := FuncMap(pass.atmosConfig, pass.configAndStacksInfo, context.TODO(), scope.sources)
+	// A pass renders component configuration merged from several manifests, so it has no
+	// single source file: its calls have unknown provenance. pass.name is only a label.
+	wrapFuncs := passFuncsWrapper(pass.configAndStacksInfo)
 	if pass.quoteSingleQuoted {
 		funcs[quoteFuncName] = yamlSingleQuote
+		wrapFuncs = readOnlyFileWrapper(wrapFuncs)
 	}
 
 	rendered, err := engine.Render(scope.ctx, &render.Request{
@@ -708,9 +713,7 @@ func renderTemplatePass(pass *templatePass) (string, error) {
 		RightDelim: rightDelimiter,
 		MissingKey: missingKeyOption(pass.ignoreMissingTemplateValues),
 		Sources:    scope.sources,
-		// A pass renders component configuration merged from several manifests, so it has no
-		// single source file: its calls have unknown provenance. pass.name is only a label.
-		WrapFuncs: passFuncsWrapper(pass.configAndStacksInfo),
+		WrapFuncs:  wrapFuncs,
 	})
 	if err != nil {
 		return "", err

@@ -3,10 +3,16 @@ package exec
 import (
 	"bytes"
 	"fmt"
-	"regexp"
+	"os"
+	"reflect"
 	"strings"
+	"text/template"
 
 	goyaml "gopkg.in/yaml.v3"
+
+	errUtils "github.com/cloudposse/atmos/errors"
+	"github.com/cloudposse/atmos/pkg/perf"
+	"github.com/cloudposse/atmos/pkg/template/render"
 )
 
 // quoteFuncName is the helper that escapes a rendered value for a YAML single-quoted scalar.
@@ -20,17 +26,6 @@ func yamlSingleQuote(value any) string {
 		return "<no value>"
 	}
 	return strings.ReplaceAll(fmt.Sprint(value), "'", "''")
-}
-
-// sideEffectCallPattern matches a call to a template function that changes state outside the
-// rendered text. `file.Write` is the only such function in pkg/template/render.
-var sideEffectCallPattern = regexp.MustCompile(`\bfile\.Write\b`)
-
-// hasSideEffects reports whether rendering text could change state outside the rendered output.
-// Quote repair renders the whole template a second time, which would repeat those changes, so
-// it is skipped for such templates.
-func hasSideEffects(text string) bool {
-	return sideEffectCallPattern.MatchString(text)
 }
 
 // templateControlKeywords are the leading words of actions that do not print a value.
@@ -50,10 +45,10 @@ var templateControlKeywords = map[string]struct{}{
 //
 // The rewrite is only meant for a retry after the plain render produced invalid YAML, so a
 // document that already worked is never changed. It returns false when nothing was rewritten,
-// including when the text calls a function with side effects, does not parse as YAML, or a
+// including when the text does not parse as YAML, or a
 // scalar holds actions that cannot be piped (control flow, variable declarations, trim markers).
 func escapeSingleQuotedTemplateOutput(text, left, right string) (string, bool) {
-	if left == "" || right == "" || !strings.Contains(text, left) || hasSideEffects(text) {
+	if left == "" || right == "" || !strings.Contains(text, left) {
 		return "", false
 	}
 
@@ -161,4 +156,137 @@ func isPrintingAction(body string) bool {
 		return false
 	}
 	return true
+}
+
+// fileNamespace is the template namespace whose Write method changes files.
+const fileNamespace = "file"
+
+// readOnlyFileWrapper wraps inner so that the `file` namespace it returns cannot write. The quote
+// repair renders the whole template a second time, and any file the first pass wrote must not be
+// written again. Guarding the namespace at run time covers every way a template reaches it,
+// including variables (`$f := file`) and parenthesized receivers (`(file).Write`).
+func readOnlyFileWrapper(inner render.FuncsWrapper) render.FuncsWrapper {
+	return func(funcs template.FuncMap, sources *render.Data) (template.FuncMap, error) {
+		if inner != nil {
+			var err error
+			if funcs, err = inner(funcs, sources); err != nil {
+				return nil, err
+			}
+		}
+		constructor, ok := funcs[fileNamespace]
+		if !ok {
+			return funcs, nil
+		}
+		result := make(template.FuncMap, len(funcs))
+		for name, fn := range funcs {
+			result[name] = fn
+		}
+		result[fileNamespace] = readOnlyFileConstructor(constructor)
+		return result, nil
+	}
+}
+
+// readOnlyFileConstructor wraps a `file` namespace constructor, whether or not policy admission
+// already wrapped it (which adds an error result).
+func readOnlyFileConstructor(constructor any) func() (any, error) {
+	return func() (any, error) {
+		value := reflect.ValueOf(constructor)
+		if value.Kind() != reflect.Func || value.Type().NumIn() != 0 || value.Type().NumOut() == 0 {
+			return nil, fmt.Errorf("%w: unexpected %s namespace constructor %T", errUtils.ErrRenderTemplate, fileNamespace, constructor)
+		}
+		out := value.Call(nil)
+		if err := resultError(out); err != nil {
+			return nil, err
+		}
+		return &readOnlyFileFuncs{namespace: reflect.ValueOf(out[0].Interface())}, nil
+	}
+}
+
+// readOnlyFileFuncs passes every `file` namespace method through, except Write, which fails.
+type readOnlyFileFuncs struct {
+	namespace reflect.Value
+}
+
+// Read reads a file.
+func (f *readOnlyFileFuncs) Read(path any) (string, error) {
+	defer perf.Track(nil, "exec.readOnlyFileFuncs.Read")()
+
+	return callFileMethod[string](f.namespace, "Read", path)
+}
+
+// Stat describes a file.
+func (f *readOnlyFileFuncs) Stat(path any) (os.FileInfo, error) {
+	defer perf.Track(nil, "exec.readOnlyFileFuncs.Stat")()
+
+	return callFileMethod[os.FileInfo](f.namespace, "Stat", path)
+}
+
+// Exists reports whether a file exists.
+func (f *readOnlyFileFuncs) Exists(path any) (bool, error) {
+	defer perf.Track(nil, "exec.readOnlyFileFuncs.Exists")()
+
+	return callFileMethod[bool](f.namespace, "Exists", path)
+}
+
+// IsDir reports whether a path is a directory.
+func (f *readOnlyFileFuncs) IsDir(path any) (bool, error) {
+	defer perf.Track(nil, "exec.readOnlyFileFuncs.IsDir")()
+
+	return callFileMethod[bool](f.namespace, "IsDir", path)
+}
+
+// ReadDir lists a directory.
+func (f *readOnlyFileFuncs) ReadDir(path any) ([]string, error) {
+	defer perf.Track(nil, "exec.readOnlyFileFuncs.ReadDir")()
+
+	return callFileMethod[[]string](f.namespace, "ReadDir", path)
+}
+
+// Walk lists a directory tree.
+func (f *readOnlyFileFuncs) Walk(path any) ([]string, error) {
+	defer perf.Track(nil, "exec.readOnlyFileFuncs.Walk")()
+
+	return callFileMethod[[]string](f.namespace, "Walk", path)
+}
+
+// Write fails: a retry must not change files.
+func (f *readOnlyFileFuncs) Write(path, _ any) (string, error) {
+	defer perf.Track(nil, "exec.readOnlyFileFuncs.Write")()
+
+	return "", fmt.Errorf("%w: %s.Write(%v) is not repeated when template output is re-rendered to escape quotes",
+		errUtils.ErrRenderTemplate, fileNamespace, path)
+}
+
+// callFileMethod calls method on namespace and converts its first result to T. The native
+// namespace and the policy-guarded one differ only in whether a method also returns an error.
+func callFileMethod[T any](namespace reflect.Value, method string, args ...any) (T, error) {
+	var zero T
+	fn := namespace.MethodByName(method)
+	if !fn.IsValid() {
+		return zero, fmt.Errorf("%w: %s namespace has no method %s", errUtils.ErrRenderTemplate, fileNamespace, method)
+	}
+	in := make([]reflect.Value, len(args))
+	for i := range args {
+		in[i] = reflect.ValueOf(&args[i]).Elem()
+	}
+	out := fn.Call(in)
+	if err := resultError(out); err != nil {
+		return zero, err
+	}
+	if len(out) == 0 {
+		return zero, nil
+	}
+	result, _ := out[0].Interface().(T)
+	return result, nil
+}
+
+// resultError returns the error in the last result of a call, if that result is an error.
+func resultError(out []reflect.Value) error {
+	if len(out) < 2 { //nolint:mnd // A value and an error.
+		return nil
+	}
+	if err, ok := out[len(out)-1].Interface().(error); ok {
+		return err
+	}
+	return nil
 }
